@@ -137,11 +137,12 @@ def cmd_alert(args):
     labels = caller_labels()
     ref = None
     alert_id = secrets.token_hex(4)
-    handed, fresh, named, kept = [], [], [], []
+    handed, fresh, named, kept, lead = [], [], [], [], None
     if refs:
-        handed, fresh, named, kept = hand_up_mark(args, refs, alert_id, title, body, choices)
+        handed, fresh, named, kept, lead = hand_up_mark(args, refs, alert_id, title, body, choices)
         ref = named[0]
         if handed and not fresh:
+            _record_hand_up(lead, title, body, choices, labels)
             # asked again (a retry): its card has the new words, and nothing new reaches the person or the bell
             say(args, {"sent": False, "again": True, "handed_up": handed}, f"Already handed up: {', '.join(named)}. Its card says it in these words now.")
             return
@@ -179,11 +180,55 @@ def cmd_alert(args):
         if r.returncode != 0 and not handed:
             raise Fail((r.stderr or r.stdout).strip() or "hc label failed")
     if handed:
+        _record_hand_up(lead, title, body, choices, labels)
         say(args, {**alert, "handed_up": handed},
             f"Handed up: {', '.join(named)} needs the person now (one card, one alert). Its other news stays quiet.")
     else:
         say(args, alert, "Alert sent." if refs or ref or labels.get("shepherdr.role") != "coordinator" else
             "Kept in the bell (an alert about no task never buzzes: name its task with --task to hand it up).")
+
+
+def _record_hand_up(lead, title, body, choices, labels):
+    """Layer 10d part 4: the card recorded with the sends (settlement.record_hand_up). A store that can't take it
+    never stops the hand-up: said on stderr, the card stands as before."""
+    from . import durable, settlement
+    try:
+        settlement.record_hand_up(lead, title, body, choices, labels)
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001
+        print(f"The hand-up wasn't recorded in the message store ({str(e)[:200]}); its card stands.", file=sys.stderr)
+
+
+def _hand_up_refused(lead):
+    """Layer 10d part 4, the review's first blocker: a hand-up asked again by another space's Assistant than the one
+    that handed it up is refused before its card changes (settlement.hand_up_refusal). A store that can't be read
+    refuses nothing (the record's own write says so after)."""
+    from . import durable, settlement
+    try:
+        return settlement.hand_up_refusal(lead, caller_labels())
+    except (Exception, durable.SaveError):  # noqa: BLE001
+        return None
+
+
+def _close_hand_up(lead):
+    """Layer 10d part 4: the question's record closed in the store first (settlement.take_back_hand_up), by who takes
+    it back, so a refusal or a write that didn't save stops the take-back before its card is touched: Fail, nothing
+    changed, and the same command again finishes both (the review's two blockers)."""
+    from . import durable, outbox, settlement
+    from .caller import DEVELOPER, caller
+    labels = caller_labels()
+    try:
+        # the card, from the service: no agent's terminal (no labels) and 5b's caller, the kernel's evidence, says
+        # the developer; an Assistant's own terminal is always that Assistant
+        person = not labels and caller() == DEVELOPER
+    except Exception:  # noqa: BLE001: can't be told: never the developer
+        person = False
+    try:
+        settlement.take_back_hand_up(lead, labels, by_person=person)
+    except outbox.Refused as e:
+        raise Fail(f"Not taken back: {e} Its card stays up.") from None
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001
+        raise Fail(f"Not taken back: the message store didn't save it ({str(e)[:200]}). Nothing was changed: run the "
+                   "same command again.") from None
 
 
 def clear_refusal(rest):
@@ -267,7 +312,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     off, unless it was there already): a take-back, in that same lock, reads who holds the question before them or
     after, never between. A question taken back meanwhile, or whose lead can't be found or moved on: busy, nothing
     written (asked again with a new wait, it is a question of its own). Returns (the waits handed up, the waits not
-    handed up before, the tasks' refs, the refs of the tasks whose wait it holds now)."""
+    handed up before, the tasks' refs, the refs of the tasks whose wait it holds now, the question's lead)."""
     from . import hand_up, review_slots
     wait, seen, where, handed, fresh, missed, kept = getattr(args, "wait", None), [], {}, [], [], [], []
     for one in refs:
@@ -278,9 +323,11 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 raise Fail(wrong)
             seen += [w for w in [hand_up.handable(t, wait)] if w]
     if not seen:
-        return [], [], list(where), []
+        return [], [], list(where), [], None
     if not (home := lead_home(lead := hand_up.lead_of(seen))):
         raise Fail(BUSY)
+    if no := _hand_up_refused(lead):
+        raise Fail(no)
     try:
         with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
             h = (x := s.find(home[0])).get("wait") or {}
@@ -303,7 +350,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
         raise Fail(BUSY)
-    return handed, fresh, list(where), kept
+    return handed, fresh, list(where), kept, lead
 
 
 def hand_up_settle(args, refs):
@@ -326,6 +373,8 @@ def hand_up_settle(args, refs):
             q = (up or {}).get("lead") or (t.get("wait") or {}).get("id")
             if not up and (q not in (hand_up.waits_of(wait) or {q}) or not (holders(q) or q in (t.get("taken_back") or ()))):   # no question on it: left alone
                 continue
+            if q not in asked:
+                _close_hand_up(q)   # the store first: refused or not saved, nothing below is written
             home, asked[q] = lead_home(q) or next(iter(mine.items())), asked.get(q, [])   # none: the named task's list
             with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
                 if q not in (lead := s.find(home[0])).setdefault("taken_back", []):

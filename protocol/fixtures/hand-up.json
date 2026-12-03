@@ -1,0 +1,55 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A hand-up with no choices",
+  "about": "A hand-up may ask in words only, as `shepherdr-task alert --task` without a choice does: its card takes the developer's words, never an invented pick, and only its own Assistant takes it back.",
+  "steps": [
+    {
+      "note": "The task opens.",
+      "message": {"v": 1, "id": "task:SHOP-30", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-30"], "made": "2026-12-03T09:00:00Z",
+        "payload": {"title": "Move the shop to the new host", "brief": {"id": "brief:SHOP-30", "rev": "30aa30aa", "title": "Move the shop to the new host: brief"}}},
+      "expect": "accepted", "state": {"task:SHOP-30": "open"}, "reaches": {"worker:SHOP-30": "wake"}
+    },
+    {
+      "note": "A hand-up with no choices: the developer answers it in their own words.",
+      "message": {"v": 1, "id": "hand-up:a1b2c3", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:10:00Z",
+        "body": "The new host asks for a billing address before it starts the shop.",
+        "payload": {"need": "failure", "title": "Which billing address for the new host?"}},
+      "expect": "accepted", "state": {"hand-up:a1b2c3": "open"}, "reaches": {"developer": "screen"}
+    },
+    {
+      "note": "A recommendation names one of its options: none, none to recommend.",
+      "message": {"v": 1, "id": "hand-up:a1b2c4", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:11:00Z",
+        "payload": {"need": "decision", "title": "Move it tonight?", "recommended": "yes"}},
+      "expect": "invalid"
+    },
+    {
+      "note": "No pick is invented for a card with no choices.",
+      "message": {"v": 1, "id": "answer:hand-up:a1b2c3:pick", "act": "resolve", "kind": "answer", "from": "developer", "to": ["assistant:shop"], "re": "hand-up:a1b2c3", "made": "2026-12-03T09:12:00Z",
+        "payload": {"outcome": "answered", "pick": "yes"}},
+      "expect": {"refused": "wrong-target"}
+    },
+    {
+      "note": "Another project's Assistant can't take it back.",
+      "message": {"v": 1, "id": "withdrawal:hand-up:a1b2c3:data", "act": "withdraw", "kind": "withdrawal", "from": "assistant:data", "to": ["developer"], "re": "hand-up:a1b2c3", "made": "2026-12-03T09:13:00Z",
+        "payload": {"reason": "taken back"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "note": "The developer's words answer it, and wake the Assistant that asked.",
+      "message": {"v": 1, "id": "answer:hand-up:a1b2c3", "act": "resolve", "kind": "answer", "from": "developer", "to": ["assistant:shop"], "re": "hand-up:a1b2c3", "made": "2026-12-03T09:14:00Z",
+        "payload": {"outcome": "answered", "words": "Use the company's address"}},
+      "expect": "accepted", "state": {"hand-up:a1b2c3": "closed"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "A second hand-up with no choices, taken back by its own Assistant: it got its answer elsewhere.",
+      "message": {"v": 1, "id": "hand-up:d4e5f6", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:20:00Z",
+        "payload": {"need": "decision", "title": "Keep the old host a week?"}},
+      "expect": "accepted", "state": {"hand-up:d4e5f6": "open"}, "reaches": {"developer": "screen"}
+    },
+    {
+      "message": {"v": 1, "id": "withdrawal:hand-up:d4e5f6", "act": "withdraw", "kind": "withdrawal", "from": "assistant:shop", "to": ["developer"], "re": "hand-up:d4e5f6", "made": "2026-12-03T09:25:00Z",
+        "payload": {"reason": "taken back"}},
+      "expect": "accepted", "state": {"hand-up:d4e5f6": "withdrawn"}, "reaches": {"developer": "screen"}
+    }
+  ]
+}

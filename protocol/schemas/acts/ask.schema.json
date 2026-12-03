@@ -46,8 +46,10 @@
       "dependencies": {"recommended": ["options"]}
     },
     "hand-up": {
+      "description": "Its choices are optional, as a question's: with none (shepherdr-task alert --task without --choice) the developer answers it in their own words, never a pick (10d part 4). A recommendation names one of its options.",
       "type": "object",
-      "required": ["title", "need", "options", "recommended"],
+      "required": ["title", "need"],
+      "dependencies": {"recommended": ["options"]},
       "additionalProperties": false,
       "properties": {
         "title": {"type": "string", "minLength": 1, "maxLength": 300},

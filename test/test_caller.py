@@ -34,21 +34,36 @@ def who(procs):
 
 
 class Caller(unittest.TestCase):
+    """A task's agents are named by their task's key (SHOP-4), as the contract and its conversation name them (layer
+    10d part 4): its terminal's label carries its list's own key (shop#4), read through that list's prefix."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        from unittest import mock
+        from shepherdr_task import base
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        with open(os.path.join(d, "shop.json"), "w") as f:
+            json.dump({"prefix": "SHOP", "folder": "/w/shop", "tasks": [{"id": 4}]}, f)
+        p = mock.patch.object(base, "STORE", d)
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_the_developers_own_shell_outside_herdr_core_is_the_developer(self):
         self.assertEqual(who(SHELL), "developer")
 
     def test_a_process_in_a_workers_terminal_is_that_worker(self):
-        self.assertEqual(who(in_terminal("t1")), "worker:shop#4")
+        self.assertEqual(who(in_terminal("t1")), "worker:SHOP-4")
 
     def test_a_reviewer_and_an_assistant_are_named_by_their_terminals(self):
-        self.assertEqual(who(in_terminal("t2")), "reviewer:shop#4")
+        self.assertEqual(who(in_terminal("t2")), "reviewer:SHOP-4")
         self.assertEqual(who(in_terminal("t3")), "assistant:sp1")
 
     def test_a_worker_is_that_worker_whatever_terminal_it_names(self):
         """A process that sets HC_TERMINAL_ID to another terminal (an Assistant's) is still its own terminal's: a
         terminal counts only when its root process is one of the caller's ancestors."""
-        self.assertEqual(who(in_terminal("t1", said="t3")), "worker:shop#4")
+        self.assertEqual(who(in_terminal("t1", said="t3")), "worker:SHOP-4")
 
     def test_a_terminal_named_but_not_above_it_is_unplaced(self):
         forged = [(50, "python3", {"HC_TERMINAL_ID": "t3"})] + SHELL
@@ -67,6 +82,17 @@ class Caller(unittest.TestCase):
 
     def test_under_an_agents_cli_is_unplaced(self):
         self.assertEqual(who([(50, "python3", {}), (45, "claude", {})] + SHELL), "unplaced")
+
+    def test_a_list_with_no_prefix_yet_is_named_by_its_folder(self):
+        import json
+        from shepherdr_task import base
+        with open(os.path.join(base.STORE, "blog.json"), "w") as f:
+            json.dump({"folder": "/w/my-blog", "tasks": [{"id": 2}]}, f)
+        self.assertEqual(caller.role_of({"shepherdr.task": "blog#2"}), "worker:MB-2")
+
+    def test_a_task_whose_list_cant_be_read_is_unplaced(self):
+        """Never the list's own key, which the contract reads as a slot (worker:<task>#<slot>)."""
+        self.assertEqual(caller.role_of({"shepherdr.task": "gone#7"}), "unplaced")
 
     def test_ancestry_that_cant_be_read_is_unplaced(self):
         self.assertEqual(who(None), "unplaced")

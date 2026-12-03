@@ -10,7 +10,9 @@ session's own process) is judged by its name only.
 Agents run as the same user, so this stops mistakes, not a determined agent; their instructions forbid it too.
 """
 
+import json
 import os
+import re
 
 AGENT_NAMES = ("herdr-core", "claude", "codex", "hc")
 AGENT_VARS = ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE", "CLAUDECODE")
@@ -90,13 +92,45 @@ def _terminal(tid):
     return hc_json("get", tid)
 
 
+_KEY = re.compile(r"^[A-Za-z]+[0-9]*-[0-9]+$")
+
+
+def task_of(label):
+    """A terminal's task label -> its task's key, as the contract and its conversation name it (SHOP-4), else None.
+    launch labels a task's terminals with its list's own key (<list slug>#<n>), which the contract would read as a
+    slot (worker:<task>#<slot>): the number is read through that list's prefix (its folder's, before it has one), as
+    the task's own ref is (store.ref). A label that is a task's key already is itself; a list that can't be read:
+    None (layer 10d part 4)."""
+    label = str(label or "")
+    slug, hashed, n = label.rpartition("#")
+    if not hashed:
+        return label if _KEY.match(label) else None
+    if not slug or not n.isdigit():
+        return None
+    from . import base
+    try:
+        with open(os.path.join(base.STORE, f"{slug}.json")) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict):
+        return None
+    pre = d.get("prefix")
+    if not pre and d.get("folder"):
+        from .store import auto_prefix
+        pre = auto_prefix(os.path.basename(str(d["folder"]).rstrip("/")))
+    return f"{pre}-{n}" if pre else None
+
+
 def role_of(labels):
-    """The agent a terminal's labels name: worker:<task>, reviewer:<task>, assistant:<project>; else unplaced (a
-    helper, a shell, a terminal with no agent)."""
-    task, role = labels.get("shepherdr.task"), labels.get("shepherdr.role") or "worker"
-    space = labels.get("shepherdr.coordinator.space") or labels.get("shepherdr.space")
-    return {"coordinator": space and f"assistant:{space}", "reviewer": task and f"reviewer:{task}",
-            "worker": task and f"worker:{task}"}.get(role) or UNPLACED
+    """The agent a terminal's labels name: worker:<task key>, reviewer:<task key>, assistant:<project>; else
+    unplaced (a helper, a shell, a terminal with no agent, a task whose list can't be read)."""
+    role = labels.get("shepherdr.role") or "worker"
+    if role == "coordinator":
+        space = labels.get("shepherdr.coordinator.space") or labels.get("shepherdr.space")
+        return f"assistant:{space}" if space else UNPLACED
+    task = task_of(labels.get("shepherdr.task")) if role in ("worker", "reviewer") else None
+    return f"{role}:{task}" if task else UNPLACED
 
 
 def caller(pid=None, procs=False, terminal=None):

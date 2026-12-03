@@ -241,6 +241,122 @@ class AlertCommand(unittest.TestCase):
         self.assertIn("Kept in the bell", self.said[-1][1])
 
 
+class HandUpRecord(unittest.TestCase):
+    """Layer 10d part 4: with `settlement` on, a hand-up's card is recorded with the sends, `hand-up:<its lead>` from
+    the Assistant that handed it up to the developer, and `alert --settled` closes it through the store: the
+    Assistant's own take-back is its withdrawal (the contract checks it is that conversation's Assistant), the
+    developer's card a take-back on its sender's behalf. Through `shepherdr-task alert` on AlertCommand's fakes; the
+    store is in memory. Off, nothing is recorded."""
+    setUp_alert, alert = AlertCommand.setUp, AlertCommand.alert
+
+    def setUp(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from memory_ports import MemoryConversations
+        from shepherdr_task import outbox, settlement
+        self.setUp_alert()
+        self.outbox, self.store = outbox, MemoryConversations()
+        self.me = {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "shop"}
+        from shepherdr_task import caller
+        for p in (mock.patch.object(outbox, "DbFile", lambda folder=None: self.store),
+                  mock.patch.object(caller, "caller", lambda **k: caller.UNPLACED),   # an agent's, unless a test says
+                  mock.patch.object(settlement, "on", lambda path=None: self.switch),
+                  mock.patch.object(commands, "caller_labels", lambda: self.me)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.switch = True
+
+    def conv(self, mid="hand-up:w1"):
+        got = self.outbox.messages_of(None, only=[mid], storage=self.store)["conversations"]
+        return got[0] if got else None
+
+    def test_a_hand_up_with_choices_is_one_record_to_the_developer(self):
+        self.alert("Choose a migration plan", task=["SD-1"], wait=["w1"], choice=["In place", "Copy then swap"],
+                   body="Two plans, both tested")
+        rec = self.outbox.state("hand-up:w1", self.store)
+        env = rec["envelope"]
+        self.assertEqual((env["kind"], env["from"], env["to"], env["body"]),
+                         ("hand-up", "assistant:shop", ["developer"], "Two plans, both tested"))
+        self.assertEqual([o["label"] for o in env["payload"]["options"]], ["In place", "Copy then swap"])
+        self.assertEqual(env["payload"]["title"], "Choose a migration plan")
+        self.assertNotIn("recommended", env["payload"], "today's choices carry no recommendation")
+        self.assertEqual(self.conv()["state"], "open")
+
+    def test_a_hand_up_with_no_choices_is_recorded_too(self):
+        self.alert("Which billing address?", task=["SD-1"], wait=["w1"])
+        self.assertNotIn("options", self.outbox.state("hand-up:w1", self.store)["envelope"]["payload"])
+
+    def test_asked_again_in_the_same_words_is_the_same_record_and_in_new_words_supersedes_it(self):
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.assertIsNone(self.outbox.state("hand-up:w1.2", self.store), "the same words: the same record")
+        self.alert("Choose, please", task=["SD-1"], wait=["w1"])
+        self.assertEqual(self.outbox.state("hand-up:w1.2", self.store)["envelope"]["supersedes"], "hand-up:w1")
+        self.assertEqual(self.conv()["state"], "superseded")
+
+    def test_its_assistant_takes_it_back_through_settle(self):
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.alert(task=["SD-1"], settled=True)
+        c = self.conv()
+        self.assertEqual((c["state"], c["closed"]["by"]), ("withdrawn", "assistant:shop"))
+        self.alert(task=["SD-1"], settled=True)   # again: nothing new, no error
+        self.assertEqual(self.conv()["state"], "withdrawn")
+
+    def test_the_developers_card_takes_it_back_on_its_senders_behalf(self):
+        self.alert("Choose", task=["SD-1"], wait=["w1"], choice=["A", "B"])
+        self.me = {}
+        from shepherdr_task import caller
+        with mock.patch.object(caller, "caller", lambda **k: caller.DEVELOPER):   # the service, no terminal
+            self.alert(task=["SD-1"], settled=True)
+        c = self.conv()
+        self.assertEqual((c["state"], c["closed"]["by"]), ("withdrawn", "assistant:shop"))
+        self.assertEqual((c["closed"]["with"], c["closed"]["how"]), ("taken-back:hand-up:w1", "taken-back"))
+
+    def test_another_spaces_assistant_never_closes_it_nor_hides_its_card(self):
+        """The review's first blocker: refused in the store, and the card stays up (nothing settled on the task)."""
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.me = {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "cart"}
+        with self.assertRaises(Fail):
+            self.alert(task=["SD-1"], settled=True)
+        self.assertEqual(self.conv()["state"], "open", "the contract refuses it: not that conversation's Assistant")
+        self.assertNotIn("settled", self.tasks["1"]["wait"]["up"], "its card still shows")
+
+    def test_another_spaces_assistant_never_rewrites_its_card(self):
+        """The review's first blocker: asked again from another space, refused before the card's words change."""
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.me = {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "cart"}
+        with self.assertRaises(Fail):
+            self.alert("Pick B now", task=["SD-1"], wait=["w1"])
+        self.assertEqual(self.tasks["1"]["wait"]["up"]["what"], "Choose", "the card's words stand")
+        self.assertIsNone(self.outbox.state("hand-up:w1.2", self.store))
+
+    def test_a_take_back_the_store_cant_save_changes_nothing_and_goes_again(self):
+        """The review's second blocker: the store's withdrawal is saved before the card is taken back, so a failed
+        write leaves both as they were, and the same command again closes both."""
+        from shepherdr_task import durable
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        with mock.patch.object(self.outbox, "settle", side_effect=durable.SaveError("locked")):
+            with self.assertRaises(Fail):
+                self.alert(task=["SD-1"], settled=True)
+        self.assertNotIn("settled", self.tasks["1"]["wait"]["up"], "its card still shows")
+        self.assertEqual(self.conv()["state"], "open")
+        self.alert(task=["SD-1"], settled=True)
+        self.assertIn("settled", self.tasks["1"]["wait"]["up"])
+        self.assertEqual(self.conv()["state"], "withdrawn")
+
+    def test_a_store_that_fails_never_stops_the_hand_up(self):
+        from shepherdr_task import durable
+        with mock.patch.object(self.outbox, "deliver", side_effect=durable.SaveError("locked")):
+            self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.assertIn("up", self.tasks["1"]["wait"], "handed up as before")
+        self.assertIn("Handed up", self.said[-1][1])
+
+    def test_switched_off_records_nothing(self):
+        self.switch = False
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.alert(task=["SD-1"], settled=True)
+        self.assertIsNone(self.outbox.state("hand-up:w1", self.store))
+
+
 class RealLists(unittest.TestCase):
     """#883's follow-up: one question handed up over a task in each of two real task lists (a scratch store), taken
     back by the task that asked (SHOP-1) and its question, as the landing answer does, with real file locks: every task

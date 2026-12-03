@@ -106,6 +106,21 @@ class Agents(unittest.TestCase):
                                {"address": "worker:SHOP-1", "space": "sp1", "task": "SHOP-1", "terminal": "t-w1"},
                                {"address": "reviewer:SHOP-1", "space": "sp1", "task": "SHOP-1", "terminal": "t-r1"}])
 
+    def test_a_worker_is_named_by_its_task_s_key_with_its_space(self):
+        """Part 3's follow-up: a worker's terminal as launch labels it (its list's own key, shop#4, and its space in
+        shepherdr.task.space) is the agent its task's conversation names, worker:<task key>, in its space."""
+        import json
+        from unittest import mock
+        from shepherdr_task import base
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        with open(os.path.join(d, "shop.json"), "w") as f:
+            json.dump({"prefix": "SHOP", "folder": "/w/shop", "tasks": [{"id": 4}]}, f)
+        with mock.patch.object(base, "STORE", d):
+            got = fan_send.agents_of([{"address": "t-w4", "state": "live", "labels": {
+                "shepherdr.task": "shop#4", "shepherdr.task.space": "sp1", "shepherdr.agent": "claude"}}])
+        self.assertEqual(got, [{"address": "worker:SHOP-4", "space": "sp1", "task": "SHOP-4", "terminal": "t-w4"}])
+
 
 import test_task_needs as needs_tests  # noqa: E402  (its fixture borrowed, never its tests rerun)
 
@@ -463,6 +478,48 @@ class HeadsUps(unittest.TestCase):
         self.assertIn("collide with origin/main: app.txt.", self.sent[0][1])
         marks = [m for _, _, m in self.records()]
         self.assertEqual(marks, [{"worker:SHEP-2": "withdrawn"}, {"worker:SHEP-2": "withdrawn"}, {"worker:SHEP-2": "typed"}])
+
+    def test_a_store_read_failing_after_a_claim_never_types_it_again(self):
+        """Part 3's review: a pass that died after its claimed paste, then a pass whose store read fails, never falls
+        back to typing it the old way: kept on the task until Delivery can read its claim, and then never typed."""
+        class Died(BaseException):
+            pass
+
+        def dies(addr, text, claim):
+            self.assertTrue(claim())
+            self.sent.append((addr, text))
+            raise Died()
+        self.typing(dies)
+        with self.assertRaises(Died):
+            self.pass_()
+        self.typing(lambda addr, text, claim: (claim is None or claim()) and (self.sent.append((addr, text)) or True))
+        from unittest import mock
+        from shepherdr_task import durable
+        with mock.patch.object(outbox, "state", side_effect=durable.SaveError("the store is locked")):
+            self.pass_()
+        self.assertEqual(len(self.sent), 1, "never typed again while its claim can't be read")
+        self.assertTrue(self.b.get("heads_up"), "kept on the task for the next pass")
+        self.assertIn("heads_up_error", self.report)
+        self.pass_()
+        self.assertEqual(len(self.sent), 1, "read again: its claimed try stands")
+
+    def test_a_recorded_hold_holds_the_heads_up_until_its_resume(self):
+        """Part 3's review: the contract's held reach governs the send. While a hold on its task's conversation is
+        live, the heads-up is recorded and owed, never typed; once resumed, the next pass types it once."""
+        from shepherdr_task import task_conversation
+        task_conversation.ensure("SHEP-2", self.b, "sp1", storage=self.store_c)
+        outbox.deliver("hold:SHEP-2:1", "hold", ["worker:SHEP-2"], re="task:SHEP-2", sender="assistant:sp1",
+                       payload={"kind": "landing", "cause": "other", "reason": "Waits for the other task"},
+                       storage=self.store_c)
+        self.pass_()
+        self.assertEqual(self.sent, [], "held: nothing typed")
+        self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "pending"})
+        self.assertTrue(self.b.get("heads_up"), "kept on the task for the hold's end")
+        outbox.deliver("resume:SHEP-2:1", "resume", ["worker:SHEP-2"], re="task:SHEP-2", sender="shepherdr",
+                       payload={"hold": "hold:SHEP-2:1", "reason": "The other task merged"}, storage=self.store_c)
+        self.pass_()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "typed"})
 
     def test_switched_off_records_nothing_and_types_as_before(self):
         self.on.stop()

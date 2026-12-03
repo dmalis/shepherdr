@@ -431,11 +431,15 @@ export class Conversations {
           return refused(Refusal.WRONG_TARGET);
         }
         // a question with no choices takes words, never an invented pick (protocol.py's take)
-        if (conv.kind === Kind.QUESTION && !fits(op, p)) return refused(Refusal.WRONG_TARGET);
+        if ((conv.kind === Kind.QUESTION || conv.kind === Kind.HAND_UP) && !fits(op, p)) return refused(Refusal.WRONG_TARGET);
         if (!answersItsParts(op.parts, p)) return refused(Refusal.WRONG_TARGET);
       }
       if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);
       const moved: string = moves.to;
+      // another project's Assistant directs none of this one's tasks (protocol.py's take)
+      if (act === Act.DIRECT && sender.position === Position.ASSISTANT && !opener.to.some((a: string) => this.sameTask(sender, this.party(a)))) {
+        return refused(Refusal.NOT_ALLOWED);
+      }
       if (act === Act.ACCEPT) {
         if (!opener.to.includes(m.from)) return refused(Refusal.NOT_ALLOWED);
         changes[reId] = moved;

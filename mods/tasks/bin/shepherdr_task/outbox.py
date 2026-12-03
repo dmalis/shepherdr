@@ -760,6 +760,37 @@ def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, rea
     return got[0] if got else None
 
 
+def take_back(id, words, storage=None):
+    """Shepherdr's own close of a hand-up the developer answered on its card (their pick went to its Assistant's chat
+    as their words; layer 10d part 4): one withdrawal from the hand-up's own sender, `taken-back:<id>`, as settle takes
+    one back when every question it covers is settled. -> the conversation as messages_of shows it. Closed already:
+    as it is, nothing written. Anything but a hand-up: Refused."""
+    def write(db):
+        book, fam, _closer = _book(db, [id])
+        conv = book.convs.get(id)
+        if conv is None or conv["kind"] != Kind.HAND_UP:
+            raise Refused(Refusal.WRONG_TARGET, f"Only a recorded hand-up is taken back on its card, not {id}. Nothing "
+                          "was changed.")
+        if conv["state"] not in contract().live:
+            return []
+        h = conv["message"]
+        back = _closing(book, dict(h, space=fam[id][1].get("space")), How.WITHDRAWN, str(words or ""), h["from"],
+                        None, None, iso(now()))[-1]
+        back["id"] = f"{_CLOSER[How.TAKEN_BACK]}:{id}"
+        ans = book.take(back, back["from"])
+        if ans.refused or ans.expect != Expect.ACCEPTED:
+            why = ans.refused or Refusal.INVALID
+            raise Refused(Refusal(why), f"Not taken back: {id} ({why}). Nothing was changed.")
+        _insert(db, back, back["from"], back.get("space"), print_of(back), now())
+        _after_insert()
+        return [back]
+    taken = (storage or DbFile()).transaction(write)
+    if taken:
+        _wake()
+    got = messages_of(None, only=[id], storage=storage)["conversations"]
+    return got[0] if got else None
+
+
 _TASK = re.compile(r"^task:([A-Za-z0-9][A-Za-z0-9-]*)$")
 
 
@@ -908,6 +939,18 @@ def held(cause, kind=None, storage=None):
         args = (Mark.HELD.value, HeldCause(cause).value) + ((str(kind),) if kind else ())
         return [(mid, to, {"state": Mark.HELD.value, "since": since, "cause": HeldCause(cause).value,
                            **({"evidence": json.loads(ev)} if ev else {})}) for mid, to, since, ev in db.execute(q, args)]
+
+
+def holds(cid, storage=None):
+    """The holds that still hold conversation cid's recipients, by id, oldest first (layer 10d part 4): each hold
+    direct not yet ended by its resume, while cid is live (a hold ends with its task). The contract's held reach: a
+    wake message to them waits for the hold's own event."""
+    with (storage or DbFile()).reading() as db:
+        if db is None:
+            return []
+        book = _book(db, [cid])[0]
+    conv = book.convs.get(cid)
+    return [h["id"] for h in conv["holds"]] if conv and conv["state"] in contract().live else []
 
 
 def changes(after=0, storage=None):

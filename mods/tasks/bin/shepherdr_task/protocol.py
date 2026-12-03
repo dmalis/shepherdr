@@ -680,13 +680,16 @@ class Conversations:
                     return _refused(Refusal.WRONG_TARGET)
                 if "pick" in p and "options" in op and p["pick"] not in [o["id"] for o in op["options"]]:
                     return _refused(Refusal.WRONG_TARGET)
-                if conv["kind"] == Kind.QUESTION and not _fits(op, p):  # words, never an invented pick
+                if conv["kind"] in (Kind.QUESTION, Kind.HAND_UP) and not _fits(op, p):  # words, never an invented pick
                     return _refused(Refusal.WRONG_TARGET)
                 if not _answers_its_parts(op.get("parts"), p):
                     return _refused(Refusal.WRONG_TARGET)
             if conv["state"] not in moves["from"]:
                 return _refused(Refusal.CLOSED)
             moved = State(moves["to"]) if moves["to"] is not None else None
+            if act == Act.DIRECT and sender.position == Position.ASSISTANT and not any(
+                    self._same_task(sender, self.party(a)) for a in opener["to"]):
+                return _refused(Refusal.NOT_ALLOWED)   # another project's Assistant directs none of this one's tasks
             if act == Act.ACCEPT:
                 if m["from"] not in opener["to"]:
                     return _refused(Refusal.NOT_ALLOWED)
@@ -806,9 +809,9 @@ def _words(a):
 
 
 def _fits(q, p):
-    """An answer fits a question with no choices and no parts only in words, never a pick (or blank words) invented
-    for it. A question with choices or parts is checked by its own rules; a hand-up's card answers the questions it
-    covers with its own choices (researcher.json)."""
+    """An answer fits a question or a hand-up with no choices and no parts only in words, never a pick (or blank words)
+    invented for it (hand-up.json). One with choices or parts is checked by its own rules; a hand-up's card answers the
+    questions it covers with its own choices (researcher.json)."""
     if p.get("outcome") != AnswerOutcome.ANSWERED or "options" in q or "parts" in q:
         return True
     return "pick" not in p and _words(p)
