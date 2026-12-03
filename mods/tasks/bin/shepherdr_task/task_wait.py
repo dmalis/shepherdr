@@ -23,6 +23,9 @@ from .base import Fail
 KEY = re.compile(r"[A-Za-z]+[0-9]*-[0-9]+")   # a task's key as store.parse_ref reads one (SHOP-4)
 PAUSE_S = 5   # a task list changes at most once a tick: a look every few seconds is plenty
 WHY = {"done": 0, "timeout": 3, "gone": 4}
+# what wait-for says of the task (its own words, not the contract's), and the task list's state it reads as landed
+LANDED, CLOSED, OPEN, UNKNOWN = "landed", "closed", "open", "unknown"
+DONE = "done"   # a task list's finished state (store.py)
 
 
 def say(text):
@@ -55,16 +58,16 @@ def find(key, folder=None):
 def state_of(t):
     """What wait-for says of task t now: landed, closed (without landing) or open."""
     if t is None or t.get("archived") or t.get("removed"):
-        return "closed"
-    if t.get("state") == "done":
-        return "closed" if t.get("closed_unmerged") else "landed"
-    return "open"
+        return CLOSED
+    if t.get("state") == DONE:
+        return CLOSED if t.get("closed_unmerged") else LANDED
+    return OPEN
 
 
 def look(key, folder=None):
     found = find(key, folder)
     if not found:
-        return {"task": key, "state": "unknown"}
+        return {"task": key, "state": UNKNOWN}
     where, t = found
     pr = (t.get("pr") or {}).get("number") if isinstance(t.get("pr"), dict) else None
     return {"task": key, "title": t.get("title") or "", "folder": where, "state": state_of(t), "status": t.get("state"),
@@ -77,12 +80,9 @@ def wait(key, timeout, folder=None, clock=None, sleep=None):
     end = clock() + timeout
     while True:
         got = look(key, folder)
-        if got["state"] == "unknown":
-            return {**got, "why": "gone"}
-        if got["state"] == "landed":
-            return {**got, "why": "done"}
-        if got["state"] == "closed":
-            return {**got, "why": "gone"}
+        st = got["state"]
+        if st in (UNKNOWN, CLOSED, LANDED):
+            return {**got, "why": "done" if st == LANDED else "gone"}
         if clock() >= end:
             return {**got, "why": "timeout"}
         sleep(min(PAUSE_S, max(0.1, end - clock())))
@@ -91,11 +91,11 @@ def wait(key, timeout, folder=None, clock=None, sleep=None):
 def line(got, timeout):
     name = f"\"{got['title']}\"" if got.get("title") else "that task"
     st = got["state"]
-    if st == "landed":
+    if st == LANDED:
         return f"wait-for: {name} landed: rebase on its base now."
-    if st == "closed":
+    if st == CLOSED:
         return f"wait-for: {name} closed without landing: nothing of it reached its base."
-    if st == "unknown":
+    if st == UNKNOWN:
         return ("wait-for: no task list on this machine has that task: check its key (shepherdr-task list), or ask "
                 "your Assistant.")
     return (f"wait-for: {name} hasn't landed in {timeout} s; it is still {got.get('status') or 'open'}. Wait again (in "

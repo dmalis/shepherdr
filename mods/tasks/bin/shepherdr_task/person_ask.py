@@ -36,6 +36,8 @@ from .base import Fail, now, plugin_off
 from .output import say
 from .store import Busy, open_store
 
+READY = "ready"   # a task list's Ready state (store.py), the only one whose Accept a card offers
+ACCEPTED = "accept"   # an answer's how (beside "words") when it was the card's one-tap Accept (layer 10d part 6)
 KEY = "person_asks"   # the space's task list's field: every ask of its Assistant's, the open ones and those just closed
 PLUGIN = "person-asks"   # Settings › Plugins (service/next.ts PLUGINS): off, nothing new is asked this way
 AGENT_REFUSED = ("Only the person answers their questions, from Shepherdr's app or their own shell, never from an "
@@ -435,7 +437,7 @@ def accepts_of(s, ref):
     these (accept_answer), so a newer hand-in or another task is never what one tap merges."""
     from .landing import card
     t = s.find(ref)
-    if t.get("state") != "ready":
+    if t.get("state") != READY:
         raise Fail(f"{s.name(t)} isn't Ready ({t.get('state')}): only a Ready task's Accept can be offered. Nothing was asked.")
     c = card(t)
     held = t.get("vision_held") or {}
@@ -481,7 +483,7 @@ def accept_answer(args, ask_id):
     except ValueError:
         accepted = None
     text = f"Accept “{a.get('title') or a['task']}”"
-    return _answered(args, ask_id, text, "accept", rev, None, accepted)
+    return _answered(args, ask_id, text, ACCEPTED, rev, None, accepted)
 
 
 def withdraw(args, ask_id, space):
@@ -636,7 +638,7 @@ def _answered(args, ask_id, text, how, rev, claimed, accepted=None):
             pass
     say(args, {"ask": ask_id, "how": how, "answer": text, "to": to, "told": told, "retrying": retrying,
                **({"accepted": accepted} if accepted is not None else {})},
-        ("Accepted. " if how == "accept" else "") +
+        ("Accepted. " if how == ACCEPTED else "") +
         ("Answered: its Assistant has it." if told else
         "Answered: Shepherdr gives it to its Assistant as soon as its turn ends." if to else
         "Answered: not delivered yet, Shepherdr is retrying. It stays on the question meanwhile." if retrying else
