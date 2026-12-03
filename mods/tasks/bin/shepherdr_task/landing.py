@@ -1568,8 +1568,7 @@ def unbound(t, head, into, same=None, s=None):
         return None
     expire(t)
     t.pop("merge_by", None) if t.get("merge_by") == "person" else None   # whatever lands next isn't their Accept's
-    if s is not None and (own := merge_policy(s, t)) in ("auto", "checks"):
-        t["auto_merge"] = own
+    t.update(auto_merge=own) if s is not None and (own := merge_policy(s, t)) in ("auto", "checks") else None
     return a
 
 
@@ -1579,12 +1578,15 @@ def unbound_words(was, head, into):
             f"{was.get('base')}, and it is commit {(head or '')[:7]} into {into} now.")
 
 
-def unbound_hold(t, head, into, accept=False, s=None):
+def unbound_hold(t, head, into, accept=False, s=None, said=None):
     """#923, at GitHub's merge (_merge_now, view_hold): unbound(). Another branch, or the person's own Accept (accept:
     it named this card's pair just now), holds (#730's: merge_gate.merge_waits' HELD, never a failure for its worker),
     its card showing the branch GitHub merges into now; another commit alone is that commit's own landing policy's to
-    decide, read next at this same merge (#882: merge_hold), and an older task's, which has none, holds. -> HELD, or None."""
-    was = unbound(t, head, into, s=s)
+    decide, read next at this same merge (#882: merge_hold), and an older task's, which has none, holds. said: GitHub
+    isn't at the commit Herdr pushed (merge_wait.head_waits): its head is compared only once GitHub has shown the
+    accepted commit (seen), since a read before that may be the commit before the push. -> HELD, or None."""
+    a.update(seen=True) if (a := t.get("landing_accepted")) and head and not said and head == a.get("head") else None
+    was = unbound(t, (head := None if said and not (a or {}).get("seen") else head), into, s=s)
     if not was or not accept and new(t) and was.get("base", "") == (into or was.get("base", "")):
         return None
     into, old, at = into or was.get("base") or base_of(t), was.get("base"), str(was.get("head"))
@@ -1608,7 +1610,8 @@ def same_change(folder, a, b, base):
     """#923, `merge --rebased`: commit b is exactly commit a's own commits on branch base, rebased: as many, in order,
     each one's own change replayed onto the one before it (git merge-tree, clean) its rebased copy's tree, every byte
     (binary files too). A commit added on the way (an edit and its revert too), a merge, or a conflict resolved, is
-    another change, and asks again; so does a git that can't replay it (before 2.38)."""
+    another change, and asks again; so does a git that can't replay it (before 2.40: merge-tree --merge-base). base: a
+    commit (merge_rebased reads its branch once)."""
     from .after_merge import _put
     if not (a and b) or a == b:
         return bool(a and b)

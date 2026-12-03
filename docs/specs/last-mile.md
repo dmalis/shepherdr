@@ -298,12 +298,16 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
   Herdr pushed), `view_hold` at the one merge call, ready's hand-in, Accept's merge here and `merge --rebased`
   (`unbound_here`: the branch's tip now), every #730 hold (`base_held`: the tick's retarget too), and the scheduler's
   own read of its pull request (`tick.facts`, before any wait, so a retarget it saw, even one back to its base later,
-  never merges on that Accept). At GitHub's merge another branch, or the person's Accept just given, holds (#730's
+  never merges on that Accept). While GitHub catches up with Herdr's push its commit is compared only once GitHub
+  has shown the accepted one (`landing_accepted.seen`): a read before that may be the commit before the push, one
+  after it is a change. At GitHub's merge another branch, or the person's Accept just given, holds (#730's
   hold, the card naming the branch and, for another commit, both commits); another commit alone is that commit's own
   Merge to decide at the same merge (a Merge on its own keeps its own retry), and an older task's, which has none,
   holds. `merge --rebased` lands only the accepted commits, rebased (`landing.same_change`: as many, in order, each
   one's change replayed onto the one before it, `git merge-tree`, is its rebased copy's tree, every byte), and moves
-  the base to the very commit it checked, never the branch by name; a commit its agent added (an edit and its revert
+  the base to the very commit it checked, never the branch by name, against its base branch's commit read once
+  (`refs/heads/<base>`: a tag of the same name never stands in); a git before 2.40 (`merge-tree --merge-base`)
+  can't replay, and asks again; a commit its agent added (an edit and its revert
   too), or a conflict it resolved, asks again. Turned down: comparing the final trees only (an edit and its revert
   pass), the two diffs (a binary file's diff summary reads the same whatever its bytes) and `git patch-id` (it hashes
   the context lines too). test_repo's guard holds each entry point to its check by name, and finds every function

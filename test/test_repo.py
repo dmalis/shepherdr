@@ -375,7 +375,8 @@ console.log(JSON.stringify(out));"""
                     if read.search(fh.read()):
                         bad.append(f"{f}: reads the Accept's head or base (landing.unbound compares them)")
         import ast
-        bodies, merges = {}, set()   # (file, function): its source; the functions that move a branch here themselves
+        calls, merges = {}, set()   # (file, function): the names it calls (review round 3: a call, never a comment's
+        # words); the functions that move a branch here themselves
 
         def moves(fn):   # review round 2: a git call's own words (a list, a tuple or the call's arguments), in order
             for node in ast.walk(fn):
@@ -392,19 +393,19 @@ console.log(JSON.stringify(out));"""
                     src = fh.read()
                 for node in ast.walk(ast.parse(src)):
                     if isinstance(node, ast.FunctionDef):
-                        bodies[(f, node.name)] = ast.get_source_segment(src, node)
+                        calls[(f, node.name)] = {getattr(c.func, "id", getattr(c.func, "attr", None))
+                                                 for c in ast.walk(node) if isinstance(c, ast.Call)}
                         merges.add((f, node.name)) if moves(node) else None
         # review round 1: each merge entry point, by name, asks the check itself: GitHub's merge and its retry, the one
         # merge call (merge_guard.pr_merge through view_hold; every other caller of GitHub's merge goes through it),
         # ready's hand-in; and every function that moves a base to a task's branch here asks unbound_here
-        for (f, name), check in (("merge_gate.py", "_merge_now"), "landing.unbound_hold("), \
-                (("landing.py", "view_hold"), "unbound_hold("), (("merge_guard.py", "pr_merge"), "landing.view_hold("), \
-                (("hand_in.py", "finalize"), "landing.unbound("):
-            if check not in (bodies.get((f, name)) or ""):
-                bad.append(f"{f}: {name} asks {check} (#923)")
+        for (f, name), check in (("merge_gate.py", "_merge_now"), "unbound_hold"), (("landing.py", "view_hold"), "unbound_hold"), \
+                (("merge_guard.py", "pr_merge"), "view_hold"), (("hand_in.py", "finalize"), "unbound"):
+            if check not in calls.get((f, name), ()):
+                bad.append(f"{f}: {name} asks landing.{check} (#923)")
         # ff_merge: its callers ask; update_main: its base catching up with the remote's, no task's branch
         for f, name in sorted(merges - {("merge_gate.py", "ff_merge"), ("github.py", "update_main")}):
-            if "unbound_here(" not in bodies[(f, name)]:
+            if "unbound_here" not in calls[(f, name)]:
                 bad.append(f"{f}: {name} merges a task here without landing.unbound_here (#923)")
         self.assertEqual(bad, [])
 

@@ -47,6 +47,11 @@ def github_as(view, calls, merge=(True, "", "")):
     return gh
 
 
+def bound(t):
+    """What a task's Accept binds: its head and its base (not whether GitHub has shown it yet)."""
+    return {k: t["landing_accepted"][k] for k in ("head", "base")}
+
+
 class Base(unittest.TestCase):
     _r = test_review_records.ReviewedStartsAndRecords
     git, commit, reviewed, answer = _r.git, _r.commit, _r.reviewed, _r.answer
@@ -1557,7 +1562,7 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertNotIn("landing_accepted", self.task)
         self.assertNotIn("merge_failed", self.task)
         self.assertTrue(self.accept(staging), "the developer's Accept lands it, into the branch its card shows")
-        self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "staging"})
+        self.assertEqual(bound(self.task), {"head": a, "base": "staging"})
         self.assertEqual(self.task["landings"][-1]["base"], "staging", "its landing record says where it landed")
 
     def test_a_retargeted_pull_request_goes_to_the_developer_whose_accept_lands_it(self):
@@ -1840,7 +1845,7 @@ class OneApprovalRecord(Base):
         self.round(NONE)
         a = self.handed_in("ask")
         self.assertTrue(self.accept(self.view(a)))
-        self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "main"})
+        self.assertEqual(bound(self.task), {"head": a, "base": "main"})
 
     def test_an_accept_from_the_app_names_its_card_or_accepts_nothing(self):
         """An old tab or alert that sends no record never inherits the shell's "the record now": it is shown again."""
@@ -2117,7 +2122,7 @@ class OneHeadOneDestination(Base):
     def rebased_merge(self, extra, raced=False):
         """The developer's Accept of a here while main moved (no fast-forward: its agent is asked to rebase and merge),
         then its agent rebases (extra: a commit of its own first; "binary": one that only changes a binary file's
-        bytes; "revert": an edit and its revert) and runs `merge --rebased`; raced: a commit its agent adds after the
+        bytes; "revert": an edit and its revert; "tag": rebased onto a tag named main) and runs `merge --rebased`; raced: a commit its agent adds after the
         command read its branch. -> (a, main before)."""
         from shepherdr_task import launch
         a = self.handed_in("ask")
@@ -2128,16 +2133,19 @@ class OneHeadOneDestination(Base):
         self.git(main, "commit", "-q", "-m", "another task's")
         self.assertFalse(self.accept(None, commit=a, into="main", card=True))
         self.assertTrue(self.task.get("merge_requested"), "its agent was asked to merge it")
-        self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "main"})
+        self.assertEqual(bound(self.task), {"head": a, "base": "main"})
         if extra == "binary":
             self.binary(b"\x89PNG\x00\x02")
+        elif extra == "tag":   # a tag named main: another's work (extra.txt) on top of the branch main
+            self.git(main, "tag", "main", self.git(main, "commit-tree", "-p", "refs/heads/main", "-m", "extra",
+                                                   self.extra_tree(main)))
         elif extra == "revert":
             self.commit("an edit")
             self.git(self.wt, "revert", "--no-edit", "HEAD")
         elif extra:
             self.commit("more work after the Accept")
-        self.git(self.wt, "rebase", "-q", "main")
-        was = self.git(main, "rev-parse", "main")
+        self.git(self.wt, "rebase", "-q", "refs/tags/main" if extra == "tag" else "main")
+        was = self.git(main, "rev-parse", "refs/heads/main")
         labels = {"shepherdr.task": self.store.key(self.task)}
         from shepherdr_task import merge_gate
         read = merge_gate.branch_tip
@@ -2251,7 +2259,7 @@ class OneHeadOneDestination(Base):
                 self.assertFalse(self.accept(self.pending(a, "staging"), commit=a, into="main", card=True))
                 self.task.pop("waits_why", None)
                 self.assertTrue(self.accept(self.pending(a, "staging"), commit=a, into="staging", card=True) is False)
-                self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "staging"})
+                self.assertEqual(bound(self.task), {"head": a, "base": "staging"})
                 self.assertEqual(self.task.get("auto_merge"), "checks")
                 if catching_up:
                     self.task["pushed"] = {"sha": a, "at": 10 ** 13}
@@ -2264,6 +2272,56 @@ class OneHeadOneDestination(Base):
                 self.ended()
                 self.task.pop(landing.SHOWN, None)
                 self.assertEqual(self.scheduler(self.DONE, auto=None), (False, []), "never on the Accept it read away")
+
+    def test_a_head_change_after_github_showed_the_accepted_commit_is_no_stale_read(self):
+        """Review round 3: GitHub showed a when the developer accepted it, checks running; within the minutes after
+        Herdr's push the scheduler reads b: that is a change, not GitHub catching up, and ends the Accept, so GitHub
+        showing a again later merges nothing. An Accept given before GitHub showed its commit keeps waiting through such
+        a read (the commit before the push), and merges once GitHub shows it."""
+        from shepherdr_task import ghbatch, tick
+        for seen in (True, False):
+            with self.subTest(seen=seen):
+                self.setUp()
+                self.settings({"merge": "ask"})
+                self.round(NONE)
+                a = self.handed_in("ask")
+                if not seen:
+                    self.task["pushed"] = {"sha": a, "at": 10 ** 13}
+                self.assertFalse(self.accept(self.pending(a if seen else "e" * 40), commit=a, into="main", card=True))
+                self.task["pushed"] = {"sha": a, "at": 10 ** 13}
+                v = self.pending(("b" if seen else "e") * 40)
+                self.task["pr"]["checked"] = 0
+                with mock.patch.object(tick, "answer", lambda *x: v), mock.patch.object(ghbatch, "asked", lambda *x: True), \
+                        mock.patch.object(tick, "pr_view", lambda t: v), mock.patch.object(tick, "live_agents", lambda k: []):
+                    tick.facts(self.store, self.task, {"done": [], "attention": [], "started": []})
+                if seen:
+                    self.ended()
+                    self.assertEqual(self.scheduler(self.DONE, auto=None), (False, []), "never on the Accept it read away")
+                else:
+                    self.assertEqual(bound(self.task), {"head": a, "base": "main"}, "a stale read keeps the Accept")
+                    self.assertTrue(self.scheduler(self.DONE, auto=None)[0], "merged once GitHub shows a")
+
+    def test_merge_rebased_never_compares_with_a_tag_named_as_its_base(self):
+        """Review round 3: a tag named main on a commit of another's work, and its agent rebased onto that tag: the
+        check reads the branch main, so that other work is a commit added on the way, and nothing lands."""
+        with contextlib.ExitStack() as stack:
+            self.local(stack)
+            self.settings({"merge": "ask"})
+            self.round(NONE)
+            main = self.store.loc["folder"]
+            with self.assertRaises(Fail) as e:
+                self.rebased_merge(extra="tag")
+            self.assertIn("nothing merged", str(e.exception))
+            self.assertNotIn("extra.txt", self.git(main, "ls-tree", "--name-only", "refs/heads/main"))
+
+    def extra_tree(self, main):
+        """The tree of the branch main plus extra.txt."""
+        blob = subprocess.run(["git", "-C", main, "hash-object", "-w", "--stdin"], input="another's\n", text=True,
+                              capture_output=True, check=True).stdout.strip()
+        listing = "".join(ln + "\n" for ln in [*self.git(main, "ls-tree", "refs/heads/main").splitlines(),
+                                                f"100644 blob {blob}\textra.txt"])
+        return subprocess.run(["git", "-C", main, "mktree"], input=listing, text=True, capture_output=True,
+                              check=True).stdout.strip()
 
     def test_a_new_commit_and_a_new_branch_in_one_read_say_both(self):
         """Review round 2: an Accept of a into main, and GitHub at b into staging in the same read: its card names both."""

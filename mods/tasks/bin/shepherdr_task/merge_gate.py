@@ -335,7 +335,7 @@ def _merge_now(s, t, accept=False):
         said = None if vpin else head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
         from . import landing  # dmalis/shepherdr#923: the person's Accept binds this head (once GitHub shows the one
         # pushed) into this branch (always), before any wait
-        if held := landing.unbound_hold(t, None if said else v.get("headRefOid"), v.get("baseRefName"), accept, s):
+        if held := landing.unbound_hold(t, v.get("headRefOid"), v.get("baseRefName"), accept, s, said):
             return held
         if said:
             if said != GITHUB_CATCHING_UP and not accept:
@@ -492,12 +492,13 @@ def merge_rebased(args):
             raise Fail(f"{held} Stop and tell the person; never merge it by hand.")
         main, br, base = s.loc["folder"], t["branch"], t.get("base") or "main"
         from . import landing  # dmalis/shepherdr#923: only the accepted commit's own change, rebased, lands: the tip
-        # checked here is the commit the base moves to (a commit added since lands nothing of it)
-        tip = branch_tip(s, t)
-        if unbound := landing.unbound_here(s, t, lambda a, b: landing.same_change(main, a, b, base), tip):
+        # checked here is the commit the base moves to (a commit added since lands nothing of it), against its base
+        # branch's commit read once (refs/heads: a tag of its name is never what it is compared with)
+        tip, at = branch_tip(s, t), git(main, "rev-parse", "--verify", "-q", f"refs/heads/{base}^{{commit}}")[1]
+        if unbound := landing.unbound_here(s, t, lambda a, b: landing.same_change(main, a, b, at), tip):
             from .overrides import Stale
             raise Stale(f"{unbound} Stop and tell the person; never merge it by hand.")
-        if not tip or not git(main, "merge-base", "--is-ancestor", base, tip)[0]:
+        if not (tip and at) or not git(main, "merge-base", "--is-ancestor", at, tip)[0]:
             raise Fail(f"{s.name(t)} isn't merged: {br} doesn't hold {base} yet. Rebase it onto {base} first (step 1).")
         ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
         # its reflog names the branch as a merge of it by name would (landing.merged_in reads it)
