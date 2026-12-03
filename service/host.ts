@@ -81,8 +81,8 @@ export class Host {
     const links: Record<string, string> = {};
     for (const [name, m] of this.machines) if (m.id) links[name] = m.id;
     return { id: this.me?.id ?? "", name: this.me?.name ?? "", os: process.platform, version: this.version, build: BUILD, link: this.link, serving: this.serving(), links,
-      remotes: this.remotes().map((n) => links[n]).filter(Boolean), settingsGuard: SETTINGS_GUARD,
-      settingsBoundary: SETTINGS_BOUNDARY, settingsFenced: boundaryOn(settingsFile()), run: closeRun, at: Date.now() };
+      remotes: this.remotes().map((n) => links[n]).filter(Boolean), settingsBoundary: SETTINGS_BOUNDARY,
+      settingsFenced: boundaryOn(settingsFile()), settingsGuard: SETTINGS_GUARD, run: closeRun, at: Date.now() };
   }
 
   /** The machines this one's shepherdr-task has run tasks on (~/.local/share/shepherdr/tasks/.remote/<name>). */
