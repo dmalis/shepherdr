@@ -48,10 +48,47 @@ class Record(Base):
         mark = outbox.state("task:SHOP-1", self.store)["marks"]["worker:SHOP-1"]
         self.assertEqual((mark["state"], mark["evidence"]["to"]), ("typed", "t9"))
 
-    def test_started_again_the_first_record_stands(self):
+    def test_started_again_after_its_brief_went_the_first_record_stands(self):
         self.record()
+        task_conversation.typed("SHOP-1", "t9", "sp1", BRIEF, storage=self.store)
         again = self.record(dict(T, started=T["started"] + 60_000), brief=BRIEF + "\nmore")
-        self.assertEqual(again["envelope"]["made"], "2026-11-30T00:53:20.000Z")
+        self.assertEqual((again["id"], again["envelope"]["made"]), ("task:SHOP-1", "2026-11-30T00:53:20.000Z"))
+
+    def test_started_again_with_the_same_brief_is_the_same_record(self):
+        self.record()
+        self.assertEqual(self.record()["id"], "task:SHOP-1")
+        self.assertIsNone(outbox.state("task:SHOP-1.2", self.store))
+
+    def test_a_refused_start_then_a_new_brief_takes_the_new_brief(self):
+        """Part 3's review: never tried, then started with another brief by the same Assistant: that launch's record,
+        superseding the first."""
+        self.record()
+        again = self.record(brief=BRIEF + "\nmore")
+        self.assertEqual((again["id"], again["envelope"]["supersedes"]), ("task:SHOP-1.2", "task:SHOP-1"))
+        self.assertEqual(again["envelope"]["payload"]["brief"]["rev"],
+                         hashlib.sha256((BRIEF + "\nmore").encode()).hexdigest()[:16])
+        self.assertEqual(task_conversation.current("SHOP-1", self.store), "task:SHOP-1.2")
+
+    def test_a_refused_start_then_started_in_another_space_takes_the_new_sender(self):
+        """Part 3's review: the gate refused its launch in sp1; it started in sp2. The record is sp2's Assistant's, and
+        the first is withdrawn by its own (nothing of it reached anyone)."""
+        self.record()
+        again = task_conversation.record("SHOP-1", T, "sp2", BRIEF, storage=self.store)
+        self.assertEqual((again["id"], again["envelope"]["from"]), ("task:SHOP-1.2", "assistant:sp2"))
+        first = outbox.messages_of(None, only=["task:SHOP-1"], storage=self.store)["conversations"][0]
+        self.assertEqual((first["state"], first["closed"]["by"]), ("withdrawn", "assistant:sp1"))
+        task_conversation.typed("SHOP-1", "t9", "sp2", BRIEF, storage=self.store)
+        self.assertEqual(outbox.state("task:SHOP-1.2", self.store)["marks"]["worker:SHOP-1"]["state"], "typed")
+        self.assertEqual(outbox.state("task:SHOP-1", self.store)["marks"]["worker:SHOP-1"]["state"], "pending",
+                         "the refused launch's record is never marked")
+
+    def test_typed_only_for_its_own_launch_and_only_switched_on(self):
+        self.record()
+        task_conversation.typed("SHOP-1", "t9", "sp2", BRIEF, storage=self.store)   # another space's launch
+        task_conversation.typed("SHOP-1", "t9", "sp1", BRIEF + "\nmore", storage=self.store)   # another brief
+        with mock.patch.object(settlement, "on", return_value=False):
+            task_conversation.typed("SHOP-1", "t9", "sp1", BRIEF, storage=self.store)
+        self.assertEqual(outbox.state("task:SHOP-1", self.store)["marks"]["worker:SHOP-1"]["state"], "pending")
 
     def test_a_task_started_before_the_switch_is_recorded_when_first_named(self):
         """ensure(): what names a task's conversation records it first, from what the task holds (its prompt)."""

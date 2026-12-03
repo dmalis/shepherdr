@@ -43,8 +43,9 @@ def _scope_of_setting(env):
 
 
 def _scope_of_task(env):
-    """A kind sent to one task names it in its `re`, its task's conversation (task:<key>): a heads-up's."""
-    return {"task": str(env.get("re") or "").partition(":")[2]}
+    """A kind sent to one task names it in its `re`, its task's conversation (task:<key>, or task:<key>.2 for a start
+    that replaced one never tried): a heads-up's."""
+    return {"task": str(env.get("re") or "").partition(":")[2].split(".")[0]}
 
 
 SCOPES = {Kind.SETTING.value: _scope_of_setting,   # how each kind's record names its scope
@@ -155,6 +156,15 @@ def withdraw(id, storage=None):
     for to, m in rec.get("marks", {}).items():
         if m["state"] in OWED:
             outbox.mark(id, to, Mark.WITHDRAWN, storage=storage)
+
+
+def withdraw_open(kind, scope, storage=None):
+    """Every record of `kind` still owed in this scope, its untried marks withdrawn (10d part 5: a held heads-up whose
+    collision cleared, or whose task left Working, is never typed after) -> their ids. A try made stays as it is."""
+    out = [r["id"] for r in open_of(kind, storage) if r["scope"] == scope]
+    for mid in out:
+        withdraw(mid, storage)
+    return out
 
 
 def trying(id, recipient, terminal, storage=None):

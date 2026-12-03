@@ -521,6 +521,36 @@ class HeadsUps(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "typed"})
 
+    def hold(self):
+        from shepherdr_task import task_conversation
+        task_conversation.ensure("SHEP-2", self.b, "sp1", storage=self.store_c)
+        outbox.deliver("hold:SHEP-2:1", "hold", ["worker:SHEP-2"], re="task:SHEP-2", sender="assistant:sp1",
+                       payload={"kind": "landing", "cause": "other", "reason": "Waits for the other task"},
+                       storage=self.store_c)
+
+    def test_a_held_heads_up_whose_collision_clears_is_withdrawn(self):
+        """Part 4's review: held by a hold, then the worker took main's side (no collision left): its record is
+        withdrawn, so the resume after never types a collision that is gone."""
+        self.hold()
+        self.pass_()
+        self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "pending"})
+        self.write(self.b["worktree"], "app.txt", "title\nA\nend\n")
+        self.commit(self.b["worktree"], "task 2 takes main's app.txt")
+        self.hu.heads_up(self.store, self.b, {})
+        self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "withdrawn"})
+        self.assertFalse(self.b.get("heads_up"), "nothing left to tell")
+        outbox.deliver("resume:SHEP-2:1", "resume", ["worker:SHEP-2"], re="task:SHEP-2", sender="shepherdr",
+                       payload={"hold": "hold:SHEP-2:1", "reason": "The other task merged"}, storage=self.store_c)
+        self.hu.heads_up(self.store, self.b, {})
+        self.assertEqual(self.sent, [])
+
+    def test_a_heads_up_owed_when_its_task_leaves_working_is_withdrawn(self):
+        self.typing(lambda addr, text, claim: claim() and False)   # its paste failed: owed
+        self.pass_()
+        self.b["state"] = "ready"
+        self.hu.heads_up(self.store, self.b, {})
+        self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "withdrawn"})
+
     def test_switched_off_records_nothing_and_types_as_before(self):
         self.on.stop()
         from unittest import mock

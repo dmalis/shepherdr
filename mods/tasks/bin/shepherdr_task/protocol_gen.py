@@ -1494,7 +1494,7 @@ DATA = json.loads(r"""{
        "options"
       ]
      },
-     "description": "Its choices are optional, as a question's: with none (shepherdr-task alert --task without --choice) the developer answers it in their own words, never a pick (10d part 4). A recommendation names one of its options.",
+     "description": "Its choices are optional, as a question's: with none (shepherdr-task alert --task without --choice) the developer answers it in their own words, never a pick (10d part 4). One is enough: its card always takes words too, so a one-choice card is the choice or the developer's own words (10d part 5). A recommendation names one of its options.",
      "properties": {
       "covers": {
        "description": "The questions it carries, if any; the developer's answer closes each one still open.",
@@ -1509,7 +1509,12 @@ DATA = json.loads(r"""{
        "$ref": "../common.schema.json#/definitions/need"
       },
       "options": {
-       "$ref": "../common.schema.json#/definitions/options"
+       "items": {
+        "$ref": "../common.schema.json#/definitions/option"
+       },
+       "maxItems": 8,
+       "minItems": 1,
+       "type": "array"
       },
       "recommended": {
        "$ref": "#/definitions/recommended"

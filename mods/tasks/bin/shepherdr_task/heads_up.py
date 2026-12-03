@@ -56,15 +56,19 @@ def heads_up(s, t, report):
     if not t.get("heads_up"):
         return
     if t["state"] != "running" or t.get("mode") != "worktree":
-        t.pop("heads_up", None)
-        s.dirty = True
+        if _withdrawn(s, t, report) != ERROR:
+            t.pop("heads_up", None)
+            s.dirty = True
         return
     k = resting(s, t)
     if not k:
         return  # mid-turn or asking: kept for its turn end
     c = collision(s, t, fetch=True)  # the base fetched at each try, so it names the newest; the branch as it is now
     if not c or told(s, t, c):
-        t.pop("heads_up", None)  # clean (it rebased meanwhile), or already told
+        # clean (it rebased meanwhile), or already told: one still owed (held, or a paste that failed) is withdrawn
+        if not c and _withdrawn(s, t, report) == ERROR:
+            return   # kept: its record can't be read now, so the next pass withdraws it
+        t.pop("heads_up", None)
         s.dirty = True
         return
     from .news import news_send
@@ -108,14 +112,14 @@ def _recorded(s, t, c, k, text, report):
     try:
         task_conversation.ensure(ref, t, space)
         got = fan_send.send({"kind": "heads-up", "from": "shepherdr", "scope": {"task": ref},
-                             "re": task_conversation.id_of(ref), "body": text,
+                             "re": task_conversation.current(ref), "body": text,
                              "payload": {"fact": "base-moved", "base": (c["commits"][0][0] if c.get("commits") else c["sha"][:12]),
                                          "files": list(c["files"])}},
                             # the worker by its task's key, as its conversation names it (its terminal's label carries
                             # the task list's own key instead)
                             [{"address": to, "space": space, "task": ref, "terminal": k["address"]}],
                             id=f"heads-up:{ref}:base-moved:{hashlib.sha1(mark(c).encode()).hexdigest()[:12]}")
-        held = got["record"] is not None and to in got["owes"] and outbox.holds(task_conversation.id_of(ref))
+        held = got["record"] is not None and to in got["owes"] and outbox.holds(task_conversation.current(ref))
     except (Exception, durable.SaveError) as e:  # noqa: BLE001: kept, tried again next pass
         report.setdefault("heads_up_error", str(e)[:200])
         return ERROR
@@ -125,6 +129,20 @@ def _recorded(s, t, c, k, text, report):
     if held:
         return HELD
     return (rec["id"], to) if to in got["owes"] else "told"
+
+
+def _withdrawn(s, t, report):
+    """10d part 5 (part 4's review): the heads-up its task no longer needs (its collision cleared, or it left Working)
+    withdrawn where it is still owed, held by a hold or a paste that failed, so it is never typed after -> the ids
+    withdrawn, ERROR when the store can't be read (kept for the next pass), or None: switched off."""
+    from . import durable, fan_send, settlement
+    if not settlement.on():
+        return None
+    try:
+        return fan_send.withdraw_open("heads-up", {"task": s.ref(t)})
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001
+        report.setdefault("heads_up_error", str(e)[:200])
+        return ERROR
 
 
 def _claim(mid, to, terminal, report, claimed):

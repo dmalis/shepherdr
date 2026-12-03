@@ -334,7 +334,7 @@ class HandUpRecord(unittest.TestCase):
         write leaves both as they were, and the same command again closes both."""
         from shepherdr_task import durable
         self.alert("Choose", task=["SD-1"], wait=["w1"])
-        with mock.patch.object(self.outbox, "settle", side_effect=durable.SaveError("locked")):
+        with mock.patch.object(self.outbox, "take_back", side_effect=durable.SaveError("locked")):
             with self.assertRaises(Fail):
                 self.alert(task=["SD-1"], settled=True)
         self.assertNotIn("settled", self.tasks["1"]["wait"]["up"], "its card still shows")
@@ -355,6 +355,69 @@ class HandUpRecord(unittest.TestCase):
         self.alert("Choose", task=["SD-1"], wait=["w1"])
         self.alert(task=["SD-1"], settled=True)
         self.assertIsNone(self.outbox.state("hand-up:w1", self.store))
+
+    # ---- 10d part 5: part 4's review items, and its covers ----------------------------------------------------------
+    def options(self):
+        return [o["label"] for o in self.outbox.state("hand-up:w1", self.store)["envelope"]["payload"].get("options", [])]
+
+    def test_its_options_are_the_cards_own_cleaned_choices(self):
+        self.alert("Choose", task=["SD-1"], wait=["w1"], choice=["  In   place ", "In place", "", "Copy then swap"])
+        self.assertEqual(self.tasks["1"]["wait"]["up"]["choices"], ["In place", "Copy then swap"], "the card's chips")
+        self.assertEqual(self.options(), ["In place", "Copy then swap"], "the record's options: the same, never more")
+
+    def test_a_card_with_one_choice_records_it(self):
+        self.alert("Move it tonight?", task=["SD-1"], wait=["w1"], choice=["Move it tonight"])
+        self.assertEqual(self.options(), ["Move it tonight"])
+
+    def test_it_covers_the_question_of_each_task_it_holds(self):
+        self.alert("Pick one plan for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
+        lead = self.tasks["1"]["wait"]["up"]["lead"]
+        env = self.outbox.state(f"hand-up:{lead}", self.store)["envelope"]
+        self.assertEqual(env["payload"]["covers"], ["question:SD-1:w1", "question:SD-2:w2"])
+        for q in env["payload"]["covers"]:
+            self.assertEqual(self.conv(q)["state"], "open", "each task's question recorded first, open")
+
+    def test_the_developers_answer_on_each_task_closes_its_question_and_then_the_hand_up(self):
+        """Its covered questions closed with its answer: each task's wait answered by the developer settles its question
+        (the card's choice Herdr does on each task's wait); the last one leaves the hand-up nothing open, so it is
+        taken back in that same write, and the card's take-back after finds it closed."""
+        self.alert("Pick one plan for both", task=["SD-1", "SD-2"], wait=["w1", "w2"], choice=["In place", "Copy"])
+        hid = f"hand-up:{self.tasks['1']['wait']['up']['lead']}"
+        self.outbox.settle("question:SD-1:w1", self.outbox.How.ANSWERED, "In place", by="developer", storage=self.store)
+        self.assertEqual(self.conv(hid)["state"], "open", "one question still open")
+        self.outbox.settle("question:SD-2:w2", self.outbox.How.ANSWERED, "In place", by="developer", storage=self.store)
+        self.assertEqual((self.conv(hid)["state"], self.conv(hid)["closed"]["how"]), ("withdrawn", "taken-back"))
+        self.me = {}
+        from shepherdr_task import caller
+        with mock.patch.object(caller, "caller", lambda **k: caller.DEVELOPER):
+            self.alert(task=["SD-1"], settled=True)   # the card's take-back after: nothing more, no error
+        self.assertEqual(self.conv("question:SD-1:w1")["closed"]["by"], "developer")
+
+    def test_a_take_back_gives_its_questions_back_to_the_assistant(self):
+        """Today's --settled gives each wait back to the Assistant to answer: its record is withdrawn and the questions
+        it covers stay open, so the Assistant's own answer after is never refused as settled already."""
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.alert(task=["SD-1"], settled=True)
+        self.assertEqual(self.conv()["state"], "withdrawn")
+        self.assertEqual(self.conv("question:SD-1:w1")["state"], "open", "given back, not answered")
+        self.outbox.settle("question:SD-1:w1", self.outbox.How.ANSWERED, "In place", by="assistant:none", storage=self.store)
+        self.assertEqual(self.conv("question:SD-1:w1")["state"], "closed")
+
+    def test_the_cards_take_back_gives_its_questions_back_too(self):
+        self.alert("Choose", task=["SD-1"], wait=["w1"], choice=["A", "B"])
+        self.me = {}
+        from shepherdr_task import caller
+        with mock.patch.object(caller, "caller", lambda **k: caller.DEVELOPER):
+            self.alert(task=["SD-1"], settled=True)
+        self.assertEqual(self.conv()["closed"]["how"], "taken-back")
+        self.assertEqual(self.conv("question:SD-1:w1")["state"], "open", "its pick went to the Assistant as words")
+
+    def test_a_question_settled_already_is_never_covered(self):
+        from shepherdr_task import settlement
+        settlement.record_wait("SD-1", self.tasks["1"], "w1", None, self.store)
+        self.outbox.settle("question:SD-1:w1", self.outbox.How.ANSWERED, "Done", by="assistant:none", storage=self.store)
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.assertNotIn("covers", self.outbox.state("hand-up:w1", self.store)["envelope"]["payload"])
 
 
 class RealLists(unittest.TestCase):

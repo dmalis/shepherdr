@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import copy
 import json
 import os
 import re
@@ -137,12 +138,12 @@ def cmd_alert(args):
     labels = caller_labels()
     ref = None
     alert_id = secrets.token_hex(4)
-    handed, fresh, named, kept, lead = [], [], [], [], None
+    handed, fresh, named, kept, lead, covered = [], [], [], [], None, []
     if refs:
-        handed, fresh, named, kept, lead = hand_up_mark(args, refs, alert_id, title, body, choices)
+        handed, fresh, named, kept, lead, covered = hand_up_mark(args, refs, alert_id, title, body, choices)
         ref = named[0]
         if handed and not fresh:
-            _record_hand_up(lead, title, body, choices, labels)
+            _record_hand_up(lead, title, body, choices, labels, covered)
             # asked again (a retry): its card has the new words, and nothing new reaches the person or the bell
             say(args, {"sent": False, "again": True, "handed_up": handed}, f"Already handed up: {', '.join(named)}. Its card says it in these words now.")
             return
@@ -180,7 +181,7 @@ def cmd_alert(args):
         if r.returncode != 0 and not handed:
             raise Fail((r.stderr or r.stdout).strip() or "hc label failed")
     if handed:
-        _record_hand_up(lead, title, body, choices, labels)
+        _record_hand_up(lead, title, body, choices, labels, covered)
         say(args, {**alert, "handed_up": handed},
             f"Handed up: {', '.join(named)} needs the person now (one card, one alert). Its other news stays quiet.")
     else:
@@ -188,12 +189,12 @@ def cmd_alert(args):
             "Kept in the bell (an alert about no task never buzzes: name its task with --task to hand it up).")
 
 
-def _record_hand_up(lead, title, body, choices, labels):
-    """Layer 10d part 4: the card recorded with the sends (settlement.record_hand_up). A store that can't take it
-    never stops the hand-up: said on stderr, the card stands as before."""
+def _record_hand_up(lead, title, body, choices, labels, covered=()):
+    """Layer 10d part 4: the card recorded with the sends (settlement.record_hand_up), covering its tasks' questions
+    (part 5). A store that can't take it never stops the hand-up: said on stderr, the card stands as before."""
     from . import durable, settlement
     try:
-        settlement.record_hand_up(lead, title, body, choices, labels)
+        settlement.record_hand_up(lead, title, body, choices, labels, covered)
     except (Exception, durable.SaveError) as e:  # noqa: BLE001
         print(f"The hand-up wasn't recorded in the message store ({str(e)[:200]}); its card stands.", file=sys.stderr)
 
@@ -312,9 +313,10 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     off, unless it was there already): a take-back, in that same lock, reads who holds the question before them or
     after, never between. A question taken back meanwhile, or whose lead can't be found or moved on: busy, nothing
     written (asked again with a new wait, it is a question of its own). Returns (the waits handed up, the waits not
-    handed up before, the tasks' refs, the refs of the tasks whose wait it holds now, the question's lead)."""
+    handed up before, the tasks' refs, the refs of the tasks whose wait it holds now, the question's lead, and
+    [(ref, task, wait)] for each wait handed up now: the questions its record covers, 10d part 5)."""
     from . import hand_up, review_slots
-    wait, seen, where, handed, fresh, missed, kept = getattr(args, "wait", None), [], {}, [], [], [], []
+    wait, seen, where, handed, fresh, missed, kept, covered = getattr(args, "wait", None), [], {}, [], [], [], [], []
     for one in refs:
         with open_store(argparse.Namespace(folder=args.folder, id=one), write=False) as s:
             where[s.ref(t := s.find(one))] = s.loc["folder"]
@@ -323,7 +325,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 raise Fail(wrong)
             seen += [w for w in [hand_up.handable(t, wait)] if w]
     if not seen:
-        return [], [], list(where), [], None
+        return [], [], list(where), [], None, []
     if not (home := lead_home(lead := hand_up.lead_of(seen))):
         raise Fail(BUSY)
     if no := _hand_up_refused(lead):
@@ -337,9 +339,10 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
             for one, folder in where.items():
                 try:
                     with in_list(s, folder, one) as o:
-                        got, new = hand_up.mark([o.find(one)], alert_id, title, body, choices, wait=wait, lead=lead, where={**had, **where})
+                        got, new = hand_up.mark([x := o.find(one)], alert_id, title, body, choices, wait=wait, lead=lead, where={**had, **where})
                         if got:
                             handed, fresh, kept, o.dirty = handed + got, fresh + new, kept + [one], True
+                            covered += [(o.ref(x), copy.deepcopy(x), w) for w in got]
                 except Busy:
                     missed.append(one)
             if (h.get("up") or {}).get("lead") == lead:
@@ -350,7 +353,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
         raise Fail(BUSY)
-    return handed, fresh, list(where), kept, lead
+    return handed, fresh, list(where), kept, lead, covered
 
 
 def hand_up_settle(args, refs):
