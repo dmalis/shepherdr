@@ -525,7 +525,10 @@ def startup_reason(cli, screen):
         return "Codex needs you to sign in"
     if cli == "claude" and re.search(r"select (?:a )?login method", words, re.I) and ("Claude account" in words or "Anthropic Console" in words):
         return "Claude Code needs you to sign in"
-    return None
+    # dmalis/shepherdr#925: Claude Code's Auto mode opt-in, an agent's own menu a new session stops on: the person's to
+    # answer in its terminal
+    from .agent_menu import start_reason
+    return start_reason(screen)
 
 
 def startup_asked(live, task=None):

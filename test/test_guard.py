@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -145,32 +146,53 @@ class Refuses(Stand):
             shots = json.load(f)["screens"]
         on = next(s for s in shots if s["menu"] == "rate-limit")["text"]
         quoted = next(s for s in shots if s["menu"] is None)["text"]
+        # review round 3: an ordinary draft that looks like it (Yes, set … / No, keep …), wide and at 20 columns, holds nothing
+        drafts = [s["text"] for s in shots if s["menu"] is None and re.search(r"ordinary draft|same draft", s["why"])]
+        self.assertEqual(len(drafts), 4)  # and #925's last review: a reply above it quoting the screen
+        # #925: Claude Code's Auto mode opt-in, at every width the fixture has (down to 20 columns, where every phrase wraps)
+        autos = [s["text"] for s in shots if s["menu"] == "auto-mode"]
+        self.assertGreater(len(autos), 5)
+        # layer 6c, review round 1: a pane 8 or 5 rows tall on the 20-column screen, No selected, its heading and first
+        # choice scrolled off: herdr-core's read gives its visible rows, and `--lines N` of history above them
+        tall = next(s["text"] for s in shots if "20 columns, No selected" in s["why"])
+
+        def rows(n):
+            return (f"  short-{n}|ts{n}) if [ \"$4\" = 0 ]; then printf '%s\\n' '{json.dumps({'text': chr(10).join(tall[-n:])})}'; "
+                    f"else printf '%s\\n' '{json.dumps({'text': chr(10).join(tall)})}'; fi ;;\n")
         with open(os.path.join(self.fake, "hc"), "w") as f:
             f.write(FAKE + 'if [ "$1" = read ]; then case "$2" in\n'
                     f"  shop-1-review|t5) printf '%s\\n' '{json.dumps({'text': chr(10).join(on)})}' ;;\n"
-                    f"  shop-2|t6) printf '%s\\n' '{json.dumps({'text': chr(10).join(quoted)})}' ;;\n"
-                    '  *) exit 1 ;;\nesac; fi\n')
-        # shepherdr-task's `_on-menu` (it refuses hc under this test's HOME): the same read and menu_of
+                    + "".join(f"  auto-{i}|ta{i}) printf '%s\\n' '{json.dumps({'text': chr(10).join(text)})}' ;;\n" for i, text in enumerate(autos))
+                    + "".join(f"  draft-{i}|td{i}) printf '%s\\n' '{json.dumps({'text': chr(10).join(text)})}' ;;\n" for i, text in enumerate(drafts))
+                    + f"  shop-2|t6) printf '%s\\n' '{json.dumps({'text': chr(10).join(quoted)})}' ;;\n"
+                    + rows(8) + rows(5)
+                    + '  *) exit 1 ;;\nesac; fi\n')
+        # shepherdr-task's `_on-menu` (it refuses hc under this test's HOME): its own read (helper_wait.menu_shown, the
+        # history it asks for) over this fake hc, and its exit codes
         with open(os.path.join(self.fake, "shepherdr-task"), "w") as f:
             f.write('#!/bin/sh\n[ "$1" = _on-menu ] || exit 2\n'
-                    f'hc read "$2" --lines 0 --json 2>/dev/null | PYTHONPATH="{os.path.join(ROOT, "mods", "tasks", "bin")}" '
-                    f'"{sys.executable}" -c \'import json, sys\nfrom shepherdr_task.agent_menu import menu_of\n'
-                    'try:\n    t = json.load(sys.stdin).get("text")\nexcept ValueError:\n    t = None\n'
-                    "sys.exit(0 if menu_of(t) else 1)'\n")
+                    f'PYTHONPATH="{os.path.join(ROOT, "mods", "tasks", "bin")}" "{sys.executable}" -c \'import subprocess, sys\n'
+                    'from shepherdr_task import helper_wait\n'
+                    'helper_wait.run = lambda argv, timeout=None: subprocess.run(argv, capture_output=True, text=True, timeout=timeout)\n'
+                    'm = helper_wait.menu_shown(sys.argv[1])\n'
+                    "sys.exit(3 if m is False else 0 if m else 1)' \"$2\"\n")
         os.chmod(os.path.join(self.fake, "shepherdr-task"), 0o755)
         for line in ("hc send shop-1-review 'how is it going?'", "hc send t5 hi", "hc keys shop-1-review down enter",
-                     "SHEPHERDR_GUARD_ASKED=1 hc send t5 'Keep current model'"):
+                     "SHEPHERDR_GUARD_ASKED=1 hc send t5 'Keep current model'",
+                     *(line for i in range(len(autos)) for line in (f"hc send auto-{i} 'how is it going?'", f"hc keys ta{i} enter")),
+                     *(line for n in (8, 5) for line in (f"hc send short-{n} 'how is it going?'", f"hc keys ts{n} enter"))):
             with self.subTest(line):
                 r = self.call(line, start=guard.assistant_argv)
                 self.assertEqual(r.returncode, 77, r.stderr)
                 self.assertIn("the person's to answer in its terminal", r.stderr)
         self.assertFalse([x for x in self.ran() if " send " in x or " keys " in x])
         # words about it, another session's agent, an unreadable screen, another machine: they go as before
-        for line in ("hc send shop-2 hi", "hc send t6 hi", "HC_SESSION=try4a hc send t5 hi", "hc send gone-1 hi",
+        for line in (*(line for i in range(len(drafts)) for line in (f"hc send draft-{i} hi", f"hc keys td{i} enter")),
+                     "hc send shop-2 hi", "hc send t6 hi", "HC_SESSION=try4a hc send t5 hi", "hc send gone-1 hi",
                      "hc send t5 --on vm hi", "hc read t5 --lines 400"):
             with self.subTest(line):
                 self.assertEqual(self.call(line).returncode, 0, line)
-        self.assertEqual(len([x for x in self.ran() if " send " in x]), 5)
+        self.assertEqual(len([x for x in self.ran() if " send " in x]), 5 + len(drafts))
 
     def test_584_its_refusals_name_the_one_wait(self):
         """dmalis/shepherdr#584: both refusals that say to wait name the briefs' wait on a reviewer or helper (#562:

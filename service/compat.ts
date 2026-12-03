@@ -25,7 +25,7 @@ import * as SCc from "../core/screens.js";
 import { codexChoice } from "../core/asks.js";
 import { ONLY_TERMINAL, screenWhy } from "../core/only-terminal.js";
 import type { QueuedQuestion } from "./codex-queue.ts";
-const { SCREEN, TRUST, trustOf, MENU, agentMenuOf } = SCc as any;
+const { SCREEN, TRUST, trustOf, MENU, agentMenuOf, menuChoices } = SCc as any;
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 const CLI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
@@ -750,10 +750,13 @@ export class Compat {
     // same card, its choices only as text, answered in its terminal
     const menu = agentMenuOf(c);
     if (menu) {
-      const name = (this as any).terminalsOf?.(c.addr)?.name ?? null;
+      const term = (this as any).terminalsOf?.(c.addr), name = term?.name ?? null;
+      // dmalis/shepherdr#925: and the folder its terminal runs in, as the sidebar shows a folder
+      const where = term?.foreground?.cwd ?? term?.cwd, folder = where ? SPc.tilde(where) : null;
       return { ...common, title: MENU.titleFor(this.trustAsker(c.addr), menu),
-        screen: [MENU.says(menu), MENU.yours, MENU.where(name)].filter(Boolean).join("\n"),
-        menu: { id: menu.id, cli: menu.cli, ...(name ? { terminal: name } : {}) } };
+        screen: [MENU.says(menu), MENU.yours, MENU.where(name, folder)].filter(Boolean).join("\n"),
+        menu: { id: menu.id, cli: menu.cli, ...(name ? { terminal: name } : {}), ...(folder ? { folder } : {}) },
+        choices: menuChoices(menu, choices) };
     }
     const hooks = c.cli === "Codex" && /^\s*Hooks need review\s*$/m.test(c.all);
     return { ...common, title: hooks ? "Hooks need review" : c.dialog ? SCREEN.dialog(c.cli) : SCREEN.title(c.cli), ...(c.words ? { screen: c.words } : {}) };

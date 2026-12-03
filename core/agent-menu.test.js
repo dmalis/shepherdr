@@ -12,6 +12,8 @@ describe("an agent's own menu, read off its screen", () => {
   for (const s of screens) {
     test(`${s.why}: ${s.menu ?? "none"}`, () => {
       expect(agentMenuOf(s.text.join("\n"))?.id ?? null).toBe(s.menu);
+      // layer 6c: when its limit resets, its heading wrapped or not
+      if (s.reset) expect(agentMenuOf(s.text.join("\n"))?.reset).toBe(s.reset);
     });
   }
 
@@ -84,4 +86,101 @@ test("Claude Code's usage-limit menu: who, and when its limit resets", () => {
   expect(MENU.says(menu)).toBe("Claude Code stopped at its usage limit, which resets 4pm (Europe/Ljubljana), and asks what to do.");
   // as a dialog card (the dialog alone, its footer left out) it is the same menu
   expect(agentMenuOf({ dialog: true, all: shot.text.slice(2, -1).join("\n") })).toEqual(menu);
+});
+
+// Claude Code's Auto mode opt-in (dmalis/shepherdr#925, from the end-to-end run on a new space's Assistant): a screen
+// only the person answers, read as the trust and rate-limit screens are, from the same fixture the twin reads.
+const AUTO = { id: "auto-mode", cli: "Claude Code", what: "its Auto mode screen" };
+const autoScreens = screens.filter((s) => s.menu === "auto-mode");
+
+describe("Claude Code's Auto mode screen, read off its screen", () => {
+  // review round 3: a screen the fixture says is N columns wide has no line wider, so the watch, the card and the guard
+  // are exercised on the wrapping a terminal that wide really draws; at 20 columns, the narrowest Shepherdr fits one
+  test("a fixture screen of N columns has no line wider than N, the narrowest 20, the real one with no key line", () => {
+    const widths = autoScreens.map((s) => Number(/(\d+) columns/.exec(s.why)?.[1] ?? 0));
+    expect(Math.min(...widths.filter(Boolean))).toBe(20);
+    for (const s of autoScreens) for (const w of [Number(/(\d+) columns/.exec(s.why)?.[1] ?? 0)].filter(Boolean)) {
+      for (const line of s.text) expect([...line].length, `${s.why}: ${line}`).toBeLessThanOrEqual(w);
+    }
+    expect(autoScreens[0].text.join("\n")).not.toMatch(/Enter to confirm|to choose|Esc/);
+  });
+
+  test("the fixture has the real screen, its variants and the words about it", () => {
+    expect(autoScreens.length).toBeGreaterThan(3);
+    expect(screens.filter((s) => s.menu === null && /Auto mode|auto mode/.test(s.text.join("\n"))).length).toBeGreaterThan(1);
+  });
+
+  // an Assistant's terminal (it reported a status, took no turn yet or one) and a worker's (the same, or none yet at
+  // turn 0): every way the watch cards it is that screen, and nothing but reads goes to the terminal
+  test("every way the watch cards it is the Auto mode screen, on an Assistant's and a worker's terminal", async () => {
+    const ks = [{ status: null, turn: 0 }, { status: { state: "idle" }, turn: 0 }, { status: { state: "idle" }, turn: 1 }];
+    for (const s of autoScreens.filter((x) => !/inside a box/.test(x.why))) for (const o of ks) {
+      const store = new Map(), sent = [];
+      const io = { hc: async (a) => (a[0] === "read" ? { code: 0, stdout: s.text.join("\n") } : (sent.push(a), { code: 0, stdout: "{}" })), cards: (x) => store.get(x) ?? [], save: (x, l) => store.set(x, l) };
+      const w = new ScreenWatch(io), k = { address: "t3", state: "live", agent: "claude", created_ms: 1, ...o };
+      await w.tick("t3", k, 100000);
+      await w.tick("t3", k, 102500);
+      const card = store.get("t3")?.[0];
+      expect(card?.state, `${s.why} / ${JSON.stringify(o)}`).toBe("open");
+      expect(card.cli).toBe("Claude Code");
+      expect(agentMenuOf(card), `${s.why} / ${JSON.stringify(o)}`).toEqual(AUTO);
+      expect(sent.filter((a) => a[0] !== "get")).toEqual([]);
+    }
+  });
+
+  test("answered in the terminal: its prompt back, the card closes and the screen is no menu", async () => {
+    const text = autoScreens[0].text.join("\n"), store = new Map();
+    const io = { hc: async (a) => (a[0] === "read" ? { code: 0, stdout: text } : { code: 0, stdout: "{}" }), cards: (x) => store.get(x) ?? [], save: (x, l) => store.set(x, l) };
+    const w = new ScreenWatch(io), k = { address: "t3", state: "live", agent: "claude", status: { state: "idle" }, turn: 0, created_ms: 1 };
+    await w.tick("t3", k, 100000);
+    await w.tick("t3", k, 102500);
+    expect(store.get("t3")[0].state).toBe("open");
+    io.hc = async (a) => (a[0] === "read" ? { code: 0, stdout: screens.find((s) => /input prompt back under it/.test(s.why)).text.join("\n") } : { code: 0, stdout: "{}" });
+    await w.tick("t3", k, 105000);
+    expect(store.get("t3")[0].state).toBe("closed");
+  });
+
+  test("a start card's whole screen with no picker found in it is no Auto mode screen (the quote)", () => {
+    const quoted = screens.find((s) => s.menu === null && /words about the Auto mode screen/.test(s.why)).text.join("\n");
+    expect(agentMenuOf({ dialog: false, all: quoted, choices: [] })).toBeNull();
+    expect(agentMenuOf({ dialog: true, all: "Teach auto mode about your environment?\n\n  1. Yes\n  2. No, don't ask again" })).toBeNull();
+  });
+
+  // review round 3: only this screen's own wording counts, never a generic "Yes, … / No, …" pair: an ordinary draft in the
+  // composer raises no card and holds no message, wide or at 20 columns
+  test("a draft of Yes, set … and No, keep … in the composer is no Auto mode screen, no card, nothing held", async () => {
+    const drafts = screens.filter((s) => s.menu === null && /ordinary draft|same draft/.test(s.why));
+    // and #925's last review: a reply above it that quotes the screen's own words, wide and at 20 columns
+    expect(drafts.length).toBe(4);
+    for (const s of drafts) {
+      const text = s.text.join("\n");
+      expect(agentMenuOf(text), s.why).toBeNull();
+      expect(agentMenuOf({ dialog: false, all: text, choices: [] }), s.why).toBeNull();
+      expect(agentMenuOf({ dialog: true, all: text }), s.why).toBeNull();
+      for (const o of [{ status: null, turn: 0 }, { status: { state: "idle" }, turn: 1 }]) {
+        const store = new Map(), sent = [];
+        const io = { hc: async (a) => (a[0] === "read" ? { code: 0, stdout: text } : (sent.push(a), { code: 0, stdout: "{}" })), cards: (x) => store.get(x) ?? [], save: (x, l) => store.set(x, l) };
+        const w = new ScreenWatch(io), k = { address: "t3", state: "live", agent: "claude", created_ms: 1, ...o };
+        await w.tick("t3", k, 100000);
+        await w.tick("t3", k, 102500);
+        // no menu card, and none of any kind once the agent has reported a status (a start screen before its first turn
+        // is read as the generic picker it looks like, as it was before the Auto mode screen: not this menu's concern)
+        const open = (store.get("t3") ?? []).filter((c) => c.state === "open");
+        expect(open.filter((c) => agentMenuOf(c)), `${s.why} / ${JSON.stringify(o)}`).toEqual([]);
+        if (o.status) expect(open, `${s.why} / ${JSON.stringify(o)}`).toEqual([]);
+        expect(sent.filter((a) => a[0] !== "get")).toEqual([]);
+      }
+    }
+  });
+
+  test("its words: who waits, on what, where; never an answer in them", () => {
+    expect(MENU.titleFor({ role: "worker", task: "Fix login" }, AUTO)).toBe("Fix login waits on Claude Code's Auto mode screen");
+    expect(MENU.titleFor(null, AUTO)).toBe("Claude Code waits on its Auto mode screen");
+    expect(MENU.rowFor({ role: "reviewer", task: "Fix login" }, AUTO)).toBe("A reviewer waits on Claude Code's Auto mode screen");
+    expect(MENU.says(AUTO)).toBe("Claude Code asks whether to make Auto mode its default permission mode.");
+    expect(MENU.where("shop-1", "~/dev/shop")).toBe("It waits in the terminal shop-1, in ~/dev/shop.");
+    expect(MENU.where(null, "~/dev/shop")).toBe("It waits in ~/dev/shop.");
+    expect(MENU.where("shop-1", null)).toBe("It waits in the terminal shop-1.");
+    expect(MENU.where(null, null)).toBe("");
+  });
 });

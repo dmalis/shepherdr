@@ -185,7 +185,7 @@ hc_check() {
     if [ -z "$on" ] && protected "$target"; then
       for t in "$first" "$second"; do
         [ -n "$t" ] && on_menu "$t" || continue
-        echo "Shepherdr refused: \`$me $cmd $t\` would answer the agent's own menu open on that screen (Codex's rate-limit menu)." >&2
+        echo "Shepherdr refused: \`$me $cmd $t\` would answer the agent's own menu open on that screen." >&2
         echo "That menu is the person's to answer in its terminal (Shepherdr shows them where it waits under Needs you)," >&2
         echo "never an agent's: don't send it messages or press keys in it." >&2
         # dmalis/shepherdr#584: your own reviewer or helper is waited on as the briefs say (wait_words.py)

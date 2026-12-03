@@ -302,8 +302,10 @@ function startWhenBack() {
 // alone doesn't say so: Codex counts one for coming up, before any message, so past its own screens ("Update
 // available", "Hooks need review") its first message was dropped and it sat idle without its instructions (SHEP-263).
 // A turn counts only once its session log is there (core/chat-log.js FIND: a conversation was written).
+// It is kept until a send goes (layer 6c): one refused (its own menu open, the Auto mode screen: only the developer
+// answers it) is tried again at the next look, and a menu still open keeps it 15 minutes past the refusal.
 export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000) {
-  const until = Date.now() + 15 * 60_000;
+  let until = Date.now() + 15 * 60_000;
   let busy = false;
   const timer = setInterval(async () => {
     const t: any = hub.terminals.get(addr);
@@ -319,8 +321,10 @@ export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000
         const path = String(f?.stdout ?? "").trim().split("\n").pop() ?? "";
         if (path && path !== "pending") return clearInterval(timer);
       }
-      clearInterval(timer);
-      await hub.send(addr, text);
+      // only a refusal that typed nothing is tried again (a call that failed midway may have gone: never twice)
+      const r = await hub.send(addr, text), kind = r.code === 0 ? null : refusal(r).kind;
+      if (!["blocked", "no_agent", "unavailable"].includes(kind as string)) clearInterval(timer);
+      else if (kind === "blocked") until = Math.max(until, Date.now() + 15 * 60_000);
     } finally { busy = false; }
   }, every);
   return timer;

@@ -1,5 +1,5 @@
 {
-  "_": "Screens for an agent's own menu (core/screens.js agentMenuOf, shepherdr_task/agent_menu.py menu_of): Codex 0.172's rate-limit model switch (its live footer: 'enter select · esc back'), its words from its own text; and Claude Code 2.1.335's usage-limit menu ('Stop and wait for limit to reset', footer 'Enter to confirm · Esc to cancel'), its words from its own program text, not seen live. Each 'menu' is what both must say: the menu's id, or null. Made-up content.",
+  "_": "Screens for an agent's own menu (core/screens.js agentMenuOf, shepherdr_task/agent_menu.py menu_of): Codex 0.172's rate-limit model switch (its live footer: 'enter select · esc back'), its words from its own text; Claude Code 2.1.335's usage-limit menu ('Stop and wait for limit to reset', footer 'Enter to confirm · Esc to cancel'), its words from its own program text, not seen live; and Claude Code 2.1.334's Auto mode opt-in (#925: its words from its own build, no key line until a key is pressed, drawn as narrow as 20 columns). Each 'menu' is what both must say: the menu's id, or null. Made-up content.",
   "screens": [
     {
       "why": "a reviewer's findings, then the menu with its cursor on the first choice",
@@ -159,7 +159,8 @@
         "    3. Upgrade your plan",
         "",
         "  Enter to confirm · Esc to cancel"
-      ]
+      ],
+      "reset": "4pm (Europe/Ljubljana)"
     },
     {
       "why": "Claude Code's usage-limit menu, its cursor moved to another choice",
@@ -174,7 +175,8 @@
         "    3. Upgrade your plan",
         "",
         "  Enter to confirm · Esc to cancel"
-      ]
+      ],
+      "reset": "4pm (Europe/Ljubljana)"
     },
     {
       "why": "Claude Code's usage-limit menu answered in its terminal: its input box back under it",
@@ -210,6 +212,369 @@
         "❯ ",
         "────────────────────────────────────────",
         "  ⏵⏵ auto mode on"
+      ]
+    },
+    {
+      "why": "Claude Code 2.1.334's Auto mode opt-in as a new space's Assistant shows it (#925): no key line, the cursor on Yes",
+      "menu": "auto-mode",
+      "text": [
+        "────────────────────────────────────────────────────────────────────────────────",
+        "  Make auto mode your default permission mode?",
+        "",
+        "  Auto mode lets Claude handle permission prompts automatically. Claude checks",
+        "  each tool call for risky actions and prompt injection before executing, runs",
+        "  the ones it assesses as lower-risk, and blocks the rest.",
+        "",
+        "  ❯ Yes, set auto mode as my default permission mode",
+        "    No, keep Default"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in, the cursor moved to No: its key hints show once a key was pressed",
+      "menu": "auto-mode",
+      "text": [
+        "  Make auto mode your default permission mode?",
+        "",
+        "  Auto mode lets Claude handle permission prompts automatically. Claude checks",
+        "  each tool call for risky actions and prompt injection before executing, runs",
+        "  the ones it assesses as lower-risk, and blocks the rest.",
+        "",
+        "    Yes, set auto mode as my default permission mode",
+        "  ❯ No, keep Accept Edits",
+        "",
+        "  ↑/↓ to choose · Esc to cancel"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in at 40 columns: Not answered yet and its key hints under the choices",
+      "menu": "auto-mode",
+      "text": [
+        "  Make auto mode your default permission",
+        "  mode?",
+        "",
+        "  Auto mode lets Claude handle",
+        "  permission prompts automatically.",
+        "  Claude checks each tool call for risky",
+        "  actions and prompt injection before",
+        "  executing, runs the ones it assesses",
+        "  as lower-risk, and blocks the rest.",
+        "",
+        "  ❯ Yes, set auto mode as my default",
+        "    permission mode",
+        "    No, keep Default",
+        "",
+        "  Not answered yet",
+        "  ↑/↓ to choose · Esc to cancel"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in at 28 columns: the heading and its body wrap after a few words",
+      "menu": "auto-mode",
+      "text": [
+        "  Make auto mode your",
+        "  default permission mode?",
+        "",
+        "  Auto mode lets Claude",
+        "  handle permission prompts",
+        "  automatically. Claude",
+        "  checks each tool call for",
+        "  risky actions and prompt",
+        "  injection before",
+        "  executing, runs the ones",
+        "  it assesses as lower-risk,",
+        "  and blocks the rest.",
+        "",
+        "  ❯ Yes, set auto mode as my",
+        "    default permission mode",
+        "    No, keep Default"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in at 20 columns, the narrowest a terminal is drawn, Yes selected: every phrase wraps",
+      "menu": "auto-mode",
+      "text": [
+        "  Make auto mode",
+        "  your default",
+        "  permission mode?",
+        "",
+        "  Auto mode lets",
+        "  Claude handle",
+        "  permission prompts",
+        "  automatically.",
+        "  Claude checks each",
+        "  tool call for",
+        "  risky actions and",
+        "  prompt injection",
+        "  before executing,",
+        "  runs the ones it",
+        "  assesses as lower-",
+        "  risk, and blocks",
+        "  the rest.",
+        "",
+        "  ❯ Yes, set auto",
+        "    mode as my",
+        "    default",
+        "    permission mode",
+        "    No, keep Default"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in at 20 columns, No selected: the first choice wraps above it, the key hints under it",
+      "menu": "auto-mode",
+      "text": [
+        "  Make auto mode",
+        "  your default",
+        "  permission mode?",
+        "",
+        "  Auto mode lets",
+        "  Claude handle",
+        "  permission prompts",
+        "  automatically.",
+        "  Claude checks each",
+        "  tool call for",
+        "  risky actions and",
+        "  prompt injection",
+        "  before executing,",
+        "  runs the ones it",
+        "  assesses as lower-",
+        "  risk, and blocks",
+        "  the rest.",
+        "",
+        "    Yes, set auto",
+        "    mode as my",
+        "    default",
+        "    permission mode",
+        "  ❯ No, keep Accept",
+        "    Edits",
+        "",
+        "  Not answered yet",
+        "  ↑/↓ to choose ·",
+        "  Esc to cancel"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in with a key line (another build's: Enter to confirm), the cursor on Yes",
+      "menu": "auto-mode",
+      "text": [
+        "  Make auto mode your default permission mode?",
+        "",
+        "  Auto mode lets Claude handle permission prompts automatically. Claude checks",
+        "  each tool call for risky actions and prompt injection before executing, runs",
+        "  the ones it assesses as lower-risk, and blocks the rest.",
+        "",
+        "  ❯ Yes, set auto mode as my default permission mode",
+        "    No, keep Default",
+        "",
+        "  Enter to confirm · Esc to close"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in inside a box: its sides are no text",
+      "menu": "auto-mode",
+      "text": [
+        "│   Make auto mode your default permission mode?                               │",
+        "│                                                                              │",
+        "│   Auto mode lets Claude handle permission prompts automatically. Claude chec │",
+        "│   each tool call for risky actions and prompt injection before executing, ru │",
+        "│   the ones it assesses as lower-risk, and blocks the rest.                   │",
+        "│                                                                              │",
+        "│   ❯ Yes, set auto mode as my default permission mode                         │",
+        "│     No, keep Default                                                         │"
+      ]
+    },
+    {
+      "why": "Claude Code's own words about the Auto mode screen, its input prompt below",
+      "menu": null,
+      "text": [
+        "● Claude Code asked \"Make auto mode your default permission mode?\": Yes, set auto mode as my default",
+        "  permission mode, or No, keep Default.",
+        "",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "❯ ",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)"
+      ]
+    },
+    {
+      "why": "the Auto mode screen quoted in a message, its input prompt back under it (answered)",
+      "menu": null,
+      "text": [
+        "  Auto mode lets Claude handle permission prompts automatically.",
+        "",
+        "  ❯ Yes, set auto mode as my default permission mode",
+        "    No, keep Default",
+        "",
+        "● Auto mode is now your default.",
+        "",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "❯ ",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)"
+      ]
+    },
+    {
+      "why": "the Auto mode choices quoted in findings, with no cursor on one and words after them",
+      "menu": null,
+      "text": [
+        "● The screen showed:",
+        "    Make auto mode your default permission mode?",
+        "    Yes, set auto mode as my default permission mode",
+        "    No, keep Default",
+        "  I left it for you to answer.",
+        "  - minor: the label wraps"
+      ]
+    },
+    {
+      "why": "another Claude Code dialog with its cursor and footer: Teach auto mode about your environment",
+      "menu": null,
+      "text": [
+        "● Done.",
+        "",
+        "  Teach auto mode about your environment?",
+        "",
+        "  ❯ 1. Yes",
+        "    2. No, don't ask again",
+        "",
+        "  Enter to confirm · Esc to cancel"
+      ]
+    },
+    {
+      "why": "an ordinary draft in the composer that looks like it (Yes, set … / No, keep …), wide: no Auto mode screen (review round 3)",
+      "menu": null,
+      "text": [
+        "● Done. Which one?",
+        "",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "❯ Yes, set the color to blue",
+        "  No, keep the stock size",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)"
+      ]
+    },
+    {
+      "why": "the same draft at 20 columns: no Auto mode screen",
+      "menu": null,
+      "text": [
+        "● Done. Which",
+        "  one?",
+        "",
+        "────────────────────",
+        "❯ Yes, set the",
+        "  color to blue",
+        "  No, keep the",
+        "  stock size",
+        "────────────────────",
+        "  ⏵⏵ auto mode on",
+        "  (shift+tab to",
+        "  cycle)"
+      ]
+    },
+    {
+      "why": "a reply that quotes the Auto mode screen's own words above an ordinary draft (the color-and-size draft), wide: no Auto mode screen (#925's last review)",
+      "menu": null,
+      "text": [
+        "● Claude Code showed \"Make auto mode your default permission mode?\" with",
+        "  \"Yes, set auto mode as my default permission mode\" and \"No, keep Default\".",
+        "  I left it for you to answer. Which colour and size should the button be?",
+        "",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "❯ Yes, set the color to blue",
+        "  No, keep the stock size",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)"
+      ]
+    },
+    {
+      "why": "the same reply, its quote drawn with a cursor, above the same draft at 20 columns: no Auto mode screen",
+      "menu": null,
+      "text": [
+        "● It showed: Make",
+        "  auto mode your",
+        "  default permission",
+        "  mode?",
+        "  ❯ Yes, set auto",
+        "    mode as my",
+        "    default",
+        "    permission mode",
+        "    No, keep Default",
+        "  Which colour?",
+        "",
+        "────────────────────",
+        "❯ Yes, set the",
+        "  color to blue",
+        "  No, keep the",
+        "  stock size",
+        "────────────────────",
+        "  ⏵⏵ auto mode on",
+        "  (shift+tab to",
+        "  cycle)"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in in a short pane at 80 columns: its title and most of its body scrolled off",
+      "menu": "auto-mode",
+      "text": [
+        "  the ones it assesses as lower-risk, and blocks the rest.",
+        "",
+        "  ❯ Yes, set auto mode as my default permission mode",
+        "    No, keep Default"
+      ]
+    },
+    {
+      "why": "Auto mode opt-in in a short pane at 20 columns: only its choices left, No selected",
+      "menu": "auto-mode",
+      "text": [
+        "    Yes, set auto",
+        "    mode as my",
+        "    default",
+        "    permission mode",
+        "  ❯ No, keep Accept",
+        "    Edits",
+        "",
+        "  Not answered yet"
+      ]
+    },
+    {
+      "why": "Claude Code's usage-limit menu at 40 columns: its heading wraps, when it resets on the next line",
+      "menu": "usage-limit",
+      "reset": "4pm (Europe/Ljubljana)",
+      "text": [
+        "  You've hit your session limit · resets",
+        "  4pm (Europe/Ljubljana)",
+        "",
+        "  What do you want to do?",
+        "",
+        "  ❯ 1. Stop and wait for limit to reset",
+        "    2. Wait here, then continue",
+        "    automatically at 4pm",
+        "    3. Upgrade your plan",
+        "",
+        "  Enter to confirm · Esc to cancel"
+      ]
+    },
+    {
+      "why": "Claude Code's usage-limit menu at 24 columns: every phrase wraps, its choices too",
+      "menu": "usage-limit",
+      "reset": "4pm (Europe/Ljubljana)",
+      "text": [
+        "  You've hit your",
+        "  session limit · resets",
+        "  4pm (Europe/Ljubljana)",
+        "",
+        "  What do you want to",
+        "  do?",
+        "",
+        "  ❯ 1. Stop and wait",
+        "    for limit to reset",
+        "    2. Wait here, then",
+        "    continue",
+        "    automatically at",
+        "    4pm",
+        "    3. Upgrade your",
+        "    plan",
+        "",
+        "  Enter to confirm · Esc",
+        "  to cancel"
       ]
     }
   ]

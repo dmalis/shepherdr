@@ -225,15 +225,24 @@ def shown(text):
     return "\n".join(lines[-SHOWN_LINES:])
 
 
-def read_screen(target, timeout=READ_S):
-    """The visible screen's text of one terminal (`hc read <t> --lines 0 --json`), bounded to timeout s (READ_S at
-    most); None when unknown."""
+def read_screen(target, timeout=READ_S, history=0):
+    """The visible screen's text of one terminal (`hc read <t> --lines 0 --json`), and history lines above it,
+    bounded to timeout s (READ_S at most); None when unknown."""
     try:
-        r = run(["hc", "read", target, "--lines", "0", "--json"], timeout=min(READ_S, timeout))
+        r = run(["hc", "read", target, "--lines", str(history), "--json"], timeout=min(READ_S, timeout))
         d = json.loads(r.stdout or "") if r.returncode == 0 else None
     except (subprocess.TimeoutExpired, ValueError, OSError, Fail):
         return None
     return d.get("text") if isinstance(d, dict) else None
+
+
+def menu_shown(target):
+    """The agent's own menu terminal target shows open now (agent_menu.menu_of), else None; False when its screen
+    can't be read. Read with agent_menu.HISTORY lines above the screen (layer 6c): in a short pane a menu's heading
+    scrolls off the visible rows, and a send must still never answer it."""
+    from .agent_menu import HISTORY
+    text = read_screen(target, history=HISTORY)
+    return False if text is None else menu_of(text)
 
 
 def note(name, out, menu=None):

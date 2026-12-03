@@ -6,9 +6,9 @@ import { coreProblem } from "./channel.ts";
 import { CoreClient } from "./hc/client.ts";
 import type { CoreNotification, CoreTerminal } from "./hc/protocol.ts";
 import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
-import { agentMenuOf, dialogOpen } from "../core/screens.js";
+import { agentMenuOf, dialogOpen, MENU_HISTORY } from "../core/screens.js";
 import { DIALOG_FIRST } from "../core/asking.js";
-import { agentState, type Word } from "./agent-state.ts";
+import { agentState, type Screen, type Word } from "./agent-state.ts";
 
 const MENU_OPEN = "It waits on its own menu: answer that in its terminal first.";
 // herdr-core sends a heartbeat every 15 s: three missed and the stream is lost, every word "not known since"
@@ -38,6 +38,9 @@ export class Hub {
   private lost = false;
   // each terminal's word as last told to the listeners
   private told = new Map<string, string>();
+  /** A terminal's open screen, for a prompt its program doesn't report (layer 6c): set by the service to its screen
+   *  watch's open card (service/watch.ts), which calls retell() when one opens or closes. */
+  screenOf: (address: string) => Screen = () => null;
 
   // Every record as it really is (core/send.js atRest): a Claude Code whose turn ended but whose background shell still
   // runs says "working" ("1 shell still running"); here it is at rest, so no chat, task list, count, glance or alert
@@ -55,7 +58,8 @@ export class Hub {
   /** The word of the agent in a terminal (agent-state.ts) from the subscription's record of it; while the stream is
    *  lost, the last word marked not known, never as if it were live (promise 1). */
   word(address: string): HubWord {
-    const w = agentState(this.terminals.get(address) ?? null);
+    const k = this.terminals.get(address) ?? null;
+    const w = agentState(k, k ? this.screenOf(address) : null);
     return this.known() ? { ...w, known: true } : { ...w, known: false, cause: `not known since ${new Date(this.heard).toISOString()}` };
   }
 
@@ -76,16 +80,26 @@ export class Hub {
     }
   }
 
-  // the stream said something: it is live (told so if it was lost)
-  private hear() {
+  /** Tells the listeners each word that changed since it was last told (all terminals', or these): for what changes a
+   *  word outside the stream, a screen card that opened or closed. */
+  retell(addresses?: Iterable<string>) {
+    this.tell(addresses ?? new Set([...this.told.keys(), ...this.terminals.keys()]));
+  }
+
+  // the stream said something: it is live (told so if it was lost). list: a snapshot it brought (a missed event's, or
+  // the subscription's first), applied before any word is told, so a lost stream's stale word is never told as known
+  private hear(list?: CoreTerminal[]) {
     this.heard = this.clock();
-    if (this.lost) { this.lost = false; this.tell(this.told.keys()); }
+    const was = this.lost;
+    this.lost = false;
+    if (list) this.snapshot(list);
+    else if (was) this.tell(this.told.keys());
   }
 
   // a whole list from herdr-core (a snapshot): every word that changed, those gone from it too
   private snapshot(list: CoreTerminal[]) {
     this.terminals = this.all(list);
-    this.tell(new Set([...this.told.keys(), ...this.terminals.keys()]));
+    this.retell();
   }
 
   private emit(e: Parameters<Listener>[0]) { for (const fn of this.listeners) try { fn(e); } catch (err) { console.error(err); } }
@@ -125,7 +139,8 @@ export class Hub {
   /** never-stalls 4a: whether its screen shows its agent's own menu open now (core/screens.js agentMenuOf), or another
    *  dialog of its own (dialogOpen); false when it can't be read (as before). Only reads. */
   async onMenu(terminal: string): Promise<"menu" | "dialog" | false> {
-    const r = await this.call<{ text?: string }>("terminal.read", { terminal, lines: 0 }, 5000).catch(() => null);
+    // with history above the screen: a short pane's menu heading may have scrolled off its visible rows (layer 6c)
+    const r = await this.call<{ text?: string }>("terminal.read", { terminal, lines: MENU_HISTORY }, 5000).catch(() => null);
     return !r?.text ? false : agentMenuOf(r.text) ? "menu" : dialogOpen(r.text) ? "dialog" : false;
   }
 
@@ -153,8 +168,7 @@ export class Hub {
         if (wrong) throw new Error(`${wrong}: not connecting`);
         const c = await CoreClient.endpoint({ binary: this.binary, ...(SESSION ? { session: SESSION } : {}) });
         const snap = await c.subscribe((n) => this.event(n));
-        this.heard = this.clock();
-        this.snapshot(snap.terminals);
+        this.hear(snap.terminals);
         if (!this.sweeping) this.sweeping = setInterval(() => this.sweep(), 15_000);
         c.onDisconnect(() => { if (this.client === c) { this.client = null; this.up = false; this.emit({ type: "reset" }); void this.core(); } });
         this.client = c;
@@ -172,13 +186,12 @@ export class Hub {
   // As 2.1's session.ts: one combined sequence, and a missed notification carries the whole list again.
   private event(n: CoreNotification) {
     const p = n.params;
-    this.hear();
     if (n.method === "missed") {
-      if (Array.isArray(p.terminals)) this.snapshot(p.terminals);
+      this.hear(Array.isArray(p.terminals) ? p.terminals : undefined);
       this.emit({ type: "reset" });
       return;
     }
-    if (n.method !== "event" || !p.type) return;
+    if (n.method !== "event" || !p.type) { this.hear(); return; }
     const t = p.terminal, raw: any = p.data ?? {};
     const data: any = raw.status && typeof raw.status === "object" ? { ...raw, status: atRest(raw.status) } : raw;
     const old = t ? this.terminals.get(t) : undefined;
@@ -196,6 +209,8 @@ export class Hub {
       // the program in front changed (a relaunched agent, a shell's command): its log is found by this pid (SHEP-87)
       case "foreground": if (old) this.put(t, { ...old, foreground: p.data ?? null }); break;
     }
+    // heard after its change is applied: a stream back from silence tells this terminal's new word, never its old one
+    this.hear();
     this.emit({ type: p.type, terminal: t, data });
     if (t && p.type !== "title") this.tell([t]);
   }
