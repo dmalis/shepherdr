@@ -100,7 +100,9 @@ class Promote(syncworld.World):
         self.assertIsNone(self.st().get("stable_yes"))
         e = self.held(promote.allow, self.p, self.wt, TAG, env={"HC_TERMINAL_ID": "t1"}, procs=PERSON, live=False)
         self.assertIn("agent's", e.why)
-        e = self.held(promote.allow, self.p, self.wt, TAG, env={}, procs=None, live=True)   # fails closed on the live
+        with mock.patch.object(promote.tasks_module("caller"), "chain", return_value=None):   # ancestry unreadable
+            e = self.held(promote.allow, self.p, self.wt, TAG, env={}, procs=None, live=True)
+        self.assertIn("can't be told", e.why, "fails closed")
         self.assertIsNone(self.st().get("stable_yes"))
 
     def test_the_yes_from_the_pipeline_command_refuses_an_agents_terminal(self):
