@@ -2191,11 +2191,12 @@ class ExpectedChecks(unittest.TestCase):
         from unittest import mock
         sha = self.commit({"ci.yml": "on: pull_request\n", "docs.yml": "on: [push]\n"})
         asked, answer = [], [True, ".github/workflows/ci.yml\tdisabled_manually\n.github/workflows/docs.yml\tactive", ""]
-        gh = lambda *a, cwd=None: asked.append(a) or tuple(answer)
+        # the workflows' lookup counted (layer 8 asks the repo's Actions switch too, answered here as unreadable)
+        gh = lambda *a, cwd=None: (asked.append(a) if any("actions/workflows" in str(x) for x in a) else None) or tuple(answer)
         task = lambda: {"pr": {"number": 1, "repo": "o/r"}, "base": "main", "branch": "main"}
         clock = [10_000_000]
         with mock.patch.object(self.github, "gh", gh), mock.patch.object(self.github, "now", lambda: clock[0]), \
-                mock.patch.dict(self.github._WORKFLOW_STATES, clear=True):
+                mock.patch.dict(self.github._WORKFLOW_STATES, clear=True), mock.patch.dict(self.github._ACTIONS_ON, clear=True):
             self.assertEqual(self.expect(sha, task()), "maybe")  # only the push one is left
             self.assertEqual(self.expect(sha, task()), "maybe")
             self.assertEqual(len(asked), 1)  # asked once
