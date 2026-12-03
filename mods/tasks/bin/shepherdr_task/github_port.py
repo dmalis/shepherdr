@@ -21,10 +21,9 @@ def moved(err):
 def _name(out):
     """A `gh pr view --json baseRefName` answer's branch, exactly (#923), or "" when it isn't one."""
     try:
-        name = json.loads(out or "null").get("baseRefName")
+        return name if isinstance(name := json.loads(out or "null").get("baseRefName"), str) else ""
     except (ValueError, AttributeError):
-        name = None
-    return name if isinstance(name, str) else ""
+        return ""
 
 
 class GhCli:

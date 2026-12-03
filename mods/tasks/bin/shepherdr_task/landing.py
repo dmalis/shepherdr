@@ -38,7 +38,7 @@ import re
 import secrets
 
 from .base import Fail, git, now
-from .settings import review_limits
+from .settings import merge_policy, review_limits
 from . import review_ledger, review_records, wait_record, proof_hold, vision_hold, review_risk
 
 V = 2
@@ -1553,20 +1553,23 @@ def expire(t):
         t.pop(k, None)
 
 
-def unbound(t, head, into, same=None):
+def unbound(t, head, into, same=None, s=None):
     """dmalis/shepherdr#923, the one check every merge path makes right before it acts: GitHub's merge, its scheduled
     retries and the queue's (merge_gate._merge_now, before any wait; merge_guard.pr_merge through view_hold), Accept's
     merge here and `merge --rebased` (unbound_here), and ready's hand-in (hand_in.finalize). The person's Accept
     (landing_accepted) binds one head and one destination: head, into are the commit this merge would land and the
     branch it lands in (None: not read, that one not compared). same(a, b): commit b counts as the accepted a (`merge
     --rebased`: a, rebased). Either another: the Accept and every merge it asked for end together (expire), and what
-    comes next is that commit's own Merge policy (#882), or the developer's Accept again. -> the Accept it ended, or None."""
+    comes next is that commit's own Merge policy (#882; s: a Merge on its own keeps its own retry), or the developer's
+    Accept again. -> the Accept it ended, or None."""
     if not isinstance(a := t.get("landing_accepted"), dict) or (
             not head or a.get("head") == head or same and same(a.get("head"), head)) and (
             into is None or a.get("base", "") == into):
         return None
     expire(t)
     t.pop("merge_by", None) if t.get("merge_by") == "person" else None   # whatever lands next isn't their Accept's
+    if s is not None and (own := merge_policy(s, t)) in ("auto", "checks"):
+        t["auto_merge"] = own
     return a
 
 
@@ -1576,36 +1579,45 @@ def unbound_words(was, head, into):
             f"{was.get('base')}, and it is commit {(head or '')[:7]} into {into} now.")
 
 
-def unbound_hold(t, head, into, accept=False):
+def unbound_hold(t, head, into, accept=False, s=None):
     """#923, at GitHub's merge (_merge_now, view_hold): unbound(). Another branch, or the person's own Accept (accept:
     it named this card's pair just now), holds (#730's: merge_gate.merge_waits' HELD, never a failure for its worker),
     its card showing the branch GitHub merges into now; another commit alone is that commit's own landing policy's to
     decide, read next at this same merge (#882: merge_hold), and an older task's, which has none, holds. -> HELD, or None."""
-    was = unbound(t, head, into)
+    was = unbound(t, head, into, s=s)
     if not was or not accept and new(t) and was.get("base", "") == (into or was.get("base", "")):
         return None
-    again = "" if head == card(t)["head"] else " Its agent hands it in again at that commit (ready) before it can merge."
-    return base_held(t, into or base_of(t), was.get("base"), None if was.get("base") != into else
-                     f"{MOVED}: your Accept was for {str(was.get('head'))[:7]}, and it is at {head[:7]} now.{again}")
+    into, old, at = into or was.get("base") or base_of(t), was.get("base"), str(was.get("head"))
+    pair = head and head != at and f": your Accept was for {at[:7]}, and it is at {head[:7]} now" or ""
+    again = " Its agent hands it in again at that commit (ready) before it can merge." * bool(pair and head != card(t)["head"])
+    return base_held(t, into, old, (f"{BASE_MOVED} ({old}, now {into})" if old != into else MOVED) + pair + "." + again)
 
 
-def unbound_here(s, t, same=None):
+def unbound_here(s, t, same=None, tip=None):
     """#923, at a merge here (Accept's fast-forward or its agent asked to merge it, `merge --rebased`): unbound() for its
-    branch's tip now into its base, its card saying so. -> the refusal's words (nothing merged), or None."""
+    branch's tip now (tip: the one its caller read, and lands) into its base, its card saying so. -> the refusal's
+    words (nothing merged), or None."""
     from .merge_gate import branch_tip
-    if not (was := unbound(t, tip := branch_tip(s, t), into := base_of(t), same)):
+    if not (was := unbound(t, tip := tip or branch_tip(s, t), into := base_of(t), same)):
         return None
     t["waits_why"] = unbound_words(was, tip, into)
     return f"{s.name(t)} isn't merged: nothing merged here. {t['waits_why']}"
 
 
 def same_change(folder, a, b, base):
-    """#923, `merge --rebased`: commit b is exactly commit a's own change on branch base, rebased: a replayed onto base
-    (git merge-tree, clean) is b's tree, every byte of it (binary files too). A commit added on the way, or a conflict
-    resolved, is another change, and asks again; so does a git that can't replay it (before 2.38)."""
+    """#923, `merge --rebased`: commit b is exactly commit a's own commits on branch base, rebased: as many, in order,
+    each one's own change replayed onto the one before it (git merge-tree, clean) its rebased copy's tree, every byte
+    (binary files too). A commit added on the way (an edit and its revert too), a merge, or a conflict resolved, is
+    another change, and asks again; so does a git that can't replay it (before 2.38)."""
     from .after_merge import _put
-    tree, clean = _put(folder, None, base, a) if a and b and a != b else (None, None)
-    return bool(a and b) and (a == b or bool(clean) and tree == git(folder, "rev-parse", f"{b}^{{tree}}")[1])
+    if not (a and b) or a == b:
+        return bool(a and b)
+    # (commit, parent) of each tip's commits its base hasn't, oldest first (a merge's row has two parents)
+    ours, theirs = ([r.split() for r in git(folder, "rev-list", "--reverse", "--parents", f"{base}..{x}")[1].splitlines()]
+                    for x in (a, b))
+    return bool(ours) and len(ours) == len(theirs) and all(len(r) == 2 for r in ours + theirs) and all(
+        (put := _put(folder, cp, dp, c))[1] and put[0] == git(folder, "rev-parse", f"{d}^{{tree}}")[1]
+        for (c, cp), (d, dp) in zip(ours, theirs))
 
 
 def card_moved(t, args):
@@ -1643,7 +1655,7 @@ def view_hold(t, v, accept=False, s=None):
         return None
     a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}   # #882: an older task's too
     into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
-    if a and (held := unbound_hold(t, at or t.get("head"), to, accept)):
+    if a and (held := unbound_hold(t, at or t.get("head"), to, accept, s)):
         return held   # dmalis/shepherdr#923: the person's Accept binds its head and branch, both compared with GitHub's now
     if new(t) and into and not accepted(t, at or t.get("head"), into):
         return base_held(t, to)

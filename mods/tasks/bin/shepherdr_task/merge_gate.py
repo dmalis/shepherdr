@@ -335,7 +335,7 @@ def _merge_now(s, t, accept=False):
         said = None if vpin else head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
         from . import landing  # dmalis/shepherdr#923: the person's Accept binds this head (once GitHub shows the one
         # pushed) into this branch (always), before any wait
-        if held := landing.unbound_hold(t, None if said else v.get("headRefOid"), v.get("baseRefName"), accept):
+        if held := landing.unbound_hold(t, None if said else v.get("headRefOid"), v.get("baseRefName"), accept, s):
             return held
         if said:
             if said != GITHUB_CATCHING_UP and not accept:
@@ -491,14 +491,19 @@ def merge_rebased(args):
         if held:
             raise Fail(f"{held} Stop and tell the person; never merge it by hand.")
         main, br, base = s.loc["folder"], t["branch"], t.get("base") or "main"
-        from . import landing  # dmalis/shepherdr#923: only the accepted commit's own change, rebased, lands
-        if unbound := landing.unbound_here(s, t, lambda a, b: landing.same_change(main, a, b, base)):
+        from . import landing  # dmalis/shepherdr#923: only the accepted commit's own change, rebased, lands: the tip
+        # checked here is the commit the base moves to (a commit added since lands nothing of it)
+        tip = branch_tip(s, t)
+        if unbound := landing.unbound_here(s, t, lambda a, b: landing.same_change(main, a, b, base), tip):
             from .overrides import Stale
             raise Stale(f"{unbound} Stop and tell the person; never merge it by hand.")
-        if not git(main, "merge-base", "--is-ancestor", base, br)[0]:
+        if not tip or not git(main, "merge-base", "--is-ancestor", base, tip)[0]:
             raise Fail(f"{s.name(t)} isn't merged: {br} doesn't hold {base} yet. Rebase it onto {base} first (step 1).")
         ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
-        done, _, err = git(main, "merge", "--ff-only", br) if ok and cur == base else git(main, "fetch", ".", f"{br}:{base}")
+        # its reflog names the branch as a merge of it by name would (landing.merged_in reads it)
+        ff = ok and cur == base
+        done, _, err = git(main, *(["merge", "--ff-only", tip] if ff else ["fetch", ".", f"{tip}:refs/heads/{base}"]),
+                           env={"GIT_REFLOG_ACTION": f"merge {br}" if ff else f"fetch . {br}:{base}"})
         if not done:
             raise Fail(f"{s.name(t)} isn't merged: git refused to fast-forward {base} ({' '.join(err.split())[:300]}). "
                        "Stop and tell the person; don't stash or reset their work.")

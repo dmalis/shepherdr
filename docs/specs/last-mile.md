@@ -296,14 +296,18 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
   callers: GitHub's merge and its scheduled retry (`merge_gate._merge_now`, before any wait for checks, so an Accept
   never schedules a retry for a retarget it already knows: its branch always, its commit once GitHub shows the one
   Herdr pushed), `view_hold` at the one merge call, ready's hand-in, Accept's merge here and `merge --rebased`
-  (`unbound_here`: the branch's tip now), and every #730 hold (`base_held`: the tick's retarget too). At GitHub's
-  merge another branch, or the person's Accept just given, holds (#730's hold, the card naming the branch and, for
-  another commit, both commits); another commit alone is that commit's own Merge to decide at the same merge, and an
-  older task's, which has none, holds. `merge --rebased` lands only the accepted commit's own change, rebased
-  (`landing.same_change`: the accepted commit replayed onto the base, `git merge-tree`, is the rebased tip's tree,
-  every byte); a commit its agent added after the Accept, or a conflict it resolved, asks again. Turned down:
-  comparing the two diffs (a binary file's diff summary reads the same whatever its bytes) and `git patch-id` (it
-  hashes the context lines too). test_repo's guard holds each entry point to its check by name.
+  (`unbound_here`: the branch's tip now), every #730 hold (`base_held`: the tick's retarget too), and the scheduler's
+  own read of its pull request (`tick.facts`, before any wait, so a retarget it saw, even one back to its base later,
+  never merges on that Accept). At GitHub's merge another branch, or the person's Accept just given, holds (#730's
+  hold, the card naming the branch and, for another commit, both commits); another commit alone is that commit's own
+  Merge to decide at the same merge (a Merge on its own keeps its own retry), and an older task's, which has none,
+  holds. `merge --rebased` lands only the accepted commits, rebased (`landing.same_change`: as many, in order, each
+  one's change replayed onto the one before it, `git merge-tree`, is its rebased copy's tree, every byte), and moves
+  the base to the very commit it checked, never the branch by name; a commit its agent added (an edit and its revert
+  too), or a conflict it resolved, asks again. Turned down: comparing the final trees only (an edit and its revert
+  pass), the two diffs (a binary file's diff summary reads the same whatever its bytes) and `git patch-id` (it hashes
+  the context lines too). test_repo's guard holds each entry point to its check by name, and finds every function
+  whose own git call moves a branch here (`merge --ff-only`, `fetch .`, `ff_merge`).
 - **The Accept's commit is its card's** (#923). `--head` (a vision pair's head) is that same commit or nothing is
   accepted; the card's commit is the vision hold's head while one holds. An older task's Accept here checks its
   branch's tip too (`local_record(exact=True)`), as a newer one's does.

@@ -244,7 +244,11 @@ def facts(s, t, report):
             finish(s, t)
             report["done"].append(t["id"])
             return
-        said = head_waits(t, v) if t["state"] == "ready" else None
+        said = head_waits(t, v) if (ready := t["state"] == "ready") else None
+        if ready and t.get("landing_accepted"):
+            from . import landing   # dmalis/shepherdr#923: what GitHub shows now, before any wait (its commit once it
+            # is the one pushed): an Accept for another commit or branch ends with the merge it asked for
+            landing.unbound_hold(t, None if said else v.get("headRefOid"), v.get("baseRefName"), s=s)
         if said == GITHUB_CATCHING_UP or (said and t.get("auto_merge")):
             # dmalis/shepherdr#74: the commit before its push is never read as its own: looked at again soon, and once that
             # lasts, its merge on its own says so (merge_now()), never held by what GitHub says of the other commit

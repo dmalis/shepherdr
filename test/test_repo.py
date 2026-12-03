@@ -375,7 +375,17 @@ console.log(JSON.stringify(out));"""
                     if read.search(fh.read()):
                         bad.append(f"{f}: reads the Accept's head or base (landing.unbound compares them)")
         import ast
-        bodies = {}   # (file, function): its source
+        bodies, merges = {}, set()   # (file, function): its source; the functions that move a branch here themselves
+
+        def moves(fn):   # review round 2: a git call's own words (a list, a tuple or the call's arguments), in order
+            for node in ast.walk(fn):
+                words = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, (ast.List, ast.Tuple)) \
+                    else []
+                words = [w.value for w in words if isinstance(w, ast.Constant) and isinstance(w.value, str)]
+                if "--ff-only" in words or any(a == "fetch" and b == "." for a, b in zip(words, words[1:])) or \
+                        isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "ff_merge":
+                    return True
+            return False
         for f in sorted(os.listdir(folder)):
             if f.endswith(".py"):
                 with open(os.path.join(folder, f), encoding="utf-8") as fh:
@@ -383,6 +393,7 @@ console.log(JSON.stringify(out));"""
                 for node in ast.walk(ast.parse(src)):
                     if isinstance(node, ast.FunctionDef):
                         bodies[(f, node.name)] = ast.get_source_segment(src, node)
+                        merges.add((f, node.name)) if moves(node) else None
         # review round 1: each merge entry point, by name, asks the check itself: GitHub's merge and its retry, the one
         # merge call (merge_guard.pr_merge through view_hold; every other caller of GitHub's merge goes through it),
         # ready's hand-in; and every function that moves a base to a task's branch here asks unbound_here
@@ -391,9 +402,9 @@ console.log(JSON.stringify(out));"""
                 (("hand_in.py", "finalize"), "landing.unbound("):
             if check not in (bodies.get((f, name)) or ""):
                 bad.append(f"{f}: {name} asks {check} (#923)")
-        for (f, name), body in bodies.items():
-            here = re.search(r"\bff_merge\(|[\"']fetch[\"'],\s*[\"']\.[\"']", body) and name != "ff_merge"
-            if here and "unbound_here(" not in body:
+        # ff_merge: its callers ask; update_main: its base catching up with the remote's, no task's branch
+        for f, name in sorted(merges - {("merge_gate.py", "ff_merge"), ("github.py", "update_main")}):
+            if "unbound_here(" not in bodies[(f, name)]:
                 bad.append(f"{f}: {name} merges a task here without landing.unbound_here (#923)")
         self.assertEqual(bad, [])
 

@@ -395,13 +395,13 @@ GIT_QUIET = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 NO_SIGN_IN = ("terminal prompts disabled", "could not read username", "could not read password")
 
 
-def git(cwd, *args):
+def git(cwd, *args, env=None):
     # dmalis/shepherdr#376: a network one runs with no terminal, so ssh can't ask a question nobody answers ("Are you
     # sure you want to continue connecting?" held ready); it fails at once instead.
     detach = {"new_session": True} if args[:1] and args[0] in github_ssh.NET else {}
 
     def attempt(extra):
-        r = run(["git", "-C", cwd, *extra, *args], env={**os.environ, **GIT_QUIET}, stdin=subprocess.DEVNULL, **detach)
+        r = run(["git", "-C", cwd, *extra, *args], env={**os.environ, **GIT_QUIET, **(env or {})}, stdin=subprocess.DEVNULL, **detach)
         return r.returncode == 0, r.stdout.strip(), r.stderr.strip()
 
     # A GitHub remote over SSH that this machine's SSH can't reach goes over HTTPS

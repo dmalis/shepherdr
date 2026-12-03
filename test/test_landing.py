@@ -2114,10 +2114,11 @@ class OneHeadOneDestination(Base):
                 self.assertEqual(self.git(main, "rev-parse", "main"), was, "nothing merged here")
                 self.assertNotEqual(self.task["state"], "done")
 
-    def rebased_merge(self, extra):
+    def rebased_merge(self, extra, raced=False):
         """The developer's Accept of a here while main moved (no fast-forward: its agent is asked to rebase and merge),
         then its agent rebases (extra: a commit of its own first; "binary": one that only changes a binary file's
-        bytes) and runs `merge --rebased`. -> (a, main before)."""
+        bytes; "revert": an edit and its revert) and runs `merge --rebased`; raced: a commit its agent adds after the
+        command read its branch. -> (a, main before)."""
         from shepherdr_task import launch
         a = self.handed_in("ask")
         main = self.store.loc["folder"]
@@ -2130,13 +2131,23 @@ class OneHeadOneDestination(Base):
         self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "main"})
         if extra == "binary":
             self.binary(b"\x89PNG\x00\x02")
+        elif extra == "revert":
+            self.commit("an edit")
+            self.git(self.wt, "revert", "--no-edit", "HEAD")
         elif extra:
             self.commit("more work after the Accept")
         self.git(self.wt, "rebase", "-q", "main")
         was = self.git(main, "rev-parse", "main")
         labels = {"shepherdr.task": self.store.key(self.task)}
+        from shepherdr_task import merge_gate
+        read = merge_gate.branch_tip
+
+        def tip(s, t):   # raced: its agent commits right after the command read the branch
+            at = read(s, t)
+            self.commit("raced in after the check") if raced else None
+            return at
         with mock.patch.object(vision_hold, "by_person", lambda args=None: False), \
-                mock.patch.object(launch, "caller_labels", lambda: labels):
+                mock.patch.object(launch, "caller_labels", lambda: labels), mock.patch.object(merge_gate, "branch_tip", tip):
             commands.cmd_merge(argparse.Namespace(id=1, by_agent=False, json=False, rebased=True))
         return a, was
 
@@ -2151,7 +2162,7 @@ class OneHeadOneDestination(Base):
         """Case 2: `merge --rebased` fast-forwards only the accepted commit's own change, rebased; a commit its agent
         added after the Accept ends the Accept and its merge request: nothing lands. A binary file's new bytes too
         (review round 1: a diff's summary of a binary file reads the same whatever its bytes)."""
-        for extra in (True, "binary"):
+        for extra in (True, "binary", "revert"):
             with self.subTest(extra=extra), contextlib.ExitStack() as stack:
                 self.setUp()
                 self.local(stack)
@@ -2176,6 +2187,20 @@ class OneHeadOneDestination(Base):
             self.rebased_merge(extra=False)
             main = self.store.loc["folder"]
             self.assertEqual(self.git(main, "rev-parse", "main"), self.git(self.wt, "rev-parse", "HEAD"), "landed")
+            self.assertEqual(landing.merged_in(self.store, self.task), self.git(self.wt, "rev-parse", "HEAD"),
+                             "the base's reflog names its branch, for done")
+
+    def test_merge_rebased_lands_the_commit_it_checked_never_a_later_one(self):
+        """Review round 2: a commit its agent adds after `merge --rebased` read its branch never lands: the base moves to
+        the very commit it checked."""
+        with contextlib.ExitStack() as stack:
+            self.local(stack)
+            self.settings({"merge": "ask"})
+            self.round(NONE)
+            self.rebased_merge(extra=False, raced=True)
+            main = self.store.loc["folder"]
+            self.assertEqual(self.git(main, "rev-parse", "main"), self.git(self.wt, "rev-parse", "HEAD~1"))
+            self.assertEqual(landing.merged_in(self.store, self.task), self.git(self.wt, "rev-parse", "HEAD~1"))
 
     def test_an_accept_never_takes_a_retarget_known_while_checks_run(self):
         """Case 3: GitHub shows the pull request into staging while its card still says main and its checks run: the
@@ -2211,6 +2236,46 @@ class OneHeadOneDestination(Base):
         landing.checks_done(self.store, self.task, self.view(a, "release"), "passed")
         self.ended()
         self.assertEqual(landing.card(self.task), {"head": a, "into": "release"})
+
+    def test_the_scheduler_s_own_read_ends_an_accept_for_another_branch(self):
+        """Review round 2, through the scheduler's own read of its pull request (tick.facts, not faked): accepted into
+        staging while checks run, GitHub then shows it into main (its base) and later into staging again, checks
+        passed: no merge without a fresh Accept. And a read into release while GitHub catches up with Herdr's push."""
+        from shepherdr_task import ghbatch, tick
+        for catching_up in (False, True):
+            with self.subTest(catching_up=catching_up):
+                self.setUp()
+                self.settings({"merge": "ask"})
+                self.round(NONE)
+                a = self.handed_in("ask")
+                self.assertFalse(self.accept(self.pending(a, "staging"), commit=a, into="main", card=True))
+                self.task.pop("waits_why", None)
+                self.assertTrue(self.accept(self.pending(a, "staging"), commit=a, into="staging", card=True) is False)
+                self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "staging"})
+                self.assertEqual(self.task.get("auto_merge"), "checks")
+                if catching_up:
+                    self.task["pushed"] = {"sha": a, "at": 10 ** 13}
+                into = "release" if catching_up else "main"
+                v = self.pending("f" * 40 if catching_up else a, into)
+                self.task["pr"]["checked"] = 0
+                with mock.patch.object(tick, "answer", lambda *x: v), mock.patch.object(ghbatch, "asked", lambda *x: True), \
+                        mock.patch.object(tick, "pr_view", lambda t: v), mock.patch.object(tick, "live_agents", lambda k: []):
+                    tick.facts(self.store, self.task, {"done": [], "attention": [], "started": []})
+                self.ended()
+                self.task.pop(landing.SHOWN, None)
+                self.assertEqual(self.scheduler(self.DONE, auto=None), (False, []), "never on the Accept it read away")
+
+    def test_a_new_commit_and_a_new_branch_in_one_read_say_both(self):
+        """Review round 2: an Accept of a into main, and GitHub at b into staging in the same read: its card names both."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        b = "b" * 40
+        self.assertFalse(self.accept(self.pending(b, "staging"), commit=a, into="main", card=True))
+        self.ended()
+        self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now staging): your Accept was for "
+                                                 f"{a[:7]}, and it is at bbbbbbb now. Its agent hands it in again at "
+                                                 "that commit (ready) before it can merge.")
 
     def test_the_merge_call_reads_its_branch_exactly(self):
         """Review round 1: GitHub's answer right before the merge call names release followed by a non-breaking space,
