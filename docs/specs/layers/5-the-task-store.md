@@ -220,15 +220,20 @@ that fixed it (`shepherdr-task feedback --fixed-by`).
 | d34559d655 | two first saves got one key | fixed by part 2 (`store.pick_prefix`, #941). Its second item, the guard's write bypass, is left (below) |
 | b50ae619c1 | the fence's folder sync, starts refused across the swap, one list discovery | fixed in 5b (#945: `Fence.test_a_mark_that_cant_be_confirmed_on_disk_raises`, `test_starts_stay_refused_across_the_stores_swap`; #961: `store.list_paths`) |
 
-**The launch claim** (`launch_claim.py`, one module): `begin()` saves and confirms the task as it starts (Working, its
-worktree, branch and start) with `launching: {id, at}` before the worker's `hc run`; a save that fails raises and
-nothing starts. The worker's terminal is labelled `shepherdr.launch=<id>`, and the save after the launch drops the
-claim. A launch that fails with nothing started puts the task back (`queue_stall.put_back`: its new worktree kept, its
-setup owed) and saves it. A retried `start` records the live worker its claim launched (never a second one), or drops
-the claim and goes on in the saved worktree, so a first worker's commit stays in the hand-in. Turned down: 3d's
-first plan, the claim saved with the task still queued and reconciled by a scheduler pass (a "launching" state would be
-one more reader of every running task, and `begin()` already marks it Working before the launch). With the owner on
-(`task-owner`, off), the claim's save moves into the owner's named start.
+**The launch claim** (`launch_claim.py`, one module): right before the worker's `hc run`, after its brief,
+`begin()` saves and confirms `launching: {id, at}` with what the start decided (its worktree, branch and start, its
+folder's start commit, its space, the brief's frozen settings), the task keeping the state it had (To do, or Queued
+with its plan) until the launch is recorded; a save that fails starts nothing. The worker's terminal is labelled
+`shepherdr.launch=<id>`, and the save after the launch drops the claim. A launch that fails with nothing started puts
+the task back as it was (its new worktree kept, its setup owed) and saves it. Before any new launch (`begin()`, so a
+start and the queue alike) an older claim's terminal is looked up by its label, whatever its screen shows: live, it is
+adopted (Working, its review gate on, its agent recorded) and nothing starts again; gone, the claim stays marked looked
+at and the new start keeps what the first saved (an in-place start's commit stays in review); herdr-core not answering
+keeps the claim and starts nothing. The scheduler's pass adopts a worker a dead command left on a task that isn't
+queued (`tick.claimed`). Turned down: 3d's "launching" state (one more reader of every running task) and the first
+build of this part, which saved the task Working before its launch (the review: a crash there stranded a queued
+task's plan, and an adopted worker lost its review gate and space). With the owner on (`task-owner`, off), the
+claim's save moves into the owner's named start.
 
 **Left, named on #844** (the archive switch stays held shut, `ARCHIVE_READY = False`, until they land): part 2's
 review majors (c44e9539ee: a new list claiming an older list's effective key, the service showing an old archived
