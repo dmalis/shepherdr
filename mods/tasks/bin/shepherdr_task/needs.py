@@ -215,12 +215,15 @@ def _close_hand_up(lead):
     changed, and the same command again finishes both (the review's two blockers)."""
     from . import durable, outbox, settlement
     from .caller import DEVELOPER, caller
+    labels = caller_labels()
     try:
-        person = caller() == DEVELOPER   # the card, from the service (5b's caller: the kernel's evidence)
+        # the card, from the service: no agent's terminal (no labels) and 5b's caller, the kernel's evidence, says
+        # the developer; an Assistant's own terminal is always that Assistant
+        person = not labels and caller() == DEVELOPER
     except Exception:  # noqa: BLE001: can't be told: never the developer
         person = False
     try:
-        settlement.take_back_hand_up(lead, caller_labels(), by_person=person)
+        settlement.take_back_hand_up(lead, labels, by_person=person)
     except outbox.Refused as e:
         raise Fail(f"Not taken back: {e} Its card stays up.") from None
     except (Exception, durable.SaveError) as e:  # noqa: BLE001

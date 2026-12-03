@@ -256,7 +256,9 @@ class HandUpRecord(unittest.TestCase):
         self.setUp_alert()
         self.outbox, self.store = outbox, MemoryConversations()
         self.me = {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "shop"}
+        from shepherdr_task import caller
         for p in (mock.patch.object(outbox, "DbFile", lambda folder=None: self.store),
+                  mock.patch.object(caller, "caller", lambda **k: caller.UNPLACED),   # an agent's, unless a test says
                   mock.patch.object(settlement, "on", lambda path=None: self.switch),
                   mock.patch.object(commands, "caller_labels", lambda: self.me)):
             p.start()
@@ -303,7 +305,7 @@ class HandUpRecord(unittest.TestCase):
         self.alert("Choose", task=["SD-1"], wait=["w1"], choice=["A", "B"])
         self.me = {}
         from shepherdr_task import caller
-        with mock.patch.object(caller, "caller", lambda **k: caller.DEVELOPER):
+        with mock.patch.object(caller, "caller", lambda **k: caller.DEVELOPER):   # the service, no terminal
             self.alert(task=["SD-1"], settled=True)
         c = self.conv()
         self.assertEqual((c["state"], c["closed"]["by"]), ("withdrawn", "assistant:shop"))
