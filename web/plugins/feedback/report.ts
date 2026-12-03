@@ -24,6 +24,8 @@ export const LABELS: Record<string, string> = {
   'task-start': 'Start',
   send: 'Send',
   'held-now': 'Send now',
+  // #965: a Not sent message's two buttons
+  unsent: 'Send again or discard',
   stop: 'Stop',
   'stop-job': 'Stop',
   restart: 'Restart',
