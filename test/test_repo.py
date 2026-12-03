@@ -2369,6 +2369,48 @@ class AuthorityGuard(unittest.TestCase):
         self.assertEqual(bad, [], "recipients come from the contract's reaches or fan_out.fan_out, never a third reading")
 
 
+class SendGateGuard(unittest.TestCase):
+    """Layer 9, part 9c (docs/specs/layers/9-safe-delivery-and-settlement.md): the send gate. Whether text may be typed
+    into an agent now (starting, asking, its word not known) is one rule per language (shepherdr_task/send_gate.py,
+    service/send-gate.ts), and its switch is read only there. Every place that types into a terminal (herdr-core's
+    send) is counted by file: GATED ones ask the gate; LEFT ones don't yet, each with why, and move to Delivery's one
+    send path in 9d. A new place fails here: send through a gated path, or ask the gate and add it to GATED."""
+
+    HOMES = {"mods/tasks/bin/shepherdr_task/send_gate.py", "service/send-gate.ts"}
+    SWITCH = re.compile(r"""["']safe-delivery["']""")
+    SEND = re.compile(r"""\[\s*["']hc["']\s*,\s*["']send["']|\[\s*["']send["']\s*,|\bhub\.send\(""")
+    GATED = {
+        "mods/tasks/bin/shepherdr_task/news.py": 3,  # news_send (Agent state's NOT_YET), plain_send behind send_or_hold and held_pass
+        "service/actions.ts": 3,                     # the page's send and the held line (sendNow, drain: asPerson), a reaction
+    }
+    LEFT = {
+        "core/send.js": 2,                                   # the typing itself (sendTyped): its callers ask the gate
+        "core/person.js": 1,                                 # the window's person send: the person's own words, typed as they asked
+        "mods/tasks/bin/shepherdr_task/herdr_core_port.py": 1,  # the port's send: the harness adapter's type-in (6c) moves it
+        "mods/tasks/bin/shepherdr_task/machines.py": 1,      # another machine's send: refuses a starting, asking or working agent itself
+        "service/main.ts": 2,                                # the jobs' and the engine's sends through the service: 9d
+        "service/recap.ts": 1,                               # a recap's ask: asked only of a resting agent
+        "service/secrets.ts": 2,                             # a secret's kept or declined line, to the agent that asked it
+    }
+
+    def test_the_switch_is_read_only_by_the_gate(self):
+        files = ClosedSets.code_files()
+        bad = sorted(rel for rel, text in files.items()
+                     if self.SWITCH.search(text) and rel not in self.HOMES | {"service/next.ts"})
+        self.assertEqual(bad, [], "the send gate's switch is read by send_gate.held and send-gate.ts gate() alone")
+        self.assertEqual(sorted(self.HOMES - set(files)), [])
+
+    def test_every_place_that_types_into_a_terminal_is_counted(self):
+        found = {rel: len(self.SEND.findall(text)) for rel, text in ClosedSets.code_files().items() if self.SEND.search(text)}
+        self.assertEqual(found, {**self.GATED, **self.LEFT},
+                         "a new send into a terminal: go through a gated path, or ask the send gate (a removal lowers LEFT)")
+
+    def test_the_gated_paths_ask_the_gate(self):
+        files = ClosedSets.code_files()
+        self.assertGreaterEqual(files["mods/tasks/bin/shepherdr_task/news.py"].count("gate_holds(k)"), 2)
+        self.assertGreaterEqual(len(re.findall(r"\bgate\((?:m\.)?hub,", files["service/actions.ts"])), 5)
+
+
 class TaskStoreGuard(unittest.TestCase):
     """Layer 5 (docs/specs/layers/5-the-task-store.md): every file shepherdr-task keeps is locked and replaced through
     durable.py's one lock and one write (durable.Lock, durable.write, durable.move), never with its own fcntl or

@@ -7,20 +7,22 @@ will call it), **tdd** (the cases first, through the interface, the same file pl
 **domain-modeling** (the screen's words: delivered, not delivered, not yet confirmed). No separate design round: the
 developer chose speed (2026-12-03).
 
-## Three pull requests
+## Four pull requests
 
 Started early, beside layer 6b (the harness adapters) and layer 7b (the outbox), so it is cut where those land (the
 Assistant's answer, 2026-12-03):
 
 | Part | What | Builds on | State |
 |---|---|---|---|
-| **9a** (this one) | The contract and the rules: the three delivery states a sender sees, read from the seven marks; one shape for a many-part question and its answer; Delivery's evidence rule (taken only on evidence, and when a message may be typed again on its own); in both readers, played from one file each | merged layers only | this pull request |
-| **9b** | Settlement, built and shadowed: `settle(id, how, words)`, `messagesOf(scope)` with its left-out count, `wait-for` by id returning what arrived while it waited, the hand-up's settlement must-keeps on real locks; all beside today's answer paths, logging every difference | 7b's conversation store (`outbox.py`: `deliver`, `state`, `mark`) | next, once 7b merges |
-| **9c** | The send gate, switched over behind `safe-delivery` (off): every send through 6b's harness adapter's type-in, marks moved only on `evidence.judge`'s verdict, the held line once-only across a crash and resumed without a page (#921's must-keeps), `--re` and `--op new`, the delivery mark U2 reads (#861) | 6b's adapters and 9b | last |
+| **9a** | The contract and the rules: the three delivery states a sender sees, read from the seven marks; one shape for a many-part question and its answer; Delivery's evidence rule (taken only on evidence, and when a message may be typed again on its own); in both readers, played from one file each | merged layers only | merged (#946) |
+| **9b** | Settlement, built and shadowed: `settle(id, how, words)`, `messagesOf(scope)` with its left-out count, `wait-for` by id returning what arrived while it waited, the hand-up's settlement must-keeps on real locks; all beside today's answer paths, logging every difference | 7b's conversation store (`outbox.py`: `deliver`, `state`, `mark`) | merged (#963) |
+| **9c** | The send gate on Agent state's word, behind `safe-delivery` (off): a send to an agent that is starting or asking, or whose word isn't known now, is held, never typed into its prompt; in both languages, played from one file; every place that types into a terminal counted by the guard | layer 6's word (#936, #943) | this pull request |
+| **9d** | The rest of the cutover: every send through 6c's harness adapter's type-in (the guard's LEFT list emptied), marks moved only on `evidence.judge`'s verdict (the guard on every move to `taken` and every resend), the held line once-only across a crash and resumed without a page (#921's must-keeps), `--re` and `--op new`, the delivery mark U2 reads (#861) | 6c's type-in, 7b's outbox and 9b | last |
 
 Why the cut there: everything in 9a is decided from data alone and proven by tables, as layer 6's part 1 was. 9b
-needs the store 7b is writing, and 9c the adapter's type-in 6b is writing; building either here would be a second
-copy of theirs.
+needs the store 7b is writing, and 9d the adapter's type-in 6c is writing; building either early would be a second
+copy of theirs. 9c needs only layer 6's word, which merged: the Assistant split the old 9c there (2026-12-03), the gate
+now and the rest as 9d after 6c, 7b and 9b.
 
 ## Part 9a
 
@@ -121,7 +123,8 @@ Nothing live calls the rule or reads `seen` yet: the contract gains data and two
 | An enum for message kinds, marks and conversation states, replacing raw compares (from layer 2) | `Seen`, `Evidence`, `Unconfirmed` here; the send paths' raw compares move as 9b and 9c move those files |
 | Edge case 1: resend evidence never authorizes a duplicate chat | `test_evidence.Rules.test_a_bare_message_is_never_typed_again_on_its_own` |
 | `settle` by id after the deadline, the same result (#731); a second answer told "already settled by the card"; a typed reply settles the matching card (#572); `wait-for` returns what arrived; `messagesOf` says how many it left out (#634); the hand-up's settlement must-keeps; gap 10, open waits listed after a resume; deep-modules.md's open item 6 | 9b |
-| A message to an agent that can't take it held, named, its sender told; a note to a held task delivered without resuming it; a plain-text question is not a question call; a send whole or held, no key presses after sends; a recommendation on prompt cards (#600: the contract's prompt already carries `recommendation`, the card is filled from it here); #921's held-line must-keeps; edge case 7 (`--op new`); decision 10's lost-message repro; U2's delivery mark (#861) | 9c |
+| A message to an agent that can't take it held, named, its sender told | 9c, for a starting or asking agent and a word not known: `test/send-gate-cases.json` (both languages), `test_send_gate.SendPaths`, `service/send-gate.test.ts`; the rest of the send paths, 9d |
+| A note to a held task delivered without resuming it; a plain-text question is not a question call; a send whole or held, no key presses after sends; a recommendation on prompt cards (#600: the contract's prompt already carries `recommendation`, the card is filled from it here); #921's held-line must-keeps; edge case 7 (`--op new`); decision 10's lost-message repro; U2's delivery mark (#861) | 9d |
 
 ## Part 9b: settlement, built and shadowed
 
@@ -223,3 +226,59 @@ covers (layer 2's researcher.json). Below the bar, for 9c, 9d and 10c:
   question's answer or a withdrawal.
 - The helper wait finds its task from the helper's name, not the caller's labels.
 - `_family` finds what names a message by a substring scan: an index of references before every send records here.
+
+## Part 9c
+
+### The send gate (`send_gate.py`, `send-gate.ts`)
+
+communication.md's G9 ("Nothing is typed into an agent that is starting"; "a screen read never clears the way"), on
+Agent state's word (layer 6). herdr-core's send ends with Enter, and Enter on a start screen or a prompt answers it for
+the developer.
+
+- **Interface:** Python `send_gate.hold(k) -> Hold(state, why) | None` over herdr-core's record, `send_gate.held(k)`
+  the same behind the switch; TypeScript `holdOf(word) -> {state, why} | null` over the one subscription's word
+  (`hub.word`), `gate(hub, address)` behind the switch. Pure but for the switch; played from
+  `test/send-gate-cases.json` by both (the stream's cases are the service's: the engine reads `hc get` now).
+- **Holds:** `starting` (no status at turn 0, or idle at turn 0 with its first message not taken: Codex comes up idle,
+  and its trust screen isn't reported), `asking` (a prompt herdr-core reports), and in the service `not-known` (the
+  stream lost: an unknown word never clears the way). **Not the gate's:** working (the sender's own rule: held on
+  purpose, Codex's mid-turn hold, or queued by the agent), resting, gone (the send's refusal, as today).
+- **Where it is asked:** the engine's `send_or_hold` (held, as a busy agent's is) and `held_pass` (the overdue row says
+  why: "its agent hasn't begun yet"); the service's page send (`sendNow`: held for its turn, a later one behind it),
+  the held line (`drain`, Send now or not), the moment of typing (`sendBody`'s `asking`), `send-state` (`why`, in
+  words) and a reaction (refused, with why). `news_send` already holds on `NOT_YET` (layer 6), without the switch.
+- **What changes when on:** in the engine, only a starting agent (a blocked one was already held: `news.typing`'s
+  "asking", #12); in the service, a starting agent herdr-core doesn't refuse (#926 held only on its "still starting"
+  refusal) and a lost stream.
+- **Turned down:** typing on a not-known word (a lost stream hides a prompt that opened meanwhile); holding a working
+  agent's send in the gate (a mid-turn send is the agent's to queue: that rule stays its sender's); gating
+  `firstWhenIdle` (it is the first message's own fallback after a start screen, and the word says starting until
+  that message is taken, so it would wait forever).
+
+### The switch: `safe-delivery` (off)
+
+A plugin switch (`service/next.ts` PLUGINS, `offByDefault`), read only by the two gate modules (the guard). Off, every
+path decides as before: `test_send_gate.SendPaths`' and `send-gate.test.ts`' off cases pin today's typing into a
+starting agent. On after its Insiders proof; 9d's last pull request deletes the off path and the switch.
+
+### The guard (`test_repo.SendGateGuard`)
+
+- The switch is named only in the gate's two modules (and its PLUGINS row).
+- Every place that types into a terminal (herdr-core's send) is counted by file: `GATED` (asks the gate: `news.py`,
+  `actions.ts`) and `LEFT` (doesn't yet, each with why: `core/send.js`'s typing itself, the window's person send,
+  the herdr-core port, another machine's send, `main.ts`'s engine and job sends, a recap, a secret's line). A new
+  place fails it; 9d empties `LEFT` into the adapter's type-in.
+- Not covered here (9a's follow-up, 9d's): every move to `taken` and every resend through `judge`. Nothing moves a mark
+  yet; the outbox (7b) and settlement (9b) bring the marks.
+
+### Must-adds and must-keeps
+
+| Item | Test |
+|---|---|
+| A send to a starting agent is held, never typed, and goes in once when it has begun | `test_send_gate.SendPaths.test_on_a_message_to_a_starting_agent_is_held_then_goes_once_it_has_begun`; `send-gate.test.ts` "on: a send to a starting agent is held…" |
+| Idle at turn 0 is still starting (#444) | `test_on_idle_at_turn_0_with_its_first_message_not_taken_is_still_starting`; "on: Send now never types into a starting agent either" |
+| Never typed into a prompt (G9) | `test_a_message_to_an_asking_agent_is_held_never_typed_into_its_prompt_switch_on_or_off`; the table's asking cases |
+| Held in order, each once (#921's first two) | "on: a second message sent while the first waits for the start goes behind it, in order"; `starting-hold.test.ts` passes unchanged |
+| A lost stream never clears the way (promise 1, layer 6b's word) | "on: while the stream is lost, a resting word not known now holds the send" |
+| Its sender told why | `send-state`'s `why`; the overdue row's "starting" |
+| Off keeps today's behaviour | the off cases in both languages |
