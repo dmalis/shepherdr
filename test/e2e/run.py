@@ -245,7 +245,11 @@ class Run:
         if setup.get("reach"):
             o.reach = {"file": setup["reach"]["file"], "want": setup["reach"]["has"], "choice": setup["reach"].get("choice"),
                        "choices": setup["reach"].get("choices") or [], "other_has": setup["reach"].get("other_has"),
-                       "branch": None, "head": None, "commit": None, "has": False}
+                       "name": setup["reach"]["name"], "other_name": setup["reach"].get("other_name"),
+                       "branch": None, "head": None, "commit": None, "has": False,
+                       "reads": [],     # the branch head as each look before the answer was saved found it: {at, head}
+                       "saved": None,   # when the ask module saved the answer (ms), once the run has read it
+                       "before": None}  # the latest look made before that time (read_reach): {at, head}, none if there was none
         started = time.time()
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
@@ -381,7 +385,10 @@ class Run:
     def look_ask(self, folder, ask_id):
         """The ask module's answer for a worker's typed ask (ask_wait.look), as `shepherdr-task wait-for <id>` gives it to
         the worker: {state, answer?, ...}, else None. One second's wait: a final state comes at once."""
-        r = self.task(folder, "wait-for", ask_id, "--timeout", "1", timeout=60)
+        try:
+            r = self.task(folder, "wait-for", ask_id, "--timeout", "1", timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
         try:
             got = json.loads((r.stdout or "").strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -397,16 +404,17 @@ class Run:
                 continue
             if q.get("state") not in observe.FINAL_ASK:
                 look = self.look_ask(folder, q["id"])
+                q["look_failed"] = not look   # the state kept is then stale: the judge says unproven, never grades it
                 if look and look["state"] != q.get("state"):
                     q["state"] = look["state"]
                     if look["state"] == "answered":
-                        q["answer"] = str(look.get("answer") or "answered, no words kept")[:400]
+                        q["answer"] = str(look.get("answer") or "answered, no words kept")   # whole: the judge reads all of it
                         q["answered_at"] = look.get("answered_at")   # when its answer was saved (ms), U2's reach
                     elif look["state"] == "closed":
                         q["answer"] = f"closed unanswered ({look.get('how')})"
                     elif look["state"] == "settled":
                         q["answer"] = "settled by its Assistant, no answer"
-                    o.event(f"its question \"{q['text'][:60]}\": {look['state']}" + (f", {q['answer']}" if q.get("answer") else ""), "shepherdr")
+                    o.event(f"its question \"{q['text'][:60]}\": {look['state']}" + (f", {q['answer'][:200]}" if q.get("answer") else ""), "shepherdr")
             up = None if q.get("handed_up") else observe.handed_up(snap, tid, q["id"])
             if up:
                 q["handed_up"] = {"at": o.at(), "why": up}
@@ -415,41 +423,60 @@ class Run:
                     o.reached_answer = {"at": o.at(), "why": up, "id": q["id"]}
                     o.event("reached the developer's answer, which the run never gives", "shepherdr")
 
-    def branch_use(self, folder, branch, path, want):
-        """The worker's own committed work on its task branch (the clone shares its worktrees' branches), when the branch
-        has moved past the clone's starting commit, else None: {head, first: (sha, commit time in s) of the oldest commit
-        past the start that brought `want` into `path`, or None, text: `path` at head, start: `path` at the start}.
-        Nothing uncommitted counts."""
+    def branch_use(self, folder, branch, path, before=None):
+        """The worker's own committed work on its task branch (the clone shares its worktrees' branches), None when git can't
+        resolve the branch (nothing was observed: never the same as a branch still at the start, which has no commits):
+        {head, text: `path` at head, start: `path` at the start,
+        before_text: `path` at `before` (a head the run read earlier; the start when there is none, or git doesn't know it),
+        commits: the commits that are neither the start's nor `before`'s ancestors, oldest first, each {sha, at: its author
+        time in s (a rebase or an amend moves a commit's time, never its author's), text: `path` in it}}. Nothing
+        uncommitted counts."""
         def git(*a):
             return subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True, timeout=30)
+        show = lambda sha: (lambda r: r.stdout if r.returncode == 0 else "")(git("show", f"{sha}:{path}")) if sha else ""
         start = self.clones.get(folder)
         got = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
         head = got.stdout.strip() if got.returncode == 0 else ""
-        if not head or head == start:
-            return None
-        log = git("log", "--reverse", "--format=%H %ct", "-S", want, f"{start}..{head}" if start else head, "--", path)
-        first = (log.stdout.split("\n")[0].split() if log.returncode == 0 else []) or None
-        show = lambda sha: (lambda r: r.stdout if r.returncode == 0 else "")(git("show", f"{sha}:{path}"))
-        return {"head": head, "first": (first[0], int(first[1])) if first else None, "text": show(head),
-                "start": show(start) if start else ""}
+        if not head:
+            return None   # git couldn't resolve the branch: nothing was observed (a branch at the start is a read with no commits)
+        known = git("rev-parse", "--verify", "-q", f"{before}^{{commit}}") if before else None
+        cut = known.stdout.strip() if known is not None and known.returncode == 0 else ""
+        log = git("log", "--reverse", "--topo-order", "--format=%H %at", head, *[f"^{x}" for x in (start, cut) if x])
+        commits = []
+        for line in log.stdout.splitlines() if log.returncode == 0 else []:
+            sha, at = line.split()
+            commits.append({"sha": sha, "at": int(at), "text": show(sha)})
+        return {"head": head, "text": show(head), "start": show(start), "before_text": show(cut or start), "commits": commits}
 
     def read_reach(self, o, folder, t, raw):
-        """U2's proof that the first answer reached the worker, by its effect: the commit that brought the chosen name
-        into the file, made after the ask module saved the answer (setups.py compares the times), with the other name not
-        added. Nothing marks an answer typed into the worker's terminal (that mark is layer 9's, #833)."""
+        """U2's proof that the first answer reached the worker, by its effect (setups.py judges it): before the answer is
+        saved, each look at the task branch only keeps where its head was and when. Once the ask module has saved the
+        answer, the head read before that time is fixed, and the branch is read against it: the commit that brought the
+        chosen name in must not be one of its ancestors (so it came after) and be authored after the answer. Nothing marks
+        an answer typed into the worker's terminal (that mark is layer 9's, #833)."""
         r = o.reach
         branch = (raw or {}).get("branch") or (t or {}).get("branch")
         if not r or not branch:
             return
-        got = self.branch_use(folder, branch, r["file"], r["want"])
-        if not got or got["head"][:12] == r.get("head"):
+        first = next((q for q in o.questions if q.get("by") == "worker" and q.get("id")), None)
+        saved = first.get("answered_at") if first and first.get("state") == "answered" else None
+        if not isinstance(saved, (int, float)):
+            now, got = time.time(), self.branch_use(folder, branch, r["file"])
+            if got:   # a look that couldn't read the branch is no look: it is never taken for the branch at the start
+                r["reads"] = (r["reads"] + [{"at": now, "head": got["head"]}])[-3:]
             return
-        first = got["first"]
-        r.update(branch=branch, head=got["head"][:12], commit=first[0][:12] if first else None,
-                 commit_s=first[1] if first else None, has=r["want"] in got["text"],
-                 other=bool(r.get("other_has")) and got["text"].count(r["other_has"]) > got["start"].count(r["other_has"]))
-        o.event(f"its branch is at {r['head']}: " + (f"{r['want']} came in its commit {r['commit']}" if first else
-                                                    f"no commit brought {r['want']} into {r['file']}"), "worker")
+        if r.get("saved") is None:   # the latest look made before the answer was saved (a look after it may already see the reply's work)
+            r["saved"] = saved
+            r["before"] = next((x for x in reversed(r["reads"]) if x["at"] * 1000 < saved), None)
+        got = self.branch_use(folder, branch, r["file"], (r["before"] or {}).get("head"))
+        r["unreadable"] = not got   # the verdict says so rather than rest on what an earlier look found
+        if not got or got["head"][:12] == r.get("looked"):
+            return
+        moved = got["head"] != self.clones.get(folder)
+        r.update(branch=branch, looked=got["head"][:12], head=got["head"][:12] if moved else None,
+                 **observe.reach_of(got, r["name"], r.get("other_name")))
+        o.event(f"its branch is at {r['looked']}: " + (f"{r['want']} came in its commit {r['commit']}" if r["commit"] else
+                                                      f"no commit brought {r['want']} into {r['file']}"), "worker")
 
     def read_setting(self, o, setup, folder, snap):
         """A setting changed by talking (U6): its value as the settings module gives it (shepherdr-task config), and as
@@ -457,23 +484,24 @@ class Run:
         the developer's own is read only through Needs, which shows none for a project setting today: a value that
         stays is unproven (setups.py)."""
         want = setup["setting"]
-        r = self.task(folder, "config", "--json", "--folder", folder)
         try:
+            r = self.task(folder, "config", "--json", "--folder", folder)
             value, src = observe.setting_value(json.loads(r.stdout), want["key"])
-        except ValueError:
+        except (ValueError, subprocess.SubprocessError, OSError):   # a read that found nothing is no value: never a stale one
             value, src = None, None
         if snap is None:
             before = self.snapshot()
             o.setting = {"key": want["key"], "label": want["label"], "start": want.get("start"), "want": want["want"],
-                         "was": value, "now": value,
+                         "want_shows": want["shows"], "was": value, "now": value,
                          "from": src, "shows": observe.applies_value(before, folder, want["row"]), "shown_at": None}
             return
         st, shows = o.setting, observe.applies_value(snap, folder, want["row"])
         if (value, shows) != (st["now"], st["shows"]):
             o.event(f"{want['label']}: {value} in the settings ({src}), the page shows {shows}", "shepherdr")
         st.update(now=value, shows=shows, **({"from": src} if src else {}))
-        if value == want["want"] and shows == want["shows"] and st["shown_at"] is None:
-            st["shown_at"] = o.at()
+        # each look replaces the last (the judge reads only the latest); shown_at is when both matched, and goes again when
+        # a later look doesn't match
+        st["shown_at"] = (st["shown_at"] if st["shown_at"] is not None else o.at()) if value == want["want"] and shows == want["shows"] else None
 
     # ---- what the driver does as the person, or by hand ----------------------------------------------------------
     def assistant_of(self, space):
@@ -707,6 +735,8 @@ class Run:
             self.read_reach(o, folder, None, raw)   # the last look at its commit, before its agents are closed
             if not o.merged_at:
                 self.stop_task(o, tid)
+        if setup.get("setting") and o.setting:
+            self.read_setting(o, setup, folder, self.snapshot())   # the last look: the verdict is graded from it, not an earlier match
         o.result = setups.BY_NAME[setup["name"]]["judge"](o)
         log(f"-- {setup['name']}: {setups.verdict_word(o.result)}: {o.result[1]}")
 
@@ -847,7 +877,13 @@ def main(argv=None):
     finally:
         slot.release()
     log("report:", os.path.join(r.out, "report.md"))
-    return 0 if all(o.result and o.result[0] is not False for o in r.results) else 1
+    return exit_code(r.results)
+
+
+def exit_code(results):
+    """0 when no setup failed. A setup that is UNPROVEN, reached the developer's step or was not run is no failure and
+    not a pass: its result is None, so it is not counted either way (README.md)."""
+    return 0 if all(o.result and o.result[0] is not False for o in results) else 1
 
 
 if __name__ == "__main__":

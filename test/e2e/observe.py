@@ -2,6 +2,7 @@
 
 Pure helpers (no service, no GitHub) live here so test/tools/test_e2e.py can check them: trust-prompt reading, a
 question's fingerprint, the transitions between two task reads, and the hand-in's unproven lines."""
+import ast
 import os
 import re
 import sys
@@ -251,15 +252,58 @@ def handed_up(snapshot, task_id, ask_id):
     return None
 
 
+def definitions(text, name):
+    """The functions called `name` that the Python source `text` defines, each as its syntax tree's dump (formatting, comments
+    and line numbers left out): a `def` or `async def` of that name, anywhere in the file. A mention in a comment, a docstring
+    or a string is none, because only a parsed definition counts. None when the source doesn't parse: nothing can be told."""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError):
+        return None
+    return [ast.dump(n) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name]
+
+
+def reach_of(use, name, other_name):
+    """U2: what the worker's branch shows of the first answer, from run.branch_use's read (the commits that are not ancestors
+    of the head read before the answer was saved, oldest first, each {sha, at: its author time in s, text: its file}).
+    -> {commit, commit_s, has, other, already, unparsed}:
+    - commit: the oldest of those commits whose file defines `name` (a parsed definition); `already`: the head read before
+      the answer defined it, so the answer brought nothing in; `has`: the head still does;
+    - other: `other_name` has a definition at the head that the start didn't (a new one, or the old one rewritten);
+    - unparsed: what couldn't be parsed (the head, the start, the head read before, a commit up to the first with `name`):
+      no definition can be told from a string or a comment in it, so nothing is credited.
+    Whether the commit counts is the judge's: its author time against the answer."""
+    unparsed, first = [], None
+    for what, text in (("the head", use.get("text")), ("the start", use.get("start")), ("the head read before the answer",
+                                                                                       use.get("before_text"))):
+        if definitions(text, name) is None:
+            unparsed.append(what)
+    for c in use.get("commits") or []:
+        found = definitions(c.get("text"), name)
+        if found is None:
+            unparsed.append(f"commit {str(c.get('sha'))[:12]}")
+        if found:
+            first = c
+            break
+    head, start = definitions(use.get("text"), other_name) or [], definitions(use.get("start"), other_name) or []
+    return {"commit": first["sha"][:12] if first else None, "commit_s": first["at"] if first else None,
+            "has": bool(definitions(use.get("text"), name)),
+            "other": bool(other_name) and any(head.count(d) > start.count(d) for d in set(head)),
+            "already": bool(definitions(use.get("before_text"), name)), "unparsed": ", ".join(unparsed) or None}
+
+
 # ---- a setting changed by talking (U6) --------------------------------------------------------------------------
 
 def setting_value(config, key):
     """A setting's effective value for a folder and where it comes from, from `shepherdr-task config --json` (the settings
-    module's answer: settings_for and setting_sources): ("tasks.review_rounds" -> (2, "repo")), or (None, None)."""
+    module's answer: settings_for and setting_sources): ("tasks.review_rounds" -> (2, "repo")), or (None, None). A value from
+    the "default" layer, or with no source, is no read of the settings file (a file the settings module couldn't read gives
+    the defaults, whatever the run wrote there): the run writes the setting itself, so it is read, or nothing is."""
     section, _, name = str(key).partition(".")
     part = ((config or {}).get("settings") or {}).get(section)
     value = part.get(name) if isinstance(part, dict) else None
-    return value, ((config or {}).get("from") or {}).get(key)
+    src = ((config or {}).get("from") or {}).get(key)
+    return (None, None) if src in (None, "default") else (value, src)
 
 
 def applies_value(snapshot, folder, row):
