@@ -41,6 +41,16 @@ def cmd_where(args):
     say(args, {**loc, "slug": slug, "store": path, "prefix": st.prefix, "version": VERSION}, f"{loc['folder']}\n{path}")
 
 
+def left_out(archived):
+    """Layer 5 (#844, Feedback a85f87e2ee): what a list leaves out, said in words on every list it reads, its JSON too
+    (24 archived queued tasks looked gone in `list --json`) -> {"not_shown": words}, or nothing."""
+    if not archived:
+        return {}
+    one = archived == 1
+    return {"not_shown": f"{archived} archived task{'' if one else 's'} not shown: list --archived shows "
+                         f"{'it' if one else 'them'}"}
+
+
 def cmd_list(args):
     if args.all:
         folders = [d["folder"] for d in map(read_list, store_files()) if is_task_list(d)]
@@ -83,7 +93,7 @@ def cmd_list(args):
             if args.archived:
                 out.sort(key=lambda v: -(v.get("archived") or 0))
             groups.append({"folder": s.loc["folder"], "name": s.loc["name"], "kind": s.loc["kind"], "tasks": out,
-                           **({} if args.archived else {"archived": archived})})
+                           **({} if args.archived else {"archived": archived, **left_out(archived)})})
     if args.json:
         print(json.dumps(groups if args.all else groups[0]))
         return
@@ -95,8 +105,8 @@ def cmd_list(args):
                 print(("  " if args.all else "") + line(v))
         hidden = sum(1 for v in g["tasks"] if v["state"] == TaskState.DONE) if not args.archived else 0
         more = [f"{hidden} done"] if hidden and not args.all else []
-        if g.get("archived") and not args.all:
-            more.append(f"{g['archived']} archived: --archived lists them")
+        if g.get("not_shown"):
+            more.append(g["not_shown"])
         if more:
             print(f"({'; '.join(more)})")
         elif not g["tasks"] and not args.all:
