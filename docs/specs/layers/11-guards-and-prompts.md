@@ -1,0 +1,76 @@
+# Layer 11: guards and prompts only the developer answers
+
+Core rebuild, layer 11. Part of #847 and #850. Plan: [rebuild.md](../rebuild.md), "Layer 11"; the guard as it is:
+[docs/guard.md](../../guard.md); the prompts' word: [layer 6](6-agent-state.md) (`agent_word`, `PromptKind`); who may
+settle: [layer 10](10-authority-fan-out-and-wakeups.md) (`may_settle`, the Needs rule's row 1). Built with the repo's
+skills: **codebase-design** (one decision, one rule table, the PATH stand-in its adapter), **tdd** (today's refusals
+pinned as cases before the new path decides them). No separate design round: the developer chose speed (2026-12-03).
+
+## The parts
+
+| Part | What | State |
+|---|---|---|
+| **11, the decision** (this one) | `guard_intent.guard(command, caller) -> run | refuse(words) | hold(need)` with its rule table read by `shlex`; the PATH stand-in asks it behind the switch `guard-intent`, off; every prompt only the developer answers (trust, permission, sign-in, an agent's own menu) is held on any terminal, not only a reviewer's keys or an own menu; the Assistant guarded like a task (#349): its yes word no longer lets a command through | building |
+| 11b, the held command's ask | A hold raises a durable need (row 1, the developer's: `may_settle` from layer 10) with the developer's options (run it yourself, or leave it), #600's relay with a recommendation, a prompt in a runner's or end-to-end run stops that run under Needs you; the numbers (the prompt flow) | after 5b's `caller()` and 10's `may_settle` merge |
+| 11, contract | The stand-in's own sh rules deleted (the one-exact-line rules), the switch gone | once Insiders proved the switch on |
+
+## The interface
+
+`shepherdr_task/guard_intent.py`:
+
+- `guard(command, caller, env=None, look=None) -> Verdict`. `command` is an argv (what a PATH stand-in gets) or one
+  shell line (read with `shlex`). `caller` is a `Position` (the contract's: developer, assistant, staff); `look(t)`
+  gives terminal `t`'s herdr-core record and screen, for the prompt rule (None: nothing can be read, the rule passes).
+- `Verdict(kind, words, need)`: `kind` one of `RUN`, `REFUSE`, `HOLD`; `words` what the agent is told; `need` for a
+  hold, what the developer must answer: `{source: "prompt", asks: <PromptKind>, terminal}` for a prompt on screen,
+  `{source: "prompt", asks: "permission", command}` for a command only the developer may run.
+- `caller_of(env)`: the caller from the current check (the guard's own marks, set at launch): a task's terminal
+  (`SHEPHERDR_GUARD_SESSION`: its worker, reviewer or helper) is staff, an Assistant's (`SHEPHERDR_GUARD_LIVE`) is
+  the Assistant, a terminal with neither and no agent above it (`caller.agent_caller`) the developer. 5b's
+  `caller()` replaces this one function when it lands; nothing else here asks who calls.
+
+**Intent, not one line.** A command is unwrapped before any rule reads it: `env` (its assignments and options),
+`sudo`, `nohup`, `nice`, `timeout`, `setsid`, `stdbuf`, `command`, `exec`, `xargs`, and `sh|bash|zsh|dash -c
+<line>`, whose line is read with `shlex` and split at `;`, `&&`, `||`, `|` and `&` into commands, each judged. An
+assignment before a command (`HC_SESSION=x hc …`) is that command's environment. Options are read in any order, as
+`--opt value` or `--opt=value`. A word inside a quoted argument is never a command (the send-mail lesson: `grep
+"server stop" docs/guard.md` runs).
+
+**The rule table** (`RULES`): one row per intent, each a program set, a matcher over the unwrapped argv, and its
+verdict's words. The rows are today's refusals (docs/guard.md, "What it refuses"), each pinned as a case first, plus:
+- **A prompt only the developer answers, on any terminal:** `hc send|keys <t>` while `t`'s word (layer 6's
+  `agent_state` over its record and screen) is asking with a `PromptKind`: held, its need the prompt itself, which
+  already shows under Needs you as row 1. Today only an own menu (`_on-menu`) and a reviewer's or helper's `keys`
+  are refused.
+- **The Assistant like a task (#349):** with the switch on, `SHEPHERDR_GUARD_ASKED=1` no longer lets a command through
+  for any agent: a command only the developer may run is held, and the words say they run it from their own terminal.
+  An agent's own word that the developer asked is not evidence (5b's line: the caller is never an argument).
+
+**The adapter.** The stand-in (`guard.py`'s `SCRIPT`) asks `shepherdr-task _guard <program> <args…>` only when the
+switch is on (the guard folder holds the file `intent`, written by `guard_dir()` from the switch) and only for a call
+whose words could match a row (`RISKY`, generated from the table into the script, so the stand-in costs nothing for
+`hc ls`, `hc read` or a `cp` elsewhere: one Python start is about 0.26 s). Exit 0 runs it, 77 refuses or holds with
+the words on stderr; any other answer (an older shepherdr-task, a crash) falls back to today's sh rules, never open
+and never closed. Off, nothing changes.
+
+## Decided
+
+- **Part 1 doesn't raise a new need for a held command:** its need is returned and told to the agent; the durable
+  row and the developer's options need `may_settle` and `caller()` (11b). A prompt on screen is already a row-1 need.
+- **#717 and the send-mail guard** were the developer's own Claude Code hooks, not Shepherdr's: Shepherdr never edits
+  an agent's config (#285's road). What Shepherdr owns: `ready` pushes a task's branch itself (with lease), and the
+  intent rules never stop a read-only command over a word (cases below).
+- **Never pre-trust, skip or edit:** no rule here answers, skips or pre-empts a trust, permission or sign-in prompt;
+  the guard only stops agents from answering one.
+
+## Must-add and must-keep, each to a test
+
+| From | Test |
+|---|---|
+| Today's refusals and passes, pinned before the new path decides them | `test_guard_intent.Pinned`: every case of docs/guard.md's table through `guard()`, the same verdict as the sh rules |
+| Intent, not one exact line | `test_guard_intent.Intent`: wrapped (`sh -c`, `env`, `sudo`, `timeout`, `xargs`), reordered and `=` forms refused; read-only commands that name the words pass |
+| A prompt only the developer answers, on any terminal | `test_guard_intent.Prompts`: trust, permission, sign-in, menu held for a send or keys from any agent; a working or resting terminal passes; nothing readable passes |
+| The Assistant's terminal guarded like a task's (#349) | `test_guard_intent.Assistant`: the yes word holds with the switch on, passes off (today) |
+| The adapter: off changes nothing, on asks the decision, a broken answer falls back to the sh rules | `test_guard.IntentSwitch` |
+| One decision | `test_repo.OneGuardDecision`: only `guard_intent.py` holds the rule table; the stand-in's prefilter words come from it |
+| #844's must-keep: the developer's own Herdr terminal is theirs | 5b's (`caller()`); the guard is never on the developer's PATH, and `caller_of` reads no herdr-core label |
