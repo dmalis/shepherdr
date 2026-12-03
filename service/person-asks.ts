@@ -17,7 +17,7 @@ const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const ms = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 
 /** where an ask's answer is sent: its list's folder and machine, and its own id there; a setting request's setting (#928) */
-export interface AskWhere { folder: string; machine: string | null; ask: string; setting?: SettingAsk }
+export interface AskWhere { folder: string; machine: string | null; ask: string; setting?: SettingAsk; accepts?: true }
 
 /** each list's open asks, as the snapshot's (another machine's id and place carry its name), and where each one's
  *  answer goes, by its id */
@@ -39,13 +39,16 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
         ...(str(x.why) ? { why: str(x.why) } : {}),
         ...(choices.length ? { choices } : {}),
         ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
+        // layer 10d part 6 (Feedback ba8f231713): a Ready task's Accept it offers, by title only: the tap sends the card,
+        // and shepherdr-task runs the Accept bound to the record it kept (person_ask.accepts_of)
+        ...(x.accepts && typeof x.accepts === "object" && str(x.accepts.task) ? { accepts: { title: str(x.accepts.title) || str(x.accepts.task) } } : {}),
         // #928: a setting request, its setting in its Settings row's words (one shepherdr-task doesn't ask for stays a plain question)
         ...((s) => (s ? { setting: s } : {}))(x.setting ? settingAskOf(x.setting, folder, machine) : undefined),
         ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000),
           ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}),
           ...(ms(x.answered.retrying) ? { retrying: true as const } : {}) } } : {}) });
-      const setting = asks[asks.length - 1]!.setting;
-      where.set(id, { folder, machine, ask: own, ...(setting ? { setting } : {}) });
+      const { setting, accepts } = asks[asks.length - 1]!;
+      where.set(id, { folder, machine, ask: own, ...(setting ? { setting } : {}), ...(accepts ? { accepts: true as const } : {}) });
     }
   }
   return { asks: asks.sort((a, b) => a.at - b.at), where };
@@ -110,6 +113,13 @@ export async function answerAsk(b: any, run: Run, claimed: string | null = null)
   const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
   const w = id ? askWhere(id) : null;
   if (!w) return { ok: false, error: "That question isn't open any more." };
+  // layer 10d part 6 (Feedback ba8f231713): the card's one-tap Accept: only the card and its revision go, never a task,
+  // commit or pair from the page; shepherdr-task accepts what the card kept, refused once it moved
+  if (b.accept === true && w.accepts) {
+    if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
+    const out = outOf(await run(["ask-answer", w.ask, "--rev", String(b.rev), "--accept"], w.folder, w.machine));
+    return out.error ? { ok: false, error: out.error } : { ok: true };
+  }
   const text = typeof b.text === "string" ? b.text.trim() : "";
   if (!text) return { ok: false, error: "Nothing to send." };
   if (text.length > ANSWER_MAX) return { ok: false, error: `That's too long for an answer: keep it under ${ANSWER_MAX} characters.` };

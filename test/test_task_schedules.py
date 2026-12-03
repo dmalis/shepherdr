@@ -6495,6 +6495,28 @@ class AssistantWaitWords(unittest.TestCase):
         self.assertIn("needs the person", self.shown())
         self.assertIn("Needs you", self.listed())
 
+    def test_a_home_space_s_wait_is_everything_s_assistant_s(self):
+        """Layer 10d part 6 (Feedback 0cae0bc0ae, 90e1209ddc): a task in this machine's own ~ space tells its news to
+        Everything's Assistant beside it, so that Assistant owns its wait: With Shepherdr, never Needs you, though no
+        Assistant runs in the ~ space itself. With Everything's stopped too, it is the person's."""
+        import shepherdr_task.home as home
+        import shepherdr_task.launch as launch
+        from shepherdr_task.layout import work_home
+        here = [{"id": "home", "folder": work_home()}, {"id": "tilde", "folder": work_home()}]
+        self.edit(space="tilde")
+        everything = [True]
+        for p in (self.mock.patch.object(launch, "core_spaces", lambda: here),
+                  self.mock.patch.object(home, "assistant_in", lambda space: "t-every" if space == "home" and everything[0] else None)):
+            p.start()
+            self.addCleanup(p.stop)
+        show, lst = self.shown(), self.listed()
+        self.assertIn("the Assistant is on it: Merge it, or one targeted fix?", show)
+        self.assertNotIn("Needs you", lst)
+        self.assertIn("With Shepherdr", lst)
+        everything[0] = False
+        self.assertIn("needs the person", self.shown())
+        self.assertIn("Needs you", self.listed())
+
     def test_a_settled_hand_up_is_back_with_the_assistant(self):
         # the Assistant answered: its record keeps the hand-up settled, the wait not the person's
         t = self.task(self.ref)

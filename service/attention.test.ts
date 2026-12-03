@@ -102,6 +102,20 @@ test("an inferred wait is Shepherdr's: never red, never counted or pushed, until
   expect(none.snap.tasks[0].action).toMatchObject({ owner: "you", up: "no-shepherdr" });
 });
 
+test("a home (~) space's wait is Everything's Assistant's: quiet while it runs, the person's once it stops (layer 10d part 6)", () => {
+  // Feedback 0cae0bc0ae, 90e1209ddc: the ~ space runs no Assistant of its own; its news goes to Everything's beside it
+  const inferred = { id: "attention", chat: "T-1/worker", place: "p:box:tilde", task: "T-1", at: NOW - 5 * min, text: "Asked which colour", assistantFirst: true };
+  const tilde = place("p:box:tilde", "box", { shepherdr: "none", answeredBy: "p:box:root" });
+  const s = snapOf({ places: [...snapOf().places, tilde], tasks: [task("T-1", "p:box:tilde", { report: { msg: "Asked which colour" } })], needs: [inferred] });
+  const x = surfaces(s);
+  agree(x, 0);
+  expect(x.snap.tasks[0].action).toMatchObject({ owner: "shepherdr", kind: "wait" });
+  // Everything's Assistant stopped: nobody else settles it, the person's at once
+  const down = surfaces({ ...s, places: s.places.map((p: any) => (p.id === "p:box:root" ? { ...p, shepherdr: "stopped" } : p)) });
+  agree(down, 1);
+  expect(down.snap.tasks[0].action).toMatchObject({ owner: "you", up: "no-shepherdr" });
+});
+
 test("Paused (stopped by the person) is no one's: quiet, under Working, never counted", () => {
   const x = surfaces(snapOf({ tasks: [task("SHOP-5", "p:box:shop", { stopped: { by: "you" } })] }));
   agree(x, 0);

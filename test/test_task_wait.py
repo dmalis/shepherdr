@@ -1,0 +1,90 @@
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import argparse
+import contextlib
+import io
+import json
+import unittest
+from unittest import mock
+
+import test_task_schedules as ts
+from no_base_ci import setUpModule, tearDownModule  # noqa: F401,E402
+
+
+class WaitForATask(unittest.TestCase):
+    """Layer 10d part 6 (Feedback bd96aa3d5b): `shepherdr-task wait-for <another task's key>` waits until that task
+    lands or closes, read from its task list (Scheduled's real one on disk), never GitHub. What the waiting worker gets:
+    its exit code, the JSON on stdout and the line on stderr, naming the task by its title."""
+    run_cmd, add = ts.Scheduled.run_cmd, ts.Scheduled.add
+
+    def setUp(self):  # Scheduled's, then the task waited on
+        ts.Scheduled.setUp(self)
+        self.ref = self.add("Landing rules")["ref"]
+        self.edit(state="ready", pr={"number": 41})
+
+    def edit(self, **kw):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(self.ref).update(kw)
+            s.dirty = True
+
+    def wait(self, name=None, timeout=1, folder=None):
+        from shepherdr_task.helper_wait import cmd_wait_for
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cmd_wait_for(argparse.Namespace(name=name or self.ref, timeout=timeout, folder=folder))
+        return code, json.loads(out.getvalue()), err.getvalue()
+
+    def test_still_open_it_says_wait_again(self):
+        import shepherdr_task.task_wait as tw
+        with self.mock_sleep(tw):
+            code, got, err = self.wait()
+        self.assertEqual((code, got["why"], got["state"], got["pr"]), (3, "timeout", "open", 41))
+        self.assertIn('"Landing rules" hasn\'t landed in 1 s; it is still ready. Wait again', err)
+        self.assertNotIn(self.ref, err)
+
+    def test_landed_it_returns_at_once_to_rebase(self):
+        self.edit(state="done", merged=True)
+        code, got, err = self.wait()
+        self.assertEqual((code, got["why"], got["state"]), (0, "done", "landed"))
+        self.assertIn('wait-for: "Landing rules" landed: rebase on its base now.', err)
+
+    def test_it_lands_while_waiting(self):
+        import shepherdr_task.task_wait as tw
+        looks = []
+
+        def sleep(_s):
+            looks.append(1)
+            if len(looks) == 2:
+                self.edit(state="done", merged=True)
+        with mock.patch.object(tw.time, "sleep", sleep):
+            code, got, _ = self.wait(timeout=60)
+        self.assertEqual((code, got["state"], len(looks)), (0, "landed", 2))
+
+    def test_closed_without_landing_or_archived_is_gone(self):
+        self.edit(state="done", closed_unmerged=True)
+        code, got, err = self.wait()
+        self.assertEqual((code, got["state"]), (4, "closed"))
+        self.assertIn('"Landing rules" closed without landing', err)
+        self.edit(state="ready", closed_unmerged=False, archived=True)
+        code, got, _ = self.wait()
+        self.assertEqual((code, got["state"]), (4, "closed"))
+
+    def test_a_key_no_list_has_is_said(self):
+        code, got, err = self.wait(name="NOPE-9")
+        self.assertEqual((code, got["state"]), (4, "unknown"))
+        self.assertIn("no task list on this machine has that task", err)
+
+    def test_a_reviewer_s_name_still_waits_on_the_terminal(self):
+        """the helper names stay wait-for's first use: sd-833-review is never read as a task's key"""
+        from shepherdr_task.task_wait import KEY
+        from shepherdr_task.launch import HELPER
+        for name in ("sd-833-review", "sd-833-review-2", "shop-4-helper"):
+            self.assertTrue(HELPER.fullmatch(name), name)
+        self.assertTrue(KEY.fullmatch("SD-833") and KEY.fullmatch("shop-4"))
+        self.assertFalse(KEY.fullmatch("sd-833-review"))
+
+    def mock_sleep(self, tw):
+        return mock.patch.object(tw.time, "sleep", lambda s: None)
+
+
+if __name__ == "__main__":
+    unittest.main()

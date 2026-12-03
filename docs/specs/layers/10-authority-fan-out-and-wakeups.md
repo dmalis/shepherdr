@@ -17,7 +17,7 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
 | **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
 | **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows. Part 3: the readers' shadows and the pinned card, live | 9b, 10b | part 1: #979; part 2: #982; part 3 next |
-| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2: #986 (part 1's review items); part 3: #989 (the task's own conversation, heads-ups, a setting keyed by its own change); part 4: #990 (part 3's review items, the hand-up card); part 5: this pull request (part 4's review items, the hand-up's covers); part 6 next: stalls and the sweep (below) |
+| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2: #986 (part 1's review items); part 3: #989 (the task's own conversation, heads-ups, a setting keyed by its own change); part 4: #990 (part 3's review items, the hand-up card); part 5: #998 (part 4's review items, the hand-up's covers); part 6: this pull request (layer 10's Feedback problems 62 to 65); part 7 next: stalls and the sweep (below) |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
 and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
@@ -866,6 +866,111 @@ new brief, then another space; typed only for its own launch and switched on), `
   notices (8e), `project-at-rest` news (#696), reactions and switch offers.
 - The token rules' filter, coalescing and references, the budget replay, and setting news riding on the next message
   (next-turn) with its proof; `changed_by` from layer 13.
+
+## Part 10d, part 6: layer 10's Feedback problems (62 to 65)
+
+Cut (the brief: problems 62 to 65 of docs/specs/feedback-triage-2026-12-03.md first, as the developer sees them, then
+the stalls piece; one review round): the four problems, each a fix to today's live path, so none is behind
+`settlement` (a heads-up's record through `fan_send` stays behind it, as part 3 built it). Stalls, the sweep and
+their screen move whole to part 7 (below, and on #834).
+
+### 62: wait-for on another task (Feedback bd96aa3d5b; 56e9c3f4ef was built by the typed ask's wait)
+
+- `shepherdr-task wait-for <another task's key>` (`task_wait.py`) waits until that task **lands** (exit 0: its pull
+  request merged, or a task with nothing to merge finished) or **closes** without landing (exit 4: its pull request
+  closed, archived, removed, or no list here has it); still open after `--timeout`: exit 3. It reads that task's own
+  record in its task list on this machine, never GitHub (the tick reads the pull request already, so a wait spends
+  none of the account's budget). Named by its title in what it says. A reviewer's or helper's name keeps its meaning
+  (`sd-833-review` is never read as a key).
+- Turned down: polling GitHub (`gh pr view`) inside wait-for: a second reader of what the tick reads, and the shared
+  request budget. Another machine's task: not read here yet (says no list has it); a follow-up.
+- The review's edge cases for this layer (86df3bbcb2): 3, a settle reads Who decides as it stands, is
+  `test_settlement`'s `test_a_review_decision_reads_who_decides_as_it_stands_now`; 6, quiet tests' stall protection,
+  goes with the stall table in part 7. The row spans layers 9, 15, 16 and 17 too, so it isn't tied here.
+
+### 63: a home (~) space's waits are Everything's Assistant's (Feedback 0cae0bc0ae, 90e1209ddc)
+
+- **One rule:** `launch.told_in(space)`, the space whose Assistant hears a space's news and owns its waits: Everything's
+  for this machine's own ~ space beside it (3.2.8), else the space itself. The news pass routes by it (it was an inline
+  lambda there) and `show`/`list` ask whether that Assistant runs (`assistant_wait._running`).
+- **The app's twin:** the snapshot's ~ place carries `answeredBy: <Everything's id>` (service/compat.ts, from
+  `core/spaces.js`'s `tildeOf`/`everythingOf`); `attention.ts`'s `noShepherdr`, the one reader of "no Assistant
+  runs here", follows it. With Everything's Assistant stopped, the ~ wait is the developer's at once, said so.
+
+### 64: main moved (Feedback b31508bb21, d298e729b5, af6bebb92f)
+
+- **One word per branch state:** a task told of a collision hears nothing more while its branch stays at the tip it had
+  then (`told_tip`): a task its Assistant paused got one heads-up per merge, each asking to rebase now. Its branch
+  moves (a commit, a rebase) and a collision after is told anew. Turned down: holding heads-ups by a hold, which needs
+  the live hold command (8b, part 7); the tip needs no command and covers a pause in chat too.
+- **An early word:** a base move that still merges cleanly but changed files the branch changes (and the branch's
+  copy differs from the base's) is told once, at the agent's turn end, as heads-ups are: "Rebase early … so your checks
+  run on what you will ship, not at ready" (`github.overlap`, `heads_up.early_words`; its own mark `overlaps`, its own
+  tip `overlap_tip`, so an early word never silences the collision after it; a collision told silences both). With
+  `settlement` on it is a `heads-up` record of fact `base-overlaps`.
+- **Said on status:** while a collision stands (against the base as last fetched, no fetch), every `shepherdr-task
+  status` adds "Your branch conflicts with <base> now (<files>): rebase before your final checks; ready refuses it."
+- Not here: rebasing a task with no commits of its own by itself (9f64f20199), a file the brief names changing on main
+  (37c97ce2e1), and two tasks' drafts on a shared seam (9d0a6bee11): follow-ups, not tied.
+
+### 65: an Assistant's card offers a Ready task's Accept (Feedback ba8f231713; 61b65aaff0 was built in 10d part 1)
+
+- `alert --ask "<q>" --accept <task>`: the card keeps that Ready task's approval record as its own card shows it now
+  (`person_ask.accepts_of`: its key and title, `landing.card`'s commit and branch, a vision hold's pair) as `accepts`.
+- The card shows **Accept “<title>”** as its first chip (the recommended one when the Assistant gave no choices). The
+  tap sends only the card and its revision (`{type: person-ask, ask, rev, accept: true}`); the service passes
+  `ask-answer <id> --rev <rev> --accept`, never a task, commit or pair from the page.
+- `ask-answer --accept` checks the card as it showed (open, its revision), then runs that task's own Accept
+  (`merge_gate.cmd_accept` with `--card`, the kept commit and branch, a vision pair): a newer hand-in, another branch or
+  another pair is refused there (`landing.card_moved`, `vision_hold.refused`), nothing accepted and the card kept. Then
+  the card is answered ("Accept “<title>”") and its Assistant told, as any answer.
+- Why it is safe now: #756's hold took the Accept off because a card read before a change could accept another Ready
+  task. The card now names one task by its key, and that task's record as the card showed it; nothing the page sends
+  can point it elsewhere. Kept from #756: re-asked without `--accept`, a card offers none; a card saved before keeps
+  its old `accept` field ignored.
+- 61b65aaff0 (only a newer sequence replaces a pending setting): `fan_out._older`, played by
+  `protocol/cases/fan-out.json`'s "an older sequence replayed" case since part 1.
+
+### Proof
+
+`test_task_wait` (open, landed, landing while waiting, closed, archived, unknown, a reviewer's name),
+`test_task_schedules.AssistantWaitWords` (the ~ task's wait With Shepherdr while Everything's runs, the person's once
+it stops), `service/attention.test.ts` and `service/task-where.test.ts` (the ~ place's `answeredBy`, its wait quiet
+then the developer's), `test_task_delivery.ParallelCollisions` (a paused task told once over three merges and again
+once it moves; the early word once, none for files the branch already has as the base does, none for other files;
+status's line), `test_fan_send.HeadsUps`, `test_person_ask` (the bound Accept: refused on a newer hand-in and on a
+card asked again, accepted once, never another task; only the person), `service/person-asks.test.ts`,
+`web/plugins/open-asks/card.test.tsx`, the flow check. Screenshots of the card: `bun web/demo/shots.ts` on
+`?case=personask` (its `pa-merge` card), phone and desktop, light and dark.
+**Not proven here:** a vision-held task's Accept from the card (the pair is passed as the task's own card passes it;
+no test plays the vision hold through the card).
+
+### Its review round (three blockers fixed here)
+
+- **A re-ask raced the tap's Accept:** the card is now claimed (the Set's `claim`, CLAIM_MS) with the Accept's intent
+  (`accepting`) under its list's lock before the Accept runs, so a re-ask or withdrawal while it runs is refused
+  ("being set now") and only the task the card showed is accepted. A refused Accept frees the card.
+- **An Accept whose answer died:** one rule, `person_ask.accept_went_through` (the task's `accepted_at` at or after the
+  intent: it may still be Ready while its checks run). A tap again only answers it, never accepting twice; once the
+  dead tap's claim runs out, the news pass (`tell_pass`, `settle_accept`) closes the card as that Accept and tells its
+  Assistant, and a re-ask or withdrawal finds it answered. An intent whose Accept never went through is dropped.
+- **The early word's record with settlement on:** its payload is the contract's `base-moved` (an early word is a base
+  move; the newest per fact wins), its id keeps `base-overlaps`. No new fact in the contract.
+
+### Left for 10d, part 7 (also on #834)
+
+- **Stalls one per cause (8c), the stall display and the sweep's repair counts on screen, the tick's other rounds as
+  the sweep, every clock that drops, sends or closes removed:** one piece, with its UI, unchanged from part 6's plan
+  above (`news.py`'s `stall_of`/`late_wait`, `stalls.py`, `stall_history.py`, `queue_stall.py`, `tick.py`'s and
+  `automations.py`'s rounds); with it the review's edge case 6 (quiet tests and builds keep their protection).
+- Hold and resume to a scope (8b) once a live hold command exists; usage-limit notices (8e), `project-at-rest` news
+  (#696), reactions and switch offers; the token rules' filter, coalescing and references, the budget replay, and
+  setting news riding on the next message; `changed_by` from layer 13; part 5's follow-ups (#834).
+- From this part: wait-for on another machine's task; the Assistant's words naming wait-for's three waits.
+- From part 6's review: a pause (the Assistant's hold) silencing a first heads-up too, with a test through resume;
+  the early word for a base moved by a merge outside Shepherdr (the tick reads only `base_moved` and a heads-up owed);
+  a vision-held task's Accept from an Assistant's card showing the vision pair it approves, or sending the developer
+  to the task's card; wait-for reading an archived task's landing (today an archived landed task reads as closed).
 
 ## Part 10c: a project setting's request (#928)
 

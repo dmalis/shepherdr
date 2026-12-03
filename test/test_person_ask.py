@@ -1,7 +1,7 @@
 """Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756; shepherdr_task/person_ask.py):
 the Assistant's own question, `shepherdr-task alert "<q>" --ask`, a card under Needs you that returns at once; the
 person's answer, `ask-answer`, as one news line to that Assistant, held once and never recorded as delivered before it
-went. A Ready task's Accept stays on the task's own card, never here.
+went. A card may offer a Ready task's Accept, bound to the task's record as the card showed it (layer 10d part 6).
 
 On Scheduled's real task list on disk (test_shepherdr_task.py); hc, the caller's labels and delivery are faked. The
 card itself: web/shared/person-asks.test.ts."""
@@ -184,28 +184,121 @@ class PersonAsks(unittest.TestCase):
             s.dirty = True
         return ref
 
-    def test_the_card_never_accepts_a_task(self):
-        # Shepherdr's hold on #756: a stale card accepted another Ready task. The card takes only words now: neither
-        # the Assistant's alert nor the person's answer has an Accept, and a card saved before still merges nothing
+    def test_a_card_offers_a_tasks_accept_bound_to_what_it_showed(self):
+        """Layer 10d part 6 (Feedback ba8f231713): an Assistant's card that asks to Accept a task offers it in one tap
+        again. Shepherdr's hold on #756 still holds: a stale card never accepts another task or another commit. The
+        card keeps the task's approval record as it showed it; a newer hand-in since, or the card asked again since,
+        is refused with nothing accepted and the card kept."""
+        ref, other = self.ready("Dark theme"), self.ready("Light theme")
+        self.edit_task(ref, head="a" * 40)
+        self.refused(self.asked, "isn't Ready", "Nothing was asked.", q="Merge Sticker book?",
+                     accept_task=self.add("Sticker book", here=True)["ref"])
+        out = self.asked("Merge Dark theme?", accept_task=ref)
+        a = out["ask"]
+        self.assertEqual((out["accepts"]["task"], out["accepts"]["title"], out["accepts"]["commit"]), (ref, "Dark theme", "a" * 40))
+        shown = self.pa.rev_of(self.asks()[0])
+        # a newer hand-in since the card asked: refused, nothing accepted, the card still open
+        self.edit_task(ref, head="b" * 40)
+        self.refused(self.answered, "it is commit bbbbbbb", "nothing accepted", ask=a, accept=True, rev=shown)
+        self.assertEqual((self.task(ref)["state"], self.pa.is_open(self.asks()[0]), self.held), ("ready", True, []))
+        # asked again: the card shows the hand-in now; a tap on the card as it showed before is read again
+        self.asked("Merge Dark theme?", accept_task=ref)
+        self.refused(self.answered, "changed since you saw it", "Nothing was accepted.", ask=a, accept=True, rev=shown)
+        out = self.answered(a, accept=True, rev=self.pa.rev_of(self.asks()[0]))
+        self.assertEqual((out["how"], out["answer"]), ("accept", "Accept “Dark theme”"))
+        self.assertEqual((self.task(ref)["state"], self.task(other)["state"]), ("done", "ready"))
+        self.assertIn("The person answered your question “Merge Dark theme?”: Accept “Dark theme”", self.held[0][1])
+        self.refused(self.answered, "answered already", ask=a, accept=True, rev=self.pa.rev_of(self.asks()[0]))
+        # a card that offers no Accept takes only words; asked again without --accept, it offers none
+        b = self.asked("Merge Light theme?", accept_task=other)["ask"]
+        self.asked("Merge Light theme?")
+        x = next(x for x in self.asks() if x["id"] == b)
+        self.assertNotIn("accepts", x)
+        self.refused(self.answered, "doesn't offer a task's Accept", ask=b, accept=True, rev=self.pa.rev_of(x))
+        self.assertEqual(self.task(other)["state"], "ready")
+        self.refused(self.asked, "can't offer a task's Accept too", q="Merge Light theme?", accept_task=other,
+                     setting="review_rounds=2")
+
+    def test_a_re_ask_never_overtakes_an_accept_under_way(self):
+        """Part 6's review, its first blocker: the card asked again to offer another task while its tap's Accept runs.
+        The card is claimed before the Accept starts, so the re-ask is refused and only the task it showed is
+        accepted; the card is answered with that Accept."""
+        ref, other = self.ready("Dark theme"), self.ready("Light theme")
+        a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]
+        import shepherdr_task.merge_gate as mg
+        real, tried = mg.cmd_accept, []
+
+        def racing(ns):
+            with self.assertRaises(self.Fail) as e:
+                self.asked("Merge Light theme?", ask=a, accept_task=other)
+            tried.append(str(e.exception))
+            with self.assertRaises(self.Fail):
+                self.asked(q="", ask=a, settled=True)   # nor withdrawn
+            return real(ns)
+        with mock.patch.object(mg, "cmd_accept", racing):
+            out = self.answered(a, accept=True, rev=self.pa.rev_of(self.asks()[0]))
+        self.assertIn("being set now", tried[0])
+        self.assertEqual((out["answer"], self.task(ref)["state"], self.task(other)["state"]),
+                         ("Accept “Dark theme”", "done", "ready"))
+        x = self.asks()[0]
+        self.assertEqual((x["accepts"]["task"], "claim" in x, "accepting" in x), (ref, False, False))
+
+    def test_an_accept_whose_answer_died_still_reaches_its_assistant(self):
+        """Part 6's review, its second blocker: the task's Accept went through and the tap died before the answer was
+        saved. The card's intent, saved first, lets the news pass close the card as that Accept and tell its Assistant
+        once the dead tap's claim runs out, and a tap again only answers it, never accepting twice."""
         ref = self.ready("Dark theme")
-        for argv in (["alert", "Merge Dark theme?", "--ask", "--accept", ref], ["ask-answer", "0" * 12, "--accept"]):
-            code, _, err = self.cli(*argv, "--folder", self.folder)
-            self.assertEqual(code, 2, argv)
-            self.assertIn("unrecognized arguments: --accept", err)
-        a = self.asked("Merge Dark theme?")["ask"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:   # as a card from before kept it
-            s.data["person_asks"][0]["accept"] = {"task": s.key(s.find(ref)), "ref": ref, "name": "Dark theme"}
-            s.dirty = True
-        out = self.answered(a, "Yes, merge it")
-        self.assertEqual((out["how"], self.task(ref)["state"]), ("words", "ready"))
-        self.assertIn("The person answered your question", self.held[0][1])
-        # asked again, a card from before loses its Accept
-        b = self.asked("Merge Light theme?")["ask"]
+        a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]
+        rev = self.pa.rev_of(self.asks()[0])
+        with mock.patch.object(self.pa, "_answered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.answered(a, accept=True, rev=rev)
+        self.assertEqual((self.task(ref)["state"], self.pa.is_open(self.asks()[0]), self.held), ("done", True, []))
+        # while its claim holds, a tap again waits; the news pass leaves it to the tap
+        self.refused(self.answered, "being set now", ask=a, accept=True, rev=rev)
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertTrue(self.pa.any_untold(s.data), "the news pass reads a card whose Accept is under way")
+        later = self.pa.now() + self.pa.CLAIM_MS + 1
+        import shepherdr_task.merge_gate as mg
+        with mock.patch.object(self.pa, "now", lambda: later), \
+                mock.patch.object(mg, "cmd_accept", side_effect=AssertionError("accepted twice")):
+            # a tap again once the claim ran out: answered, its Assistant told, the task not accepted again
+            out = self.answered(a, accept=True, rev=rev)
+        self.assertEqual((out["answer"], self.pa.is_open(self.asks()[0])), ("Accept “Dark theme”", False))
+        self.assertIn("Accept “Dark theme”", self.held[0][1])
+
+    def test_a_died_accept_is_closed_by_the_news_pass(self):
+        """the same death with no tap again: the news pass closes the card as its Accept, told once; an Accept that
+        never went through (it died before) only drops its intent, the card offered as before"""
+        ref, other = self.ready("Dark theme"), self.ready("Light theme")
+        a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]
+        b = self.asked("Merge Light theme?", accept_task=other)["ask"]
+        import shepherdr_task.merge_gate as mg
+        with mock.patch.object(self.pa, "_answered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.answered(a, accept=True, rev=self.pa.rev_of(next(x for x in self.asks() if x["id"] == a)))
+        with mock.patch.object(mg, "cmd_accept", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.answered(b, accept=True, rev=self.pa.rev_of(next(x for x in self.asks() if x["id"] == b)))
+        later = self.pa.now() + self.pa.CLAIM_MS + 1
+        with mock.patch.object(self.pa, "now", lambda: later), self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.pa.tell_pass(s)
+        xa, xb = (next(x for x in self.asks() if x["id"] == i) for i in (a, b))
+        self.assertEqual((xa["answered"]["text"], xa["answered"]["how"]), ("Accept “Dark theme”", "accept"))
+        self.assertEqual([h[1].count("Accept “Dark theme”") for h in self.held], [1])
+        self.assertEqual((self.pa.is_open(xb), "accepting" in xb, "claim" in xb, self.task(other)["state"]),
+                         (True, False, False, "ready"))
+
+    def test_only_the_person_taps_accept(self):
+        ref = self.ready("Dark theme")
+        a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]
+        rev = str(self.pa.rev_of(self.asks()[0]))
+        code, _, err = self.cli("ask-answer", a, "--accept", "--rev", rev, "--folder", self.folder,
+                                env={"HC_TERMINAL_ID": "t5"})
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.task(ref)["state"], "ready")
+
+    def edit_task(self, ref, **kw):
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            next(x for x in s.data["person_asks"] if x["id"] == b)["accept"] = {"ref": ref}
+            s.find(ref).update(kw)
             s.dirty = True
-        self.asked("Merge Light theme?", ask=b)
-        self.assertNotIn("accept", next(x for x in self.asks() if x["id"] == b))
 
     def test_a_card_asked_again_since_is_read_again(self):
         # review of #756: a tap binds to the card's revision as it showed; asked again since, it is refused

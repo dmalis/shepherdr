@@ -74,3 +74,20 @@ test("3.2.8: a home-folder task is Everything's, never this computer's own ~ spa
   expect([a.place, a.also]).toEqual(["home", ["tilde"]]);
   expect([b.place, b.asked, b.also]).toEqual(["tilde", "tilde", ["home"]]);
 });
+
+test("layer 10d part 6: the ~ space's waits are Everything's Assistant's, which hears its news (Feedback 0cae0bc0ae)", () => {
+  const c = new Compat() as any;
+  c.terminalsOf = () => null;
+  c.terminalsAll = () => [];
+  c.agents = { cached: () => null, fresh: () => ({ sel: null, words: "", label: "", effort: "" }) };
+  c.assistantPick = () => null;
+  const both = [{ id: "tilde", name: "", folder: HOME, machine: null, assistant: null }, ...spaces];
+  const places = c.snapshot({ host: "mini", user: "me", machines: [], spaces: both, sections: [], rows: [] }).places;
+  const of = (id: string) => places.find((p: any) => p.id === id);
+  expect(of("tilde").answeredBy).toBe("home");
+  // Everything itself and every other space answer their own
+  expect([of("home").answeredBy, of("sp1").answeredBy]).toEqual([undefined, undefined]);
+  // one machine, no ~ space: nothing changes
+  const one = c.snapshot({ host: "mini", user: "me", machines: [], spaces, sections: [], rows: [] }).places;
+  expect(one.some((p: any) => p.answeredBy)).toBe(false);
+});

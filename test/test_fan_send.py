@@ -419,6 +419,32 @@ class HeadsUps(unittest.TestCase):
         self.pass_()
         self.assertEqual(len(self.sent), 1)
 
+    def test_an_early_word_is_a_base_moved_record_typed_once(self):
+        """Part 6's review, its third blocker: with settlement on, a clean base move that changed the branch's files is
+        recorded as the contract's `base-moved` (its own id) and typed once, never refused as invalid."""
+        b = self.b
+        self.write(b["worktree"], "app.txt", "title\nA\nend\n")   # B takes main's line: no collision left
+        self.commit(b["worktree"], "task 2 takes main's line")
+        self.write(self.other, "list.txt", "one\ntwo\nthree\n")
+        self.commit(self.other, "Seed the list (#700)")
+        self.git(self.other, "push", "-q", "origin", "main")
+        self.git(self.main, "fetch", "-q", "origin")
+        self.git(b["worktree"], "merge", "-q", "-X", "theirs", "-m", "take main", "origin/main")
+        self.write(self.other, "list.txt", "zero\none\ntwo\nthree\n")
+        self.commit(self.other, "List starts at zero (#701)")
+        self.git(self.other, "push", "-q", "origin", "main")
+        self.write(b["worktree"], "list.txt", "one\ntwo\nthree\nfour\n")
+        self.commit(b["worktree"], "task 2 adds four")
+        self.pass_()
+        self.pass_()
+        self.assertNotIn("heads_up_error", self.report)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("It still merges cleanly", self.sent[0][1])
+        [(mid, env, marks)] = self.records()
+        self.assertTrue(mid.startswith("heads-up:SHEP-2:base-overlaps:"), mid)
+        self.assertEqual((env["payload"]["fact"], env["payload"]["files"], marks),
+                         ("base-moved", ["list.txt"], {"worker:SHEP-2": "typed"}))
+
     def test_a_pass_that_dies_after_the_paste_never_types_it_again(self):
         class Died(BaseException):
             pass

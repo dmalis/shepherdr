@@ -88,6 +88,11 @@ def cmd_status(args):
     nxt = next_words(s, t) if t.get("state") == "running" else None
     if nxt:
         note += f" {nxt}"
+    # layer 10d part 6 (Feedback af6bebb92f): a branch that conflicts with its base, said while it works, not at ready
+    from .heads_up import status_words
+    clash = status_words(s, t)
+    if clash:
+        note += f" {clash}"
     say(args, {**v, "cut": shown != text, **({"queued": True} if queued else {}), **({"next": nxt} if nxt else {})},
         f"{s.name(t)}: {shown}"
         + (f" · {args.done}%" if args.done is not None else "")

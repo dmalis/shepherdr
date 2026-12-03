@@ -458,6 +458,8 @@ export class Compat {
     // what its row says it is in, as the window's Tasks: the space working in its list's folder, else the list's name
     // in the home folder here: Everything's, never this computer's own ~ space beside it (3.2.8) unless that one started it
     const tildeId = SPc.tildeOf(spaces, WORK_HOME)?.id;
+    // layer 10d part 6 (Feedback 0cae0bc0ae): the ~ space's news goes to Everything's Assistant, which owns its waits
+    const everyId = tildeId ? SPc.everythingOf(spaces, WORK_HOME)?.id : undefined;
     // dmalis/shepherdr#131: a space made at a symlink holds its folder by its real path too, the path shepherdr-task keeps
     // (this machine's spaces: another's can't be resolved here); a space at the exact path comes first
     const sameFolder = (s: (typeof spaces)[number], f: string | null | undefined) => !!f && (s.folder === f || (!s.machine && realFolder(s.folder) === f));
@@ -494,7 +496,7 @@ export class Compat {
       // machine's too, as its own window shows it); the space's folder until it has one
       const live = ak?.foreground?.cwd ?? ak?.cwd;
       const cwd = live ? (s.machine ? SPc.tilde(live) : shortHome(live)) : null;
-      return { id: s.id, name, ...(!s.name || s.name === "~" ? { unnamed: true } : {}), ...(s.icon ? { emoji: s.icon } : {}),...(s.git ? { git: s.git.linked ? "linked" : "main", repo: s.git.repo, gitName: s.git.name, branch: s.git.branch ?? null } : {}), ...(s.git?.linked ? { worktree: true } : {}), machine: s.machine ?? host, level: 0, status: AGENT[s.assistantStatus] ?? "idle", shepherdr: !s.assistant ? "none" : s.assistantStatus === "stopped" ? "stopped" : "running", chat: key, header, where, folder: s.folder, ...((r) => (r ? { real: r } : {}))(s.machine ? null : realFolder(s.folder)), ...(cwd ? { cwd } : {}), store: artifactStore(s as any), ...((s as any).changedAt ? { changedAt: (s as any).changedAt } : {}), ...((a) => (a ? { agent: a } : {}))(this.placeAgent(s, key)), ...((s as any).held > 0 ? { held: (s as any).held } : {}) };
+      return { id: s.id, name, ...(!s.name || s.name === "~" ? { unnamed: true } : {}), ...(s.icon ? { emoji: s.icon } : {}),...(s.git ? { git: s.git.linked ? "linked" : "main", repo: s.git.repo, gitName: s.git.name, branch: s.git.branch ?? null } : {}), ...(s.git?.linked ? { worktree: true } : {}), machine: s.machine ?? host, level: 0, status: AGENT[s.assistantStatus] ?? "idle", shepherdr: !s.assistant ? "none" : s.assistantStatus === "stopped" ? "stopped" : "running", ...(s.id === tildeId && everyId ? { answeredBy: everyId } : {}), chat: key, header, where, folder: s.folder, ...((r) => (r ? { real: r } : {}))(s.machine ? null : realFolder(s.folder)), ...(cwd ? { cwd } : {}), store: artifactStore(s as any), ...((s as any).changedAt ? { changedAt: (s as any).changedAt } : {}), ...((a) => (a ? { agent: a } : {}))(this.placeAgent(s, key)), ...((s as any).held > 0 ? { held: (s as any).held } : {}) };
     });
 
     // every agent's own helper agents (SHEP-54): their chats open by t:<address>

@@ -1503,14 +1503,44 @@ def collision(s, task, fetch=False):
     files = list(dict.fromkeys(f for f in r.stdout.splitlines()[1:] if f.strip()))
     if not files:
         return None
-    mb = git(main, "merge-base", ref, tip)[1]
+    return _where(s, task, main, ref, tip, git(main, "merge-base", ref, tip)[1], files)
+
+
+def _where(s, task, main, ref, tip, mb, files):
+    """What a heads-up names of files its base changed since its branch started: the base's commits there, the
+    tasks that merged them, its newest commit, and the branch's tip it was read at (layer 10d part 6: one word per
+    branch state)."""
     log = git(main, "log", "--format=%h%x09%s", f"{mb}..{ref}", "--", *files[:50])[1] if mb else ""
     commits = [line.split("\t", 1) for line in log.splitlines() if "\t" in line][:10]
     by = list(dict.fromkeys(x for _, subject in commits if (x := merged_by(s, subject))))
     short = ref.replace("refs/remotes/", "").replace("refs/heads/", "")
     return {"base": task.get("base") or "main", "ref": short, "sha": git(main, "rev-parse", ref)[1], "files": files,
-            "commits": commits, "by": by,
+            "commits": commits, "by": by, "tip": tip,
             "newest": git(main, "log", "-1", "--format=%h %s", ref)[1]}  # dmalis/shepherdr#533: the heads-up names it
+
+
+def overlap(s, task):
+    """Layer 10d part 6 (Feedback d298e729b5): its branch still merges cleanly with its base's newest (as last
+    fetched), but the base changed files its branch changes too -> collision()'s shape for those files, else None (no
+    overlap, the base already in its branch, or git couldn't tell). The early word to rebase before the final checks."""
+    main, br = s.loc["folder"], task.get("branch")
+    ref = base_tip_ref(s, task, False) if br else None
+    if not ref:
+        return None
+    ok, tip, _ = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")
+    if not (ok and tip) or git(main, "merge-base", "--is-ancestor", ref, tip)[0]:
+        return None
+    ok, mb, _ = git(main, "merge-base", ref, tip)
+    if not (ok and mb):
+        return None
+    ok1, mine, _ = git(main, "diff", "--name-only", f"{mb}..{tip}")
+    ok2, theirs, _ = git(main, "diff", "--name-only", f"{mb}..{ref}")
+    ok3, apart, _ = git(main, "diff", "--name-only", ref, tip)   # a file the branch already has as the base has it: nothing to rebase
+    if not (ok1 and ok2 and ok3):
+        return None
+    both = set(f for f in mine.splitlines() if f.strip()) & set(apart.splitlines())
+    files = list(dict.fromkeys(f for f in theirs.splitlines() if f in both))
+    return _where(s, task, main, ref, tip, mb, files) if files else None
 
 
 def merges_cleanly(s, task):

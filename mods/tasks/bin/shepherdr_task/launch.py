@@ -753,6 +753,16 @@ def tilde_of(spaces):
     return "tilde" if "tilde" in there else (there[0] if there else None)
 
 
+def told_in(space, spaces=None):
+    """The space whose Assistant hears space's news and owns its waits (3.2.8): Everything beside this machine's own ~
+    space for that ~ space, else the space itself. The one rule the news pass and show/list read (layer 10d part 6,
+    Feedback 0cae0bc0ae: a ~ task's wait went to Everything's Assistant but counted as the person's; the app's twin is
+    the place's `answeredBy`, service/compat.ts)."""
+    spaces = core_spaces() if spaces is None else spaces
+    tilde, every = tilde_of(spaces), everything_of(spaces)
+    return every if tilde and every and space == tilde else space
+
+
 def _inside(path, top):
     p, t = os.path.realpath(os.path.expanduser(path)), os.path.realpath(os.path.expanduser(top))
     return p == t or p.startswith(t.rstrip("/") + "/")

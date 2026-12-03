@@ -561,7 +561,8 @@ def main():
             id=False)
     c.add_argument("name", help="its reviewer or helper's terminal name (<your task's key, lower case>-review), or any "
                                 "reviewer or helper your task started; or your own question's wait id (shepherdr-task "
-                                "ask printed it): it says when it is queued and delivered, and returns its answer")
+                                "ask printed it): it says when it is queued and delivered, and returns its answer; or "
+                                "another task's key (SHOP-4): it returns once that task lands or closes")
     from .wait_words import WAIT_S  # #584: the one wait, in the same words everywhere
     c.add_argument("--timeout", type=int, default=WAIT_S, help=f"seconds to wait at most (default {WAIT_S}: it fits a "
                                                               "CLI's 2-minute command limit; run it again on exit 3)")
@@ -589,7 +590,10 @@ def main():
                 "Your own question's wait id: it says on stderr when the question is queued (your Assistant can't take\n"
                 "it yet) and when it is delivered, and prints the question's state as JSON (\"answer\": its words).\n"
                 "Exit 0: answered or settled; 3: no answer yet (wait again, or end your turn: the answer comes as a\n"
-                "<shepherdr-answer> message); 4: it closed unanswered, or no task list has it; 1: not your task's.")
+                "<shepherdr-answer> message); 4: it closed unanswered, or no task list has it; 1: not your task's.\n\n"
+                "Another task's key (SHOP-4, on this machine): it reads that task's list, never GitHub, and prints its\n"
+                "state as JSON. Exit 0: it landed (its pull request merged): rebase now; 3: not yet (wait again, or end\n"
+                "your turn); 4: it closed without landing, or no task list here has it.")
     c = cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
     # dmalis/shepherdr#617: past the Assistant's allowance the decision goes to the person, this first in its words
     c.add_argument("--why", help="your recommendation in a line: the person reads it if the settings allow you no more rounds")
@@ -639,8 +643,12 @@ def main():
                    help="with --ask: a project setting only the developer changes and the value you recommend "
                         "(review_rounds=2, must_fix=blocker, merge=checks, decides, proof, review_not_green, ban_risk); "
                         "its card shows the value now and closes when they answer or the setting changes")
+    # layer 10d part 6 (Feedback ba8f231713): one tap on the card accepts a Ready task, bound to what the card showed
+    c.add_argument("--accept", dest="accept_task", metavar="TASK",
+                   help="with --ask: a Ready task of this list its card offers to accept in one tap (its Accept merges "
+                        "only the commit and branch the task's own card shows now, refused once either changed)")
     c = cmd("ask-answer", cmd_ask_answer, "the person: answer an Assistant's question card (alert --ask): ask-answer <id> "
-            "\"<the answer>\" (a Ready task's Accept stays on its own card). Never from an agent's terminal", id=False)
+            "\"<the answer>\", or --accept on a card that offers a task's Accept. Never from an agent's terminal", id=False)
     c.add_argument("ask_id", help="the question's id")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to the space's Assistant")
     c.add_argument("--text", dest="text_opt", metavar="WORDS",
@@ -654,6 +662,8 @@ def main():
                         "value it was asked over, no other Set under way); answers nothing; prints the claim")
     c.add_argument("--claimed", metavar="CLAIM", help="the Set's own answer, for the card its claim holds")
     c.add_argument("--release", metavar="CLAIM", help="the Set's write was refused: free the card its claim holds")
+    c.add_argument("--accept", action="store_true",
+                   help="a card that offers a task's Accept: accept it (with --rev), only as the card showed it")
     # Stalls 2d (docs/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")

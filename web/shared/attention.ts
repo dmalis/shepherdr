@@ -187,7 +187,10 @@ export function staleOf(snap: Pick<AttentionSnap, 'machines'>, machine: string |
  *  (its machine out of reach, a space the snapshot doesn't list, one from before spaces said) keeps the wait Shepherdr's,
  *  quiet, as such waits were before this list. */
 export function noShepherdr(snap: AttentionSnap, place: string): boolean {
-  const p = place ? snap.places.find((x) => x.id === place) : undefined
+  const at = place ? snap.places.find((x) => x.id === place) : undefined
+  // layer 10d part 6 (Feedback 0cae0bc0ae): a space whose news another space's Assistant hears (this machine's own ~
+  // space: Everything's) is that Assistant's to settle
+  const p = at?.answeredBy ? snap.places.find((x) => x.id === at.answeredBy) : at
   if (!p || staleOf(snap, p.machine)) return false
   return p.shepherdr === 'stopped' || p.shepherdr === 'none'
 }
