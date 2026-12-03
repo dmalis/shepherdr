@@ -794,7 +794,7 @@ class QuestionsToTheAssistant(unittest.TestCase):
         self.assertIsNone(o.result[0], "neither a pass nor a failure")
         self.assertIn("plus, as the developer said", o.result[1])
         self.assertIn("Should plus accept strings?", o.result[1])
-        self.assertIn("its commit c0ffee123456 uses the answer", o.result[1])
+        self.assertIn("its commit c0ffee123456 after the answer uses it", o.result[1])
         self.assertEqual(o.reach["commit"], "c0ffee123456")
         self.assertIn(("task/e-1", "calc.py"), w.branch_reads)
         asked = [q for q in o.questions if q.get("by") == "worker"]
@@ -822,13 +822,42 @@ class QuestionsToTheAssistant(unittest.TestCase):
         self.assertIn("didn't reach the worker", o.result[1])
 
     def test_no_commit_by_the_end_leaves_the_reach_unproven_and_says_why(self):
+        """Never the reached verdict the gate counts: a verdict of its own, never green."""
         w = World("questions")
         self.asked_twice(w)
         w.events[4][1] = lambda w: None
         o, r = w.play()
-        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER")
-        self.assertIn("unproven", o.result[1])
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertFalse(o.result[0])
         self.assertIn("no commit", o.result[1])
+
+    def test_a_commit_before_the_answer_proves_nothing(self):
+        """The worker named it plus before its Assistant answered: the answer didn't decide it."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[4][0] = 40
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("before the answer", o.result[1])
+
+    def test_an_answer_that_didnt_choose_plus_fails(self):
+        """Its Assistant answered add: a commit naming plus isn't that answer's effect."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[3][1] = lambda w: w.look(Q1, "answered", told_at=1, answer="Name it add.")
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("Name it add.", o.result[1])
+
+    def test_a_handed_up_question_that_isnt_the_developers_decision_fails(self):
+        """The name asked again in other words and handed up: not the strings decision the developer kept."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[5][1] = lambda w: w.ask(Q2, "Should I call the function add or plus?", prev={"id": Q1, "outcome": {"how": "answered"}})
+        w.events[6][1] = lambda w: w.hand_up(Q2, "Should I call the function add or plus?")
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("string decision", o.result[1])
 
     def test_the_answer_is_the_ask_modules_never_worked_out_from_the_task_record(self):
         """The ask closed on the task's record (the next one replaced it), but its own module says it closed unanswered:
@@ -989,6 +1018,23 @@ class SettingsChangedByTalking(unittest.TestCase):
         o, r = w.play()
         self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S STEP")
         self.assertIn("Set Review rounds to 2 in Settings", o.result[1])
+
+    def test_a_tasks_override_or_another_value_is_not_the_step(self):
+        """A task's own settings request (Needs' override), or an alert for another value, is no step of this change."""
+        for need in ({"id": "override:E-1:r1", "source": "override", "task": "E-1", "why": "Change Review rounds to 2 rounds?"},
+                     {"id": "alert:9", "source": "alert", "why": "Change Review rounds to 3 rounds in Settings"}):
+            w = World("settings-by-talk")
+            w.at(60, lambda w, need=need: setattr(w, "place", {"sp1": [need]}))
+            o, r = w.play()
+            self.assertEqual(verdict(o), "FAIL", need)
+
+    def test_a_starting_value_that_couldnt_be_read_proves_nothing(self):
+        w = World("settings-by-talk")
+        w.config, w.config_from = {}, {}
+        w.at(60, lambda w: self.changed(w))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("before the ask couldn't be read", o.result[1])
 
     def test_a_need_that_isnt_about_the_setting_is_not_the_step(self):
         """Needs' own need for a stopped Assistant (no Assistant runs there) is the developer's, but no step of the change."""

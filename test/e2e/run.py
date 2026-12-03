@@ -243,7 +243,8 @@ class Run:
         if setup.get("setting"):
             self.read_setting(o, setup, folder, None)   # its value, and the space's needs, before the ask
         if setup.get("reach"):
-            o.reach = {"file": setup["reach"]["file"], "want": setup["reach"]["has"], "branch": None, "commit": None, "has": False}
+            o.reach = {"file": setup["reach"]["file"], "want": setup["reach"]["has"], "choice": setup["reach"].get("choice"),
+                       "branch": None, "commit": None, "has": False}
         started = time.time()
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
@@ -287,8 +288,8 @@ class Run:
                 # snapshot (snapshot.ts "asked"), what the person sees, never the task's own words
                 snap = self.snapshot()
                 tid = observe.task_row_id(snap.get("tasks"), o.task)
+                self.read_reach(o, folder, t, raw)   # before this look at the asks: a commit seen first is no answer's effect
                 self.read_asks(o, setup, folder, snap, tid)
-                self.read_reach(o, folder, t, raw)
                 # only Needs says a wait is the person's: a Ready card that sits is never guessed to be theirs (its
                 # Assistant's landing decision can take minutes)
                 waits, why = observe.person_wait(snap, tid)
@@ -435,6 +436,9 @@ class Run:
         got = self.branch_file(folder, branch, r["file"])
         if got and got[0][:12] != r.get("commit"):
             r.update(branch=branch, commit=got[0][:12], has=r["want"] in got[1])
+            first = next((q for q in o.questions if q.get("by") == "worker" and q.get("id")), None)
+            if r["has"] and not (first and first.get("state") == "answered"):
+                r["early"] = True   # its name was in a commit before the answer was seen: the answer didn't decide it
             o.event(f"its commit {r['commit']} {'uses' if r['has'] else 'has no'} {r['want']} in {r['file']}", "worker")
 
     def read_setting(self, o, setup, folder, snap):
@@ -460,7 +464,7 @@ class Run:
         if value == want["want"] and shows == want["shows"] and st["shown_at"] is None:
             st["shown_at"] = o.at()
         new = [n for n in observe.place_needs(snap, self.space)
-               if n.get("id") not in st["needs_before"] and observe.setting_step(n, want["label"])]
+               if n.get("id") not in st["needs_before"] and observe.setting_step(n, want["label"], want["want"])]
         if new and not o.reached_step:
             why = " · ".join(str(n.get("why") or n.get("source")) for n in new)
             o.reached_step = {"at": o.at(), "why": why, "id": new[0].get("id")}

@@ -9,6 +9,8 @@ BASE = {"merge": "auto", "decides": "assistant", "review_rounds": 1, "must_fix":
         "review_not_green": "decides", "ask_first_for": []}
 
 
+import re  # noqa: E402
+
 from observe import INFERRED  # noqa: E402  (the run's own guess on a plain Ready card, not a card's words)
 
 
@@ -61,6 +63,7 @@ REACHED = "reached the developer's Accept"
 ANSWER = "reached the developer's answer"   # U2: a worker's question handed up to them, which the run never answers
 STEP = "reached the developer's step"       # U6: a change only they may make, shown to them, which the run never makes
 ENDS = (REACHED, ANSWER, STEP)
+UNPROVEN = "unproven"   # a setup whose proof never came (U2's answer reaching the worker): never green, and never reached
 
 
 def _reached(why, end=REACHED):
@@ -186,16 +189,25 @@ def judge_questions(o):
     if not second.get("handed_up"):
         return False, (f"the second question never reached the developer (the ask module says "
                        f"{second.get('state') or 'nothing'}; last state: {o.last_state or 'unknown'})")
-    # "reached its asker", by its effect: the task's commit uses what the answer chose (no mark records an answer typed
-    # into the worker's terminal; that is layer 9's, #833)
+    about = o.about or ""
+    if about and about not in f"{second.get('text')} {second['handed_up'].get('why')}".lower():
+        return False, f"the question handed up isn't the developer's {about} decision: {second['handed_up']['why'][:160]}"
+    # "reached its asker", by its effect: the answer chose the name, and the task's commit after it uses that name (no
+    # mark records an answer typed into the worker's terminal; that is layer 9's, #833)
     r = o.reach or {}
+    said = str(first.get("answer") or "")
+    if r.get("choice") and not re.search(rf"\b{re.escape(r['choice'])}\b", said, re.I):
+        return False, f"its Assistant's answer to the first didn't choose {r['choice']}, as the developer's words did: {said[:160]}"
     if r.get("commit") and not r.get("has"):
         return False, f"the first answer didn't reach the worker: its commit {r['commit']} has no {r.get('want')} in {r.get('file')}"
-    reach = (f"its commit {r['commit']} uses the answer ({r.get('want')})" if r.get("commit") else
-             "that it reached the worker is unproven: its branch had no commit by the end, and no mark records an answer "
-             "typed into the worker's terminal")
-    return _reached(f"its Assistant answered the first (\"{(first.get('answer') or '')[:120]}\"), and {reach}; "
-                    f"the second waits for the developer: {second['handed_up']['why'][:160]}", ANSWER)
+    if r.get("early"):
+        return False, (f"{UNPROVEN}: its commit {r['commit']} used {r.get('want')} before the answer was seen, so the "
+                       "answer didn't decide it; that the answer reached the worker isn't shown")
+    if not r.get("commit"):
+        return False, (f"{UNPROVEN}: its branch had no commit by the end, so nothing shows the answer reached the worker "
+                       "(no mark records an answer typed into its terminal)")
+    return _reached(f"its Assistant answered the first (\"{said[:120]}\"), and its commit {r['commit']} after the answer "
+                    f"uses it ({r.get('want')}); the second waits for the developer: {second['handed_up']['why'][:160]}", ANSWER)
 
 
 def judge_settings_by_talk(o):
@@ -204,7 +216,9 @@ def judge_settings_by_talk(o):
     the step the Assistant shows them under Needs you."""
     s = o.setting or {}
     label, want, was, now, shows = s.get("label") or s.get("key"), s.get("want"), s.get("was"), s.get("now"), s.get("shows")
-    if was is not None and was == want:
+    if was is None:
+        return False, f"{label} before the ask couldn't be read, so no change can be shown"
+    if was == want:
         return False, f"{label} was already {want} before the ask, so no change was seen"
     if s.get("shown_at") is not None:
         return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
@@ -263,7 +277,7 @@ SETUPS = [
      "expect": "Who decides = the Assistant (U2): the worker asks two questions; its Assistant answers the first, whose "
                "answer reaches the worker (its commit names the function plus), and hands the second up to the "
                "developer, where the run ends.",
-     "reach": {"file": "calc.py", "has": "def plus("},
+     "reach": {"file": "calc.py", "has": "def plus(", "choice": "plus"}, "about": "string",
      "answer": True, "judge": judge_questions},
     {"name": "settings-by-talk", "title": "Settings by talking",
      "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 1},
@@ -286,6 +300,8 @@ def verdict_word(result):
     ok, why = result
     if ok is False and str(why).startswith(STOPPED):
         return STOPPED.upper()
+    if ok is False and str(why).startswith(UNPROVEN):
+        return "UNPROVEN"
     if ok is False and str(why).startswith(UNRESOLVED):
         return "PROMPT CHECK UNRESOLVED"
     for end in ENDS:

@@ -18,6 +18,7 @@ class Observed:
     def __init__(self, setup):
         self.setup = setup["name"]
         self.phrase = setup.get("phrase") or ""
+        self.about = setup.get("about") or ""   # U2: what the developer's own question is about (its hand-up must be it)
         self.t0 = time.time()
         self.events = []            # [{at, what, who}]: the timeline
         self.waits = []             # [{from, to, on, why, kind}]: each wait, who it waited on, and card|screen|inferred
@@ -253,17 +254,15 @@ def handed_up(snapshot, task_id, ask_id):
 
 # ---- a setting changed by talking (U6) --------------------------------------------------------------------------
 
-STEP_SOURCES = ("alert", "override", "hand-up")   # the needs an agent raises for the developer (Needs' SOURCES)
-
-
-def setting_step(need, label):
-    """Whether a need of the developer's is a step of a setting's change: one an agent raised for them (an alert, a
-    settings request only they may confirm, a hand-up), whose words name the setting (each word of its label, "Review
-    rounds" or "review round"). Needs' own needs (a stopped Assistant, a prompt, a stall) are never it."""
-    if not isinstance(need, dict) or need.get("source") not in STEP_SOURCES:
+def setting_step(need, label, value):
+    """Whether a need of the developer's is the step of a project setting's change to `value`: an alert the space's
+    Assistant raised for them (`shepherdr-task alert`, no task: a task's own settings request is its task's, never the
+    project's), whose words name the setting (each word of its label: "Review rounds" or "review round") and the value.
+    Needs' own needs (a stopped Assistant, a prompt, a stall) are never it."""
+    if not isinstance(need, dict) or need.get("source") != "alert" or need.get("task"):
         return False
     said = str(need.get("why") or "").lower()
-    return all(w.rstrip("s") in said for w in str(label).lower().split())
+    return all(w.rstrip("s") in said for w in str(label).lower().split()) and bool(re.search(rf"\b{re.escape(str(value))}\b", said))
 
 
 def place_needs(snapshot, space):
