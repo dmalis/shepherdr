@@ -315,6 +315,8 @@ export function newsWords(e, x) {
     if (title && text.startsWith(one(title))) text = text.slice(one(title).length).replace(/^ · /, "") || one(title);
   }
   if (e.event === "done") text = named;
+  // the Assistant's own rule after a prompt that is the person's (shepherdr-task news.PERSONS_OWN): not the person's row
+  if (e.event === "needs-you") text = text.replace(/ · only the person answers it, in its agent's own terminal: .*$/, "");
   return { mark, what, text };
 }
 

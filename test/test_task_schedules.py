@@ -851,6 +851,10 @@ class Next32(unittest.TestCase):
                 self.assertIn(f'event="{event}" needs="{needs}">', line)
                 if event == "waiting":
                     self.assertNotIn("needs you", line.lower())
+                else:
+                    # Feedback 296b6a2db0: an Assistant offered the person to press Trust in a reviewer's screen
+                    self.assertIn("only the person answers it, in its agent's own terminal: never answer it, press "
+                                  "its keys or offer to", line)
         # Out of review rounds, from the real status: its Assistant's (#784), never "needs you"
         self.change(review_out=True)
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:

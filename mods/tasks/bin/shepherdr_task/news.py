@@ -34,6 +34,10 @@ from .agent_word import agent_state, NOT_YET, WORKING
 
 
 # ---- news -----------------------------------------------------------------------------------
+# A prompt on an agent's own screen (trust, permission, sign-in, a question card) is the person's alone (VISION's
+# promise 5): its news says so, so its Assistant points the person at that terminal and never offers to type there.
+PERSONS_OWN = "only the person answers it, in its agent's own terminal: never answer it, press its keys or offer to"
+
 # Herdr itself tells a space's Assistant (its coordinator) when one of its tasks needs the person
 # (with the reason), is Ready, is Done, failed, or went quiet: one tagged line each, and the lines
 # of one moment as one message (as Shepherdr's task news); workers don't report. The status is
@@ -104,7 +108,8 @@ def news_line(s, t, v, event, words=None):
             # handles first (a question in chat, checks, a conflict, rounds out) is "waiting"; only a prompt on the
             # agent's own screen (a question card, a permission, trust or sign-in) is the person's, and says so.
             "waiting": f"{title} is waiting: {WAITS_REPLY if v.get('why') in (None, '', REASONS['reply']) else v['why']}",
-            "needs-you": f"{title} needs the person: {v.get('why') or 'Needs you'}",
+            # Feedback 296b6a2db0: an Assistant offered the person to press Trust in a reviewer's screen for them
+            "needs-you": f"{title} needs the person: {v.get('why') or 'Needs you'} · {PERSONS_OWN}",
             "failed": f"{title} failed: {v.get('why') or 'Agent stopped'}",
             "stalled": f"{title} {words}",
             "working-again": f"{title} is working again: {words or (t.get('back') or {}).get('why') or 'its agent is at work again'}",

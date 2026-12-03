@@ -598,6 +598,21 @@ class LsofNeverByNameAlone(unittest.TestCase):
             self.assertFalse(self.bare(line), line)
 
 
+class AssistantLeavesThePersonsOwn(unittest.TestCase):
+    """Layer 11 (Feedback 296b6a2db0, be3eb38d8f; VISION's promise 5): an Assistant offered the person to press Trust
+    in a reviewer's screen, and after a refusal to do a task's work itself outside Shepherdr. Its instructions say
+    neither is its own to do, in the places it reads at those moments."""
+
+    def test_a_prompt_on_an_agents_screen_and_a_refusal(self):
+        with open(os.path.join(ROOT, "templates", "assistant.md")) as f:
+            a = f.read()
+        self.assertIn("is already theirs: never alert for it, and never answer it, press its keys or offer to (in words "
+                      "or as a card's choice): say which agent's terminal it waits in.", a)
+        self.assertIn("If a command refuses (checks failing, conflicts, a guard), say why and what fixes it, and the task "
+                      "waits; don't work around it, and never offer to do its work yourself or outside Shepherdr instead.", a)
+        self.assertIn("Never write or edit code yourself.", a)
+
+
 class NoTaskNumbers(unittest.TestCase):
     """SHEP-322: the person never sees or types a task number. The agents' instructions name a task by its title;
     its key (SHOP-2) is for commands only, and the prefix is nobody's to pick any more."""
