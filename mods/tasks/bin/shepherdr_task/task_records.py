@@ -29,19 +29,14 @@ def read_here():
     return False if owner.client() else "try"
 
 
-def learned(s, t, changes):
-    """What a read learned about a task (a session, back at work), saved by the owner as named changes, where it can:
-    as the "try" read, a busy list or an owner down leaves it for the next read, and the read goes on."""
-    from . import durable, owner
-    from .task_changes import Change
-    from .task_store import change
-    if not owner.client():
-        return
-    for name, kw in changes:
-        try:   # as the "try" read: never waits on a busy list; a save not confirmed is said
-            change(s.ref(t), Change(name, **kw), wait=0)
-        except (Fail, durable.NotSaved):
-            return
+def learned(s, t, name, **kw):
+    """What a read learned about a task (a session, back at work: kw, when any), saved by the owner as a named change,
+    where it can: as the "try" read, a busy list or an owner down leaves it for the next read, and the read goes on;
+    it never waits on a busy list, and a save not confirmed is said."""
+    from . import durable, owner, task_changes, task_store
+    if owner.client() and all(kw.values()):
+        with contextlib.suppress(Fail, durable.NotSaved):
+            task_store.change(s.ref(t), task_changes.Change(name, **kw), wait=0)
 
 
 def cmd_where(args):
@@ -86,9 +81,7 @@ def cmd_list(args):
                 # dmalis/shepherdr#560: its reviewers too (task_agents), as news reads it
                 mine, helpers = task_agents(s.key(t)) if t["state"] in (TaskState.RUNNING, TaskState.READY) else ([], [])
                 if mine:
-                    seen = refresh_sessions(s, t, mine)
-                    if seen:
-                        learned(s, t, [("sessions", {"seen": seen})])
+                    learned(s, t, "sessions", seen=refresh_sessions(s, t, mine))
                 v = assistant_wait.word(t, view(s, t, mine, helpers), on)
                 if t["state"] == TaskState.QUEUED:
                     v["reason"] = queue_reason(s, t)
@@ -122,15 +115,13 @@ def cmd_show(args):
     with open_store(args, write=read_here()) as s:
         t = s.find(args.id)
         live = [detail(k) for k in live_agents(s.key(t))]
-        seen = refresh_sessions(s, t, live)
-        if seen:
-            learned(s, t, [("sessions", {"seen": seen})])
+        learned(s, t, "sessions", seen=refresh_sessions(s, t, live))
         # Back at work since it said ready: saved at once, so the Accept card (which reads this)
         # says it's Working, not Ready.
         if busy_again(t, live):
             # #1489: its agent's own turn, as tick's back_pass() says it: Ready again once that turn changes nothing
             back_to_work(s, t, "its agent is at work again", auto=True)
-            learned(s, t, [("back_to_work", {"why": "its agent is at work again", "auto": True})])
+            learned(s, t, "back_to_work", why="its agent is at work again", auto=True)
         from . import assistant_wait  # dmalis/shepherdr#799: a wait that is its Assistant's, worded so
         v = assistant_wait.word(t, view(s, t, live), assistant_wait.assistants())
         if t["state"] == TaskState.QUEUED:
@@ -333,20 +324,15 @@ def cmd_rm(args):
     say(args, {"id": t["id"], "removed": True, "ended": ended}, f"{s.name(t)} removed.{note}")
 
 
-def cmd_backups(args):
-    """The task store's backups kept (layer 5b: the owner takes one a day), newest first."""
-    from . import backups
-    kept = backups.listing()
-    say(args, {"backups": kept}, "\n".join(
-        f"{b['name']}  {time.strftime('%Y-%m-%d %H:%M', time.localtime((b['at'] or 0) / 1000))}  {b['lists']} lists"
-        for b in kept) or "No backups yet: the task owner takes one a day while it runs.")
-
-
 def cmd_restore(args):
-    """Every task list put back as a backup kept it (shepherdr-task backups lists them). The store as it is now is kept
-    as a backup first, so a restore can be undone by restoring that one."""
-    from .backups import person_only
+    """Every task list put back as a backup kept it; with no name, the backups kept, newest first (the task owner
+    takes one a day). The store as it is now is kept as a backup first, so a restore can be undone."""
+    from .backups import listing, person_only
     from .task_store import restore
+    if not args.name:
+        kept = listing()
+        return say(args, {"backups": kept}, "\n".join(f"{b['name']}  {b['lists']} lists" for b in kept)
+                   or "No backups yet: the task owner takes one a day while it runs.")
     no = person_only()
     if no:
         raise Fail(no)

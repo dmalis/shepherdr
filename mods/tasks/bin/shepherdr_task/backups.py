@@ -90,24 +90,19 @@ def take(why="daily", clock=time.time):
     return name
 
 
-def due(clock=time.time):
-    newest = next(iter(listing()), None)
-    return newest is None or not newest.get("at") or clock() * 1000 - newest["at"] >= DAY_S * 1000
-
-
 def daily(clock=time.time):
     """The owner's round: a backup when the newest is a day old -> its name, or None."""
-    return take("daily", clock) if due(clock) else None
+    newest = next(iter(listing()), None)
+    if newest and newest.get("at") and clock() * 1000 - newest["at"] < DAY_S * 1000:
+        return None
+    return take("daily", clock)
 
 
 def person_only(pid=None):
     """Why a restore is refused here (an agent's terminal, or a caller whose processes can't be read), or None for the
     person's own: this process's ancestry, or the process pid's (the owner's caller, from the kernel)."""
     from .caller import agent_caller, chain
-    if pid is None:
-        why = agent_caller()
-    else:
-        why = agent_caller(env={}, procs=chain(pid=pid))
+    why = agent_caller() if pid is None else agent_caller(env={}, procs=chain(pid=pid))
     return f"A restore is the person's own, and {why}. Nothing was restored." if why else None
 
 

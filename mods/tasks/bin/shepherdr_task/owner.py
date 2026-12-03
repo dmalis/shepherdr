@@ -132,10 +132,6 @@ class Memory:
             out.append(d)
         return out
 
-    def edit(self, prefix, fn, wait=None, bring=None):
-        from .task_store import CHANGE_WAIT, JsonFiles
-        return JsonFiles().edit(prefix, fn, wait=CHANGE_WAIT if wait is None else wait, bring=bring)
-
 
 # ---- the server -----------------------------------------------------------------------------
 
@@ -178,7 +174,7 @@ def answer(srv, method, target, body=None, who=None):
         if method == "POST" and url.path == "/v1/change":
             fn = Change(str(body.get("change") or ""), **(body.get("args") or {}))
             wait = body.get("wait")
-            return 200, {"task": task_store.change(str(body.get("id") or ""), fn, storage=memory,
+            return 200, {"task": task_store.change(str(body.get("id") or ""), fn, storage=task_store.JsonFiles(),
                                                    wait=task_store.CHANGE_WAIT if wait is None else float(wait))}
         if method == "POST" and url.path == "/v1/restore":
             from . import backups
@@ -186,9 +182,6 @@ def answer(srv, method, target, body=None, who=None):
             if no:
                 return 403, {"error": no}
             return 200, backups.restore(str(body.get("name") or ""))
-        if method == "POST" and url.path == "/v1/archive":
-            return 200, {"task": task_store.archive(str(body.get("id") or ""), storage=memory,
-                                                    by=body.get("by") or "you")}
     except store.Busy as e:
         return 409, {"error": str(e)}
     except Fail as e:
@@ -365,45 +358,49 @@ class WriteDown(Fail):
     """A write with the owner down: refused, nothing changed, never saved around it."""
 
 
+class Lost(Down):
+    """The owner took the request, but its answer never came whole: a read then comes from the files; a write may
+    have been saved (not confirmed)."""
+
+
 def client():
     """Whether this process's task store calls go to the owner: its switch on, and this isn't the owner."""
     return SERVING is None and on()
 
 
-def _send(conn, route, params, body):
+def _exchange(route, params, body):
+    """(status, its JSON) for GET route?params, or a POST of body. Down when nobody took it; Lost after it went."""
     q = urllib.parse.urlencode({k: v for k, v in (params or {}).items() if v is not None})
-    data = None if body is None else json.dumps(body).encode()
-    conn.request("GET" if body is None else "POST", route + (f"?{q}" if q else ""), body=data,
-                 headers={"Content-Type": "application/json"} if data is not None else {})
-    r = conn.getresponse()
-    return r.status, r.read()
-
-
-def _body(status, raw):
+    conn = _Conn(socket_path())
     try:
-        return json.loads(raw)
-    except ValueError:
-        raise Down(f"the owner's answer isn't JSON ({status})")
+        try:
+            conn.connect()
+        except OSError as e:
+            raise Down(str(e))
+        try:
+            conn.request("GET" if body is None else "POST", route + (f"?{q}" if q else ""),
+                         body=None if body is None else json.dumps(body).encode())
+            r = conn.getresponse()
+            status, raw = r.status, r.read()
+            return status, json.loads(raw)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            raise Lost(str(e))
+    finally:
+        conn.close()
 
 
 def call(route, params=None, body=None):
     """The owner's answer to GET route?params (or a POST of body) -> its JSON. Down when it doesn't answer; Refused
     when it refuses this caller; Fail with its words for a call it refuses."""
-    conn = _Conn(socket_path())
-    try:
-        status, raw = _send(conn, route, params, body)
-    except (OSError, http.client.HTTPException) as e:
-        raise Down(str(e))
-    finally:
-        conn.close()
-    body = _body(status, raw)
+    status, got = _exchange(route, params, body)
+    words = got.get("error") or f"Refused by the owner ({status})."
     if status == 200:
-        return body
+        return got
     if status == 403:
-        raise Refused(body.get("error") or "Refused by the owner.")
+        raise Refused(words)
     if status in (400, 413):
-        raise Fail(body.get("error") or "Refused by the owner.")
-    raise Down(body.get("error") or str(status))
+        raise Fail(words)
+    raise Down(words)
 
 
 DOWN_WORDS = ("Not saved: the task owner isn't running on this machine, so nothing was changed. It is being started "
@@ -415,41 +412,28 @@ def write(route, body):
     (WriteDown, and the owner woken); an answer lost after the change was sent may have been saved (NotConfirmed);
     a busy list is store.Busy, a failed save durable.NotSaved or NotConfirmed, each with the owner's words."""
     from . import durable
-    conn = _Conn(socket_path())
+    look = f"look with shepherdr-task show {body.get('id') or ''}".rstrip() + " before running it again"
     try:
-        try:
-            conn.connect()
-        except OSError:
-            wake()
-            raise WriteDown(DOWN_WORDS)
-        try:
-            status, raw = _send(conn, route, None, body)
-        except (OSError, http.client.HTTPException) as e:
-            raise durable.NotConfirmed(
-                f"Not confirmed: the task owner took this change but its answer was lost ({e}). It may have been "
-                f"saved: look with shepherdr-task show {body.get('id') or ''} before running it again.".replace(" .", "."))
-    finally:
-        conn.close()
-    try:
-        got = _body(status, raw)
-    except Down as e:
-        raise durable.NotConfirmed(f"Not confirmed: {e}. Look with shepherdr-task show before running it again.")
+        status, got = _exchange(route, None, body)
+    except Lost as e:
+        raise durable.NotConfirmed(f"Not confirmed: the task owner took this change but its answer was lost ({e}). It "
+                                   f"may have been saved: {look}.")
+    except Down:
+        wake()
+        raise WriteDown(DOWN_WORDS)
     words = got.get("error") or f"The task owner refused it ({status})."
     if status == 200:
         return got
-    if status == 403:
-        raise Refused(words)
     if status == 409:
         raise store.Busy(words)
-    if status == 500 and "saved" in got:
-        raise (durable.NotSaved if got["saved"] is False else durable.NotConfirmed)(words)
     if status == 404:   # an older owner, without this route: nothing was changed
         raise WriteDown(f"Not saved: the running task owner is older and can't take this change ({words}). It "
                         "restarts on its own when its code changes: run this again in a minute.")
     if status == 500:
-        raise durable.NotConfirmed(f"Not confirmed: the task owner failed on this change ({words}). Look with "
-                                   "shepherdr-task show before running it again.")
-    raise Fail(words)
+        if "saved" not in got:
+            raise durable.NotConfirmed(f"Not confirmed: the task owner failed on this change ({words}): {look}.")
+        raise (durable.NotSaved if got["saved"] is False else durable.NotConfirmed)(words)
+    raise (Refused if status == 403 else Fail)(words)
 
 
 def wake():
@@ -468,7 +452,7 @@ def wake():
 def ask(route, params=None):
     """For task_store's reads: the owner's answer when the switch is on and this process isn't the owner; None when
     the read is this process's own (off, in the owner, or the owner down: then it is woken)."""
-    if SERVING is not None or not on():
+    if not client():
         return None
     try:
         return call(route, params)

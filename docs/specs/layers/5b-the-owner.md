@@ -64,8 +64,8 @@ them before the writes would make the owner a second writer beside the CLI's. Th
   down: sending the whole command to run in the owner (stdout, cwd and module state are the process's, and the
   owner's threads share them), and a field diff of a list read without its lock (a decision made on a stale read
   would be saved over a newer one; a named change checks its precondition on the list as it is when saved).
-- **`POST /v1/archive {"id", "by"}`** is `task_store.archive` in the owner; `POST /v1/restore {"name"}` is
-  `backups.restore` there.
+- **Archive** is the named change `archived` (`task_store.archive`); `POST /v1/restore {"name"}` is
+  `backups.restore` in the owner.
 - **Answers:** 200 `{"task": saved}`; a refusal 400 with its words; a busy list 409 (`store.Busy`, "Not saved: busy,
   try again"); a save that failed or wasn't confirmed 500 with `"saved"` (`durable.NotSaved`, `NotConfirmed`); a
   route an older owner doesn't know 404, said as "Not saved: the running owner is older".
@@ -98,7 +98,7 @@ them before the writes would make the owner a second writer beside the CLI's. Th
   fails is said in its terminal and the round goes on. Behind the switch.
 - **Whole or refused:** a list or a named archive that can't be read fails the backup (said in the owner's
   terminal), and nothing older is pruned: a copy missing a list never pushes the last whole one out.
-- **Restore** (`shepherdr-task restore <name>`, `shepherdr-task backups` lists them), all or nothing refused before
+- **Restore** (`shepherdr-task restore <name>`; with no name it lists them), all or nothing refused before
   any write:
   - every file checked against its manifest (a damaged backup restores nothing);
   - each list against the store now (`store.restore_lists`): a path that holds another folder's list now (a folder

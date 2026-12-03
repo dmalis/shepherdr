@@ -720,11 +720,10 @@ def main():
                                           "couldn't name: its task's notice is cleared")
     cmd("unarchive", cmd_unarchive, "bring an archived task back into its list (only when the person asks; writing to it does too)")
     # layer 5b: the task store's daily backups, and putting one back
-    from .task_records import cmd_backups, cmd_restore
-    cmd("backups", cmd_backups, "the task store's backups kept, newest first (the task owner takes one a day)", id=False)
+    from .task_records import cmd_restore
     c = cmd("restore", cmd_restore, "put every task list back as a backup kept it (only when the person asks); the lists "
-                                    "as they are now are kept as a backup first", id=False)
-    c.add_argument("name", help="the backup's name, as shepherdr-task backups lists it")
+                                    "as they are now are kept as a backup first. With no name: the backups kept", id=False)
+    c.add_argument("name", nargs="?", help="the backup's name, as shepherdr-task restore lists them")
     c = cmd("edit", cmd_edit, "change a task")
     c.add_argument("--why", help="an agent's reason for a change to Review, Review rounds, Final check, Merge or Who decides, kept with its request, in shepherdr-task show (dmalis/shepherdr#617)")
     c.add_argument("--title", help=TITLE_HELP)

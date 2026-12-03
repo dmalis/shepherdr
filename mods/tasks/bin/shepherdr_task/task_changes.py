@@ -31,9 +31,6 @@ class Change:
     def __call__(self, t):
         return CHANGES[self.name](t, **self.args)
 
-    def wire(self):
-        return {"change": self.name, "args": self.args}
-
 
 @named
 def progress(t, progress):

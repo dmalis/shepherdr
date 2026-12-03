@@ -136,7 +136,7 @@ def change(task_id, fn, storage=None, wait=CHANGE_WAIT):
             if not isinstance(fn, Change):
                 raise Fail(f"{task_id} wasn't changed: with the task owner on, a change reaches it only as a named "
                            "change (task_changes).")
-            return owner.write("/v1/change", {"id": task_id, **fn.wire(), "wait": wait})["task"]
+            return owner.write("/v1/change", {"id": task_id, "change": fn.name, "args": fn.args, "wait": wait})["task"]
 
     def edit(d):
         t = next((t for t in d["tasks"] if isinstance(t, dict) and t.get("id") == n), None)
@@ -161,10 +161,7 @@ def restore(name):
 
 
 def archive(task_id, storage=None, by="you"):
-    """The task set aside (set_archived) -> the task as saved. Through the owner when its switch is on (change)."""
-    if storage is None:
-        from . import owner
-        if owner.client():
-            return owner.write("/v1/archive", {"id": task_id, "by": by})["task"]
+    """The task set aside (set_archived) -> the task as saved: the named change `archived`, so through the owner when
+    its switch is on (change)."""
     from .task_changes import Change
     return change(task_id, Change("archived", by=by), storage)
