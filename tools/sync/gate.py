@@ -757,8 +757,9 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         rel = ((snap.get("release") or {}).get("tag")) or "the candidate"
         # #739 review: why it broke, when the update's own outcome said it (fixed words, install.broken's `why`)
         why = (snap.get("rollback") or {}).get("why") if phase == "broken" else None
-        told = (f"{held}." if held else f"{what}: {rel} ({(snap.get('candidate') or '')[:12]})" +
-                (f"; {why}" if why else "")) + " Nothing installs until it is looked at."
+        title = ((snap.get("rollback") or {}).get("titles") or {}).get("from") if phase == "broken" else None
+        named = f"“{title}”" if title else f"{rel} ({(snap.get('candidate') or '')[:12]})"     # the task, not its commit
+        told = (f"{held}." if held else f"{what}: {named}" + (f"; {why}" if why else "")) + " Nothing installs until it is looked at."
         # the same checks as every --told: a merged branch fetched, the worktree in a state the command accepts
         if (r or {}).get("merged"):
             fetch_for_finish(repo)

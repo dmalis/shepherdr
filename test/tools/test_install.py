@@ -2793,6 +2793,11 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn(["stopped", self.B[:12]], self.calls(), "the failed fallback was stopped, by the pipeline's runner")
         self.assertIn("it is stopped", out[2][1]["refused"])
         self.assertNoHash(out[2][1]["refused"])
+        # the hand-in says it too, by the merged task's title: the reason is kept in the state, not only in the refusal
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("it is stopped", told)
+        self.assertIn("v3.2.32", told)
+        self.assertNoHash(told)
 
     def test_a_holds_words_reach_the_hand_in_public(self):
         """#846's must-keep 4: the hold's reason comes from the runner's own words, which may carry a path or a name.

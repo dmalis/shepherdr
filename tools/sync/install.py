@@ -1743,6 +1743,8 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         said = f"health on the baseline failed at {failed[0]}: {failed[1]}"
         if s.channel:       # the fallback it activated failed doctor too: stopped by the installing runner (#846)
             said = channel.held_stopping(s, run_key, folder, said)
+        with state.locked(p) as st:     # the hand-in tells it (gate.finish): the reason, and the task by its title
+            st["rollback"] = dict(st.get("rollback") or {}, why=said, titles={"from": channel.title(s, cand)})
         raise Refused(said, outcome="broken", lines=words)
     # the words name the merged tasks, a channel's never a commit (channel.rolled_back_words)
     titles = {"from": channel.title(s, cand), "back": channel.title(s, base_sha)}
