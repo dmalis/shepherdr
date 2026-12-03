@@ -74,6 +74,17 @@ test("Reset never offers to delete an older launch command the row doesn't show"
   expect(config({ answer: python() }).repos![0]!.own).toContain("agents.Tasks");
 });
 
+test("Reset on an agent row keeps an older launch command it never showed", async () => {
+  const { setConfig } = await import("./next.ts");
+  const { readFileSync } = await import("node:fs");
+  save({ repos: { "/r/shop": { worker: { argv: ["claude", "--x"], model: "opus" } } } });
+  setConfig("repo:/r/shop", "agents.Tasks", null);
+  expect(JSON.parse(readFileSync(file, "utf8")).repos["/r/shop"].worker).toEqual({ argv: ["claude", "--x"] });
+  // the safe write kept the file before as settings.json.1: gone again, so the next case's file isn't a wipe of it
+  const { rmSync } = await import("node:fs");
+  for (const f of [`${file}.1`, `${file}.sum`]) rmSync(f, { force: true });
+});
+
 test("nothing secret reaches the page: commands, paths and flags only as set", () => {
   save({ everywhere: { tasks: { setup: "TOKEN=hunter2 make", accept_command: "deploy --key hunter2", worktree_root: "/srv/secret-place", claude_flags: ["--key", "hunter2"] },
     worker: { agent: "claude", argv: ["/opt/bin/claude", "--key", "hunter2"] } } });

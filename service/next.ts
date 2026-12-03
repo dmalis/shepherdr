@@ -403,7 +403,12 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // fork #219: Default on a repo or a space is the CLI's own (0), not the size Everywhere sets (shepherdr-task merges a
     // pick's fields over Everywhere's)
     const pick = p && (place === "all" || p.compact ? p : { ...p, compact: 0 });
-    if (pick) layer[role] = { ...pick, ...several }; else if (several) layer[role] = several; else delete layer[role];
+    // layer 3c, review round 2: Reset clears only the fields the row shows; an older launch command (argv) the row
+    // never shows stays, so a Reset can't delete saved work
+    const hidden = value === null && layer[role] && typeof layer[role] === "object"
+      ? Object.fromEntries(Object.entries(layer[role]).filter(([f]) => !PICK_FIELDS.includes(f) && f !== "agents")) : {};
+    const kept = { ...hidden, ...several };
+    if (pick) layer[role] = { ...pick, ...several }; else if (Object.keys(kept).length) layer[role] = kept; else delete layer[role];
   } else if (key === "reviewBoth") {
     // on: Claude Code and Codex both review (reviewer.agents); off: one ([] says so over a level below); null: inherit
     const rv = { ...(layer.reviewer ?? {}) };
