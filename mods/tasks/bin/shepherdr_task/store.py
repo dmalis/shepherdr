@@ -442,13 +442,15 @@ _ARCHIVE_NAME = re.compile(r"\.archive-[0-9a-f]{12}\.jsonl")
 
 # The switch's precondition (the Assistant, 2026-12-03): the install step's rollback by tag runs fold_archive (the fence,
 # the staged copy, the journal) before the install tag before this one is put back, since that tag's reader knows no
-# archive. Until that task lands, the switch is in no Settings page and this stays False: nothing is set aside, whatever
-# the settings file says. The wiring task sets it True and lists the switch in service/next.ts PLUGINS.
+# archive. Until it is opened, the switch is in no Settings page and this stays False: nothing is set aside, whatever
+# the settings file says. The wiring (tools/sync/down.py) has landed with 5b's wiring task; the switch's own change sets
+# this True and lists the switch in service/next.ts PLUGINS.
 ARCHIVE_READY = False
 
 
 def archive_on():
-    return ARCHIVE_READY and plugin_opted_in(ARCHIVE_SWITCH)
+    from .owner import fenced      # the rollback's fence holds the layout: nothing is set aside while it is up
+    return ARCHIVE_READY and plugin_opted_in(ARCHIVE_SWITCH) and not fenced()
 
 
 def archive_file(path, d):
@@ -522,6 +524,12 @@ def fold_archive(path):
                 pass
             durable.sync_dir(os.path.dirname(path))
     return len(back)
+
+
+# The store's layout (the wiring task, tools/sync/down.py): 2 since the archive. DOWN[n] takes a list from layout n to
+# n-1, for the install step's rollback to a tag that reads the older one; a layout change adds its step here.
+LAYOUT = 2
+DOWN = {2: fold_archive}
 
 
 def backup_files():

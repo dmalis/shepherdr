@@ -21,6 +21,7 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import urllib.parse
@@ -437,16 +438,16 @@ def write(route, body):
 
 
 def wake():
-    """A client found the owner down: start it (once per process, quietly); this call reads the files."""
+    """A client found the owner down: `scheduler --ensure` started once per process, detached, off this call's path
+    (the wiring task); this call reads the files."""
     global _woken
     if _woken:
         return
     _woken = True
-    try:
-        from .scheduler import ensure_scheduler
-        ensure_scheduler(quiet=True)
-    except Exception:  # a read never fails for it
-        pass
+    from .base import ENTRY
+    with contextlib.suppress(OSError):     # a read never fails for it
+        subprocess.Popen([sys.executable, ENTRY, "scheduler", "--ensure"], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def ask(route, params=None):

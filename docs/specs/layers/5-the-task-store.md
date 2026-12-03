@@ -14,7 +14,7 @@ app's Archived row, so it lands in four pull requests, each whole on its own (th
 |---|---|---|
 | **5, one writer** | The one lock and the one whole-file write; the writes that skipped them (#734) go through them; the store's interface over a storage port, its JSON and in-memory adapters; the guard | merged (#933) |
 | **5, the archive, keys and states** | Archived tasks leave the live list for a JSON Lines archive beside it (#821, redone narrowly), behind its switch, off; every reader reads both; the down step. Keys picked under one lock across lists; rename-safe plain folders (ids kept when a folder comes back); the size bound; `TaskState` in the store's own files | merged together, on the Assistant's call (2026-12-03): [below](#the-archive-keys-and-states-part-2) |
-| 5, the rollback's down step wired | The install step's rollback by tag runs `store.fold_archive` with the fence, the staged copy and the journal (rebuild.md, "Which way") | its own task: **the archive switch goes on only after it lands** (the Assistant, 2026-12-03) |
+| 5, the rollback's down step wired | The install step's rollback by tag runs `store.fold_archive` with the fence, the staged copy and the journal (rebuild.md, "Which way") | built with 5b's wiring (`tools/sync/down.py`, 5b-the-owner.md "The wiring"); **the archive switch goes on in its own change after it lands** (the Assistant, 2026-12-03) |
 | 5b, the owner | The scheduler serves the interface on a Unix socket; `caller()`; the CLI becomes its client; daily backups and restore | its own note: [5b-the-owner.md](5b-the-owner.md) |
 
 ## The interface (`shepherdr_task/task_store.py`)

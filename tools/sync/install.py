@@ -25,7 +25,7 @@ import sys
 import tempfile
 import time
 
-from . import channel, gate, names, patches, release, state
+from . import channel, down, gate, names, patches, release, state
 from .health import Check, Pending, Result, health as run_checks
 from .release import git, is_ancestor, rev, tree
 from .state import Refused
@@ -1428,7 +1428,17 @@ def health_result(s, repo_folder, sha, ins, update, candidate=True, sleep=time.s
     (`checks`) or a channel's (`channel.checks`). A Result: `ok`, `failed` (the check and its words), `record`."""
     cs = (channel.checks(s, sha, update, candidate) if getattr(s, "channel", None) else      # (a test's stand-in site has none)
           checks(s, repo_folder, sha, ins, update, candidate, sleep))
+    if getattr(s, "live", False) and not getattr(s, "channel", None):
+        ensure_owner(s)     # a channel's scheduler check runs --ensure itself (channel_core.scheduler)
     return run_checks(cs, sleep=sleep, clock=lambda: clock())
+
+
+def ensure_owner(s):
+    """Layer 5b's wiring: the installed `shepherdr-task scheduler --ensure` before health reads .scheduler.json, so the
+    scheduler line reads the owner started on the installed code (with its switch off, --ensure is today's rule). Its
+    own outcome is the scheduler line's to judge."""
+    if getattr(s, "tasks_bin", None):      # (a test's stand-in site has none)
+        run([sys.executable, names.task_entry(s.tasks_bin), "scheduler", "--ensure"], timeout=60)
 
 
 def checks(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sleep):
@@ -1700,6 +1710,8 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
             hold_sync(s)    # the install's hold stays through the rollback: the healthy baseline's doctor lets go
         except Refused:
             pass            # it is already there; never a reason to leave the failed candidate installed
+        if not rb.get("down"):
+            rb = dict(rb, down=fenced_down(p, s, cand, base_sha))
         if not checkout(s, base_sha):
             broken(p, cand, base_sha, "the rollback's checkout")
             raise Refused(f"the install folder can't be checked out at the baseline {base_sha[:12]}",
@@ -1724,8 +1736,12 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         st["rollback"] = dict(st.get("rollback") or {}, update=seen)
     if got != "ok":
         why = f"the rollback's update {no_outcome(got, seen)}"
+        if rb.get("down"):
+            why += "; the store was taken back to the baseline's layout and its fence stays up (no owner starts)"
         broken(p, cand, base_sha, "the rollback's update", why=why)
         raise Refused(why, outcome="broken", update=seen)
+    if rb.get("down") and not s.channel:
+        down.finish(tasks_module)   # the tag changed: the journal gone and the fence lifted, before health's --ensure
     crossed = s.live and not s.channel and crossed_rename(s.folder, base_sha, cand)
     # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
     labels = restore_labels(s) if crossed else None
@@ -1817,8 +1833,84 @@ def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):
     return {"outcome": "rolled-back", "baseline": base_sha, "untouched": True, "quarantined": None, "lines": words}
 
 
+def fenced_down(p, s, cand, base_sha):
+    """The fenced rollback's down steps (down.py), before the checkout: what moved, or None when the tag reads this
+    store's layout (or nothing in it needs a step). One that stops is broken: with nothing moved, the fence is lifted
+    and the service started again; after a swap, the fence and the journal stay for the person."""
+    if s.channel or not s.live:
+        # a channel's store: its own task (the archive's switch stays shut until then). A scratch root (the rehearsal)
+        # keeps the real HOME, so the store this process's shepherdr_task names isn't the site's: never touched
+        return None
+    try:
+        out = down.run(tasks_module, s.folder, base_sha, lambda: stop_writers(s),
+                       why=f"rolling back to {base_sha[:12]}")
+    except down.Stopped as e:
+        if not e.moved and s.live:
+            start_service()
+        broken(p, cand, base_sha, "the rollback's down step", why=str(e))
+        raise Refused(f"the rollback's down step stopped: {e}" + ("; nothing moved" if not e.moved else
+                      "; its fence stays up and its journal is kept: the person looks"), outcome="broken")
+    if out:
+        with state.locked(p) as st:
+            st["rollback"] = dict(st.get("rollback") or {}, down=out)
+    return out
+
+
+STOP_WAIT_S = 30        # a writer's wait to stop before it is killed (the fenced rollback's)
+
+
+def _unit_up():
+    if sys.platform == "darwin":
+        return run(["launchctl", "print", f"gui/{os.getuid()}/dev.shepherdr.service"], timeout=10)[0] == 0
+    return run(["systemctl", "--user", "is-active", "--quiet", "shepherdr.service"], timeout=10)[0] == 0
+
+
+def start_service():
+    if sys.platform == "darwin":
+        plist = os.path.expanduser("~/Library/LaunchAgents/dev.shepherdr.service.plist")
+        run(["launchctl", "bootstrap", f"gui/{os.getuid()}", plist], timeout=30)
+    else:
+        run(["systemctl", "--user", "start", "shepherdr.service"], timeout=30)
+
+
+def stop_writers(s, sleep=time.sleep):
+    """The fenced rollback's stop, never trusting a writer to stop (rebuild.md, "Which way"): the service's unit (the
+    real home's) stopped and waited for; the owner's terminal killed, its pid waited for, then killed by signal.
+    down.Stopped when either still runs."""
+    def waited(alive):
+        end = clock() + STOP_WAIT_S
+        while alive() and clock() < end:
+            sleep(0.5)
+        return not alive()
+    if s.live:
+        if sys.platform == "darwin":
+            run(["launchctl", "bootout", f"gui/{os.getuid()}/dev.shepherdr.service"], timeout=30)
+        else:
+            run(["systemctl", "--user", "stop", "shepherdr.service"], timeout=60)
+        if not waited(_unit_up):
+            raise down.Stopped("the Shepherdr service didn't stop")
+    sched = tasks_module("scheduler")
+    path = os.path.join(tasks_module("base").STORE, ".scheduler.json")
+    pid = sched.record(path).get("pid")
+    alive = lambda: sched.record(path)["alive"]   # noqa: E731
+    if s.live:
+        sched.run(["hc", "kill", sched.SCHEDULER])
+    if not waited(alive) and isinstance(pid, int):
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+        if not waited(alive):
+            raise down.Stopped(f"the task owner (pid {pid}) didn't stop")
+
+
 def rollback_checks(s, run_key, folder, cand, base_sha, env=None):
     """Rollback's own checks before it moves anything: None, or why not."""
+    if s.live and not s.channel and base_sha:
+        try:
+            down.plan(tasks_module, s.folder, base_sha)    # a layout with no down step: said before anything is fenced
+        except down.Stopped as e:
+            return str(e)
     if s.channel:
         if not folder_at(s, cand, base_sha):
             return "the channel's checkout has changes"

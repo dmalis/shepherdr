@@ -549,6 +549,86 @@ class Outcomes(World):
         self.assertNotIn(install.HOLD_VAR, os.environ, "set on the ask's own environment only")
         self.assertEqual([c[2] for c in self.calls("doctor")], [None])
 
+    def test_a_rollback_across_the_archive_folds_it_under_the_fence_before_the_tag_changes(self):
+        """Layer 5b's wiring: going back to a tag whose reader knows no archive (both toy tags here), the rollback
+        fences, stops every writer, folds the store (staged, counted, journalled) before its checkout, and lifts the
+        fence only once the update to the baseline is done, before health starts the owner."""
+        store, owner = install.tasks_module("store"), install.tasks_module("owner")
+        settings = os.path.join(self.tmp, "settings.json")
+        with open(settings, "w") as f:
+            json.dump({"everywhere": {"plugins_on": ["task-archive"]}}, f)
+        for p in (mock.patch.object(store, "STORE", self.store), mock.patch.object(store, "ARCHIVE_READY", True),
+                  mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings, "SHEPHERDR_TASK_SYNC_TOP": self.tmp})):
+            p.start()
+            self.addCleanup(p.stop)
+        folder = os.path.join(self.tmp, "shop")
+        os.makedirs(folder)
+        with store.Store(store.locate(folder)) as s:
+            s.data["tasks"] = [{"id": n, "title": f"Run {n}", "state": "done", "done_at": 1, "archived": 1, "merged": True}
+                               for n in (1, 2, 3)] + [{"id": 4, "title": "Open", "state": "todo"}]
+            s.data["next"] = 5
+        with store.Store(store.locate(folder)) as s:
+            s.data["touched"] = 1
+        path = next(p for p in store.list_paths() if store.is_task_list(store.read_list(p)))
+        self.assertTrue(store.read_list(path).get("archive"), "the store holds an archive")
+        seen = []
+        real = install.checkout
+
+        def checkout(s, sha):
+            seen.append(("checkout", sha == self.B, bool(owner.fenced()), "archive" in store.read_list(path)))
+            return real(s, sha)
+        self.set(plan=["failed", "ok"])
+        with mock.patch.object(install, "checkout", checkout), \
+                mock.patch.object(install, "stop_writers", lambda s: seen.append(("stopped", bool(owner.fenced())))), \
+                mock.patch.object(install, "ensure_owner", lambda s: seen.append(("ensure", bool(owner.fenced())))):
+            with self.assertRaises(Refused):
+                self.install()
+            with self.assertRaises(Refused):
+                self.health()
+            seen.clear()
+            out = self.rollback()
+        self.assertEqual(out["outcome"], "rolled-back")
+        self.assertEqual(seen[:2], [("stopped", True), ("checkout", True, True, False)])
+        self.assertEqual(seen[2], ("ensure", False), "the fence lifted before health starts the owner")
+        d = store.read_list(path)
+        self.assertNotIn("archive", d)
+        self.assertEqual(sorted(t["id"] for t in d["tasks"]), [1, 2, 3, 4], "the baseline's reader reads every task")
+        self.assertEqual(self.st()["rollback"]["down"], {"lists": 1, "tasks": 4})
+        self.assertIsNone(owner.fenced())
+
+    def test_a_scratch_roots_rollback_never_touches_the_runners_store(self):
+        """The review's blocker: a rehearsal's rollback (a scratch root, the real HOME kept) folded the store the
+        runner's environment names, not its own. A rollback that isn't the live install's runs no down step."""
+        store, owner = install.tasks_module("store"), install.tasks_module("owner")
+        settings = os.path.join(self.tmp, "settings.json")
+        with open(settings, "w") as f:
+            json.dump({"everywhere": {"plugins_on": ["task-archive"]}}, f)
+        for p in (mock.patch.object(store, "STORE", self.store), mock.patch.object(store, "ARCHIVE_READY", True),
+                  mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings, "SHEPHERDR_TASK_SYNC_TOP": self.tmp})):
+            p.start()
+            self.addCleanup(p.stop)
+        folder = os.path.join(self.tmp, "shop")
+        os.makedirs(folder)
+        with store.Store(store.locate(folder)) as s:
+            s.data["tasks"] = [{"id": 1, "title": "Run 1", "state": "done", "done_at": 1, "archived": 1, "merged": True}]
+            s.data["next"] = 2
+        with store.Store(store.locate(folder)) as s:
+            s.data["touched"] = 1
+        before = {n: open(os.path.join(self.store, n), "rb").read() for n in sorted(os.listdir(self.store))
+                  if os.path.isfile(os.path.join(self.store, n)) and not n.endswith(".lock")}
+        self.assertTrue(any(b"archive" in b for b in before.values()), "the runner's store holds an archive")
+        self.set(plan=["failed", "ok"])
+        with mock.patch.object(install, "stop_writers", side_effect=AssertionError("stopped the runner's writers")):
+            with self.assertRaises(Refused):
+                self.install(live=False)
+            with self.assertRaises(Refused):
+                self.health(live=False)
+            self.rollback(live=False)
+        after = {n: open(os.path.join(self.store, n), "rb").read() for n in before}
+        self.assertEqual(after, before, "byte for byte")
+        self.assertIsNone(owner.fenced())
+        self.assertNotIn("down", self.st().get("rollback") or {})
+
     def test_the_tag_counts_on(self):
         subprocess.run(["git", "-C", self.origin, "tag", "ours-3.2.22-1", self.B], check=True)
         self.set(plan=["ok"])

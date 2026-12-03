@@ -372,6 +372,33 @@ class Install(unittest.TestCase):
         self.assertFalse(os.path.exists(self.p(UNIT)))
         self.assertFalse(os.path.exists(self.p(".local/share/shepherdr/service/main.ts")))
 
+    def test_the_owner_timer_runs_ensure_each_minute(self):
+        """Layer 5b's wiring: every install sets up the per-minute timer that runs `scheduler --ensure` (behind the
+        owner's switch, SHEPHERDR_OWNER_TIMER); a scratch root gets the files only, kept out of the record's files (an
+        older installer would delete them), and uninstall takes them away."""
+        run("install", "--root", self.root, "--yes")
+        entry = self.p(SHARE, "mods/tasks/bin/shepherdr-task")
+        rec = json.load(open(self.p(RECORD)))
+        if sys.platform == "darwin":
+            names = ["Library/LaunchAgents/dev.shepherdr.owner.plist"]
+            text = open(self.p(names[0])).read()
+            self.assertIn("<key>StartInterval</key><integer>60</integer>", text)
+            self.assertIn(f"<string>{entry}</string><string>scheduler</string><string>--ensure</string>", text)
+            self.assertIn("<key>SHEPHERDR_OWNER_TIMER</key><string>1</string>", text)
+        else:
+            names = [".config/systemd/user/shepherdr-owner.timer", ".config/systemd/user/shepherdr-owner.service"]
+            timer, svc = (open(self.p(n)).read() for n in names)
+            for line in ("OnBootSec=1min", "OnUnitActiveSec=1min", "WantedBy=timers.target"):
+                self.assertIn(line, timer)
+            for line in ("Type=oneshot", f"ExecStart={entry} scheduler --ensure", "Environment=SHEPHERDR_OWNER_TIMER=1"):
+                self.assertIn(line, svc)
+            self.assertIn(f"{self.p('.local/bin')}:", re.search(r"^Environment=PATH=(.*)$", svc, re.M).group(1) + ":")
+        for n in names:
+            self.assertNotIn(n, rec["files"])
+        run("uninstall", "--root", self.root)
+        for n in names:
+            self.assertFalse(os.path.exists(self.p(n)), n)
+
     def test_helpers_run_from_shepherdrs_folder(self):
         """shepherdr-task and shepherdr-artifact run from where the links lead, the artifact guide comes along (#735), and the
         installed folder's own sync-shared finds layout.py beside it (doctor runs it)."""

@@ -2502,6 +2502,18 @@ class OwnerGuard(unittest.TestCase):
         bad = [f for f, text in self.files() if f != "task_changes.py" and re.search(r"^@named\b|\bCHANGES\[", text, re.M)]
         self.assertEqual(bad, [], "a change the owner makes is named in task_changes.py")
 
+    def test_only_the_rollbacks_down_step_fences_and_runs_a_down_step(self):
+        """The wiring (5b-the-owner.md, "The wiring"): the rollback's fence goes up and down, and a store's down step
+        runs, only in tools/sync/down.py (the install step's rollback calls it); owner.py and store.py define them."""
+        bad = []
+        for folder in (self.FOLDER, os.path.join(ROOT, "tools", "sync")):
+            for f in sorted(os.listdir(folder)):
+                if f.endswith(".py") and f not in ("down.py", "owner.py", "store.py"):
+                    with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                        if re.search(r"\b(?:un)?fence\(|\bfold_archive\(|\bDOWN\[", fh.read()):
+                            bad.append(f)
+        self.assertEqual(bad, [], "a fence or a down step outside tools/sync/down.py")
+
     def test_only_the_backups_put_the_store_back(self):
         bad = [f for f, text in self.files() if f not in ("backups.py", "store.py")
                and re.search(r"\brestore_lists\(|\bbackup_files\(", text)]
