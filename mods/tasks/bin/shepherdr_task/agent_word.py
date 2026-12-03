@@ -90,6 +90,10 @@ def stall(word, now, limit_ms, child=False, log_ms=None, waits=None):
     if until is not None:
         if now <= until:
             return None
+        # a sign of work since it ran out, within the limit, is work (layer 6c's review)
+        fresh = max((t for t in (word.progress, word.since, log_ms) if t is not None and t > until), default=None)
+        if fresh is not None and now - fresh <= limit_ms:
+            return None
         return Stall(until, f"its stated wait ran out: {words}")
     last = max((t for t in (word.progress, word.since, log_ms, said) if t is not None), default=None)
     if last is None or now - last <= limit_ms:

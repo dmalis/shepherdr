@@ -70,6 +70,17 @@ class Stall(unittest.TestCase):
         s = agent_word.stall(word(AgentState.WORKING), now=now + 120_000, limit_ms=self.LIMIT, waits=waits)
         self.assertEqual(s, agent_word.Stall(now + 60_000, "its stated wait ran out: waiting for CI, about 20 minutes"))
 
+    def test_fresh_progress_after_its_stated_wait_ran_out_is_no_stall(self):
+        """Layer 6c's review: an expired stated wait outranked fresh progress, so an agent at work again read stalled."""
+        now = 1_000 + 3 * self.LIMIT
+        waits = ("waiting for CI, about 20 minutes", 2_000, now - 120_000)
+        for fresh in (dict(progress=now - 30_000), dict(log_ms=now - 30_000)):
+            w = word(AgentState.WORKING, progress=fresh.get("progress"))
+            self.assertIsNone(agent_word.stall(w, now=now, limit_ms=self.LIMIT, log_ms=fresh.get("log_ms"), waits=waits), fresh)
+        # progress from before it ran out is no sign now
+        s = agent_word.stall(word(AgentState.WORKING, progress=1_500), now=now, limit_ms=self.LIMIT, waits=waits)
+        self.assertEqual(s, agent_word.Stall(now - 120_000, "its stated wait ran out: waiting for CI, about 20 minutes"))
+
     def test_a_stated_wait_with_no_end_is_one_signal(self):
         waits = ("waiting on the person", 5_000, None)
         self.assertIsNone(agent_word.stall(word(AgentState.WORKING), now=5_000 + self.LIMIT, limit_ms=self.LIMIT, waits=waits))
