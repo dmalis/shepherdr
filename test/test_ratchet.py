@@ -328,6 +328,15 @@ class TheRebuildIsOpen(unittest.TestCase):
         ratchet.save(data)
         self.assertEqual(self.pull("task/x", "Layer 5: more room"), 1)
 
+    def test_only_layer_18s_pull_request_may_close_it(self):
+        self.assertEqual(ratchet.main(["--write"]), 0)            # at its start, so the counts allow it
+        for branch, title in (("task/x", "Layer 3d: the start intent"), ("task/layer-4a-logs", "Install health"),
+                              ("task/x", "Layer 180: x"), ("task/x", "Tidy")):
+            self.assertEqual(self.pull(branch, title), 1, (branch, title))
+        for branch, title in (("task/x", "Layer 18: retire the old paths"), ("task/layer-18-retire", "Retire them")):
+            self.assertEqual(self.pull(branch, title), 0, (branch, title))
+        self.assertEqual(ratchet.main(["--not-above", "HEAD"]), 0)      # the run after its merge
+
     def test_it_closes_only_at_or_below_where_it_started(self):
         self.code(3)
         self.assertEqual(ratchet.main(["--write"]), 1)

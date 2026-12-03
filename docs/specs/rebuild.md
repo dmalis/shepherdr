@@ -595,7 +595,8 @@ Each layer section below lists only what is its own. Every layer also:
     other may not add a line or a duplicate (a rule the task added to the Assistant's open-layer design, after review). A layer closes by removing
     the entry, which needs both numbers at or below the starting ones, and the ceiling then takes the new numbers.
     **Layers at once** (the developer's speed rules, #850, 3 December 2026): the one entry is then `rebuild`, whose own
-    are every layer's pull requests (a branch starting `layer-`, or a title "Layer <number>:"), and layer 18 closes it.
+    are every layer's pull requests (a branch starting `layer-`, or a title "Layer <number>:"), and CI lets only layer
+    18's pull request close it.
     CI also fails a pull request whose file's ceiling or budget is above its base's, and the pull request that
     introduces the file unless its ceiling is the base's counts exactly. Nothing raises the ceiling.
   - **Its first counts** (2 December 2026, on main at fa8edf10c, no layer open): 99 305 code lines (`mods/tasks` 43 026,
