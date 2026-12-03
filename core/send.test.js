@@ -373,3 +373,49 @@ test("a ! command goes alone, first", async () => {
   expect(messageBody({ text: "hello", quote: "earlier" })).toBe('<hc reply-to="earlier"/>\nhello');
   expect([isCommand("!ls"), isCommand(" ! git status"), isCommand("!"), isCommand("hi !ls")]).toEqual([true, true, false, false]);
 });
+
+// #965 (layer 9): the developer's words left in an agent's box, on its real screens (Claude Code 2.1.335, Codex 0.172 on
+// a throwaway core). Claude Code puts a message back in its box when it is stopped right after taking it; Codex keeps one
+// in its composer. boxText reads the whole box, inBox says whether it is this very message.
+const RULE = "─".repeat(60);
+const CLAUDE_PUT_BACK = `  ⎿  Interrupted · What should Claude do instead?\n\n${RULE}\n❯ Switch now, I'll reconnect later\n${RULE}\n  Model: Haiku 5.5 | Ctx: 41.9k\n  ⏵⏵ bypass permissions on (shift+tab to cycle)`;
+const CLAUDE_LINES = `${RULE}\n❯ first line here\n  second line there\n  third\n${RULE}\n  Model: Haiku 5.5`;
+const CLAUDE_EMPTY = `❯ Switch now, I'll reconnect later\n● Done.\n${RULE}\n❯ \n${RULE}\n  ⏵⏵ bypass permissions on`;
+const CODEX_FULL = `› Run the shell command\n\n• I'll run it.\n\n› whats the status?\n\n  GPT-6.2-Sol low · ~/dev/notes · Run shell command\n  ← for agents · ? for shortcuts`;
+const CODEX_LINES = `• Worked for 2s\n\n› one\n  two\n\n  GPT-6.2-Sol low · ~/dev/notes\n`;
+const CODEX_PAST = `› whats the status?\n\n• The loop is running.\n\n  1 background terminal running\n\n• More words\n• and more\n• and more`;
+
+test("boxText: the whole box of Claude Code and of Codex, its lines as typed; none where no box shows", async () => {
+  const { boxText } = await import("./send.js");
+  expect(boxText(CLAUDE_PUT_BACK, "claude")).toBe("Switch now, I'll reconnect later");
+  expect(boxText(CLAUDE_LINES, "claude")).toBe("first line here\nsecond line there\nthird");
+  expect(boxText(CLAUDE_EMPTY, "claude")).toBe("");
+  expect(boxText(CODEX_FULL, "codex")).toBe("whats the status?");
+  expect(boxText(CODEX_LINES, "codex")).toBe("one\ntwo");
+  // a draft of two paragraphs is all of it, up to the footer
+  const two = `• Worked for 2s\n\n› whats the status?\n\n  and the tests too\n\n  GPT-6.2-Sol low · ~/dev/notes\n  ← for agents · ? for shortcuts`;
+  expect(boxText(two, "codex")).toBe("whats the status?\n\nand the tests too");
+  const { inBox } = await import("./send.js");
+  expect(inBox(boxText(two, "codex"), "whats the status?")).toBe("edited");
+  // a past message with the agent's words under it is no composer; a dialog shows no box
+  expect(boxText(CODEX_PAST, "codex")).toBe(null);
+  expect(boxText(" Teach auto mode?\n\n ❯ 1. Yes\n   2. No\n\n Enter to confirm · Esc to cancel", "claude")).toBe(null);
+});
+
+test("inBox: this very message, only its picture markers, its words changed there, or not it", async () => {
+  const { inBox } = await import("./send.js");
+  expect(inBox("Switch now, I'll reconnect later", "Switch now, I'll reconnect later")).toBe("exact");
+  expect(inBox("first line here\nsecond line there", "first line here\n\nsecond line there")).toBe("exact");
+  // pictures show as Claude Code's markers in place of their paths
+  expect(inBox("[Image #1] look at this", "look at this\n\n/var/files/t1/a.png")).toBe("exact");
+  expect(inBox("[Pasted text #1 +40 lines]", "a long paste\n".repeat(40))).toBe("marked");
+  // a picture or a paste added there is a change, never this message
+  expect(inBox("[Image #1] [Image #2] look at this", "look at this\n\n/var/files/t1/a.png")).toBe("edited");
+  expect(inBox("[Image #1] [Image #2]", "/var/files/t1/a.png")).toBe(null);
+  expect(inBox("[Pasted text #1 +3 lines] ok", "ok")).toBe("edited");
+  expect(inBox("[Pasted text #1 +3 lines]", "ok")).toBe(null);
+  expect(inBox("whats the status? and the tests too", "whats the status?")).toBe("edited");
+  expect(inBox("Ask Codex to do anything", "whats the status?")).toBe(null);
+  expect(inBox("", "whats the status?")).toBe(null);
+  expect(inBox(null, "whats the status?")).toBe(null);
+});

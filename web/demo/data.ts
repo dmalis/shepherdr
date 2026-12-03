@@ -707,7 +707,7 @@ const waitingOnDay = (s: Snapshot): Snapshot => {
   }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' = 'normal'): Snapshot {
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'waitingon') return waitingOnDay(snapshot('normal'))  // #965
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848

@@ -11,6 +11,7 @@ import { isPast } from '@client/past.ts'
 import { StillWork } from './last-known.tsx'
 import { LAST_KNOWN } from '@client/states.ts'
 import { endComposition, isEcho, type Sent } from './echo.ts'
+import { UnsentState } from './unsent.tsx'
 import { outCid, partsOf, placeOutgoing, placesOf, keyOf, readNow, showsAs, type Outgoing } from '@client/outbox.ts'
 import { confirm, openMenu } from '@client/overlay.tsx'
 import { AgentLine, openPicker, pickFor, pickWords, reportedPick, type Pick } from '@client/picker.tsx'
@@ -991,6 +992,8 @@ function Messages({ thread }: { thread: Thread }) {
     const nx = shown[ri + 1]?.msg
     // (only its own next part holds the line back: a message of the log the service gave its id never hides it)
     if (sc && (!nx || outCid(nx) !== sc)) out.push(<SendState key={`s:${k}`} cid={sc} failed={failed} unsure={unsure} />)
+    // #965: your words still in the agent's box: Not sent, under its last part
+    if (m.unsent && m.cid && !(nx?.unsent && nx.cid === m.cid)) out.push(<UnsentState key={`u:${k}`} msg={m} chat={thread.chat} task={!!thread.task} />)
     for (const [i, p] of registry.messageParts.entries()) out.push(<p.View key={`${k}:p${i}`} msg={m} chat={stub} thread={thread} />)
     // In the fictional shop conversation the review follows the mock-up, before the later task messages.
     if (snap.demo && !thread.task && m.artifact?.id === 'a-mock') cardsUntil(Infinity)

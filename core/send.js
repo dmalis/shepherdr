@@ -173,6 +173,62 @@ export function holds(box, body, exact = false) {
   return /\[(Image|Pasted text) #\d+/.test(rest);
 }
 
+// #965 (layer 9): the whole of an agent CLI's message box on this screen, its lines as typed (null: no box shows, a
+// dialog, or a past message is the last prompt line). Claude Code's: from its prompt mark right under the box's top rule
+// to its bottom rule. Codex's composer: its last › line and the lines under it up to a blank line, with only its footer
+// (the model line, a hint) below. A CLI's own placeholder reads as words too: callers only compare it with a message
+// (inBox), never take it for the person's.
+const RULE_LINE = /^\s*─/;
+// a line of Codex's footer under its composer: the model line, a hint
+const CODEX_FOOTER = / · |for shortcuts|context left|to interrupt|to queue/;
+export function boxText(screen, kind) {
+  const lines = String(screen ?? "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (kind === "codex") {
+      if (!/^›(\s|$)/.test(lines[i])) continue;
+      // its lines run to its footer (the last block after a blank line, when it reads as one), blank lines and all: a
+      // draft of two paragraphs is all of it. Anything not indented under it is the conversation: a past message
+      const rest = lines.slice(i + 1);
+      let end = rest.length;
+      while (end > 0 && !rest[end - 1].trim()) end--;
+      let k = end;
+      while (k > 0 && rest[k - 1].trim()) k--;
+      if (k > 0 && end - k <= 4 && rest.slice(k, end).some((l) => CODEX_FOOTER.test(l))) end = k;
+      const under = rest.slice(0, end);
+      if (under.some((l) => l.trim() && !/^ {2}/.test(l))) return null;
+      return [lines[i].replace(/^›\s?/, ""), ...under.map((l) => l.replace(/^ {2}/, ""))].join("\n").trim();
+    }
+    if (!lines[i].startsWith("❯")) continue;
+    if (!RULE_LINE.test(lines[i - 1] ?? "")) return null;
+    const out = [lines[i].replace(/^❯\s?/, "")];
+    for (let j = i + 1; j < lines.length && !RULE_LINE.test(lines[j]); j++) out.push(lines[j].replace(/^ {2}/, ""));
+    return out.join("\n").trim();
+  }
+  return null;
+}
+
+// Whether a box (boxText's) holds this message: "exact" (its words and nothing else; its pictures as Claude Code's
+// markers or as their paths), "marked" (only the markers of its pictures or a long paste, which Claude Code shows in
+// place of the words), "edited" (its first words and something else: changed there), else null.
+export function inBox(box, body) {
+  const rest = String(box ?? "").trim();
+  if (!rest) return null;
+  const flat = (s) => String(s ?? "").replace(MARKS, " ").replace(/\s+/g, " ").trim();
+  const got = flat(rest);
+  const all = String(body ?? "");
+  const unpictured = all.split("\n").filter((l) => !PICTURE_LINE.test(l.trim())).join("\n");
+  // its pictures: as their paths, or one marker each, never a marker more (a picture added there is a change)
+  const count = (re) => (rest.match(re) ?? []).length;
+  const images = count(/\[Image #\d+[^\]]*\]/g), pastes = count(/\[Pasted text #\d+[^\]]*\]/g);
+  const pictures = all.split("\n").length - unpictured.split("\n").length;
+  if (got && !pastes && ((!images && got === flat(all)) || (images === pictures && got === flat(unpictured)))) return "exact";
+  // only markers: its pictures' and, for a long message, one paste's (a paste marker for a short one isn't it)
+  const long = all.split("\n").length > 2 || all.length > 800;
+  if (!got && images === pictures && pastes <= 1 && (pastes ? long : pictures > 0)) return "marked";
+  const words = wordsLine(body);
+  return words && rest.includes(words.slice(0, 24)) ? "edited" : null;
+}
+
 // Claude Code's box: its line (null: no box on screen, a dialog), or undefined when the screen couldn't be read
 async function boxOf(io, addr) {
   const r = await io.hc(["read", addr, "--lines", "0"]).catch(() => null);
@@ -210,6 +266,7 @@ export async function settleBox(io, addr, body, opts = SETTLE) {
 // typed twice. -> hc's result; stuck: still in the box.
 const ASKED = { code: 1, stdout: "", stderr: "", asking: true };
 const ON_DIALOG = { ...ASKED, stderr: DIALOG_FIRST, dialog: true };
+export const BOXED = { code: 1, stdout: "", stderr: "Your earlier words are still in its message box.", boxed: true };
 
 // Its screen right before anything is typed: undefined when it couldn't be read (hc send's word stands then).
 async function screenOf(io, addr) {
@@ -224,6 +281,10 @@ export async function sendTyped(io, addr, kind, body, opts = SETTLE, again = fal
   // would be lost in it, or answer it, so it waits until the person closes it (read only: nothing is pressed)
   const screen = await screenOf(io, addr);
   if (screen !== undefined && dialogOpen(screen)) return ON_DIALOG;
+  // #965: the developer's earlier words sit in its box (io.boxed: the service's watch, service/box-watch.ts): typed now
+  // it would be glued onto them, so nothing is typed and it waits behind them. Read in this same turn, right before
+  // anything is typed, so no send slips in between the look and the typing
+  if (screen !== undefined && io.boxed?.(screen)) return BOXED;
   if (kind !== "claude") return io.asking?.() ? ASKED : io.hc(["send", addr, body]);
   if (again) {
     const box = screen === undefined ? undefined : inputLine(screen);
@@ -291,7 +352,7 @@ export function sendBody(io, addr, kind, body, again = false) {
     if (io.asking?.()) return { code: 1, stdout: "", stderr: askingWords(!!io.card?.()), asking: true };
     let r = await sendTyped(io, addr, kind, body, SETTLE, again);
     // asking: the service holds it until the question is answered, then sends it (dmalis/shepherdr#59)
-    if (r.code !== 0 && r.dialog) return r;
+    if (r.code !== 0 && (r.dialog || r.boxed)) return r;
     // the service's last read before terminal.send saw its own dialog (service/hub.ts Hub.send): the same hold
     if (r.code !== 0 && refusal(r).kind === "blocked" && refusal(r).message === DIALOG_FIRST) return ON_DIALOG;
     if (r.code !== 0 && (r.asking || refusal(r).kind === "blocked")) return { code: 1, stdout: "", stderr: askingWords(!!io.card?.()), asking: true };

@@ -340,8 +340,8 @@ export function showsAs(o: Outgoing): { pending?: true; failed?: string; unsure?
 }
 
 /** a message of yours the chat has from the agent's log, taken in (not one in its queue, nor one still on its way):
- *  read, as long as it is the chat's last */
-export const readNow = (m: Message) => m.who === 'you' && !m.waiting && !m.id.startsWith('out:') && !!(m.text || m.file)
+ *  read, as long as it is the chat's last; never one whose words are still in its box (#965) */
+export const readNow = (m: Message) => m.who === 'you' && !m.waiting && !m.unsent && !m.id.startsWith('out:') && !!(m.text || m.file)
 
 /** the outbox's own id of one of its bubbles (`out:<cid>`, `out:<cid>:<n>`), even one shown without its cid */
 export const outCid = (m: Pick<Message, 'id' | 'cid'>) => (m.id.startsWith('out:') ? m.id.slice(4).split(':')[0] : undefined)

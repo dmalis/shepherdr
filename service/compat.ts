@@ -41,6 +41,7 @@ import { sentPictures } from "./sent-images.ts";
 import { rowWho } from "../web/shared/kinds.ts";
 import * as AGc from "../core/agents.js";
 import { midTurn } from "./agent-state.ts";
+import { boxWatch } from "./box-watch.ts";
 const { liveAgent } = AGc as any;
 
 const { ago } = T as any;
@@ -368,6 +369,8 @@ export class Compat {
   reader: ((addr: string) => any) | null = null;
   queued: ((addr: string) => QueuedQuestion[]) | null = null;
   refreshQuestions: ((addr: string) => Promise<void>) | null = null;
+  /** read one chat again and tell its open pages when anything they show changed (Chats.refresh) */
+  refreshChat: ((addr: string) => Promise<void>) | null = null;
   questionScreen: ((addr: string) => Promise<string | null>) | null = null;
 
   /** This machine's artifacts (service/artifacts.ts), set by main: notes and answers go through it. */
@@ -967,6 +970,15 @@ export class Compat {
       if (q.text) messages.push({ id: q.id, text: q.text, ...mark } as Message);
       for (const [n, path] of (s?.files ?? []).entries()) messages.push({ id: `${q.id}:f${n}`, file: { name: path.split("/").pop() ?? "image", path }, ...mark } as Message);
       if (!s && q.images) messages.push({ id: `${q.id}:n`, images: q.images, ...mark } as Message);
+    }
+    // #965 (layer 9): the developer's words left unsent in its box (service/box-watch.ts): its log may keep them (Claude
+    // Code hands a cut turn's message back to its box), so its message says Not sent, never Read; one its log never
+    // had shows where it was sent. One discarded stays a quiet Not sent, without its actions.
+    for (const w of own ? boxWatch.leftOf(own) : []) {
+      const unsent = { since: w.left?.since ?? w.discarded ?? w.at, ...(w.left?.held === "edited" ? { edited: true } : {}), ...(w.left?.busy ? { busy: true } : {}), ...(w.discarded ? { discarded: true } : {}) };
+      const mine = messages.filter((m) => m.cid === w.cid && m.who === "you");
+      if (mine.length) for (const m of mine) m.unsent = unsent;
+      else if (w.left) messages.push({ id: `unsent:${w.cid}`, who: "you", at: w.at, text: w.text, cid: w.cid, unsent } as Message);
     }
     // A voice answer is a small, shared marker, so every copy of the task's chat shows how it was answered.
     const voiceAnswers = this.shared?.value("voice.answers");

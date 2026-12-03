@@ -159,3 +159,40 @@ test("an open chat is told when its agent finishes without writing to its log", 
   for (let i = 0; i < 30 && seen.at(-1) !== "done"; i++) await Bun.sleep(100);
   expect(seen.at(-1)).toBe("done");
 });
+
+// #965 (layer 9): the watch found a message of the developer's left in the box, with nothing new in the log: the chat's
+// open pages are told (they show Not sent, not Read).
+test("a chat's pages are told when a message is found left in its box, with nothing new in its log", async () => {
+  const data = mkdtempSync(join(tmpdir(), "chats-box-"));
+  const was = process.env.SHEPHERDR_DATA;
+  process.env.SHEPHERDR_DATA = data;
+  const { boxWatch, STEADY } = await import("./box-watch.ts");
+  try {
+    boxWatch.forget(true);
+    boxWatch.auto = false;
+    const h = hub();
+    feed(h, "restarted", "t8", { address: "t8", state: "live", argv: ["claude"], cwd: "/work/demo", labels: {}, foreground: { name: "claude", pid: 4242, argv: ["claude"], cwd: "/work/demo" } });
+    const chats = new Chats(h);
+    let told = 0;
+    chats.watch("t8", () => { told++; });
+    for (let i = 0; i < 30 && chats.reader("t8")!.state !== "ready"; i++) await Bun.sleep(100);
+    await chats.refresh("t8");
+    const before = told;
+    await chats.refresh("t8");
+    expect(told).toBe(before);
+    let now = Date.now();
+    const rule = "─".repeat(40);
+    boxWatch.bind({ hc: async (a) => ({ code: 0, stdout: a[0] === "read" ? `${rule}\n❯ hello again\n${rule}` : "", stderr: "" }), terminal: () => ({ state: "live", status: { state: "working" } }), items: () => [], now: () => now });
+    boxWatch.watch("t8", "claude", { cid: "c1", body: "hello again", text: "hello again", at: now });
+    await boxWatch.pass(true);
+    now += STEADY + 1;
+    await boxWatch.pass(true);
+    expect(boxWatch.leftOf("t8").length).toBe(1);
+    await chats.refresh("t8");
+    expect(told).toBe(before + 1);
+  } finally {
+    boxWatch.forget(true);
+    if (was === undefined) delete process.env.SHEPHERDR_DATA; else process.env.SHEPHERDR_DATA = was;
+    rmSync(data, { recursive: true, force: true });
+  }
+});
