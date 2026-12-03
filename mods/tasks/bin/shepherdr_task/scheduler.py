@@ -9,7 +9,9 @@ import time
 import zipfile
 
 from .base import bundle, ENTRY, hc_json, HOME, LIVE_ENTRY, run
-from .store import read_list, store_files
+from .store import read_list, store_files, TaskState
+
+AT_WORK = (TaskState.SCHEDULED, TaskState.QUEUED, TaskState.RUNNING, TaskState.READY)   # a list that wants the scheduler
 
 
 def script_hash(path=None):
@@ -203,27 +205,37 @@ def ensure_scheduler(quiet=False, want=False):
     """Keeps one scheduler on this machine while any folder has automations or tasks at work (it
     runs the queue and tells Assistants their tasks' news), and always on the machine that serves the web app
     (its home round tells Everything every machine's news: home.main_here): herdr-core runs it (hc run --keep) as
-    shepherdr-automations, in Shepherdr's own herdr-core session (base.SESSION) like everything it starts."""
-    need = any((d := read_list(p) or {}).get("automations") or any(t.get("state") in ("scheduled", "queued", "running", "ready") for t in d.get("tasks") or [])
-               for p in store_files())
-    if not need:
-        from .home import main_here
-        # want: dmalis/shepherdr#783, a machine's own alert (machine_alert.py) shows on its terminal
-        need = want or main_here()
-    k = hc_json("get", SCHEDULER)
-    ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join(argv := (k.get("foreground") or {}).get("argv") or k.get("argv") or []))
-    # moved: a channel's scheduler that runs a release by that release's own path, not through `current` (one an older
-    # release started), would never follow the next release: replaced. Never on Stable (LIVE_ENTRY is ENTRY there).
-    moved = ok and LIVE_ENTRY != ENTRY and LIVE_ENTRY not in argv
-    if (ok and not moved) or not need:
-        return {"running": ok, "started": False, "needed": bool(need),
-                "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
-    if k:
-        # Its program was lost (a restart left a shell), or it runs a channel's release by its own path: replace it.
-        run(["hc", "kill", SCHEDULER])
-        run(["hc", "rm", SCHEDULER])
-    r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
-             "--", sys.executable, LIVE_ENTRY, "scheduler"])
-    started, done = r.returncode == 0, "Restarted the scheduler through current: an older release ran it." if moved else "Started the scheduler."
-    return {"running": started, "started": started, "needed": True, **({"restarted": True} if moved else {}),
-            "note": done if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}
+    shepherdr-automations, in Shepherdr's own herdr-core session (base.SESSION) like everything it starts.
+    With the owner's switch on (layer 5b, owner.py), always: the owner holds state whether or not work runs. Never
+    while the rollback's fence is up, and one look-and-start at a time with it (owner.admitted)."""
+    from . import owner
+    try:
+        with owner.admitted() as fenced:
+            need = owner.on() or any((d := read_list(p) or {}).get("automations") or any(t.get("state") in AT_WORK for t in d.get("tasks") or [])
+                       for p in store_files())
+            if not need:
+                from .home import main_here
+                # want: dmalis/shepherdr#783, a machine's own alert (machine_alert.py) shows on its terminal
+                need = want or main_here()
+            k = hc_json("get", SCHEDULER)
+            ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join(argv := (k.get("foreground") or {}).get("argv") or k.get("argv") or []))
+            # moved: a channel's scheduler that runs a release by that release's own path, not through `current` (one an older
+            # release started), would never follow the next release: replaced. Never on Stable (LIVE_ENTRY is ENTRY there).
+            moved = ok and LIVE_ENTRY != ENTRY and LIVE_ENTRY not in argv
+            if (ok and not moved) or not need:
+                return {"running": ok, "started": False, "needed": bool(need),
+                        "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
+            if fenced:
+                return {"running": ok, "started": False, "needed": True, "fenced": fenced,
+                        "note": f"A rollback is under way ({fenced}): the scheduler isn't started until it ends."}
+            if k:
+                # Its program was lost (a restart left a shell), or it runs a channel's release by its own path: replace it.
+                run(["hc", "kill", SCHEDULER])
+                run(["hc", "rm", SCHEDULER])
+            r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
+                     "--", sys.executable, LIVE_ENTRY, "scheduler"])
+            started, done = r.returncode == 0, "Restarted the scheduler through current: an older release ran it." if moved else "Started the scheduler."
+            return {"running": started, "started": started, "needed": True, **({"restarted": True} if moved else {}),
+                    "note": done if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}
+    except owner.StartBusy as e:
+        return {"running": False, "started": False, "needed": True, "note": str(e)}

@@ -75,11 +75,23 @@ def _out(d, t):
     return dict(copy.deepcopy(t), ref=f"{prefix_of(d)}-{t['id']}", folder=d["folder"])
 
 
+def _reads(storage):
+    """The storage a read uses: the one given; in the owner, its memory; else the files (read-only)."""
+    from . import owner
+    return storage or owner.SERVING or JsonFiles()
+
+
 def tasks(scope=None, storage=None, archived=False):
     """The tasks in scope (None: every list; a folder: its list), as read now, in their lists' order. archived: the
-    ones set aside too."""
-    storage = storage or JsonFiles()
+    ones set aside too. With no storage given and the owner's switch on, the owner answers (layer 5b), and the files
+    do when it is down."""
     folder = scope and os.path.realpath(os.path.expanduser(scope))
+    if storage is None:
+        from . import owner
+        served = owner.ask("/v1/tasks", {"scope": folder or None, "archived": 1 if archived else None})
+        if served is not None:
+            return served["tasks"]
+    storage = _reads(storage)
     return [_out(d, t) for d in storage.lists(archived=archived) if folder is None or d["folder"] == folder
             for t in d["tasks"] if isinstance(t, dict) and (archived or not t.get("archived"))]
 
@@ -93,9 +105,14 @@ def _key(task_id):
 
 def find(task_id, storage=None):
     """The task with this key, set aside or not, as read now; None when there is none. A key two lists hold names no
-    one task: refused (Fail)."""
+    one task: refused (Fail). With no storage given, the owner answers when its switch is on (as tasks)."""
     pre, n = _key(task_id)
-    hits = [d for d in (storage or JsonFiles()).lists(archived=True) if prefix_of(d) == pre]
+    if storage is None:
+        from . import owner
+        served = owner.ask("/v1/find", {"id": task_id})
+        if served is not None:
+            return served["task"]
+    hits = [d for d in _reads(storage).lists(archived=True) if prefix_of(d) == pre]
     if len(hits) > 1:
         raise Fail(f"{len(hits)} task lists here have the key {pre}: name the task by its folder.")
     return next((_out(d, t) for d in hits for t in d["tasks"] if isinstance(t, dict) and t.get("id") == n), None)
