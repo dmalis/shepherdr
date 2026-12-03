@@ -19,6 +19,9 @@ from . import durable, outbox
 from .protocol_gen import Kind, Mark, Position, Refusal
 
 
+RECORD = "record"
+
+
 def message_id(cid):
     """The page's own id for what it sent, as Delivery keeps it."""
     return f"chat:{cid}"
@@ -36,29 +39,29 @@ def record(cid, to, body, storage=None):
     return rec
 
 
-# a held line's or a box-watch's word, by itself: never evidence of anything but what it says
-HOWS = ("held", "typed", "taken", "failed")
+# the moves the service makes, by the mark each moves to
+MOVES = (Mark.HELD, Mark.TYPED, Mark.TAKEN, Mark.FAILED)
 
 
 def move(cid, to, how, *, cause=None, why=None, started=False, storage=None):
-    mid = message_id(cid)
+    mid, how = message_id(cid), Mark(how)
     if to is None:   # its one recipient: a chat goes to one agent
         rec = outbox.state(mid, storage)
         if rec is None:
             raise outbox.Refused(Refusal.WRONG_TARGET, f"No message {mid} is recorded here. Nothing was changed.")
         to = next(iter(rec["marks"]))
     try:
-        if how == "held":
+        if how == Mark.HELD:
             return outbox.mark(mid, to, Mark.HELD, cause=cause, storage=storage)
-        if how == "typed":
+        if how == Mark.TYPED:
             return outbox.typed(mid, to, started=started, storage=storage)
-        if how == "taken":
+        if how == Mark.TAKEN:
             # box-watch found these words in the agent's log, newer than the receipt read before it went: the bare
             # chat's one evidence that it is in the agent's turn (it carries no id to find)
             seen = {"log": {"session": None, "file": None, "size": 0, "from": 0, "whole": False, "holds": True},
                     "rested": False, "cited": False}
             return outbox.confirm(mid, to, seen, storage=storage)[0]
-        if how == "failed":
+        if how == Mark.FAILED:
             return outbox.mark(mid, to, Mark.FAILED, evidence={"why": why} if why else None, storage=storage)
     except outbox.Refused as e:
         if e.reason == Refusal.CLOSED:
@@ -71,9 +74,9 @@ def cmd_chat_mark(args):
     """`shepherdr-task chat-mark <how> <cid> [--to <address>]` -> {"ok", "marks"}, or {"error", "refused"} with exit 1.
     record reads the words from stdin, and needs --to."""
     try:
-        if args.how == "record" and not args.to:
+        if args.how == RECORD and not args.to:
             raise outbox.Refused(Refusal.INVALID, "Not sent: a message needs its recipient. Nothing was recorded.")
-        if args.how == "record":
+        if args.how == RECORD:
             rec = record(args.cid, args.to, sys.stdin.read())
         else:
             rec = move(args.cid, args.to, args.how, cause=args.cause, why=args.why, started=args.started)

@@ -1066,7 +1066,7 @@ def main():
     # layer 12c: the developer's own chat message from the page, recorded and its mark moved as the service sends it
     c = sub.add_parser("chat-mark", help="the web app's send of your chat message in the message store: record it "
                                          "(its words on stdin) before it is typed, then move its mark (the service's)")
-    c.add_argument("how", choices=["record", "held", "typed", "taken", "failed"])
+    c.add_argument("how", choices=["record", "held", "typed", "taken", "failed"])   # page_send.RECORD and its MOVES
     c.add_argument("cid", help="the page's own id for the message")
     c.add_argument("--to", help="its recipient: assistant:<space> or worker:<task> (record; a move: its one recipient)")
     c.add_argument("--cause", help="held: why (a held cause)")

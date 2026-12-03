@@ -34,8 +34,7 @@ import { rowTerminals } from "./alert-rows.ts";
 import { askRecap } from "./recap.ts";
 import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { tipCopied } from "./trust-tip.ts";
-import { sends } from "./sends.ts";
-import { HeldCause } from "../web/shared/protocol-gen.ts";
+import { causeOf, HeldCause, sends } from "./sends.ts";
 import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { cardArgs } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { feedback } from "./feedback.ts";
@@ -718,9 +717,6 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
   }
   return sendNow(hub, { ...b, addr: got.addr, quote, tags, quoteTask, hold: true }, compat);
 }
-
-/** layer 12c: the store's held cause for the send gate's hold */
-const causeOf = (g: ReturnType<typeof gate>) => (g?.state === "starting" ? HeldCause.STARTING : g?.state === "asking" ? HeldCause.PROMPT_OPEN : HeldCause.NOT_SAFE);
 
 /** #965: the watch of the developer's words left in a box reads this service's terminals, screens and logs; it looks
  *  again whenever an agent's word changes (the Hub's events) */

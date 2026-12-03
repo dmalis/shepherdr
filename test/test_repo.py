@@ -2488,6 +2488,18 @@ class PageGuard(unittest.TestCase):
                      and rel.replace(os.sep, "/") not in self.STORE_HOMES)
         self.assertEqual(bad, [], "the service reads the conversation store through service/conversations.ts")
 
+    def test_the_developers_sends_are_recorded_through_one_writer(self):
+        """Layer 12c: the page's sends are recorded and their marks moved only through service/sends.ts (shepherdr-task
+        chat-mark, shepherdr_task/page_send.py): no second writer of a chat message's record."""
+        files = ClosedSets.code_files()
+        bad = sorted(rel for rel, s in files.items() if '"chat-mark"' in s
+                     and rel.replace(os.sep, "/") not in {"service/sends.ts", "mods/tasks/bin/shepherdr_task/cli.py"})
+        self.assertEqual(bad, [], "a chat message's record is written through service/sends.ts")
+        bad = sorted(rel for rel, s in files.items() if re.search(r"\bpage_send\b", s)
+                     and rel.replace(os.sep, "/") not in {"mods/tasks/bin/shepherdr_task/cli.py", "service/sends.ts",
+                                                          "mods/tasks/bin/shepherdr_task/page_send.py"})
+        self.assertEqual(bad, [], "page_send is the chat-mark command's, and only its")
+
 
 class DeliveryEvidenceGuard(unittest.TestCase):
     """Layer 9 (docs/specs/layers/9-safe-delivery-and-settlement.md, part 9a): Delivered only from evidence. Whether a

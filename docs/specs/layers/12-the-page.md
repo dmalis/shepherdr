@@ -14,7 +14,7 @@ chose speed (2026-12-03, #850).
 |---|---|---|---|
 | **12a** (this one) | The page's side: `subscribe(rev) -> patches \| snapshot` and resume, wired live; the message marks, the quiet lines and the pinned answered card as one pure reader of Delivery's record shape (`web/shared/marks.ts`), tested | merged layers only (7's outbox record, 9a's `seen`) | this pull request |
 | **12b** | The service reading the conversation store into the page's snapshot (`messagesOf`, each mark with its `seen`); the page plugin `web/plugins/conversations` that draws `marks.ts`'s answers; no check before a message goes out; 11a to 11c | 9b's `messagesOf` | its own pull request ([below](#12b-the-marks-on-screen-and-the-services-read)) |
-| **12c** | The service's sends through the owner's `deliver` and `state` (slice 11): your own chat messages get their marks then; deletes the old send paths and per-feature marks | layer 10d | after 10d |
+| **12c** | The service's sends through the owner's `deliver` and `state` (slice 11): your own chat messages get their marks then; deletes the old send paths and per-feature marks | layer 10d | part 1: its own pull request ([below](#12c-your-own-sends-through-delivery-part-1)) |
 
 The cut (the Assistant's answers, 2026-12-03): nothing gives the page outbox rows until 9b's `messagesOf`, so 12a builds
 the reader over the record's shape; the service's read is 12b's. The page plugin, its demo day (`?case=marks`) and the
@@ -121,6 +121,51 @@ decides nothing"). Each mark reaches the page with what its sender sees of it, `
 - **Guard:** `PageGuard.test_the_service_reads_conversations_through_one_reader`: no service file opens the store or
   runs its read but `service/conversations.ts` (and main.ts's wiring).
 
+## 12c: your own sends through Delivery (part 1)
+
+The developer's own chat messages from the page, behind the same switch. The cut (one review round, the developer's
+speed rule): the page's ordinary sends to this machine's Assistants and workers; the rest is named below and on #837.
+
+- **Recorded before it is typed** (G1): `service/sends.ts` `sends.record(chat, cid, body)` runs `shepherdr-task chat-mark
+  record <cid> --to <address>` (its words on stdin; `shepherdr_task/page_send.py`) before the held line holds or types
+  anything. The message is a `chat` from `developer` under the page's own id, `chat:<cid>`, so a reload, a second tab
+  or Send again finds the same message: the same words again are that record (its first `made` kept), other words
+  under the id are refused with deliver's words, and nothing is typed. A store that can't keep it refuses the send
+  too ("Not sent: Shepherdr couldn't record it"). Its address: `p:<space>` is `assistant:<space>`, `<ref>/worker` is
+  `worker:<ref>` (`recipientOf`, web/shared/marks.ts, the page's rule too).
+- **Its mark moves as the send goes** (`sends.move(cid, how)`, in order per message, never slowing the send): held with
+  its cause where the held line holds it (Ctrl+Enter or a working agent: `working`; its question open: `prompt-open`;
+  the developer's earlier words in its box: `developer-typing`; starting: `starting`; the send gate's hold:
+  `starting`, `prompt-open`, or `not-safe` for a word not known); typed when it went into the terminal (also one that
+  stayed in Claude Code's box: a try); failed with why when it was refused; taken only on box-watch's receipt (#978:
+  its agent answered after it, in its log, newer than the receipt read before it went), which is the bare chat's
+  in-log evidence (it carries no id). herdr-core's `started` is not taken as evidence for it: #978 found Claude Code
+  answers `started: true` for a message it later hands back to its box. Send again on a failed one is the same
+  message, its mark pending again.
+- **The page draws it** from the store's read (12b's `ConversationReads`, read again at once after a move): the chat
+  joins each of your messages to its record by its id (`withDelivery`, on its last part only), and the plugin draws
+  its marks where the old "Sent"/"Read" word was. The tap is drawn at once: while the page's own copy is on its way and
+  nothing is recorded yet, a clock that says Sending; a refusal takes it back, and the message says Not delivered with
+  Send again (its line from #598). #978's states and words stay: words left in the box show "Not sent" with Send again
+  and Discard, and no marks beside them. Your chat conversation draws no quiet line of its own (`lineOf`: `message`).
+- **Never Sent before it is delivered:** pending is Sending, held is Waiting with its cause (a clock each), and typed
+  or unknown is one check that says "Not yet confirmed" (VISION's word; the old "Sent" read as done). Two checks,
+  Delivered, only once taken.
+- **#634:** a space's chat starts its conversations with "N older conversations not shown" when the read left some out
+  (`conversationsLeftOut`, `ConversationReads.leftOut()`); a task's chat doesn't say the machine's count.
+- **Guard:** `PageGuard.test_the_developers_sends_are_recorded_through_one_writer`: `chat-mark` only from
+  `service/sends.ts`, and `page_send` only through its command.
+- **Turned down:** a TypeScript twin of `deliver` (rebuild.md: not built; G1 keeps Python the store's one writer);
+  marks kept in the service's own files (a second record); confirming on herdr-core's `started` (above).
+- **Apps followed:** WhatsApp and iMessage (a clock while it goes, one check, two; a failed send says so under the
+  bubble with Send again), Slack (Not sent with its actions, quiet words).
+
+**Left for 12c's next part** (on #837): another machine's chat (its record in that machine's store), a send that
+starts an Assistant or a stopped task's agent (`startFresh`, `sendToEnded`, `reply`), artifact and browser notes,
+`unknown` for one the service stopped while typing (#921's may-have-gone-in), the held line's own records moved into
+the store (one record, not two), deleting the old send paths and per-feature marks, 11d to 11i, Base UI behind
+`overlay.tsx`, Playwright Test in CI.
+
 ## Follow-ups from the review round
 
 The round's one blocker (a slow tab could miss a change until the next one, and a send the socket dropped moved its
@@ -147,7 +192,10 @@ other findings, below the blocker bar, wait for 12b:
 | The guard | `test/test_repo.py` `PageGuard`: one feed and one follower; the page reads `seen` only through `marks.ts` (12b's plugin joins it); the service reads the store only through `service/conversations.ts` (12b) |
 | 11a, 11b, 11c: every hold reason reaches the page, one sentence why it waits and for whom, from the typed reason | `marks.test.ts` (each `HeldCause`, an unknown one, `whyWaits`), `service/conversations.test.ts` (every cause survives the read), `conversations.test.tsx` (on screen) (12b) |
 | No check before it goes out (#960's review) | `marks.test.ts`, `conversations.test.tsx` (12b) |
-| 11h (last confirmed save), 11i (no key presses rebuilt; the standalone Ajv code; an enum for the page's own words), 11g (the 250 ms tests independent of file order), the tap drawn at once and rolled back, Send again, a Needs you row opening its message, Base UI behind `overlay.tsx`, Playwright Test in CI | 12c or a later 12 pull request: each needs the service's sends |
+| 12c: your own messages recorded before they are typed, their marks moved by the send, never Sent before delivered | `test/test_page_send.py` (the store), `service/sends.test.ts` (through `act`, the real shepherdr-task on a throwaway store), `marks.test.ts`, `conversations.test.tsx` |
+| 12c: the tap drawn at once and rolled back on refusal; Send again on a failed one; #978's Not sent kept | `marks.test.ts` (`deliveryOf`, `withDelivery`), `sends.test.ts` (Send again is the same message, pending again) |
+| 12c: the page says how many conversations it left out (#634) | `conversations.test.tsx` |
+| 11h (last confirmed save), 11i (no key presses rebuilt; the standalone Ajv code; an enum for the page's own words), 11g (the 250 ms tests independent of file order), a Needs you row opening its message, Base UI behind `overlay.tsx`, Playwright Test in CI | a later 12 pull request |
 
 ## Not proven here
 

@@ -13,7 +13,9 @@
 //                              a refusal or a store that couldn't keep it throws its words, and nothing is typed
 //   sends.move(cid, how, o)    its mark moved, in order per message; never stops or slows the send
 //   sends.idle()               once the moves asked for so far are in the store
-import { HeldCause } from "../web/shared/protocol-gen.ts";
+//   causeOf(hold)              the held cause for the send gate's hold
+import { AgentState, HeldCause } from "../web/shared/protocol-gen.ts";
+import type { Hold } from "./send-gate.ts";
 import { recipientOf } from "../web/shared/marks.ts";
 import { LAYER_12, pluginOn } from "./next.ts";
 import { taskCommand } from "./paths.ts";
@@ -23,7 +25,11 @@ export type Move = "held" | "typed" | "taken" | "failed";
 type Out = { code: number; stdout: string };
 type Run = (args: string[], stdin?: string) => Promise<Out>;
 
-export { recipientOf };
+export { recipientOf, HeldCause };
+
+/** the store's held cause for the send gate's hold (layer 9c): starting, its own prompt, or its word not known now */
+export const causeOf = (g: Hold | null): HeldCause =>
+  g?.state === AgentState.STARTING ? HeldCause.STARTING : g?.state === AgentState.ASKING ? HeldCause.PROMPT_OPEN : HeldCause.NOT_SAFE;
 
 async function shepherdrTask(args: string[], stdin?: string): Promise<Out> {
   try {
