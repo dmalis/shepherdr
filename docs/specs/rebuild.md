@@ -1155,7 +1155,7 @@ yet, and nothing in the foundation waits on it.
   names, the status ritual, the last state write outside the owner), each with its guard test; then #815, the page
   that explains Shepherdr's insides. Must add: 14a to 14g, gaps 7 and 8. Depends on each removal's replacement, 19
   among them. **Which way:** if the checkpoint picks a fresh core, this layer deletes the Python engine
-  ([Which way](#which-way-the-core-is-rebuilt)).
+  ([Which way](#which-way-the-core-is-rebuilt)). Its notes: [layers/18-retire-the-old-paths.md](layers/18-retire-the-old-paths.md).
 
 Wherever a later layer touches other machines or macOS, it is proven on throwaway setups and once on the real pair
 by phase 2's check before Stable moves up, since Insiders runs only on the Linux dev machine.
