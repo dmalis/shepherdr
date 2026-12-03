@@ -632,6 +632,22 @@ class Recovery(Home):
             said = channel_run.start_safe(self.root)
         self.assertEqual((said, self.R.current_id()), (["d wasn't started again, but its service can't be seen stopped"], "d"))
 
+    def test_a_way_back_whose_second_stop_isnt_seen_is_said_never_raised(self):
+        """`point` stops both again before it moves current. When that stop isn't seen, the runner's start says so in
+        words and starts nothing: its caller (the child's `finally`) still writes the outcome."""
+        from shepherdr_task import channel_run
+        self.release("a", age=1)
+        self.release("d", healthy=False, age=2)
+        channel_install.point(self.R, "d")
+        stops = [None, "its service still runs"]     # the runner's own Root is on its real home
+        with mock.patch.object(channel_run, "stop_both", lambda r, **kw: stops.pop(0)), \
+                mock.patch.object(channel_run, "start_both", side_effect=AssertionError("started")):
+            said = channel_run.start_safe(self.root)
+        self.assertEqual((self.R.current_id(), stops), ("d", []))
+        self.assertEqual(len(said), 1)
+        self.assertIn("d wasn't started again", said[0])
+        self.assertIn("its service still runs", said[0])
+
     def test_a_child_whose_install_failed_leaves_a_failed_release_stopped(self):
         """The child's `finally` (cmd_child) goes through start_safe: an install that failed with no release that
         passed doctor leaves the channel stopped, and its outcome says so."""
@@ -688,7 +704,7 @@ class Recovery(Home):
         with mock.patch.object(channel_run, "stop_both", lambda root, **kw: order.append(kw) or "its service still runs"):
             with self.assertRaises(channel_install.Refused) as e:
                 channel_install.point(self.R, "c")
-        self.assertEqual((self.R.current_id(), order), ("a", [{"confirm": True}]))
+        self.assertEqual((self.R.current_id(), order), ("a", [{"timeout": None, "confirm": True}]))
         self.assertIn("its service still runs", str(e.exception))
         with mock.patch.object(channel_run, "stop_both", lambda root, **kw: None):
             channel_install.point(self.R, "c")

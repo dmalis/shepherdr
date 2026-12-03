@@ -125,12 +125,12 @@ class Root:
 
 # ---- the steps ------------------------------------------------------------------------------------
 
-def point(r, rid):
+def point(r, rid, timeout=None):
     """current -> releases/<rid>, in one step: a new link at a temporary name renamed over it. Only once both the service
     and the scheduler are stopped and seen stopped (the real home), whoever moves it: a recovery that started a release
     included (#846's must-keep 1)."""
     from . import channel_run
-    if r.real and (still := channel_run.stop_both(r.root, confirm=True)):
+    if r.real and (still := channel_run.stop_both(r.root, timeout=timeout, confirm=True)):
         raise Refused(f"current stays on {r.current_id()}: {still}: nothing was installed")
     tmp = os.path.join(r.root, f".{CURRENT}.new-{os.getpid()}")
     if os.path.lexists(tmp):

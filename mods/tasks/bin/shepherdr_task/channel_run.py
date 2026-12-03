@@ -336,7 +336,7 @@ def start_safe(root, ok=False, **kw):
     stopped first and seen stopped (its activation may have started the failed release: Codex's second review), then
     current is started when the record lists it passed, else the installer's own way back, pointed at first. With
     neither the channel stays stopped, saying so: a release that failed is never started again (dmalis/shepherdr#848)."""
-    from .channel_install import Root, point
+    from .channel_install import Refused, Root, point
     r = Root(root, os.path.expanduser("~"))
     cur = r.current_id()
     if ok or not cur:
@@ -353,7 +353,10 @@ def start_safe(root, ok=False, **kw):
         return [f"nothing started: {cur} didn't pass and no release that passed doctor can be gone back to"
                 + (f" ({no})" if no else "")]
     if back:
-        point(r, back)
+        try:
+            point(r, back, timeout=channel_core.left(kw.get("deadline"), 30) or 0.1)
+        except (Refused, layout.RootRefused, subprocess.TimeoutExpired, OSError) as e:    # said: the caller goes on
+            return [f"{cur} wasn't started again, but {e}"]
     return start_both(root, **kw)
 
 
