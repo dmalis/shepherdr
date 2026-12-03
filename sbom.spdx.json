@@ -3,13 +3,13 @@
  "dataLicense": "CC0-1.0",
  "SPDXID": "SPDXRef-DOCUMENT",
  "name": "shepherdr-3.2.31-bun-lock",
- "documentNamespace": "https://github.com/dmalis/shepherdr/spdx/shepherdr-3.2.31-10127a73c11fd3e1251322fc8aa6fc9078eed811ec5d76a68c3459a7a93f063b",
+ "documentNamespace": "https://github.com/dmalis/shepherdr/spdx/shepherdr-3.2.31-46aa45e163dd5311897439174b2ccbbb43be9a339ce1075cee85cdd70bc55e06",
  "creationInfo": {
-  "created": "2026-12-02T15:34:34Z",
+  "created": "2026-12-03T10:06:53Z",
   "creators": [
    "Tool: tools/supply-chain"
   ],
-  "comment": "Every package in bun.lock (sha256 10127a73c11fd3e1251322fc8aa6fc9078eed811ec5d76a68c3459a7a93f063b). Licenses are in THIRD_PARTY_NOTICES.txt, not here."
+  "comment": "Every package in bun.lock (sha256 46aa45e163dd5311897439174b2ccbbb43be9a339ce1075cee85cdd70bc55e06). Licenses are in THIRD_PARTY_NOTICES.txt, not here."
  },
  "packages": [
   {
@@ -2917,52 +2917,6 @@
     {
      "algorithm": "SHA512",
      "checksumValue": "28837f9c3241411717c3430b561644f62407986ebca80548060f42aa65188e64088608a3f54e4c16faea9142f915bb72cb366e39e3add3375e45ee1463b72df8"
-    }
-   ]
-  },
-  {
-   "SPDXID": "SPDXRef-Package-emojibase-18.0.0",
-   "name": "emojibase",
-   "versionInfo": "18.0.0",
-   "downloadLocation": "https://registry.npmjs.org/emojibase/-/emojibase-18.0.0.tgz",
-   "filesAnalyzed": false,
-   "licenseConcluded": "NOASSERTION",
-   "licenseDeclared": "NOASSERTION",
-   "copyrightText": "NOASSERTION",
-   "externalRefs": [
-    {
-     "referenceCategory": "PACKAGE-MANAGER",
-     "referenceType": "purl",
-     "referenceLocator": "pkg:npm/emojibase@18.0.0"
-    }
-   ],
-   "checksums": [
-    {
-     "algorithm": "SHA512",
-     "checksumValue": "e4f1be104b79cd0f6abea747670eb5f93f62cfdea0fabeb6d504bfc3c8c4ccf83ede68f301d8e5f0b3cb73e7bd001bffc9ba0d7ccc046a2afb68af6a2a7c006d"
-    }
-   ]
-  },
-  {
-   "SPDXID": "SPDXRef-Package-emojibase-data-17.0.0",
-   "name": "emojibase-data",
-   "versionInfo": "17.0.0",
-   "downloadLocation": "https://registry.npmjs.org/emojibase-data/-/emojibase-data-17.0.0.tgz",
-   "filesAnalyzed": false,
-   "licenseConcluded": "NOASSERTION",
-   "licenseDeclared": "NOASSERTION",
-   "copyrightText": "NOASSERTION",
-   "externalRefs": [
-    {
-     "referenceCategory": "PACKAGE-MANAGER",
-     "referenceType": "purl",
-     "referenceLocator": "pkg:npm/emojibase-data@17.0.0"
-    }
-   ],
-   "checksums": [
-    {
-     "algorithm": "SHA512",
-     "checksumValue": "62f81be405a81d588757f82ad6aaf96406ab7018a9f81dbbfd92d1b142646e000468b959fdfa1ff60f3cd8b4e9984a728413440b49b6484988b658c7b13ca08c"
     }
    ]
   },
@@ -7718,11 +7672,6 @@
    "relatedSpdxElement": "SPDXRef-Package-gopd-1.2.0"
   },
   {
-   "spdxElementId": "SPDXRef-Package-emojibase-data-17.0.0",
-   "relationshipType": "DEPENDS_ON",
-   "relatedSpdxElement": "SPDXRef-Package-emojibase-18.0.0"
-  },
-  {
    "spdxElementId": "SPDXRef-Package-es-abstract-1.24.2",
    "relationshipType": "DEPENDS_ON",
    "relatedSpdxElement": "SPDXRef-Package-array-buffer-byte-length-1.0.2"
@@ -9809,11 +9758,6 @@
   },
   {
    "spdxElementId": "SPDXRef-Package--vitejs-plugin-react-6.1.2",
-   "relationshipType": "DEV_DEPENDENCY_OF",
-   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
-  },
-  {
-   "spdxElementId": "SPDXRef-Package-emojibase-data-17.0.0",
    "relationshipType": "DEV_DEPENDENCY_OF",
    "relatedSpdxElement": "SPDXRef-Package-shepherdr"
   },

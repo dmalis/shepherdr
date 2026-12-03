@@ -309,6 +309,20 @@ class Notices(Fixtures):
         self.assertEqual(run(r, "notices", "--check")[0], 1)
 
 
+class DataInTheTree(Fixtures):
+    def test_data_committed_into_the_tree_carries_its_license(self):
+        """Layer 4b: emojibase-data is no dependency of the repo; the file its refresh command keeps beside the data
+        says whose it is, and the notices carry it, in their order by name."""
+        r = self.root()
+        os.makedirs(os.path.join(r, "web", "plugins", "reactions"))
+        write(os.path.join(r, "web", "plugins", "reactions", "emoji-data.license.txt"),
+              "kept-data 2.0.0\nMIT\n\nThe data's own license.\n")
+        text = sc.notices_of(r)
+        self.assertIn("## kept-data 2.0.0\n\nLicense: MIT\n\n```text\nThe data's own license.\n```", text)
+        self.assertLess(text.index("## @scope/helper"), text.index("## kept-data"))
+        self.assertLess(text.index("## kept-data"), text.index("## lib "))
+
+
 class TheRepoItself(unittest.TestCase):
     """What CI checks, against the real lockfile: the SBOM is current (it needs no install), and the notices too where
     the packages are installed (CI's inventory job installs them first)."""
