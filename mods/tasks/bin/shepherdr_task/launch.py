@@ -1456,6 +1456,34 @@ def coordinator_in(space):
     return None
 
 
+# #965: words that name no space. The Assistant's SPACE line (templates/assistant.md) printed "null" from a terminal with
+# no space label, and `start --space null` kept it: that task's news went to a space no Assistant has, never sent.
+NO_SPACE = frozenset({"", "null", "undefined", "none"})
+
+
+def real_space(space):
+    """The space as given, or None when it names none ("null", "undefined", "None", blank)."""
+    return None if space is None or str(space).strip().lower() in NO_SPACE else space
+
+
+def space_of_parent(t, get=None, tasks=()):
+    """#965: a task kept with a space that names none: the space of the Assistant that started it (its agents'
+    `parent`), by that terminal's own space label, live or ended (its labels outlast it), else by another task the same
+    Assistant started that has a real space (tasks: the list's), else None. get(address): its hc get."""
+    get = get or (lambda a: hc_json("get", a))
+    parents = [a.get("parent") for a in reversed(t.get("agents") or []) if isinstance(a, dict) and a.get("parent")]
+    for p in dict.fromkeys(parents):
+        labels = (get(p) or {}).get("labels") or {}
+        sp = real_space(labels.get("shepherdr.space") or labels.get("shepherdr.coordinator.space"))
+        if sp:
+            return bare(sp)
+    for o in tasks:
+        sp = real_space(o.get("space")) if o is not t else None
+        if sp and any(isinstance(a, dict) and a.get("parent") in parents for a in o.get("agents") or []):
+            return bare(sp)
+    return None
+
+
 def parent_for(parent, space):
     """A task agent's parent: `parent` while it's live, else the space's coordinator."""
     return live_parent(parent) or coordinator_in(space)

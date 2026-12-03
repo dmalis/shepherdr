@@ -24,7 +24,7 @@ Rules:
 
 ```sh
 hc get $HC_TERMINAL_ID    # your labels say where you live; cwd = the space's folder
-SPACE=$(hc get $HC_TERMINAL_ID | jq -r '.labels["shepherdr.space"] // .labels["shepherdr.coordinator.space"]')
+SPACE=$(hc get $HC_TERMINAL_ID | jq -r '.labels["shepherdr.space"] // .labels["shepherdr.coordinator.space"] // empty')
 ```
 
 You, your tasks' agents and the scheduler run in Shepherdr's own herdr-core session: `hc` and `shepherdr-task` from your terminal are already in it, and nothing here shows in the Herdr app.

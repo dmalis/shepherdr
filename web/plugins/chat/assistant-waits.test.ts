@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { newsWords } from '../../../core/chat-view.js'
 import { attentionOf } from '@shared/attention.ts'
-import { TIER_WORDS } from '@shared/needs-words.ts'
+import { TIER_WORDS, WAITING_ON } from '@shared/needs-words.ts'
 import { typedOwn } from '@shared/open-questions.ts'
 import { needsCount, statusWord } from '@shared/view.ts'
 import type { Snapshot, Task, TypedAsk } from '@shared/types.ts'
@@ -13,7 +13,7 @@ import { rowTheirs } from './wait-owner.ts'
 // dmalis/shepherdr#799, changed by dmalis/shepherdr#898: a wait that is the Assistant's (not handed up; late or not,
 // #883) makes no row in its chat (a review round's landing, a reply it answers: nothing there is the developer's), and is
 // never under Needs you. A handed-up one stays the person's, its words and choices on the row.
-const { person: Y, shepherdr: S } = TIER_WORDS
+const { person: Y } = TIER_WORDS
 const T0 = Date.now() - 60_000 // needsCount reads the clock: a minute into a 10-minute wait
 const said = (text: string, o: Record<string, unknown> = {}) => {
   const w = newsWords({ ref: 'AGEN-11', event: 'waiting', text }, { title: 'Doc links' })
@@ -51,7 +51,7 @@ test("the Assistant's wait is never under Needs you and its typed ask never in t
   expect(a.owner).toBe('shepherdr')
   expect(a.card).toBeNull()
   expect(needsCount({ ...s, attention: undefined } as Snapshot, 'agen')).toBe(0)
-  expect(statusWord({ ...t, action: { owner: 'shepherdr' } } as Task).word).toBe(S)
+  expect(statusWord({ ...t, action: { owner: 'shepherdr' } } as Task).word).toBe(WAITING_ON)  // #965: whom it waits on
   expect(typedOwn(s, t, ask, attentionOf(s, T0 + 60_000).actions)).toBe(false)
 })
 

@@ -162,12 +162,12 @@ describe("Needs you holds only what is the developer's (#883)", () => {
     expect(needsCount(day(s))).toBe(0)
     // its row is not under Needs you, and says whom it waits for and since when
     expect(nowGroups(day(s).tasks).find((g) => g.name === 'Needs you')!.tasks).toEqual([])
-    expect(taskLine(row(s))).toMatch(/^Waiting for Shepherdr since \S.*\d:\d\d$/)
+    expect(taskLine(row(s))).toMatch(/^Waiting on Shepherdr since \S.*\d:\d\d$/)
     expect(statusWord(row(s))).toMatchObject({ tone: 'warn' })
-    expect(statusWord(row(s)).word).toMatch(/^Waiting for Shepherdr since /)
+    expect(statusWord(row(s)).word).toMatch(/^Waiting on Shepherdr since /)
     // a cause of its own words stays on the row after it
     const checks = snapOf({ tasks: [deciding({ report: { msg: 'Checks failed on lint' } as Task['report'] })], needs: [inferred('A')] })
-    expect(taskLine(row(checks))).toMatch(/^Waiting for Shepherdr since .+ · Checks failed on lint$/)
+    expect(taskLine(row(checks))).toMatch(/^Waiting on Shepherdr since .+ · Checks failed on lint$/)
     // before its Late after it is the Assistant's too, and not late
     expect(needsOf(s, {}, T0 + MIN)[0]).toMatchObject({ level: 1, owner: 'assistant' })
     expect(needsOf(s, {}, T0 + MIN)[0]!.late).toBeUndefined()
@@ -213,7 +213,7 @@ describe("Needs you holds only what is the developer's (#883)", () => {
     const q = "Review isn't fully green on 4c1d2e8. Decide its landing."
     const typedAsk = { id: 'w1', q, choices: ['Merge', 'One targeted fix'], first: T0, deadline: T0 + 5 * MIN, landing: true } as Task['typedAsk']
     const late = snapOf({ tasks: [deciding({ typedAsk })], needs: [inferred('A')] })
-    expect(taskLine(row(late))).toMatch(new RegExp(`^Waiting for Shepherdr since .+ · ${q.replace(/\./g, '\\.')}$`))
+    expect(taskLine(row(late))).toMatch(new RegExp(`^Waiting on Shepherdr since .+ · ${q.replace(/\./g, '\\.')}$`))
     // and with its Assistant stopped, the need names it after saying so
     const down = snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [deciding({ typedAsk })], needs: [inferred('A')] })
     expect(needsYou(down, {}, LATE)[0]!.why).toBe(`Shepherdr isn't running · ${q}`)

@@ -23,6 +23,9 @@ export function taskChatId(chat: string) { const at = chat.lastIndexOf('/'); ret
  *  stays; with other machines it has a ~ space of its own beside Everything too (3.2.8).
  *  Spaces are the only places with a chat. */
 export interface Place {
+  /** #965: since when (ms) its Assistant's messages wait behind words typed into its message box and not sent
+   *  (shepherdr-task's news held_marks): its chat says so until they're sent or cleared */
+  held?: number
   /** 3.2: archived: out of the list (the filter shows it again), its schedules stopped, nothing deleted */
   archived?: boolean
   /** 3.2: its chat's own agent needs the person (it asks, waits at a prompt, or stopped): counts for the space */
@@ -300,6 +303,18 @@ export interface WaitRecord {
   statement?: true
   /** fork "Needs you 6b": Shepherdr handed it up to the person (shepherdr-task alert --task; shepherdr_task/hand_up.py) */
   up?: HandUp
+  /** #965: past its Late after, what became of its typed question (shepherdr_task/delivery_check.py) */
+  check?: DeliveryCheck
+}
+
+/** #965: a late typed ask's delivery, as shepherdr-task checked it: no live Shepherdr to type it into; held behind
+ *  someone's unsent words in its message box; typed in with no answer; never typed in. `since` is when it first found
+ *  that, `retry` when its question was queued once more, under its own id, `resent` when that retry was typed in */
+export interface DeliveryCheck {
+  found: 'no-assistant' | 'developer-typing' | 'typed' | 'not-typed'
+  since: number
+  retry?: number
+  resent?: number
 }
 
 /** dmalis/shepherdr#592: a worker's typed ask (shepherdr-task ask) still waiting on its answer, as shepherdr-task keeps it on

@@ -241,6 +241,88 @@ def late_wait(t):
     return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
 
 
+# #965: the developer's own words, typed into an Assistant's message box and never sent, held every message to it for
+# hours, and nothing said so. Each pass notes the agents whose messages wait behind such words (typing() says "input":
+# its CLI's input line; "chat": the window's chat box), and held_marks keeps a label on each while it lasts, which its
+# chat shows ("Held since 13:50 …", web/plugins/chat/held.tsx). Shown only: nothing is typed over the words or cleared.
+HELD_LABEL = "shepherdr.held"
+TYPED_WORDS = ("input", "chat")
+_behind = set()
+
+
+def behind(address):
+    """This pass found messages to address waiting behind words someone typed there and didn't send."""
+    _behind.add(address)
+
+
+def _label(address, value):
+    run(["hc", "label", address, f"{HELD_LABEL}={value}"], check=True)  # a failed write raises: tried again next pass
+
+
+def held_marks(state, at=None):
+    """#965: the label set on each agent found held behind typed words this pass (its value: since when, ms, kept while
+    it lasts) and taken off once its words are gone (one marked before and not tried this pass is read again, so its
+    since never restarts while nothing was sent). state: the news state, which keeps {address: since}."""
+    was = state["behind"] if isinstance(state.get("behind"), dict) else {}
+    state["behind"] = was
+    found, at = set(_behind), now() if at is None else at
+    _behind.clear()
+    for addr in set(was) - found:
+        if typing(addr) in TYPED_WORDS:
+            found.add(addr)
+    for addr in sorted(found - set(was)):
+        try:
+            _label(addr, at)
+            was[addr] = at
+        except Exception:  # never stops the news: told again next pass
+            pass
+    for addr in sorted(set(was) - found):
+        try:
+            _label(addr, "")
+        except Exception:  # never stops the news
+            continue
+        was.pop(addr, None)
+
+
+def respace(s, t, key, outbox, told_in):
+    """#965: a task kept with a space that names none ("null": its Assistant's SPACE line found no label) is told
+    nowhere: no Assistant has that space. Its space is read again from the Assistant that started it, kept, and its
+    lines already queued go there too, on every pass (one whose outbox save was lost is moved again). True when the
+    task's space changed."""
+    from .launch import real_space, space_of_parent
+    changed = False
+    if t.get("space") is not None and real_space(t["space"]) is None:
+        sp = space_of_parent(t, get=lambda a: hc_json("get", a), tasks=s.data.get("tasks") or [])
+        if sp:
+            t["space"], s.dirty, changed = sp, True, True
+    if real_space(t.get("space")):
+        for x in outbox:
+            if x.get("key") == key and real_space(x.get("space")) is None:
+                x["space"] = told_in(bare(t["space"]))
+    return changed
+
+
+def delivery_checked(s, t, ask, space, outbox):
+    """#965: the late typed ask's delivery checked (delivery_check.py), kept on its wait as `check`. True: send its line
+    again now (until one retry is typed in: ask_wait.retold)."""
+    from . import delivery_check as dc
+    from .agent_word import RESTING
+    from .ask_wait import retold_at, told_at
+    from .launch import real_space
+    to = coordinator_in(space) if real_space(space) else None
+    k = hc_json("get", to) if to else None
+    why = typing(to, k) if k and k.get("state") == "live" else None
+    found = dc.found(to, k, why, told_at(ask["id"], s.ref(t)))
+    queued = any(ask_of(x) == ask["id"] and real_space(x.get("space")) for x in outbox)
+    idle = bool(k) and agent_state(k).state is RESTING
+    w = wait_record.open_wait(t)
+    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]))
+    if w.get("check") != chk:
+        w["check"] = chk
+        s.dirty = True
+    return again
+
+
 def news_pass(report, folder=None):
     """Notes each task's status; queues a line for each change worth telling, and sends the lines
     that settled, one message per Assistant. Runs inside the tick lock (scheduler, tick)."""
@@ -288,6 +370,8 @@ def news_pass(report, folder=None):
                 person_ask.tell_pass(s)  # dmalis/shepherdr#756: held_pass at this pass's end sends them
             for t in s.data["tasks"]:
                 key = f"{s.slug}#{t['id']}"
+                if s.write and not t.get("archived"):
+                    respace(s, t, key, outbox, told_in)  # #965: a space that names none ("null"), found again
                 overdue.seen(s, t)
                 if t["state"] in ("running", "ready") and hc_json("ls", "--label", f"shepherdr.task={s.key(t)}") is None:
                     unknown.add(key)
@@ -461,6 +545,14 @@ def news_pass(report, folder=None):
                         and not (settle and event == "waiting"):  # #745: its settle line is that line
                     words = "its earlier question or wait has cleared" if event == "working-again" and wait_cleared else None
                     lines.append((event, news_line(s, t, v, event, words)))
+                # #965: late while its Assistant rests: what became of its question is kept on its wait, and an idle
+                # Assistant that has it (or lost it) gets the same question once more, under its id (before the
+                # stall line, which a newer line of the task would replace in the outbox)
+                retry = None
+                if s.write and ask and wait == ask["id"] and stall and str(stall[0]).startswith("late-wait:") \
+                        and delivery_checked(s, t, ask, told_in(bare(t["space"])), outbox):
+                    retry = ask_line(s, t)  # its outbox line says so (retry), and its delivery is kept apart
+                    lines.append(("waiting", retry))
                 if stall and stall[0] != (prev or {}).get("stall"):
                     lines.append(("stalled", news_line(s, t, v, "stalled", stall[1])))
                 # dmalis/shepherdr#45: a prompt herdr-core told its Assistant about, answered (answered.py)
@@ -494,6 +586,7 @@ def news_pass(report, folder=None):
                                                            and ask_of(x) in ((mark,) if text is apart else (None, mark)))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), "urgent": marks[key],
+                                   **({"retry": True} if retry is not None and text is retry else {}),
                                    **({"ask": mark, "wait": mark} if mark else
                                       {"wait": wait} if wait and ev in ("waiting", "failed") else {})})
             ids = {str(t["id"]) for t in s.data["tasks"]}
@@ -611,6 +704,10 @@ def news_pass(report, folder=None):
     # held queue's own work, which may fail: never sent again from the outbox
     _save_news(state)
     held_pass(report)
+    try:
+        held_marks(state)  # #965: messages held behind typed words, said in that agent's chat
+    except Exception as e:  # never stops the news
+        report["held_marks_error"] = str(e)
     _save_news(state)
     # dmalis/shepherdr#488: the stalls found this pass, for the app's quiet stall view (stalls.py). Last, once the news
     # and its outbox are saved: slow or failing, it never holds up or undoes what was sent
@@ -675,7 +772,10 @@ def news_send(address, text, check=True, unheld=(), mark=None, for_task=None):
         return "restarted" if str(got or "").startswith("restarted:") else "held" if got else False
     if f != "agent":
         return False
-    if check and typing(address, k):
+    why = typing(address, k) if check else None
+    if why:
+        if why in TYPED_WORDS:
+            behind(address)  # #965: said in its chat while it lasts (held_marks)
         return False
     if waits_for_news(k):
         return False
@@ -1204,6 +1304,8 @@ def held_pass(report, only=None):
                 blocked = "answer"
             from .overdue import saw
             saw(addr, k, blocked)  # dmalis/shepherdr#597: what holds them, for the overdue list
+            if why in TYPED_WORDS:
+                behind(addr)  # #965: said in its chat while it lasts (held_marks)
             if blocked:
                 continue
             seen = {}

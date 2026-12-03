@@ -687,8 +687,29 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
+// #965, ?case=waitingon: the developer's screenshot, as it shows now. Nothing is under Needs you. SHOP-31 is done and
+// waits on Shepherdr for its later steps (quiet, since when). SHOP-32's landing request went to its idle Shepherdr, was
+// sent once more and still no answer: Stalled, with that cause. GARD-4's sits behind unsent words in #garden's
+// Shepherdr's message box: Stalled, naming them, and #garden's chat says "Held since …"
+const WAIT_OF = (id: string, first: number, o: Record<string, unknown> = {}) => ({ id, gen: 1, kind: 'reply' as const, first, deadline: first + 10 * min, ...o })
+const waitingOnDay = (s: Snapshot): Snapshot => {
+  const rows: [string, string, string, string, number, Record<string, unknown>][] = [
+    ['SHOP-31', 'Access step 1: sign-in table', P.shop, 'Done; waiting for steps 2-4', NOW - 20 * min, { statement: true }],
+    ['SHOP-32', 'Release the queued fixes', P.shop, "Waiting for Shepherdr's decision", NOW - 41 * min, { check: { found: 'typed', since: NOW - 30 * min, retry: NOW - 29 * min, resent: NOW - 29 * min } }],
+    ['GARD-4', 'Amazon two owner days', P.garden, "Waiting for Shepherdr's decision", NOW - 57 * min, { check: { found: 'developer-typing', since: NOW - 46 * min } }],
+  ]
+  return {
+    ...s,
+    places: s.places.map((p) => (p.id === P.garden ? { ...p, held: NOW - 46 * min } : p)),
+    tasks: [...s.tasks, ...rows.map(([id, name, place, msg, first, w]) => task(id, name, place, 'need', { started: first - 30 * min, needsAt: first, report: { msg, progress: 100 },
+      wait: WAIT_OF(`w-${id.toLowerCase()}`, first, w) } as Partial<Task>))],
+    needs: [...s.needs, ...rows.map(([id, , place, msg, first]) => ({ id: 'attention', chat: `${id}/worker`, place, task: id, at: first, text: msg, assistantFirst: true as const }))],
+  }
+}
+
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' = 'normal'): Snapshot {
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
+  if (mode === 'waitingon') return waitingOnDay(snapshot('normal'))  // #965
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
   if (mode === 'landinggroup') return landingGroup(landingDay(snapshot('normal'), true))  // #883's follow-up

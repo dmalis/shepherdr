@@ -220,6 +220,14 @@ class _Parser(argparse.ArgumentParser):
         super().__init__(*a, **k)
 
 
+def given_space(args):
+    """#965: a --space that names no space ("null" from an Assistant's SPACE line with no label) is read as not given,
+    so every command takes the caller's own space, or asks which, never keeps a space no Assistant has."""
+    from .launch import real_space
+    if getattr(args, "space", None) is not None and real_space(args.space) is None:
+        args.space = None
+
+
 def main():
     argv = sys.argv[1:]
     # dmalis/shepherdr#119: only the person marks a task urgent; a task's own agent is refused before anything goes
@@ -1055,6 +1063,7 @@ def main():
     c.set_defaults(fn=cmd_track, json=False)
 
     args = p.parse_args(argv)
+    given_space(args)
     if not getattr(args, "fn", None):
         p.print_help()
         return 1

@@ -14,13 +14,13 @@
 //   waiting for a reply, checks failed, a conflict, review rounds out, an error stop). It shows only on that task.
 // A task stopped by the person (Paused), a working one and one waiting for its checks have no action at all.
 // The source facts are the snapshot's own: no model, no guess (docs/develop.md Rules).
-import type { HandUp, Need, PersonAsk, Snapshot, Task, TriageCard } from './types.ts'
+import type { DeliveryCheck, HandUp, Need, PersonAsk, Snapshot, Task, TriageCard } from './types.ts'
 import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
 import { asksYou } from './plain-ask.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 import { askWords } from './overrides.ts'
-import { NOT_RUNNING } from './needs-words.ts'
+import { NOT_RUNNING, stalledBy } from './needs-words.ts'
 import { redAccept } from './main-breaks.ts'
 
 export type Alert = NonNullable<Snapshot['alerts']>[number]
@@ -66,6 +66,10 @@ export interface Action {
   /** #883: Shepherdr's own wait, still open past its deadline: a stall, never the person's. It stays Shepherdr's, quiet
    *  and uncounted; its task says "Waiting for Shepherdr since …" and the stall view lists it with its cause */
   late?: true
+  /** #965: late, and its question sent once more with no answer, or not to be sent at all (no Shepherdr to reach, or
+   *  held behind someone's unsent words in its message box): a stall, shown with its cause, still Shepherdr's and never
+   *  counted. What its delivery check found (shepherdr_task/delivery_check.py) */
+  stalled?: DeliveryCheck
   /** fork "Needs you 6b": one question over several tasks: every task it holds (task is the first) */
   tasks?: string[]
   /** fork "Needs you 6b": the hand-up it is, its words and choices for its card */
@@ -88,7 +92,7 @@ export interface Action {
 
 /** what a task's own row, header and status say: its lead action (its oldest of yours that isn't a queued question,
  *  else Shepherdr's wait) */
-export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stale'>>
+export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stalled' | 'stale'>>
 
 export interface Attention {
   /** when it was worked out (ms) */
@@ -325,6 +329,10 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const up: Action['up'] = !shepherds || stale || pending ? undefined
       : ask ? 'asked' : noShepherdr(snap, t.place) ? 'no-shepherdr' : undefined
     const late = !!shepherds && !up && !stale && !pending && (due || landBy !== undefined)
+    // #965: stalled once its delivery check sent its question again and still no answer came, or found it can't go
+    // (no Shepherdr to reach, someone's unsent words in its box): its cause is what the check found
+    const chk = late && due ? rec?.check : undefined
+    const stalled = stalledBy(chk)
     // one question over several tasks is one action (its lead wait's id), holding each of them
     const id = ask ? `wait:${ask.lead}` : rec ? `wait:${rec.id}` : `wait:${t.id}:${since}`
     const had = out.get(id)
@@ -335,7 +343,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const what = ask?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
     add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
       card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}),
-      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
+      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(stalled ? { stalled } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
   }
   // #883: a typed ask no wait here holds (its worker at work again, or a later wait over it) is the person's only with
   // no Shepherdr running in its space, as a wait's: projected once here, so the tray, the counts, push and Glance agree
@@ -450,7 +458,7 @@ export function withActions<S extends AttentionSnap>(snap: S, attention: Attenti
     const a = leadOf(attention, t.id)
     const { action: _old, ...rest } = t
     if (!a) return rest as Task
-    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stale ? { stale: a.stale } : {}) }
+    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stalled ? { stalled: a.stalled } : {}), ...(a.stale ? { stale: a.stale } : {}) }
     return { ...rest, action } as Task
   })
   return { ...snap, tasks, attention }

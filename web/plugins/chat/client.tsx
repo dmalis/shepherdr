@@ -53,6 +53,7 @@ import { bubbleQuote, ReplyingTo } from './reply-bubbles.tsx'
 import { taskReplies } from './task-replies.ts'
 import { UpdateHint, updateRows } from './update.tsx'
 import { endRows, resetRows, restartRows } from './restart.tsx'
+import { HeldChat } from './held.tsx'
 import { BoxThumb, openPreview, SentThumb, sourcesOf } from './thumbs.tsx'
 import { imagesLine, lostLine, useLost } from './sent-images.ts'
 import { heldStep, signOf } from './typing.ts'
@@ -1624,7 +1625,7 @@ export default definePlugin({
     void landLaunchShare()
     reg.views.messages = Messages
     reg.views.box = Box
-    reg.chatTail.push({ order: 15, View: StoppedChat }, { order: 95, View: WorkingSign }, { order: 96, View: BackgroundNote })
+    reg.chatTail.push({ order: 15, View: StoppedChat }, { order: 16, View: HeldChat }, { order: 95, View: WorkingSign }, { order: 96, View: BackgroundNote })
     reg.aboveBox.push({ order: 5, inPane: true, View: ToEnd })
     // dmalis/shepherdr#592: the open questions, pinned over the box until answered (tray.tsx, fetched after the first screen)
     reg.aboveBox.push({ order: 12, inPane: true, whenDown: true, View: QuestionTray })

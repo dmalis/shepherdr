@@ -46,11 +46,12 @@ def record(now=None):
         except (OSError, ValueError):
             rec = {}
         rec = rec if isinstance(rec, dict) else {}
-        for part in ("told", "pending"):
+        for part in ("told", "pending", "retold"):
             rec[part] = rec.get(part) if isinstance(rec.get(part), dict) else {}
         yield rec
         now = int(time.time() * 1000) if now is None else now
-        rec["told"] = {k: at for k, at in rec["told"].items() if isinstance(at, (int, float)) and now - at < KEEP_MS}
+        for part in ("told", "retold"):
+            rec[part] = {k: at for k, at in rec[part].items() if isinstance(at, (int, float)) and now - at < KEEP_MS}
         rec["pending"] = {k: v for k, v in rec["pending"].items() if isinstance(v, dict) and now - (v.get("at") or 0) < KEEP_MS}
         durable.write_json(p, rec)
 
@@ -84,6 +85,26 @@ def note(ids, now, to=None, space=None):
                 rec["pending"].pop(i, None)
 
 
+def retold(ids, now):
+    """#965: these asks' lines, sent again by the delivery check (news.py, delivery_check.py), were typed in now: kept
+    apart from told, which keeps the first time, so the check knows its one retry went and never sends it again."""
+    ids = [i for i in dict.fromkeys(ids) if i]
+    if ids:
+        with record(now) as rec:
+            for i in ids:
+                rec["retold"].setdefault(i, now)
+
+
+def retold_at(ask_id):
+    """#965: when its retry was typed in, else None."""
+    try:
+        with open(record_path()) as f:
+            at = ((json.load(f) or {}).get("retold") or {}).get(ask_id)
+    except (OSError, ValueError, AttributeError):
+        return None
+    return at if isinstance(at, (int, float)) else None
+
+
 def told(batch, got, now):
     """The news pass sent batch (got: what news_send returned) to its Assistant: a typed ask's line in it is delivered
     when it was typed in (True); "restarted": its Assistant started again with it, delivered once it takes it up;
@@ -91,6 +112,7 @@ def told(batch, got, now):
     from .news import ask_of
     if got is True:
         note([ask_of(x) for x in batch], now)
+        retold([ask_of(x) for x in batch if x.get("retry")], now)
     elif got == "restarted":
         for x in batch:
             note([ask_of(x)], now, space=x.get("space"))

@@ -3,7 +3,7 @@
 // task's `wait` only while it is open and of the kind the service reads now, so web/shared/attention.ts keys its
 // action by the record (its id, first seen and deadline) instead of a guess from the task's status. A wait whose record
 // hasn't landed yet (the service reads live, shepherdr-task each tick) stays Shepherdr's, quiet, until it has.
-import type { HandUp, WaitRecord } from "../web/shared/types.ts";
+import type { DeliveryCheck, HandUp, WaitRecord } from "../web/shared/types.ts";
 import { CARD_MAX, shown } from "./whole-words.ts";
 
 const KINDS = new Set(["reply", "attention", "stopped"]);
@@ -22,7 +22,18 @@ export function waitRecordOf(raw: unknown, needs: string | null | undefined, ref
   if (!Number.isFinite(first) || first <= 0 || !Number.isFinite(deadline)) return undefined;
   // Stalls 4b: a reply wait whose worker's words ask nothing (shepherdr_task/wait_record.py statement())
   const statement = w.kind === "reply" && w.statement === true;
-  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}) };
+  const check = checkOf(w.check);
+  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}), ...(check ? { check } : {}) };
+}
+
+const FOUND = new Set<DeliveryCheck["found"]>(["no-assistant", "developer-typing", "typed", "not-typed"]);
+
+/** #965: a late typed ask's delivery check (shepherdr_task/delivery_check.py), checked */
+export function checkOf(raw: unknown): DeliveryCheck | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const c = raw as Record<string, unknown>, since = Number(c.since), at = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+  if (!FOUND.has(c.found as DeliveryCheck["found"]) || !Number.isFinite(since) || since <= 0) return undefined;
+  return { found: c.found as DeliveryCheck["found"], since, ...(at(c.retry) ? { retry: at(c.retry) } : {}), ...(at(c.resent) ? { resent: at(c.resent) } : {}) };
 }
 
 /** fork "Needs you 6b": the wait's hand-up (shepherdr_task/hand_up.py), checked */
