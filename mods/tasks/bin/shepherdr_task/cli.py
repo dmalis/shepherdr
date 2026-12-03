@@ -1063,6 +1063,17 @@ def main():
     c.add_argument("--after", type=int, default=0, help="the cursor a last read gave: says only whether anything moved")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.outbox", fromlist=["cmd_messages"]).cmd_messages(a))
+    # layer 12c: the developer's own chat message from the page, recorded and its mark moved as the service sends it
+    c = sub.add_parser("chat-mark", help="the web app's send of your chat message in the message store: record it "
+                                         "(its words on stdin) before it is typed, then move its mark (the service's)")
+    c.add_argument("how", choices=["record", "held", "typed", "taken", "failed"])
+    c.add_argument("cid", help="the page's own id for the message")
+    c.add_argument("--to", required=True, help="its recipient: assistant:<space> or worker:<task>")
+    c.add_argument("--cause", help="held: why (a held cause)")
+    c.add_argument("--why", help="failed: why, in words")
+    c.add_argument("--started", action="store_true", help="typed: herdr-core's answer said it began a turn")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.page_send", fromlist=["cmd_chat_mark"]).cmd_chat_mark(a))
     # dmalis/shepherdr#581: the Project vision plugin (vision.py)
     c = sub.add_parser("vision", help="a project's vision file: its path, where that comes from and its state, with its text "
                                       "when used; with a task, the copy it kept from its start")
