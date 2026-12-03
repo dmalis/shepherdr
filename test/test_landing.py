@@ -3113,6 +3113,28 @@ class AskedOnce(Base):
         self.assertIn("Next: a review round", text)
         self.assertIn("Next: a review round", v["next"])
 
+    def test_status_says_the_only_round_once_the_work_is_done(self):
+        # Feedback a73edcb2bc: after the first of three commits each status ended "Next: a review round … (1 of 1
+        # left)", and following it would have spent the task's one round on a third of the work
+        self.rounds = 1
+        self.commit("a third of the work")
+
+        def status(done):
+            with mock.patch.object(commands, "own_core_check", lambda: None), \
+                    mock.patch.object(commands, "live_agents", lambda key: []):
+                commands.cmd_status(argparse.Namespace(id="SHEP-1", json=False, folder=None, text="Working",
+                                                       done=done, left="20m"))
+            return self.said[-1]
+        v, text = status(30)
+        self.assertNotIn("review round", text)
+        self.assertNotIn("next", v)
+        v, text = status(90)
+        self.assertIn("Next: a review round for", text)
+        self.assertIn("run reviewed, not ready", v["next"])
+        # a status with no percent, and ready itself, still say it as before
+        self.assertIn("Next: a review round", landing.next_words(self.store, self.task))
+        self.assertIn("Next: a review round", status(None)[1])
+
     def test_ready_says_a_landing_decision_is_next_before_it_fetches(self):
         # review: with the rounds used, ready reached its fetch before saying a decision comes next
         self.round(MUST)

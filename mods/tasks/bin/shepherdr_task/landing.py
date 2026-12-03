@@ -1174,10 +1174,15 @@ def review_left(s, t):
     return f" · Review: {words}"
 
 
-def next_words(s, t, head=None, at_ready=False):
+# Feedback a73edcb2bc: the share of the work a status says (--done) from which a review round is its next step
+WORK_DONE = 90
+
+
+def next_words(s, t, head=None, at_ready=False, done=None):
     """`status` and `ready`, before any check: the next step when it is a review round or a landing decision, in a
-    line, or None. at_ready: said by ready itself, before its slower checks. Reads git, never GitHub; writes
-    nothing."""
+    line, or None. at_ready: said by ready itself, before its slower checks. done: the percent a status says; below
+    WORK_DONE a round isn't the next step yet (it would review part of the work), so status says none. Reads git,
+    never GitHub; writes nothing."""
     from . import merge_gate
     wt = t.get("worktree") if t.get("mode") == "worktree" else None
     if not (wt and os.path.isdir(wt) and t.get("review_gate")):
@@ -1194,6 +1199,8 @@ def next_words(s, t, head=None, at_ready=False):
     if used < rounds:
         if at_ready or review_records.running(t):   # ready: ready_first says a round due, in ready's own words
             return None   # its reviewer runs: reviewed's own wait says the rest
+        if done is not None and done < WORK_DONE:
+            return None   # mid-work: a round now would spend one on part of it
         if review_ledger.review_refusal(s, {**t, "head": head}, wt):
             return (f"Next: a review round for {head[:7]} ({rounds - used} of {rounds} left): run reviewed, not ready; "
                     "ready refuses it until then.")
