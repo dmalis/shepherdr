@@ -56,6 +56,8 @@ test('#934: a fix for a red main asks for the person’s Accept on its card: the
   expect(html).toMatch(/<button[^>]*class="btn pri"[^>]*>Merge into main<\/button>/)
   expect(html.match(/<button/g)).toHaveLength(1)
   expect(html).not.toContain('role="status"')
+  // in its chat's pin, the row above already says the decision
+  expect(renderToStaticMarkup(<BaseWaitCard t={task({ baseWait: { ...red, accept: { head: 'abc1234def', words } } })} pin />)).not.toContain(words)
   // accepted already, or merging: back to the plain wait, no button
   for (const more of [{ accepting: true }, { status: 'merging' as const }]) {
     const plain = renderToStaticMarkup(<BaseWaitCard t={task({ baseWait: { ...red, accept: { head: 'abc1234def', words } }, ...more })} />)

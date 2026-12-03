@@ -465,7 +465,7 @@ export function DecisionCard({ task: t, here }: { task: Task; here: boolean }) {
   return (
     <>
       {/* #934: a fix for a red main asks on its red-main card, not as a hand-in */}
-      {redAccept(t) ? <BaseWaitCard t={t} /> : <ReviewCard t={t} ctx="pin" />}
+      {redAccept(t) ? <BaseWaitCard t={t} pin /> : <ReviewCard t={t} ctx="pin" />}
       {!here && <button type="button" className="lk chlink" onClick={() => open(t)}>See its hand-in in Tasks</button>}
     </>
   )

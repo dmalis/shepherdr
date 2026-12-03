@@ -27,7 +27,8 @@ export const UNQUEUE_FAILED_LINE = 'It’s still in GitHub’s merge queue: GitH
 export const redAcceptGo = (base: string) => `Merge into ${base}`
 export const baseWaitOr = (base: string) => `Or it merges by itself once ${base} is green.`
 
-export function BaseWaitCard({ t }: { t: Task }) {
+/** pin: in its chat's pinned decision, whose row already says the decision (as the Ready card's pin) */
+export function BaseWaitCard({ t, pin }: { t: Task; pin?: boolean }) {
   const w = t.baseWait
   const a = redAccept(t)
   // its button answers at once and waits until the task moves on (accepted, merging, or a new head to accept)
@@ -44,7 +45,7 @@ export function BaseWaitCard({ t }: { t: Task }) {
     // order). No live region: it holds a button, and its row under Needs you is what tells the person
     return (
       <div className="card bwcard" data-card={`base-wait:${t.id}`}>
-        <span className="t bwhead">{dot}{a.words}</span>
+        {!pin && <span className="t bwhead">{dot}{a.words}</span>}
         <span className="s">{baseWaitHead(w.line)}. {baseWaitOr(w.base)}</span>
         {t.unqueueFailed && <span className="s">{UNQUEUE_FAILED_LINE}</span>}
         {run}

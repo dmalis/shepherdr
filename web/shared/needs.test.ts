@@ -525,6 +525,8 @@ describe('dmalis/shepherdr#934: a fix for a red main shows its Accept under Need
     const listed = withActions(s, attentionOf(s, NOW))
     expect(nowGroups(listed.tasks, taskAlerts(s, NOW)).find((g) => g.name === 'Needs you')!.tasks.map((t) => t.id)).toEqual(['A'])
     expect(needsCount(listed)).toBe(1)
+    // its row says what the Accept does, as its card and its pin do
+    expect(taskLine(listed.tasks[0])).toBe(WORDS)
     expect(compareWithToday(s, {}, NOW).differences).toEqual([])
     // the Accept it waits on merges its branch
     expect(acceptOf(s, 'A', NOW)?.needs.map((n) => [n.hold, n.owner])).toEqual([['merge-accept', 'person']])
