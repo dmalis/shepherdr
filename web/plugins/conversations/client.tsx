@@ -16,10 +16,17 @@ const Edge = laterView(() => import('./views.tsx').then((m) => m.MessageMarks))
 export const mineOf = (snap: Snapshot | null, thread: Pick<Thread, 'place' | 'task'>): PageConversation[] =>
   (snap?.conversations ?? []).filter((c) => (thread.task ? c.task === thread.task.id || !!c.tasks?.includes(thread.task.id) : c.space === thread.place))
 
-/** each conversation at its last move; its view draws its quiet line, or nothing when it is a card or pinned */
+/** each conversation at its last move; its view draws its quiet line, or nothing when it is a card or pinned. A
+ *  space's chat says first how many the read left out (#634: older settled ones past its limit), never a silent cut */
 export function conversationCards(snap: Snapshot, thread: Thread) {
-  return mineOf(snap, thread).map((c) => ({ key: `cv:${c.id}`, at: c.messages.at(-1)!.at, after: () => true, node: <Line c={c} snap={snap} /> }))
+  const mine = mineOf(snap, thread)
+  const cards = mine.map((c) => ({ key: `cv:${c.id}`, at: c.messages.at(-1)!.at, after: () => true, node: <Line c={c} snap={snap} /> }))
+  const n = snap.conversationsLeftOut ?? 0
+  if (!n || thread.task) return cards
+  const at = Math.min(...mine.map((c) => c.messages[0]!.at)) - 1
+  return [{ key: 'cv:left-out', at: Number.isFinite(at) ? at : 0, after: () => true, node: <p className="fold quiet" data-left-out={n}>{leftOutWords(n)}</p> }, ...cards]
 }
+export const leftOutWords = (n: number) => `${n} older conversation${n === 1 ? '' : 's'} not shown`
 
 function PinsHere({ thread }: { thread: Thread }) {
   return mineOf(useSnap(), thread).length ? <Pins thread={thread} /> : null

@@ -1509,6 +1509,8 @@ export interface Snapshot {
   /** layer 12, behind its switch: Delivery's conversations (messagesOf), each drawn as its quiet line or its pinned
    *  answered card (web/shared/marks.ts lineOf); the demo fills it until layer 12b reads the conversation store */
   conversations?: PageConversation[]
+  /** layer 12c (#634): how many conversations the read left out (past its limit, or with a mark outside the contract) */
+  conversationsLeftOut?: number
   /** 3.2: each chat's and task's screen where its agent has one open or needs the person's hands, by "chat:<space>",
    *  "task:<id>" or "machine:<key>" (none: idle, and yours to use) */
   screens?: Record<string, ScreenInfo>

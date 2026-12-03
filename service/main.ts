@@ -39,6 +39,7 @@ import { keepBefore } from "./settings-before.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { buildSnapshot, stagesOf } from "./snapshot.ts";
 import { ConversationReads, CONVERSATIONS_EVERY } from "./conversations.ts";
+import { sends } from "./sends.ts";
 import { THERE } from "./feedback-machines.ts";
 import { catalogOf, configOf, enrich, LAYER_12, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
@@ -671,14 +672,17 @@ const answerOf = (r: { code: number; stdout: string }) => { if (r.code !== 0) re
 const conversations = new ConversationReads(async (m, after) => answerOf(await exec(hub,
   [...(m ? ["sh", "-c", THERE, "shepherdr-task"] : [ownCommand("shepherdr-task")]), "messages", "--json", "--after", String(after)], m, 20)), () => model.rebuild());
 let conversationMachines: string[] = [], readingConversations = false;
-setInterval(async () => {
+const readConversations = async () => {
   if (readingConversations || !pluginOn(LAYER_12) || !live.anyone()) return;
   readingConversations = true;
   try { await conversations.read([null, ...conversationMachines]); } finally { readingConversations = false; }
-}, CONVERSATIONS_EVERY);
+};
+setInterval(readConversations, CONVERSATIONS_EVERY);
+// layer 12c: a send of the developer's moved its mark in this machine's store: read it now, not at the next tick
+sends.moved = () => void readConversations();
 const withConversations = (snap: Snapshot, b: { machines: string[] }): Snapshot => {
   conversationMachines = b.machines;
-  return pluginOn(LAYER_12) ? { ...snap, conversations: conversations.page(snap.tasks) } : snap;
+  return pluginOn(LAYER_12) ? { ...snap, conversations: conversations.page(snap.tasks), conversationsLeftOut: conversations.leftOut() } : snap;
 };
 // what each module adds to the snapshot, in this order: Triage's cards and the open questions reach Needs you before alertNewAnd
 // counts the alerts; the stall view goes on after them so it never counts or pushes; Feedback last (service/snapshot.ts)

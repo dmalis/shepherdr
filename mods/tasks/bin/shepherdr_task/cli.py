@@ -1068,7 +1068,7 @@ def main():
                                          "(its words on stdin) before it is typed, then move its mark (the service's)")
     c.add_argument("how", choices=["record", "held", "typed", "taken", "failed"])
     c.add_argument("cid", help="the page's own id for the message")
-    c.add_argument("--to", required=True, help="its recipient: assistant:<space> or worker:<task>")
+    c.add_argument("--to", help="its recipient: assistant:<space> or worker:<task> (record; a move: its one recipient)")
     c.add_argument("--cause", help="held: why (a held cause)")
     c.add_argument("--why", help="failed: why, in words")
     c.add_argument("--started", action="store_true", help="typed: herdr-core's answer said it began a turn")

@@ -100,8 +100,12 @@ class Command(unittest.TestCase):
         self.assertEqual((code, out["marks"][TO]["state"]), (0, "pending"))
         code, out = self.run_cmd("held", "c9", "--to", TO, "--cause", "starting")
         self.assertEqual((code, out["marks"][TO]["state"], out["marks"][TO]["cause"]), (0, "held", "starting"))
-        code, out = self.run_cmd("typed", "c9", "--to", TO, "--started")
-        self.assertEqual((code, out["marks"][TO]["state"]), (0, "typed"))
+        code, out = self.run_cmd("typed", "c9", "--started")
+        self.assertEqual((code, out["marks"][TO]["state"]), (0, "typed"), "a move needs no recipient: its one")
+
+    def test_a_move_of_a_message_never_recorded_changes_nothing(self):
+        code, out = self.run_cmd("typed", "never")
+        self.assertEqual((code, out["refused"]), (1, "wrong-target"))
 
     def test_a_refusal_says_why_and_exits_1(self):
         self.run_cmd("record", "c9", "--to", TO, stdin="Ship it")

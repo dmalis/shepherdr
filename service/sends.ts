@@ -1,0 +1,77 @@
+// Layer 12c (docs/specs/layers/12-the-page.md, "12c"), behind the Conversations and marks switch: the developer's own
+// chat messages from the page go through Delivery's record. Each is recorded in this machine's conversation store
+// before its first try (communication.md G1), as `chat:<cid>` (the id the page made, so a reload, a second tab or Send
+// again finds the same message), and its one recipient's mark moves as the service's send goes: held with its cause,
+// typed, taken on box-watch's receipt, failed with why. The page draws the marks from the store's read
+// (service/conversations.ts); the typing stays the held line's (actions.ts, layers 9c and 9d). Through the task-command
+// bridge, `shepherdr-task chat-mark` (shepherdr_task/page_send.py), never the store's file.
+//
+// Interface:
+//   recipientOf(chat)          the store's address of a chat's agent (web/shared/marks.ts, the page's rule too); null for
+//                              another machine's chat (its store is that machine's: not yet)
+//   sends.record(chat, cid, body)   recorded before it is typed -> whether it was (off, no id, another machine: false);
+//                              a refusal or a store that couldn't keep it throws its words, and nothing is typed
+//   sends.move(cid, how, o)    its mark moved, in order per message; never stops or slows the send
+//   sends.idle()               once the moves asked for so far are in the store
+import { HeldCause } from "../web/shared/protocol-gen.ts";
+import { recipientOf } from "../web/shared/marks.ts";
+import { LAYER_12, pluginOn } from "./next.ts";
+import { taskCommand } from "./paths.ts";
+import { spawn } from "./spawn.ts";
+
+export type Move = "held" | "typed" | "taken" | "failed";
+type Out = { code: number; stdout: string };
+type Run = (args: string[], stdin?: string) => Promise<Out>;
+
+export { recipientOf };
+
+async function shepherdrTask(args: string[], stdin?: string): Promise<Out> {
+  try {
+    const p = spawn([taskCommand(), "chat-mark", ...args], { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "ignore" });
+    const stdout = await new Response(p.stdout).text();
+    return { code: await p.exited, stdout };
+  } catch (e) {
+    return { code: 127, stdout: JSON.stringify({ error: String(e) }) };
+  }
+}
+
+const NOT_KEPT = "Not sent: Shepherdr couldn't record it. Send it again in a moment.";
+
+export class Sends {
+  /** each message's moves, one after another, so the store sees them in the order the send made them */
+  private queue = new Map<string, Promise<void>>();
+  /** what a move changed: the page's read is asked to look now */
+  moved: () => void = () => {};
+  constructor(private run: Run = shepherdrTask, private on: () => boolean = () => pluginOn(LAYER_12)) {}
+
+  async record(chat: unknown, cid: string | undefined, body: string): Promise<boolean> {
+    const to = recipientOf(chat);
+    if (!cid || !to || !this.on()) return false;
+    const r = await this.run(["record", cid, "--to", to], body);
+    let out: { ok?: boolean; error?: string } = {};
+    try { out = JSON.parse(r.stdout || "{}"); } catch {}
+    if (r.code !== 0 || !out.ok) throw new Error(out.error || NOT_KEPT);
+    this.moved();
+    return true;
+  }
+
+  move(cid: string | undefined, how: Move, o: { cause?: HeldCause; why?: string; started?: boolean } = {}): Promise<void> {
+    if (!cid || !this.on()) return Promise.resolve();
+    const args = [how, cid, ...(o.cause ? ["--cause", o.cause] : []), ...(o.why ? ["--why", o.why.slice(0, 500)] : []), ...(o.started ? ["--started"] : [])];
+    const next = (this.queue.get(cid) ?? Promise.resolve()).then(async () => {
+      const r = await this.run(args).catch(() => null);
+      if (r?.code === 0) this.moved();
+    });
+    this.queue.set(cid, next);
+    void next.finally(() => { if (this.queue.get(cid) === next) this.queue.delete(cid); });
+    return next;
+  }
+
+  /** once every move asked for so far has reached the store (tests, and the page's read after a send) */
+  async idle(): Promise<void> {
+    while (this.queue.size) await Promise.all(this.queue.values());
+  }
+}
+
+/** the service's one */
+export const sends = new Sends();

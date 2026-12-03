@@ -23,6 +23,7 @@ import { say } from '@client/live.ts'
 import type { IconName } from '@client/icons.ts'
 import { isImage, isVideo } from '@shared/files.ts'
 import type { Chat, Message, Relay, Snapshot, Task, TaskBrief, TurnActivity } from '@shared/types.ts'
+import { withDelivery, type PageConversation } from '@shared/marks.ts'
 import { isEverything, placeOf, spaceLabel, statusWord, taskChat, taskOf } from '@shared/view.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { DoneRow, QuestionCard, SecretCard } from './cards.tsx'
@@ -635,7 +636,7 @@ interface Shown {
 }
 
 /** the chat's messages with what you sent that it does not show yet, in the order things were sent */
-function shownOf(chat: Chat | undefined, key: string, outbox: Outgoing[]): Shown[] {
+function shownOf(chat: Chat | undefined, key: string, outbox: Outgoing[], conversations?: PageConversation[]): Shown[] {
   let rows: Shown[] = (chat?.messages ?? [])
     .filter((m) => !(m.waiting && m.waitsFor === 'turn' && m.cid && outbox.some((o) => o.cid === m.cid)))
     .map((msg) => (msg.waiting && msg.waitsFor === 'queue' ? { msg, mark: 'sent' } : { msg, pending: !!msg.waiting }))
@@ -648,7 +649,7 @@ function shownOf(chat: Chat | undefined, key: string, outbox: Outgoing[]): Shown
   // your latest message, taken in and not answered yet: read
   const last = rows[rows.length - 1]
   if (last && readNow(last.msg) && !last.pending && !last.mark && last.failed === undefined && last.unsure === undefined) rows[rows.length - 1] = { ...last, mark: 'read' }
-  return rows
+  return withDelivery(rows, conversations, key, (cid) => outbox.find((o) => o.cid === cid && o.state === 'sending')?.at)
 }
 
 function Messages({ thread }: { thread: Thread }) {
@@ -658,7 +659,8 @@ function Messages({ thread }: { thread: Thread }) {
   const offline = useUI((u) => !!u.offline)
   // fork #596: shown from before the link went: its questions are history until the link gives this chat again
   const past = useChatLastKnown(thread.chat)
-  const rows = useMemo(() => shownOf(chat, thread.chat, outbox), [chat, thread.chat, outbox])
+  const conversations = snap?.conversations
+  const rows = useMemo(() => shownOf(chat, thread.chat, outbox, conversations), [chat, thread.chat, outbox, conversations])
   const end = useRef<HTMLDivElement>(null)
   const stuck = useRef(true)
   const link = useUI((u) => {

@@ -34,6 +34,8 @@ import { rowTerminals } from "./alert-rows.ts";
 import { askRecap } from "./recap.ts";
 import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { tipCopied } from "./trust-tip.ts";
+import { sends } from "./sends.ts";
+import { HeldCause } from "../web/shared/protocol-gen.ts";
 import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { cardArgs } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { feedback } from "./feedback.ts";
@@ -114,6 +116,9 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const body = [messageBody({ text, quote: typeof b.quote === "string" ? b.quote.slice(0, 2000) : null, tags: typeof b.tags === "string" ? b.tags : "", task: typeof b.quoteTask === "string" ? b.quoteTask : null, feedback: b.feedback ?? null }), ...files].filter(Boolean).join("\n\n");
   // held on purpose (Ctrl+Enter, a long press): it goes once the agent stops working
   const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
+  // layer 12c (switch Conversations and marks): recorded in Delivery's store before it is held or typed; a refusal is
+  // the send's, and nothing goes (service/sends.ts)
+  await sends.record(b.chat, cid, body);
   // once it goes: the chat knows it again by its words (its id and files), so the page sees it went in
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
   // starting: hc said its agent is still starting (dmalis/shepherdr#921): held the same way, tried again by the held
@@ -122,6 +127,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // (again: a Retry of one stuck in Claude Code's box keeps it, so the held line presses only its Enter, never a second
   // paste; a gated one is kept on disk, as one waiting for an answer is, and restored by a restart)
   const forTurn = (starting = false, gated = false) => {
+    void sends.move(cid, "held", { cause: starting ? HeldCause.STARTING : gated ? causeOf(gate(hub, a)) : boxWatch.blocks(a) ? HeldCause.DEVELOPER_TYPING : HeldCause.WORKING });
     const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), at: Date.now(), ...(starting ? { starting } : {}), ...(gated || (starting && safeDelivery()) ? { text, files: sent } : {}), ...(gated ? { gated } : {}), ...(again ? { again: true } : {}) };
     held.push(row);
     // (layer 9d, safe-delivery on: one held for its start by herdr-core's refusal is kept on disk too, and only one
@@ -139,6 +145,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // another that waits so goes after it, never before
   // dialog: its screen showed a dialog of its own right before it was typed (core/send.js sendTyped): not delivered, since then
   const afterAnswer = (dialog?: number) => {
+    void sends.move(cid, "held", { cause: HeldCause.PROMPT_OPEN });
     const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again: true } : {}) };
     held.push(row);
     keptOrRefused(row);
@@ -167,6 +174,8 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // (stuck: it stayed in Claude Code's box; sent again with this id it gets only its Enter: send-once.ts)
   // (watched too: still in its box, it is found there as any left words are)
   if (r.code === 0 || r.stuck) watchBox(a, kindOf(t) ?? "", cid, body, text, at, prior);
+  // (a try, not a delivery: taken only on box-watch's receipt; one that stayed in its box was tried too)
+  void sends.move(cid, r.code === 0 || r.stuck ? "typed" : "failed", { why: refusal(r).message });
   if (r.code !== 0) throw Object.assign(new Error(refusal(r).message), { stuck: !!r.stuck });
   return { ok: true, at };
 }
@@ -232,6 +241,7 @@ function keptOrRefused(row: Held) {
   const i = held.indexOf(row);
   if (i >= 0) held.splice(i, 1);
   if (row.cid) noteFailed(row.addr, row.cid, NOT_KEPT);
+  void sends.move(row.cid, "failed", { why: NOT_KEPT });
   throw new Error(NOT_KEPT);
 }
 /** herdr-core's list has been read (the subscription's first snapshot): before it, no terminal is known not to run */
@@ -369,10 +379,11 @@ function drain() {
         if (m.cid) going.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         // (or its own dialog is open: not delivered, since the first look that saw it)
-        if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
+        if (r.code !== 0 && r.asking) { void sends.move(m.cid, "held", { cause: HeldCause.PROMPT_OPEN }); held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         // its agent is still starting (dmalis/shepherdr#921), or the developer's earlier words showed in its box (#965):
         // nothing was typed, back in its place until that settles
         if (stillStarting(r) || (r.code !== 0 && r.boxed)) {
+          void sends.move(m.cid, "held", { cause: r.boxed ? HeldCause.DEVELOPER_TYPING : HeldCause.STARTING });
           const j = held.findIndex((h) => h.addr === m.addr && !ahead.has(h));
           held.splice(j < 0 ? held.length : j, 0, { ...m, ...(r.boxed ? {} : { starting: true }) });
           behind.add(m.addr);
@@ -384,6 +395,7 @@ function drain() {
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);
         if (r.code === 0 || r.stuck) watchBox(m.addr, m.kind, m.cid, m.body, m.text ?? m.body, at, prior);
+        void sends.move(m.cid, r.code === 0 || r.stuck ? "typed" : "failed", { why: refusal(r).message });
       }
     } finally {
       busy = false;
@@ -707,6 +719,9 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
   return sendNow(hub, { ...b, addr: got.addr, quote, tags, quoteTask, hold: true }, compat);
 }
 
+/** layer 12c: the store's held cause for the send gate's hold */
+const causeOf = (g: ReturnType<typeof gate>) => (g?.state === "starting" ? HeldCause.STARTING : g?.state === "asking" ? HeldCause.PROMPT_OPEN : HeldCause.NOT_SAFE);
+
 /** #965: the watch of the developer's words left in a box reads this service's terminals, screens and logs; it looks
  *  again whenever an agent's word changes (the Hub's events) */
 let boxHub: Hub | null = null;
@@ -716,6 +731,8 @@ export function bindBox(hub: Hub, compat: Compat) {
   boxWatch.bind({ hc, terminal: (a) => hub.terminals.get(a), items: (a) => compat.reader?.(a)?.conv?.items, now: () => Date.now() });
   // a Not sent mark found or gone: the chat's open pages are told at once
   boxWatch.onChange = (a) => { void compat.refreshChat?.(a)?.catch(() => undefined); };
+  // layer 12c: its agent answered after it (its log, newer than the receipt): taken, the bare chat's evidence
+  boxWatch.onTaken = (cid) => void sends.move(cid, "taken");
   hub.on?.((e: any) => { if (e?.type === "agent" && typeof e.terminal === "string") boxWatch.poke(e.terminal); });
 }
 /** watch one that went in, from the app, to an agent whose box Shepherdr can read */
@@ -1140,6 +1157,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const r: any = await sendFromChat(typeIo(hub, compat, w.addr, w.cid), w.addr, w.kind, w.body);
       if (r.code !== 0) throw new Error(r.asking ? ASKS : r.boxed ? "Another message of yours is still in its box. Send or discard it first." : refusal(r).message);
       watchBox(w.addr, w.kind, w.cid, w.body, w.text, w.at);
+      void sends.move(w.cid, "typed");
       return { ok: true };
     }
     case "stop": {

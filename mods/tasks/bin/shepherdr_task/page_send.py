@@ -7,7 +7,7 @@ Interface:
   record(cid, to, body)            the message the page made as `chat:<cid>`, a `chat` from the developer to `to`, before
                                    it is typed -> its record. The same id again is the same message (Send again); a
                                    recipient whose mark failed is pending again, the others are left as they are.
-  move(cid, to, how, ...)          its mark moved: held (with its cause), typed (a try, started: herdr-core's answer said
+  move(cid, to, how, ...)          its mark moved (to None: its one recipient): held (with its cause), typed (a try, started: herdr-core's answer said
                                    it began a turn), taken (the words were found in the agent's log after the try:
                                    box-watch's receipt, the bare chat's in-log evidence), failed (with why) -> its record.
 A move the store refuses (the mark went further already) leaves the record as it is.
@@ -42,6 +42,11 @@ HOWS = ("held", "typed", "taken", "failed")
 
 def move(cid, to, how, *, cause=None, why=None, started=False, storage=None):
     mid = message_id(cid)
+    if to is None:   # its one recipient: a chat goes to one agent
+        rec = outbox.state(mid, storage)
+        if rec is None:
+            raise outbox.Refused(Refusal.WRONG_TARGET, f"No message {mid} is recorded here. Nothing was changed.")
+        to = next(iter(rec["marks"]))
     try:
         if how == "held":
             return outbox.mark(mid, to, Mark.HELD, cause=cause, storage=storage)
@@ -63,9 +68,11 @@ def move(cid, to, how, *, cause=None, why=None, started=False, storage=None):
 
 
 def cmd_chat_mark(args):
-    """`shepherdr-task chat-mark <how> <cid> --to <address>` -> {"ok", "marks"}, or {"error", "refused"} with exit 1.
-    record reads the words from stdin."""
+    """`shepherdr-task chat-mark <how> <cid> [--to <address>]` -> {"ok", "marks"}, or {"error", "refused"} with exit 1.
+    record reads the words from stdin, and needs --to."""
     try:
+        if args.how == "record" and not args.to:
+            raise outbox.Refused(Refusal.INVALID, "Not sent: a message needs its recipient. Nothing was recorded.")
         if args.how == "record":
             rec = record(args.cid, args.to, sys.stdin.read())
         else:
