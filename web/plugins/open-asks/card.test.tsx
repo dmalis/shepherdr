@@ -4,9 +4,9 @@ import type { PersonAsk, Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
 import { mockModule } from '@client/mock-module.ts'
 
-// dmalis/shepherdr#756 (its review): an Assistant's question card answers the card as it showed, by its revision, and
-// never carries an Accept: that stays on the task's own card. An answer its Assistant hasn't got yet shows as a quiet
-// card, with nothing to press.
+// dmalis/shepherdr#756 (its review): an Assistant's question card answers the card as it showed, by its revision. An
+// Accept only when its Assistant offered one (layer 10d part 6), sending the card alone. An answer its Assistant hasn't
+// got yet shows as a quiet card, with nothing to press.
 
 const snap: Snapshot = snapshot()
 // the actions a card sends, kept; a config write refused while `refuse` says so
@@ -14,7 +14,7 @@ const sent: Record<string, unknown>[] = []
 let refuse = false
 await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap, openTask: () => {}, definePlugin: (p: unknown) => p,
   attempt: async (a: { type: string }) => { sent.push(a); return refuse && a.type === 'config' ? 'That setting can’t be changed here.' : null } }))
-const { answerOf, PersonAskCard, personAskCards, setIt } = await import('./client.tsx')
+const { acceptOf, answerOf, PersonAskCard, personAskCards, setIt } = await import('./client.tsx')
 
 const place = snap.places[0]!.id
 const ask: PersonAsk = { id: 'q1', q: 'Merge Dark theme?', place, at: 1000, again: 2000, choices: ['Yes, merge it', 'Not yet'] }
@@ -25,7 +25,20 @@ test('its answer carries the revision it showed, and only words', () => {
   expect(answerOf(ask, { text: 'Yes, merge it' })).toEqual({ type: 'person-ask', ask: 'q1', rev: 2000, text: 'Yes, merge it' })
 })
 
-test('a card that asks about a Ready task has no Accept of its own: its answers are words', () => {
+test('a card that offers a Ready task’s Accept: one chip first, which sends the card and its revision alone (layer 10d part 6)', async () => {
+  // Feedback ba8f231713: the Accept came back, bound where it was asked (shepherdr-task keeps the task's record as the
+  // card showed it); the page names no task or commit, so a stale page can't point it elsewhere
+  const offer: PersonAsk = { ...ask, accepts: { title: 'Dark theme' } }
+  const html = renderToStaticMarkup(<PersonAskCard a={offer} />)
+  const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''))
+  expect(buttons).toEqual(['Accept “Dark theme”', 'Yes, merge itRecommended', 'Not yet', 'Other…'])
+  expect(acceptOf(offer)).toEqual({ type: 'person-ask', ask: 'q1', rev: 2000, accept: true })
+  // with no choices of its own, the Accept is the card's recommended chip
+  const alone = renderToStaticMarkup(<PersonAskCard a={{ ...offer, choices: undefined }} />)
+  expect(alone).toMatch(/class="[^"]*pa-rec[^"]*"[^>]*>Accept “Dark theme”/)
+})
+
+test('a card that offers no Accept has none of its own: its answers are words', () => {
   // Shepherdr's hold on #756: a card read before a change could accept another task. Accept stays on the task's card
   const html = renderToStaticMarkup(<PersonAskCard a={ask} />)
   const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''))

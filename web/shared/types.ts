@@ -1610,6 +1610,9 @@ export interface PersonAsk {
   /** #928: a setting request: it asks the developer to change one project setting (alert --ask --setting). Only the
    *  developer settles it (Needs' row 1, source override); it closes when they answer or the setting moves */
   setting?: SettingAsk
+  /** layer 10d part 6 (Feedback ba8f231713): it offers a Ready task's Accept in one tap, by that task's title; the
+   *  tap sends only the card and its revision (shepherdr-task binds it to the task's record as the card showed it) */
+  accepts?: { title: string }
 }
 
 /** #928: the project setting a request names, as its Settings row says it */

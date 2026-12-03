@@ -150,7 +150,7 @@ test("the answer goes back by shepherdr-task ask-answer, where the ask's list li
   expect((await answerAsk({ ask: "a1b2c3", text: "x".repeat(2001) }, ok) as any).ok).toBe(false);
   const no = async () => ({ code: 1, stdout: '{"error":"That card changed since you saw it."}\n', stderr: "" });
   expect(await answerAsk({ ask: "a1b2c3", text: "Yes", rev: NOW }, no)).toEqual({ ok: false, error: "That card changed since you saw it." });
-  // an Accept is never sent from a card: it stays on the task's own card
+  // a card that offers no Accept sends none: an Accept on it is words or nothing
   expect(await answerAsk({ ask: "a1b2c3", accept: true }, ok)).toEqual({ ok: false, error: "Nothing to send." });
   expect(calls.length).toBe(2);
   expect(askWhere("a1b2c3")).toEqual({ folder: "/w/shop", machine: null, ask: "a1b2c3" });
@@ -171,6 +171,22 @@ test("the answer is bound to the card as it showed, and words stay words", async
     ["ask-answer", "a1b2c3", "--rev", String(NOW - 20 * min), "--text=--accept"],
     ["ask-answer", "far", "--rev", String(NOW), "--text=Yes"],
   ]);
+});
+
+test("a card that offers a task's Accept: one tap sends only the card and its revision, never a task or commit (layer 10d part 6)", async () => {
+  // Feedback ba8f231713: the Accept is bound where the card was asked (person_ask.accepts_of: the task's record as it
+  // showed); the page names nothing of the task, so a stale page can't point the tap at another one
+  const offers = ask({ id: "acc", accepts: { task: "SD-1", title: "Fix the total", commit: "a".repeat(40), into: "main" } });
+  readAsks([listOf([offers])]);
+  const { asks } = personAsksOf([listOf([offers])]);
+  expect(asks[0]!.accepts).toEqual({ title: "Fix the total" });
+  const calls: string[][] = [];
+  const ok = async (args: string[]) => { calls.push(args); return { code: 0, stdout: "{}\n", stderr: "" }; };
+  expect(await answerAsk({ ask: "acc", accept: true, rev: NOW, task: "SD-9", head: "b".repeat(40), text: "ignored" }, ok)).toEqual({ ok: true });
+  expect(await answerAsk({ ask: "acc", accept: true }, ok)).toEqual({ ok: false, error: NO_REV });
+  expect(calls).toEqual([["ask-answer", "acc", "--rev", String(NOW), "--accept"]]);
+  const no = async () => ({ code: 1, stdout: '{"error":"\\"Fix the total\\" isn\'t accepted. Its card showed commit aaaaaaa into main; it is commit bbbbbbb into main now: nothing accepted."}\n', stderr: "" });
+  expect(((await answerAsk({ ask: "acc", accept: true, rev: NOW }, no)) as any).error).toContain("nothing accepted");
 });
 
 test("an answer its Assistant hasn't got yet: a quiet card in its space, never counted or pushed", () => {

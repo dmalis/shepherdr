@@ -643,8 +643,12 @@ def main():
                    help="with --ask: a project setting only the developer changes and the value you recommend "
                         "(review_rounds=2, must_fix=blocker, merge=checks, decides, proof, review_not_green, ban_risk); "
                         "its card shows the value now and closes when they answer or the setting changes")
+    # layer 10d part 6 (Feedback ba8f231713): one tap on the card accepts a Ready task, bound to what the card showed
+    c.add_argument("--accept", dest="accept_task", metavar="TASK",
+                   help="with --ask: a Ready task of this list its card offers to accept in one tap (its Accept merges "
+                        "only the commit and branch the task's own card shows now, refused once either changed)")
     c = cmd("ask-answer", cmd_ask_answer, "the person: answer an Assistant's question card (alert --ask): ask-answer <id> "
-            "\"<the answer>\" (a Ready task's Accept stays on its own card). Never from an agent's terminal", id=False)
+            "\"<the answer>\", or --accept on a card that offers a task's Accept. Never from an agent's terminal", id=False)
     c.add_argument("ask_id", help="the question's id")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to the space's Assistant")
     c.add_argument("--text", dest="text_opt", metavar="WORDS",
@@ -658,6 +662,8 @@ def main():
                         "value it was asked over, no other Set under way); answers nothing; prints the claim")
     c.add_argument("--claimed", metavar="CLAIM", help="the Set's own answer, for the card its claim holds")
     c.add_argument("--release", metavar="CLAIM", help="the Set's write was refused: free the card its claim holds")
+    c.add_argument("--accept", action="store_true",
+                   help="a card that offers a task's Accept: accept it (with --rev), only as the card showed it")
     # Stalls 2d (docs/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")

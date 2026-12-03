@@ -7,9 +7,13 @@ tasks' questions wait unseen. This is Shepherdr's own card instead, which holds 
 - `shepherdr-task alert "<question>" --ask [--choice "<recommended>" --choice ...] [--body "<why>"]`: the space's
   Assistant asks. The question is kept on its space's task list (`person_asks`), its card shows under Needs you
   (web/shared/attention.ts, `ask:<id>`), and the command returns at once. Asked again with the same words (or
-  `--ask <id>`), it is the same card with the new words. `alert --ask <id> --settled` withdraws it. A Ready task's
-  Accept stays on that task's own card: this card only takes words, so a card read before a change can never merge
-  another task.
+  `--ask <id>`), it is the same card with the new words. `alert --ask <id> --settled` withdraws it.
+- `alert --ask "<question>" --accept <task>` (layer 10d part 6, Feedback ba8f231713): the card offers that Ready
+  task's Accept in one tap. It keeps the task's approval record as the card showed it (`accepts`: its key, the commit
+  and branch its own card shows, a vision hold's pair), and `ask-answer <id> --accept --rev <rev>` runs that task's
+  own Accept with them (merge_gate.cmd_accept, `--card`): refused, nothing accepted and the card kept, when the card
+  was asked again since, or the task's record moved (a newer hand-in, another branch, another pair). So a card read
+  before a change can never merge another task or another commit.
 - `shepherdr-task ask-answer <id> --text=<the answer>`: the person's answer, from Shepherdr's app or their own shell,
   never from an agent's terminal (cli.main refuses one before it goes anywhere). `--rev` binds it to the card as it
   showed: a question asked again since is refused, to be read again. It is saved on the ask first, untold, and only
@@ -351,6 +355,9 @@ def cmd_ask_person(args):
     setting = setting_of(args.setting) if getattr(args, "setting", None) else None
     if setting and choices:
         raise Fail("A setting request has its own Set and Keep buttons: leave out --choice. Nothing was asked.")
+    acc = words(getattr(args, "accept_task", None) or "")
+    if acc and setting:
+        raise Fail("A setting request can't offer a task's Accept too: ask them apart. Nothing was asked.")
     at = now()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
@@ -389,6 +396,7 @@ def cmd_ask_person(args):
                 x = next((x for x in mine if same(x)), None)
             if x is not None and claim_of(x, at):
                 raise Fail(BEING_SET.format("asked"))
+            accepts = accepts_of(s, acc) if acc else None
             again = x is not None
             if not x:
                 x = {"id": secrets.token_hex(6), "at": at}
@@ -396,7 +404,7 @@ def cmd_ask_person(args):
                 s.data[KEY] = xs
             x.update({"q": q, "space": space, "by": os.environ.get("HC_TERMINAL_ID") or x.get("by")})
             x.pop("accept", None)   # a card from before: its Accept is the task's own card's now
-            for k, v in (("why", why), ("choices", choices),
+            for k, v in (("why", why), ("choices", choices), ("accepts", accepts),
                          ("setting", setting and {"key": setting[0], "value": setting[1], "was": was})):
                 if v:
                     x[k] = v
@@ -410,13 +418,70 @@ def cmd_ask_person(args):
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
     st = x.get("setting")
     say(args, {"ask": x["id"], "again": again, "q": q, **({"choices": choices} if choices else {}),
-               **({"setting": st} if st else {})},
+               **({"setting": st} if st else {}), **({"accepts": accepts} if accepts else {})},
         (f'Asked again (ask {x["id"]}): the same card under Needs you has the new words.' if again else
          f'Asked the person (ask {x["id"]}): its card shows under Needs you.') +
         (f' It shows {label_of(st["key"])} at {setting_words(st["key"], st["was"])} now, and your '
          f'{setting_words(st["key"], st["value"])}; it closes when they answer or the setting changes.' if st else '') +
+        (f' It offers Accept for “{accepts["title"]}”, as its own card shows it now; a newer hand-in makes that tap '
+         'refused, so ask again then.' if accepts else '') +
         f' This returns now: carry on with your tasks. Their answer comes as a <shepherdr-news event="answer" '
         f'ask="{x["id"]}"> line; withdraw it with shepherdr-task alert --ask {x["id"]} --settled.')
+
+
+def accepts_of(s, ref):
+    """The Ready task the card offers to accept, as the card will show it: its key and title, and its approval record now
+    (landing.card: the commit and branch its own card shows; a vision hold's pair). Its Accept later runs only with
+    these (accept_answer), so a newer hand-in or another task is never what one tap merges."""
+    from .landing import card
+    t = s.find(ref)
+    if t.get("state") != "ready":
+        raise Fail(f"{s.name(t)} isn't Ready ({t.get('state')}): only a Ready task's Accept can be offered. Nothing was asked.")
+    c = card(t)
+    held = t.get("vision_held") or {}
+    return {"task": s.ref(t), "title": words(t.get("title")), "commit": c["head"], "into": c["into"],
+            **({"vision": {"head": held.get("head"), "base": held.get("base")}} if held.get("head") else {})}
+
+
+def accept_answer(args, ask_id):
+    """ask-answer --accept: the person's one tap on a card that offers a Ready task's Accept. The card as it showed
+    (open, --rev), then that task's own Accept bound to the record the card keeps (merge_gate.cmd_accept with --card,
+    its commit and branch, a vision hold's pair): refused, nothing accepted and the card kept, when either moved. Then
+    the card is answered, and its Assistant told, as any answer."""
+    import argparse
+    import contextlib
+    import io
+    import json
+    rev = getattr(args, "rev", None)
+    try:
+        with open_store(args, wait=LOCK_WAIT) as s:
+            x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
+            if not x:
+                raise Fail("That question isn't here any more: nothing was accepted.")
+            if not is_open(x):
+                raise Fail("That question was " + ("answered" if x.get("answered") else "withdrawn") + " already: "
+                           "nothing was accepted.")
+            if rev is None or rev != rev_of(x):
+                raise Fail("That card changed since you saw it: it was asked again. Read it again. Nothing was accepted.")
+            a = x.get("accepts")
+            if not isinstance(a, dict) or not a.get("task"):
+                raise Fail("That question doesn't offer a task's Accept: answer it in words. Nothing was accepted.")
+    except Busy:
+        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was accepted. Run the same command again.")
+    from .merge_gate import cmd_accept
+    vision = a.get("vision") or {}
+    ns = argparse.Namespace(**{**vars(args), "id": a["task"], "commit": a.get("commit"), "into": a.get("into"),
+                               "card": True, "head": vision.get("head"), "base": vision.get("base"), "on_hold": None,
+                               "red_main": None, "json": True})
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        cmd_accept(ns)   # its refusal (Fail, Stale) leaves the card open, untouched
+    try:
+        accepted = json.loads(out.getvalue() or "null")
+    except ValueError:
+        accepted = None
+    text = f"Accept “{a.get('title') or a['task']}”"
+    return _answered(args, ask_id, text, "accept", rev, None, accepted)
 
 
 def withdraw(args, ask_id, space):
@@ -505,6 +570,8 @@ def cmd_ask_answer(args):
         return claim_answer(args, ask_id)
     if getattr(args, "release", None):
         return release_claim(args, ask_id, words(args.release))
+    if getattr(args, "accept", False):
+        return accept_answer(args, ask_id)
     claimed = words(getattr(args, "claimed", None)) or None
     given = getattr(args, "text_opt", None)
     text = words(given if given is not None else getattr(args, "text", None))
@@ -512,8 +579,12 @@ def cmd_ask_answer(args):
         raise Fail("Give the answer's words. Nothing was answered.")
     if len(text) > ANSWER_MAX:
         raise Fail(f"Keep the answer under {ANSWER_MAX} characters. Nothing was answered.")
-    rev = getattr(args, "rev", None)
+    return _answered(args, ask_id, text, "words", getattr(args, "rev", None), claimed)
 
+
+def _answered(args, ask_id, text, how, rev, claimed, accepted=None):
+    """The answer saved on its card, then told to its Assistant (words, or a one-tap Accept already done: accepted is
+    what that Accept said)."""
     def find(s):
         return next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
 
@@ -536,7 +607,7 @@ def cmd_ask_answer(args):
             x.pop("claim", None)
             # saved pending, keyed to its space, before anything is held: a list that fails to save leaves nothing
             # held, so the same answer again is never held twice; a crash after this leaves it for the news pass
-            x["answered"] = {"at": at, "text": text, "how": "words", "told": False}
+            x["answered"] = {"at": at, "text": text, "how": how, "told": False}
             prune(s, at)
             s.dirty = True
     except Busy:
@@ -563,8 +634,10 @@ def cmd_ask_answer(args):
                 told = bool(y) and not untold(y)
         except (Exception, SaveError):  # noqa: BLE001: the news pass confirms it
             pass
-    say(args, {"ask": ask_id, "how": "words", "answer": text, "to": to, "told": told, "retrying": retrying},
-        "Answered: its Assistant has it." if told else
+    say(args, {"ask": ask_id, "how": how, "answer": text, "to": to, "told": told, "retrying": retrying,
+               **({"accepted": accepted} if accepted is not None else {})},
+        ("Accepted. " if how == "accept" else "") +
+        ("Answered: its Assistant has it." if told else
         "Answered: Shepherdr gives it to its Assistant as soon as its turn ends." if to else
         "Answered: not delivered yet, Shepherdr is retrying. It stays on the question meanwhile." if retrying else
-        "Answered: kept on the question, and sent to that space's Assistant when it runs again.")
+        "Answered: kept on the question, and sent to that space's Assistant when it runs again."))

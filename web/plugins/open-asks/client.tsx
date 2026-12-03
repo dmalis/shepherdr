@@ -3,8 +3,10 @@
 // meanwhile. Its question is a card in its own chat, under Needs you (web/shared/person-asks.ts): the question, why, its
 // choices as chips (its recommendation first, marked) and Other… for your own words. The answer goes back to that
 // Assistant as one news line (the service's person-ask action runs shepherdr-task ask-answer, never from an agent's
-// terminal). A Ready task's Accept is never on it: it stays on the task's own card, so a card read before a change can
-// never merge another task. One card per question until it is answered or withdrawn: a re-ask keeps the same card. As
+// terminal). Layer 10d part 6 (Feedback ba8f231713): a card whose Assistant offered a Ready task's Accept (alert --ask
+// --accept) shows it as one chip; the tap sends only the card and its revision, and shepherdr-task accepts the task's
+// record as the card showed it, refused once it moved, so a card read before a change never merges another task or
+// commit. One card per question until it is answered or withdrawn: a re-ask keeps the same card. As
 // GitHub's and Linear's inbox items: what it is, why, and the actions right on it. Question cards off (Settings ›
 // Plugins, `person-asks`) stops only new asks: one already asked stays here, answerable, until it is answered or
 // withdrawn, so this page part has no switch of its own (named apart from person-asks, the page never leaves it out).
@@ -21,6 +23,10 @@ import './open-asks.css'
  *  since is refused, to be read again */
 export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>, answer: { text: string }): { type: 'person-ask'; ask: string; rev: number; text: string } =>
   ({ type: 'person-ask', ask: a.id, rev: askRev(a), text: answer.text })
+
+/** layer 10d part 6: the card's one-tap Accept: the card and its revision, nothing of the task (shepherdr-task binds it) */
+export const acceptOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>): { type: 'person-ask'; ask: string; rev: number; accept: true } =>
+  ({ type: 'person-ask', ask: a.id, rev: askRev(a), accept: true })
 
 /** #928: a setting request's Set or Keep: one action, bound to the card's revision. For Set the service checks the
  *  saved request is still open as it showed and the setting still at its value now, then writes it through Settings'
@@ -61,6 +67,11 @@ export function PersonAskCard({ a }: { a: PersonAsk }) {
                 <ActBtn acts={acts} id="keep" chip busy="Sending…" run={setIt({ ...a, setting: s }, true)}>{`Keep ${s.wasWords}`}</ActBtn>
               </>
             )}
+            {a.accepts && (
+              <ActBtn acts={acts} id="accept" chip className={choices.length ? undefined : 'pa-rec'} busy="Accepting…" run={() => attempt(acceptOf(a))}>
+                {`Accept “${a.accepts.title}”`}
+              </ActBtn>
+            )}
             {choices.map((c, i) => (
               <ActBtn key={c} acts={acts} id={`c${i}`} chip className={i === 0 && choices.length > 1 ? 'pa-rec' : undefined} busy="Sending…" run={say(c)}
                 aria-label={i === 0 && choices.length > 1 ? `${c}, recommended` : undefined}>
@@ -68,7 +79,7 @@ export function PersonAskCard({ a }: { a: PersonAsk }) {
                 <span>{c}{i === 0 && choices.length > 1 && <span className="pa-tag" aria-hidden="true">Recommended</span>}</span>
               </ActBtn>
             ))}
-            <button type="button" className="chip" disabled={busy} onClick={() => setOther('')}>{choices.length || s ? 'Other…' : 'Answer'}</button>
+            <button type="button" className="chip" disabled={busy} onClick={() => setOther('')}>{choices.length || s || a.accepts ? 'Other…' : 'Answer'}</button>
           </div>
         </>
       ) : (

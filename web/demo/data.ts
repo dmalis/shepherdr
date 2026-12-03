@@ -683,6 +683,9 @@ export const PERSON_ASKS: PersonAsk[] = [
     why: 'Its checks pass. The review of the card form is still open, and Friday’s sale starts tomorrow.',
     choices: ['Ship today, the review follows', 'Wait for the review', 'Ship it behind a switch'] },
   { id: 'pa-sku', q: 'Should product search also match SKUs?', place: P.shop, at: NOW - 12 * min, why: 'Search results show in about 80 ms now, down from 400. Matching SKUs adds about 10.' },
+  // layer 10d part 6 (Feedback ba8f231713): a card that offers a Ready task's Accept in one tap (alert --ask --accept)
+  { id: 'pa-merge', q: 'Faster product search is ready: merge it now?', place: P.shop, at: NOW - 4 * min,
+    why: 'Its checks pass and its review found nothing. Search drops from 400 ms to 80.', accepts: { title: 'Faster product search' } },
   // answered while the space's Assistant wasn't running: kept for it, a quiet card (review of #756)
   { id: 'pa-kept', q: 'Publish the spring post on Monday or Tuesday?', place: P.blog, at: NOW - 50 * min, sent: { at: NOW - 6 * min, text: 'Tuesday, after the newsletter' } },
 ]
