@@ -57,13 +57,19 @@ def insiders_here(p):
     return L.marker(L.channel_root("insiders", p.home)) == "insiders"
 
 
-def resolve(repo, what):
-    """{what, tag, sha} for a yes or a promote: an Insiders tag on the fork whose commit is on main, `main` (its tip
-    now), or `back`. Refused in words, nothing written."""
+def resolve(repo, what, sha=None):
+    """{what, tag, sha} for a yes or a promote: an Insiders tag on the fork whose commit is on main, `main` at the
+    exact commit the developer names (never main's moving tip), or `back`. Refused in words, nothing written."""
     if what == "back":
         return {"what": "back", "tag": None, "sha": None}
     if what == "main":
-        return {"what": "main", "tag": None, "sha": release.fetch_main(repo)}
+        tip = release.fetch_main(repo)
+        full = rev(repo, f"{sha}^{{commit}}") if re.fullmatch(r"[0-9a-f]{7,40}", sha or "") else None
+        if not full:
+            raise Refused("main's yes names the exact commit Stable takes: --sha <commit on main>", outcome="stop")
+        if not is_ancestor(repo, full, tip):
+            raise Refused(f"{sha} isn't on main", outcome="stop")
+        return {"what": "main", "tag": None, "sha": full}
     if not TAG.match(what or ""):
         raise Refused(f"{what!r} isn't an Insiders install tag (insiders-<version>-<n>), main or back", outcome="stop")
     tip = release.fetch_main(repo)
@@ -76,11 +82,14 @@ def resolve(repo, what):
     return {"what": "promote", "tag": what, "sha": sha}
 
 
-def allow(p, repo, what, env=None, procs=None, live=None):
+def allow(p, repo, what, env=None, procs=None, live=None, run=None, sha=None):
     """`allow-stable <insiders-tag|main|back>`: the developer's yes for one run, from a terminal of their own. Refused
-    for an agent, herdr-core or a caller that can't be told (fails closed); it replaces an earlier unused yes."""
+    for an agent, herdr-core or a caller that can't be told (fails closed); it replaces an earlier unused yes. Main's
+    is the early exception, one run and one commit: it names both (`--run`, `--sha`), and only that run takes it."""
     if p.channel:
         raise Refused("the developer's yes is Stable's: run it without --channel", outcome="stop")
+    if what == "main" and not run:
+        raise Refused("main's yes is for one run: --run <the held run's key> --sha <the commit>", outcome="stop")
     caller = tasks_module("caller")
     if live is None:
         live = os.path.realpath(p.home) == os.path.realpath(real_home())
@@ -88,12 +97,13 @@ def allow(p, repo, what, env=None, procs=None, live=None):
     if why:
         raise Refused("only the developer can let Stable move, from a terminal of their own outside Herdr (a plain "
                       f"terminal or ssh): {why}. Nothing was changed.", outcome="stop", kind="permission")
-    yes = dict(resolve(repo, what), at=state.stamp(), used=None)
+    yes = dict(resolve(repo, what, sha), at=state.stamp(), used=None, run=run or None)
     with state.locked(p) as st:
         st[YES] = yes
-    said = {"promote": f"Stable may move up to {yes['tag']}", "main": f"Stable may take main at {str(yes['sha'])[:12]}",
+    said = {"promote": f"Stable may move up to {yes['tag']}",
+            "main": f"Stable's run {run} may take main at {str(yes['sha'])[:12]}",
             "back": "Stable may go back to the install before its last move up"}[yes["what"]]
-    return {"yes": yes, "says": said + ": one run, the next that asks."}
+    return {"yes": yes, "says": said + (": that run only." if yes["run"] else ": one run, the next that asks.")}
 
 
 def take_yes(st, what, sha, run):
@@ -101,6 +111,8 @@ def take_yes(st, what, sha, run):
     run takes its own again (a resume)."""
     y = st.get(YES)
     if not isinstance(y, dict) or y.get("what") != what or (sha and y.get("sha") != sha):
+        return None
+    if y.get("run") and y["run"] != run:           # a yes that names its run is that run's only
         return None
     used = y.get("used")
     if used and used.get("run") != run:
@@ -110,11 +122,14 @@ def take_yes(st, what, sha, run):
     return dict(y)
 
 
-def no_yes(what, words):
-    """Held for the developer: the exact command they run, in a terminal of their own (never an agent's)."""
-    return Refused(f"{words} waits for the developer's yes for this one run: they run `tools/pipeline allow-stable "
-                   f"{what}` from a checkout of main, in a terminal of their own outside Herdr, then the run is started "
-                   "again", outcome="held", kind="permission", gate="developer-yes", allow=what)
+def no_yes(what, words, run=None, sha=None):
+    """Held for the developer: the exact command they run, in a terminal of their own (never an agent's). Main's names
+    the run and the commit."""
+    cmd = f"tools/pipeline allow-stable {what}" + (f" --run {run} --sha {sha[:12] if sha else '<commit>'}"
+                                                  if what == "main" else "")
+    return Refused(f"{words} waits for the developer's yes for this one run: they run `{cmd}` from a checkout of main, "
+                   "in a terminal of their own outside Herdr, then the run is started again", outcome="held",
+                   kind="permission", gate="developer-yes", allow=what)
 
 
 def install_yes(p, st, run, sha):
@@ -133,7 +148,7 @@ def install_yes(p, st, run, sha):
     else:
         return
     if not take_yes(st, what, sha, run):
-        raise no_yes(name, words)
+        raise no_yes(name, words, run, sha)
 
 
 def forward(repo, base, sha, name):
@@ -330,8 +345,9 @@ def main_yes(p, st, run, tip, repo):
     if p.channel or not insiders_here(p):
         return None
     y = st.get(YES) if isinstance(st.get(YES), dict) else {}
-    if y.get("what") != "main" or (y.get("used") and y["used"].get("run") != run):
-        raise no_yes("main", "Installing main on Stable")
+    if y.get("what") != "main" or y.get("run") != run or (y.get("used") and y["used"].get("run") != run):
+        said = st.get("candidate") if (st.get("run") or {}).get("key") == run else None
+        raise no_yes("main", "Installing main on Stable", run, said)
     if not state.SHA.match(y.get("sha") or "") or not is_ancestor(repo, y["sha"], tip):
         raise Refused("the developer's yes names a commit that isn't on main", outcome="held", kind="permission",
                       gate="developer-yes", allow="main")

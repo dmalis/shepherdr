@@ -418,8 +418,8 @@ It builds on phase 1's one root and changes none of it. Two parts:
 
 ### Part 1: promote
 
-- **A run moves Stable up:** a schedule run on Stable (Run now only; the one-time "Move Stable up to main" schedule's
-  kind), its brief: `tools/install-merged --run <key> --folder <space> --promote <insiders-tag> --e2e <out folder>`, no
+- **A run moves Stable up:** a schedule run on Stable (Run now only, as the one-time "Move Stable up to main"), its
+  brief: `tools/install-merged --run <key> --folder <space> --promote <insiders-tag> --e2e <out folder>`, no
   `--channel`. The walk calls `tools/pipeline promote <tag>` in `settle`'s place; everything after it is Stable's
   install step as for any install: install, health (its own `ours-*` tag on that commit), the rollback to the baseline
   with its down steps on a failed health, "Live since" on the issues it brought, finish.
@@ -463,17 +463,18 @@ It builds on phase 1's one root and changes none of it. Two parts:
   outside Herdr. Refused by process ancestry (`shepherdr_task/caller.py`, as `shepherdr insiders allow`): an agent's
   CLI or herdr-core above it, an agent's terminal variables, or ancestry that can't be read (fails closed). Nothing
   is written then. The Assistant never runs it and never words it as something it could.
-- It records one yes in Stable's sync state, naming the tag and its commit (`main`: main's tip as it is then), and
-  replaces an earlier unused one. The run that pins its candidate takes it; that run may take it again on a resume, no
+- It records one yes in Stable's sync state, naming the tag and its commit, and replaces an earlier unused one. The run that pins its candidate takes it; that run may take it again on a resume, no
   other run can. **The install checks it again** right before it begins (`install.install`, under its lock, before
   its checks and again before the folder moves): the yes is this run's own and names this commit. A run that took
   over another's settled candidate (preflight) needs a fresh yes of its own; the old one is never reused.
 - A run without it is held (kind permission, gate `developer-yes`) with the exact command.
-- **Stable's settle of main's tip** (the install step without `--channel`), once Insiders is installed on this home
-  (its root's marker), also takes the developer's yes, `allow-stable main`, and installs exactly the commit that yes
-  named, even when main moved on. Without Insiders, settle is as before. A run settled before this change and held at
-  its permission (the one-time "Move Stable up to main") settles again on its resume, so it carries on once the
-  developer gives that yes.
+- **Main on Stable is one run, not a route:** the early move "Move Stable up to main" (a one-time schedule) has not
+  happened; it waits for the developer. Its yes is `allow-stable main --run <that run's key> --sha <the exact
+  commit>`: it names the one held run and one commit, never main's tip at the time, and no other run takes it. Once
+  Insiders is installed on this home (its root's marker), Stable's settle of main (the install step without
+  `--channel`) installs only the commit that yes named, for that run; any other Stable run of main is held. Without
+  Insiders, settle is as before. That run, settled before this change and held at its permission, settles again on
+  its resume, so it carries on once the developer gives the yes.
 - The schedule's `may_update` stays: Stable's installed code (its updater) still asks for it. The yes is the
   install step's gate in front of it, given per run.
 

@@ -17,7 +17,8 @@ when its step passed.
   promote <insiders-tag> --run <key> --folder <space> [--e2e <out folder>]   Stable moves up: in place of settle, the
                                            tag's commit pinned once its gates hold and the developer's yes is taken
   back --run <key> --folder <space>        Stable back to the install before its last promote, its records kept
-  allow-stable <insiders-tag|main|back>    the developer's only: their yes for one Stable run (refused for an agent)
+  allow-stable <insiders-tag|main|back>    the developer's only: their yes for one Stable run (refused for an agent);
+                                           main names that run and its exact commit: --run <key> --sha <commit>
   recover --run <key> --folder <space>     on the person's ask: back to the recovery point (the newest install CI
                                            passed) after a healthy install broke, verified by health on it
   public-check <file>                      refuses text with paths, hosts, emails or raw output before GitHub
@@ -411,11 +412,13 @@ def back_step(a, p):
 
 
 def allow_stable(a, p):
-    return promote.allow(p, os.path.abspath(a.repo), a.what)
+    return promote.allow(p, os.path.abspath(a.repo), a.what, run=a.run, sha=a.sha)
 
 
 def allow_stable_args(c):
-    c.add_argument("what", help="an Insiders install tag (insiders-<version>-<n>), main (its tip now) or back")
+    c.add_argument("what", help="an Insiders install tag (insiders-<version>-<n>), main or back")
+    c.add_argument("--run", help="main: the one held run this yes is for (its hold names it)")
+    c.add_argument("--sha", help="main: the exact commit that run installs (never main's moving tip)")
     c.add_argument("--repo", default=".", help="a checkout of the fork (default: here)")
 
 

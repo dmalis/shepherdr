@@ -69,6 +69,9 @@ class Promote(syncworld.World):
     def allow(self, what=TAG, procs=PERSON):
         return promote.allow(self.p, self.wt, what, env={}, procs=procs, live=False)
 
+    def allow_main(self, sha, run=None):
+        return promote.allow(self.p, self.wt, "main", env={}, procs=PERSON, live=False, run=run or self.RUN, sha=sha)
+
     def promote(self, run=None, e2e=None):
         return promote.promote(self.p, run or self.RUN, self.space, self.wt, TAG, e2e=e2e, settings_path=self.settings)
 
@@ -196,8 +199,7 @@ class Promote(syncworld.World):
     def test_an_install_of_main_behind_stable_is_held(self):
         newer = self.our_merge("a.txt", "one, ours, newer\n")
         self.edit(baseline={"sha": newer})
-        with state.locked(self.p) as st:
-            st["stable_yes"] = {"what": "main", "tag": None, "sha": self.main0, "at": ago(0), "used": None}
+        self.allow_main(self.main0)
         e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt)
         self.assertEqual(e.fields["gate"], "promote-forward")
 
@@ -240,6 +242,22 @@ class Promote(syncworld.World):
         self.assertIn("tools/pipeline allow-stable main", e.why)
         self.assertIsNone(self.st()["phase"])
 
+    def test_mains_yes_is_one_run_and_one_exact_commit(self):
+        """The audit: the early move of main is one run, not a route. Its yes names the held run and the exact
+        commit, never main's tip at the time; another run can't take it."""
+        for kw in ({}, {"run": self.RUN}):
+            with self.assertRaises(Refused) as e:
+                promote.allow(self.p, self.wt, "main", env={}, procs=PERSON, live=False, **kw)
+            self.assertEqual(e.exception.fields["outcome"], "stop")
+        self.assertIsNone(self.st().get("stable_yes"), "nothing written")
+        e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt)
+        self.assertIn(f"allow-stable main --run {self.RUN} --sha", e.why, "the hold names this run")
+        self.allow_main(self.main0[:12], run="SYNC-9")
+        self.assertEqual(self.st()["stable_yes"]["sha"], self.main0, "the full commit")
+        e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt)
+        self.assertEqual(e.fields["gate"], "developer-yes", "a yes for another run is not this run's")
+        self.assertIsNone(self.st()["stable_yes"]["used"])
+
     def test_the_pending_move_stable_up_to_main_run_carries_on_with_the_yes(self):
         """A run of the one-time "Move Stable up to main" schedule, settled before this change and held at its
         permission, resumes (preflight says settled, the walk settles again): with the developer's yes for main it
@@ -247,8 +265,7 @@ class Promote(syncworld.World):
         self.edit(phase="settled", candidate=self.main0,
                   run={"key": self.RUN, "folder": self.space, "path": "install-merged", "start": self.start})
         named = self.main0
-        with state.locked(self.p) as st:
-            st["stable_yes"] = {"what": "main", "tag": None, "sha": named, "at": ago(0), "used": None}
+        self.allow_main(named)
         later = self.our_merge("a.txt", "one, ours, later\n")
         out = merged.settle(self.p, self.RUN, self.space, self.wt)
         self.assertEqual((out["path"], out["candidate"]), ("install-merged", named))
