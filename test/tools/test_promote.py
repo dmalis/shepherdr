@@ -16,7 +16,7 @@ from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "test", "tools"))
 import syncworld  # noqa: E402
-from sync import gate, install, merged, promote, state, walk  # noqa: E402
+from sync import gate, install, merged, promote, proof, state, walk  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 git = syncworld.git
@@ -48,6 +48,18 @@ class Promote(syncworld.World):
         self.settings = os.path.join(self.tmp, "settings.json")
         self.set_settings({})
         self.out = os.path.join(self.tmp, "e2e")
+        # the rollback's proof installs the tag for real (test_proof.py): here its answer, and the commits it was asked
+        self.proofs = []
+        self.proof_fails = None
+
+        def down_proof(repo, sha, base):
+            self.proofs.append((sha, base))
+            if self.proof_fails:
+                raise proof.Failed("Stable's reader", self.proof_fails)
+            return {"lists": 2, "tasks": 34, "steps": 1}
+        p = mock.patch.object(proof, "down_proof", down_proof)
+        p.start()
+        self.addCleanup(p.stop)
 
     # --- the world ---
     def insiders(self, **kw):
@@ -125,6 +137,20 @@ class Promote(syncworld.World):
         self.assertEqual(st["stable_yes"]["used"]["run"], self.RUN)
         rec = st["promotions"][-1]
         self.assertEqual((rec["tag"], rec["sha"], rec["from"]["sha"]), (TAG, self.main0, self.v21))
+
+    def test_a_rollback_that_isnt_proven_holds_the_promote_and_keeps_the_yes(self):
+        """The audit: promote proves going back itself, from the exact tag to Stable's install, after writes."""
+        self.allow()
+        self.proof_fails = "Stable's install doesn't read every task the tag wrote (shop.json)"
+        e = self.held(self.promote, e2e=self.e2e())
+        self.assertEqual(e.fields["gate"], "promote-rollback")
+        self.assertIn("shop.json", e.why)
+        self.assertEqual(self.proofs, [(self.main0, self.v21)], "the tag's exact commit, back to Stable's install")
+        self.assertEqual((self.st()["phase"], self.st()["stable_yes"]["used"]), (None, None))
+        self.proof_fails = None
+        out = self.promote(e2e=self.e2e())
+        self.assertEqual(out["gates"]["rollback"], {"lists": 2, "tasks": 34, "steps": 1, "ok": True, "to": self.v21})
+        self.assertEqual(self.st()["promotions"][-1]["gates"]["rollback"]["ok"], True, "kept in its record")
 
     def test_fewer_healthy_hours_than_the_setting_hold_and_say_its_source(self):
         self.allow()

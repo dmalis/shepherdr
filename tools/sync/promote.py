@@ -21,7 +21,7 @@ import pwd
 import re
 import time
 
-from . import release, state
+from . import proof, release, state
 from .release import git, is_ancestor, rev
 from .state import Refused
 
@@ -304,6 +304,14 @@ def promote(p, run, folder, repo, tag, e2e=None, settings_path=None, now=None):
     if holds:
         raise Refused(f"{tag} can't move Stable up yet: " + "; ".join(holds), outcome="held", kind="gate",
                       gate="promote-gates", gates=found)
+    # the proven rollback, run here on a scratch root (proof.py), never an Assistant's checklist: after the tag's own
+    # writes, the down steps to Stable's install keep every task for Stable's own reader
+    try:
+        found["rollback"] = dict(proof.down_proof(repo, sha, base["sha"]), ok=True, to=base["sha"])
+    except proof.Failed as e:
+        found["rollback"] = {"ok": False, "to": base["sha"], "step": e.step, "why": e.why}
+        raise Refused(f"{tag} can't move Stable up yet: going back from it to Stable's install isn't proven "
+                      f"({e.step}: {e.why})", outcome="held", kind="gate", gate="promote-rollback", gates=found)
     in_main = release.release_in(repo, sha)
     if not in_main:
         raise Refused("no upstream release is an ancestor of the tag's commit", outcome="held", kind="pipeline")

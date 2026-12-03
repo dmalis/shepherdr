@@ -437,7 +437,13 @@ It builds on phase 1's one root and changes none of it. Two parts:
      names that commit with nothing uncommitted, and every setup the runner has at that commit passed or ended at the
      developer's Accept, answer or step, as those setups are meant to. Not run, UNPROVEN, stopped on a prompt or
      failed is no pass;
-  5. **the developer's yes** for that tag, taken (marked used by this run) only once every gate holds.
+  5. **the proven rollback,** run by promote itself (`tools/sync/proof.py`), never a checklist: the tag's exact commit
+     installed into a scratch root by its own `install.sh --root`, its own shepherdr-task writing task lists (archived
+     Done tasks among them), then the fenced down steps to the layout Stable's install reads, and Stable's own reader
+     (its commit's code, from git) counting every task the tag wrote. A tag that doesn't install, or a down step that
+     loses a record, holds the promote (gate `promote-rollback`). Insiders' own record of a rollback counts only as
+     extra evidence;
+  6. **the developer's yes** for that tag, taken (marked used by this run) only once every gate holds.
 - **The gates are switches** (web/shared/settings-schema.json, group "Moving Stable up", Everywhere only), read by
   the install step through the effective-settings module, with their source: a refusal names the setting, its value
   and where it comes from ("of the 48 that Moving Stable up asks (channels.promote_hours, the default)"). A settings
@@ -487,8 +493,8 @@ It builds on phase 1's one root and changes none of it. Two parts:
 - **A timed promote** (#848's switch "on its own after a set time"): needs no yes by definition, so it waits for the
   developer's checkpoint decision.
 - **The checkpoint's other evidence** (each layer's last pull request an ancestor, every assertion on the candidate,
-  shadows clean, the numbers, the real pair): part 1's gates are the two the brief names; the rest stays the
-  Assistant's checklist before it asks for the yes.
+  shadows clean, the numbers, the real pair): promote checks the end-to-end verdicts, the healthy hours and the
+  rollback on the exact tag itself; these others are part 2's or the checkpoint's own work, not built here.
 - **Recover's down steps:** only a back runs them; a plain `recover` across a layout is unchanged (a follow-up).
 - **A Settings row the developer edits:** the rows are read only; the value changes by talking.
 

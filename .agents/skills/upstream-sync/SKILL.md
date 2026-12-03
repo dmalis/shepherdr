@@ -280,8 +280,8 @@ such run needs the developer's yes for that one run. The run is Stable's install
 - **Up to an Insiders tag:** `tools/install-merged --run <key> --folder <space> --promote <insiders-tag> --e2e <the
   end-to-end run's out folder on that tag's commit>`. Promote's gates hold it in words (`held`, gate
   `promote-gates`): Insiders' healthy hours on that commit (`channels.promote_hours`, 48 unless the developer set
-  less) and, while `channels.promote_e2e` is on, a report of the runner's whole run on that commit with every setup
-  passed. Hold it ([Held](#held), `--blocker main-promote`) and tell the Assistant what is missing; never lower a gate
+  less), while `channels.promote_e2e` is on a report of the runner's whole run on that commit with every setup
+  passed, and the rollback proven by promote itself on a scratch root (gate `promote-rollback`). Hold it ([Held](#held), `--blocker main-promote`) and tell the Assistant what is missing; never lower a gate
   yourself.
 - **Back:** `tools/install-merged --run <key> --folder <space> --back` takes Stable to the install before its last
   promote, its task records kept by the fenced down steps.
