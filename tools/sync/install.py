@@ -618,11 +618,11 @@ def hooks_would_change(s, repo, sha):
 ASSISTANT_KEY = "/"     # "<space>/<role>": a before-picture of Assistants; one without it is an older list of terminals
 
 
-def assistants(refresh=False):
+def assistants(refresh=False, timeout=120):
     """This machine's live Assistants, each as "<space>/<role>" (#738: an Assistant the update carried over to a new
     terminal is the same space's Assistant, so never its terminal), or None when they can't be read. Other machines'
     aren't touched by an install here, so a link that drops meanwhile doesn't fail it."""
-    code, out, _ = run([names.task(), "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=120)
+    code, out, _ = run([names.task(), "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=timeout)
     rows = json_line(out) if code == 0 else None
     if not isinstance(rows, list):
         return None
@@ -1440,12 +1440,13 @@ def checks(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sleep):
             Check("files", lambda: installed_files_differ(s, repo_folder, sha, record(s) or {})),
             # what the trial covered, read in seconds (our merges skip the trial): the web app built and served, shepherdr-task
             web_check(s),
-            Check("tasks", lambda: Pending(why) if (why := tasks_answer(s)) else None, health_wait_s)]
+            Check("tasks", lambda left: Pending(why) if (why := tasks_answer(s, min(30, left))) else None, health_wait_s,
+                  takes_left=True)]
     if s.live:
         had = ins.get("before", {}).get("assistants") or []
         since = started / 1000 if isinstance(started, (int, float)) else None
-        out += [Check("assistants", lambda: None if assistants_back(had, assistants(refresh=True)) else
-                      Pending("an Assistant that ran before the update isn't listed"), health_wait_s),
+        out += [Check("assistants", lambda left: None if assistants_back(had, assistants(refresh=True, timeout=min(120, left)))
+                      else Pending("an Assistant that ran before the update isn't listed"), health_wait_s, takes_left=True),
                 Check("scheduler", lambda: scheduler_line(s, since, sleep))]
     if candidate and not s.live and os.environ.get(FORCE_HEALTH_FAIL) == "1":
         out.append(Check("forced", lambda: "told to fail (the rehearsal's test flag)"))

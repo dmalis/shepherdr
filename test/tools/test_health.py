@@ -124,6 +124,32 @@ class Runner(unittest.TestCase):
         self.assertTrue(all(b < a for a, b in zip(left, left[1:])))
 
 
+class Deadline(unittest.TestCase):
+    """Review of 46563a1: the check's wait bounds the whole check, not each try: a slow probe given the time left,
+    a nap never longer than what is left, and no ask starts once the deadline has passed."""
+
+    def test_slow_probes_and_naps_never_carry_a_check_past_its_deadline(self):
+        t = Time()
+        started = []
+
+        def probe(left):
+            started.append(t.t)
+            t.t += min(25.0, left)       # a request that takes as long as it is allowed to
+            return Pending("it didn't answer")
+        out = health.health([Check("tasks", probe, lambda: 30, takes_left=True)], sleep=t.sleep, clock=t.clock)
+        self.assertEqual(out.failed[0], "tasks")
+        self.assertLessEqual(t.t, 30.0 + 1e-9, "the whole check ends by its deadline")
+        self.assertTrue(all(at < 30 for at in started), started)
+        self.assertRegex(out.failed[1], r"^it didn't answer, after 30 s \(\d+ tries\)$")
+
+    def test_a_nap_is_cut_to_the_time_left(self):
+        t, naps = Time(), []
+        health.health([Check("web", lambda: Pending("x"), lambda: 31)], sleep=lambda d: (naps.append(d), t.sleep(d)),
+                      clock=t.clock)
+        self.assertLessEqual(t.t, 31.0 + 1e-9)
+        self.assertLessEqual(max(naps), 2.0)
+
+
 class Words(unittest.TestCase):
     """#846's must-keep 4, for the install's own words: no home path, no socket path, no host."""
     PRIVATE = re.compile(r"/home/|/Users/|\.sock|/run/user")
@@ -132,7 +158,7 @@ class Words(unittest.TestCase):
         t = Time()
         out = health.health([Check("doctor", lambda: Pending("shepherdr doctor didn't pass"), lambda: 30)],
                             sleep=t.sleep, clock=t.clock)
-        self.assertEqual(out.failed[1], "shepherdr doctor didn't pass, after 30 s (16 tries)")
+        self.assertEqual(out.failed[1], "shepherdr doctor didn't pass, after 30 s (15 tries)")
         self.assertIsNone(self.PRIVATE.search(out.failed[1]))
 
 

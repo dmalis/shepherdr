@@ -293,7 +293,7 @@ Exit codes say little: `--status` always exits 0, and the installer can print `N
 doctor (a channel's: update, release, doctor), run in that order to the first that fails. One place waits. A check answers
 "holds", "not yet" or "failed". A **not yet** (the service is still restarting, the task CLI or the Assistants aren't up)
 is asked again every 2 s until that check's own deadline, `FORK_SYNC_HEALTH_WAIT_S` (30 s), then fails saying how long and
-how often it asked ("…, after 30 s (16 tries)"). A **failure** (another app on the port, a changed hook file, a wrong
+how often it asked ("…, after 30 s (15 tries)"). A **failure** (another app on the port, a changed hook file, a wrong
 hash) fails at once, so a real failure still rolls back quickly. Doctor is one try: readiness is the web line's. The
 scheduler line keeps its own 30 s / 5 minutes below. A check that can't be made fails in fixed words
 ("it couldn't be checked (OSError)"), never with its own text.

@@ -54,7 +54,7 @@ def health(checks, sleep=time.sleep, clock=...) -> Result
   failed, so it can't let go of the sync hold: unchanged).
 - **A Pending is asked again** every step (2 s, the old `until` step) until its check's `wait` has passed on `clock`,
   each probe call given the time left to stay inside it. Then it fails with the probe's last words and how long and
-  how many times it asked ("…, after 30 s (16 tries)"). A probe that raises fails in fixed words ("it couldn't be
+  how many times it asked ("…, after 30 s (15 tries)"). A probe that raises fails in fixed words ("it couldn't be
   checked (OSError)"), never with its own text. A failure that isn't Pending (a wrong app on the port, a
   missing token, a hash that is not the candidate's) fails at once: a real failure still rolls back, and fast.
 - **The deadlines keep the numbers in `sync-pipeline.md`**: `FORK_SYNC_HEALTH_WAIT_S` (30 s) for the web line, the
@@ -149,7 +149,7 @@ decision).
   numbers were 2 002 / 2 016 ms: unchanged, since the first ask is the same, a refusal, and the step is the same 2 s.
   The page redraws at about 500 ms, `/api/state` answers at 86 to 218 ms.
 - **A slow restart passes, a real failure rolls back**: on the install step's own world (`test_install.Outcomes`), a
-  service refusing for 6 s on a fake clock passes with no rollback; one never up fails at 30 s (16 tries) and the
+  service refusing for 6 s on a fake clock passes with no rollback; one never up fails at 30 s (15 tries) and the
   install rolls back; another app on the port fails at 0 s and rolls back.
 - **The cheap end-to-end run**: `test_channel_install` runs the real `shepherdr install --channel insiders` and
   `doctor` into a scratch home with the real runner code, and `test_install.ChannelInstall` runs the pipeline's install,

@@ -69,6 +69,8 @@ def settle(check, sleep, clock):
         if not isinstance(got, Pending) or wait is None:
             return str(got) if got is not None else None
         waited = clock() - start
-        if waited >= wait:
+        if waited < wait:
+            sleep(min(STEP_S, wait / 15, wait - waited))        # never a nap past the deadline
+            waited = clock() - start
+        if waited >= wait:      # and no ask starts once it has passed
             return f"{got}, after {waited:.0f} s ({tries} tries)"
-        sleep(min(STEP_S, max(0.0, wait / 15)))

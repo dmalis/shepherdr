@@ -907,9 +907,9 @@ class WebWaits(unittest.TestCase):
                 mock.patch.object(install, "web_probe", web):
             out = install.health_result(types.SimpleNamespace(live=True, folder="/f"), "/r", "x", {}, {"at": 1000},
                                         candidate=False, sleep=self.sleep)
-        self.assertEqual(out.failed, ("web", "not yet, after 30 s (16 tries)"))
+        self.assertEqual(out.failed, ("web", "not yet, after 30 s (15 tries)"))
         self.assertEqual(self.t, 30)
-        self.assertLess(got["left"], 1)
+        self.assertLessEqual(got["left"], 2)   # the last ask was cut to what was left
 
 
 if __name__ == "__main__":
