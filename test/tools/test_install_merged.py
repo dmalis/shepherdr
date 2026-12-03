@@ -371,6 +371,18 @@ class Walk(unittest.TestCase):
                                              "in “Radar on a phone” (#663). “Sorting”: Notes keep their order (#12, "
                                              "#14).")
 
+    def test_a_task_or_issue_title_that_mustnt_go_public_is_left_out(self):
+        """Review, round 1: a task's own title naming a private host made finish's public check refuse the words, and
+        the healthy install's hand-in never came. Such a title, and such an issue title, are left out: the merge's
+        own name and the issue's number stand in."""
+        self.merge("Layer 4: the dock", 432)
+        cand = git(self.repo, "rev-parse", "HEAD")
+        self.tasks = {432: {"summary": "It keeps its place now. See #7", "title": "Fix the dock on devbox.local"}}
+        self.w = Scripted({"settle": [self.settled(cand)]}, "SD-9", "/space", self.repo, tasks=self.tasks,
+                          issue_titles={7: "Seen in /home/someone/notes"})
+        self.w.go()
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: “The dock”: It keeps its place now. See #7.")
+
     def test_a_merges_name_drops_its_number_and_its_work_label(self):
         from sync import merged
         for title, name in (("Layer 7: a confirmed save syncs its own file (#976)", "A confirmed save syncs its own file"),

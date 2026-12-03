@@ -33,7 +33,7 @@ import subprocess
 import sys
 import time
 
-from . import channel, merged, names, promote, release, state
+from . import channel, merged, names, promote, public, release, state
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SYNC = os.path.join(TOOLS, "pipeline")
@@ -71,6 +71,13 @@ def restates(summary, title):
     """Whether a summary already says its name: most of the name's words are in it (no "“Radar”: Radar …")."""
     words = set(re.findall(r"\w+", title.lower()))
     return bool(words) and len(words & set(re.findall(r"\w+", summary.lower()))) >= 0.6 * len(words)
+
+
+def said(text):
+    """Whether a task's own title, or an issue's, may go into the words: plain, and nothing in it that mustn't go
+    public (a host name, a home path), which finish's public check would refuse, holding the hand-in (review, round
+    1). One that may not is left out: the merge's own name, or the issue's number, stands in."""
+    return plain(text) and not public.problems(text)
 
 
 def plain(text):
@@ -459,7 +466,7 @@ class Walk:
             got = sums.get(pr)
             got = got if isinstance(got, dict) else {"summary": got}
             if title or got.get("summary"):
-                items.append({"pr": pr, "title": merged.name(got.get("title")) if plain(got.get("title")) else title,
+                items.append({"pr": pr, "title": merged.name(got.get("title")) if said(got.get("title")) else title,
                               "summary": got.get("summary")})
         return items
 
@@ -487,7 +494,7 @@ class Walk:
 
         def one(m):
             t = self.issue_title(int(m[1]))
-            return f"“{t}” (#{m[1]})" if t and plain(t) else m[0]
+            return f"“{t}” (#{m[1]})" if said(t) else m[0]
         return ISSUE.sub(one, text)
 
     def words(self):
