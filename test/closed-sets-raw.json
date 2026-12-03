@@ -1388,9 +1388,9 @@
   "factsOf: switch (a.kind) case 'prompt'": 1,
   "factsOf: switch (a.kind) case 'question'": 1,
   "holdsOf: t.status !== 'ready'": 1,
-  "needsOf: a.kind === 'review'": 1,
   "open: t.status !== 'done'": 1,
-  "rule: f.source === 'hold'": 2
+  "rule: f.source === 'hold'": 2,
+  "withActionIds: a.kind === 'review'": 1
  },
  "web/shared/open-questions.ts": {
   "allQuestions: a.kind === 'prompt'": 1,

@@ -13,7 +13,7 @@ import { fitWho } from "../web/shared/kinds.ts";
 import { excerpt } from "../web/shared/excerpt.ts";
 import { shown } from "./whole-words.ts";
 import { unread } from "../web/shared/needs-you.ts";
-import { attentionOf } from "../web/shared/attention.ts";
+import { attentionNow } from "../web/shared/needs.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import { DEFAULT_LEVEL, levelOf, OFF, PUSH_TTL_S, REACH, type Reach } from "../web/shared/reach.ts";
 import { acceptCard } from "../web/shared/landing.ts";  // dmalis/shepherdr#616, #882: the held pair and the record its Accept sends
@@ -89,7 +89,8 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
   // fork Needs you 5/6: what may reach a device is the person's open actions (web/shared/attention.ts), the same ones
   // every count counts: a wait Shepherdr handles first sends nothing. One from a machine that can't be read now is kept
   // quiet: it sends nothing new until that machine is read again
-  const att = attentionOf(snap);
+  // layer 10c part 2: through the readers' door, so with settlement on only what Needs gives the developer reaches a device
+  const att = attentionNow(snap);
   const mine = att.actions.filter((a) => a.owner === "you");
   const tasks = new Map<string, any>((snap.tasks ?? []).map((t: any) => [t.id, t]));
   // quiet while its machine can't be read (one kept from its last read too, so it isn't new again once it is back)

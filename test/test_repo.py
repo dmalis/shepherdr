@@ -2810,6 +2810,32 @@ class CallerGuard(unittest.TestCase):
         self.assertLessEqual(self.matching(r"import kind\b|\boverrides\.kind\(|kind\(caller_labels"), self.KIND)
 
 
+class NeedsReadersGuard(unittest.TestCase):
+    """Layer 10c, part 2 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): the tray (needs-you.ts, read by the
+    glance feed), what reaches a device (push.ts), voice (voice-hear.ts) and Radar read whose an action is only through
+    Needs' door (needs.ts attentionNow, yoursNow), so with the switch settlement on they list what Needs gives the
+    developer; never today's attention or yours directly, which would be a second answer to the same question."""
+
+    READERS = ("web/shared/needs-you.ts", "service/push.ts", "service/voice-hear.ts", "web/plugins/radar/row.tsx",
+               "web/plugins/radar/page.tsx", "web/plugins/radar/model.ts")
+    BYPASS = re.compile(r"\battentionOf\(|\byours\(|\bprojectAttention\(|\.attention\??\.actions\b")
+
+    def test_the_readers_ask_whose_it_is_only_through_needs(self):
+        files = ClosedSets.code_files()
+        self.assertEqual(sorted(set(self.READERS) - set(files)), [])
+        bad = sorted(rel for rel in self.READERS if self.BYPASS.search(files[rel]))
+        self.assertEqual(bad, [], "a reader of Needs you reads attentionNow/yoursNow (web/shared/needs.ts), never attentionOf or yours")
+        for rel in self.READERS[:5]:
+            self.assertRegex(files[rel], r"\b(attentionNow|yoursNow)\(", rel)
+
+    def test_the_guard_sees_a_bypass(self):
+        for bypass in ("attentionOf(snap).actions", "yours(snap, undefined, now)", "snap.attention?.actions.filter",
+                       "projectAttention(snap, now)"):
+            self.assertRegex(bypass, self.BYPASS)
+        for door in ("attentionNow(snap).actions", "yoursNow(snap, undefined, now)"):
+            self.assertNotRegex(door, self.BYPASS)
+
+
 class OwnerGuard(unittest.TestCase):
     """Layer 5b (docs/specs/layers/5b-the-owner.md): the owner's API has one server, one client and one start rule.
     Only owner.py serves a Unix socket or reads a peer's credentials, names the owner's socket or the rollback's mark,

@@ -346,6 +346,41 @@ asker with the Assistant down: the closing is the store's, to the worker, pendin
   settle too; today it closes the task lists' records only, after each covered question was answered through settle.
   A wait Shepherdr clears (`overrides.settle_stale`, a hold gone) closes its stored question by reconciliation.
 
+## Part 10c, part 2: the readers through needsOf
+
+Cut with the Assistant (2026-12-03): this part moves the readers; #928's project-setting request runs as its own task;
+the live switch-on proof (every open wait migrated and answerable once on a populated copy, the readers' shadows clean,
+an answer reaching its asker with the Assistant down, with 10b's synced revocation and the Stable peer's fence on two
+throwaway cores) is part 3, after part 1 (#979) lands. Behind the layer's switch, `settlement` (off): **off, every
+reader is as before** (`needs-readers.test.ts`, "switched off").
+
+- **The switch reaches the readers in the snapshot.** `settlement` is now in `service/next.ts` `PLUGINS` (off by
+  default, Settings › Plugins), so the snapshot's `off` carries it as it carries every switch, and the service's own
+  readers read the same snapshot. Its rule is the one `authority.on` and `settings-safe.ts` `boundaryOn` read:
+  Everywhere's `plugins_on` has it and `plugins_off` doesn't. `needs.ts` `settlementOn(snap)`: no `off` list (a test, an
+  older service) reads as off.
+- **One door: `needs.ts` `attentionNow(snap, now)` and `yoursNow(snap, place, now)`.** Off: today's attention, the
+  same object. On: today's actions with each owner read from Needs (`ownedByNeeds`): the developer's exactly when a
+  Level 2 need came from that action (`needsOf` keeps, inside, which action each need came from). So Needs you lists
+  only what the rule gives the developer (#965's merged rule kept: a wait on an Assistant, another task or a process
+  is never theirs).
+- **The readers:** the tray (`needs-you.ts` `needsYou` and `waitsOnPerson`, read by the glance feed and the chat's
+  wait-owner and news rows), what reaches a device and the glance feed's Ready rows (`service/push.ts` `alertsOf`),
+  voice (`service/voice-hear.ts` `needsNow`) and Radar (`radar/row.tsx` `liveOf`, `page.tsx`'s card link).
+- **Chosen:** keep the readers on today's `Action` (its card, words, keys and links as the app draws them) and move
+  only whose it is. **Turned down:** drawing the readers from `NeedRecord`, which would change every key the push
+  ledger, phone tags and glance items hang on in the same step; and reading the switch on the service only, which
+  would leave Radar and the chat rows on today's answer.
+- **The shadow:** `needs-compare.ts` `compareOwners(snap)`: each action whose owner Needs reads differently, with its
+  named fix (`words-raise-nothing`, `landing-is-the-assistants`); one with no name fails its test. Every demo day: each
+  reader's items that differ belong to those actions, and each is named.
+- **The pinned card:** with the switch on, a question card and an Assistant's typed ask stay in the tray however much
+  talk comes after, and with the Assistant stopped, until their record goes (`needs-readers.test.ts`).
+- **The guard** (`test_repo.NeedsReadersGuard`): the readers above never call `attentionOf`, `yours` or
+  `projectAttention`, nor read `.attention.actions`: whose an action is comes only through the door.
+- **Not moved here:** the Tasks panel's counts and groups and the app badge (`view.ts` `needsCount`, `nowGroups`) read
+  today's attention still: they follow in Needs' step 2 with `compareWithToday`'s fixes.
+
 ## Part 10d, part 1: the first send through fan_out, reconciliation, 8i and the two-core proof
 
 Cut in two (the Assistant's answer, 2026-12-03): this part builds the live seam and its first send, keyed

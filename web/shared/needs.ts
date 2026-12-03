@@ -3,10 +3,11 @@
 // to see red dots whenever I'm needed and not before." One place decides what needs the developer: each need has one
 // level and one owner, worked out here by one rule from one table (needs-rule.json), never by a reader.
 //
-// Read-only on purpose: nothing reads this yet. needsOf builds each need from today's state (projectAttention's
-// actions, web/shared/attention.ts, plus the sources that go around it today), and web/shared/needs-compare.ts
-// compares it with today's counts, naming each place the two differ. Readers move to it in step 2; the sources
-// raise and clear their own needs in step 3 (`raise` and `clear` come then, with the ledger).
+// Read-only on purpose. needsOf builds each need from today's state (projectAttention's actions,
+// web/shared/attention.ts, plus the sources that go around it today), and web/shared/needs-compare.ts compares it
+// with today's counts, naming each place the two differ. Readers move to it in step 2: the tray, voice and Radar
+// first, through attentionNow, behind the switch `settlement` (layer 10c, part 2; the door is at the end of this
+// file); the sources raise and clear their own needs in step 3 (`raise` and `clear` come then, with the ledger).
 //
 // Chosen: where the spec's table is silent on a case today's rule decides, the adapter keeps today's answer and says
 // so (the "unclaimed" wait, an agent's own alert). Turned down: applying the table strictly there, which would change
@@ -14,7 +15,7 @@
 import RULE from './needs-rule.json'
 import { assistantLands, mergeHold } from './applies.ts'
 import { redAccept } from './main-breaks.ts'
-import { attentionOf, holds, inScope, type Action } from './attention.ts'
+import { attentionOf, holds, inScope, yours, type Action, type Attention } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
 import { readyWords, type ReadyWords } from './ready-words.ts'
@@ -239,8 +240,15 @@ export interface Scope { place?: string; task?: string }
  */
 export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): NeedRecord[] {
   snap = { ...snap, places: snap.places ?? [], tasks: snap.tasks ?? [] }
+  return withActionIds(snap, now).needs.filter((n) => inScope(snap, n as unknown as Action, scope.place) && (!scope.task || holds(n, scope.task)))
+}
+
+/** every open need, each with the id of today's action it came from (none: a source that goes around today's rule),
+ *  unscoped: what needsOf and the readers' door (attentionNow) both read */
+function withActionIds(snap: NeedsSnap, now: number): { needs: NeedRecord[]; from: Map<NeedRecord, string> } {
   const tasks = new Map(snap.tasks.map((t) => [t.id, t]))
-  const out: NeedRecord[] = []
+  const out: NeedRecord[] = [], from = new Map<NeedRecord, string>()
+  const push = (n: NeedRecord, action?: string) => { out.push(n); if (action) from.set(n, action) }
   for (const a of attentionOf(snap, now).actions) {
     const t = a.task ? tasks.get(a.task) : undefined
     if (a.kind === 'review') {
@@ -251,18 +259,18 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
         // a merge held for its Assistant's landing decision is the Assistant's wait, not the developer's Accept (#883)
         const facts: RuleFacts = hold === 'merge-accept' && assistantLands(t?.waitsWhy) ? { source: 'wait' } : { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
         const r = rule(facts)
-        if (r) out.push({ id: facts.hold ? holdId(hold, a, t) : `landing:${a.task}:${a.since}`, source: facts.source, ...(facts.hold ? { hold } : {}), ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
-          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: facts.hold ? CLOSES.hold : 'its Assistant decides its landing, or hands it up', card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
+        if (r) push({ id: facts.hold ? holdId(hold, a, t) : `landing:${a.task}:${a.since}`, source: facts.source, ...(facts.hold ? { hold } : {}), ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
+          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: facts.hold ? CLOSES.hold : 'its Assistant decides its landing, or hands it up', card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) }, a.id)
       }
       continue
     }
     const facts = factsOf({ ...a, kind: a.kind }, t)
     const r = facts && rule(facts)
     if (!facts || !r) continue
-    out.push({ id: a.id, source: facts.source, ...(facts.hold ? { hold: facts.hold } : {}), ...(facts.up ? { up: facts.up } : {}),
+    push({ id: a.id, source: facts.source, ...(facts.hold ? { hold: facts.hold } : {}), ...(facts.up ? { up: facts.up } : {}),
       ...(a.task ? { task: a.task } : {}), ...(a.tasks?.length ? { tasks: a.tasks } : {}), place: a.place, ...(a.chat ? { chat: a.chat } : {}),
       ...r, why: a.what, since: a.since, ...(a.deadline !== undefined && r.level === 1 ? { deadline: a.deadline } : {}), ...(a.late && r.level === 1 ? { late: true as const } : {}),
-      closes: CLOSES[facts.source], card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
+      closes: CLOSES[facts.source], card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) }, a.id)
   }
   for (const t of snap.tasks) {
     if (!open(t)) continue
@@ -278,8 +286,40 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
     if (sc.stop)
       out.push({ id: `schedule:${sc.id}:${sc.stop.at}`, source: 'schedule', place: sc.place, ...rule({ source: 'schedule' })!, why: sc.stop.why || 'Its provider stopped it', since: sc.stop.at, closes: CLOSES.schedule, card: null, count: 1 })
   out.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  return out.filter((n) => inScope(snap, n as unknown as Action, scope.place) && (!scope.task || holds(n, scope.task)))
+  return { needs: out, from }
 }
+
+// ---- the readers' door (layer 10c, part 2: docs/specs/layers/10-authority-fan-out-and-wakeups.md) ----------------
+// The tray (needs-you.ts: needsYou, waitsOnPerson; the glance feed reads it), voice (service/voice-hear.ts) and Radar
+// (radar/row.tsx, page.tsx) read today's actions through attentionNow. Switched on, each action's owner comes from
+// Needs: the developer's ('you') exactly when a Level 2 need came from it, so these readers list only what the rule
+// gives the developer (#965's merged rule: a wait on an Assistant, another task or a process is never theirs).
+// Chosen: keep the readers on today's Action (its card, words, keys and links stay as the app draws them) and move
+// only whose it is. Turned down: a second shape for the readers to draw from NeedRecord, which would change every
+// key the push ledger, phone tags and links hang on in the same step.
+
+/** the layer's switch (Settings › Plugins, off by default; mods/tasks/bin/shepherdr_task/authority.py SWITCH) */
+export const SETTLEMENT = 'settlement'
+
+/** the switch, as the service sent it: on only when its list of switched-off plugins (`off`) is there and leaves it
+ *  out. No list (a test, an older service): off, today's path */
+export const settlementOn = (snap: { off?: string[] }) => Array.isArray(snap.off) && !snap.off.includes(SETTLEMENT)
+
+/** today's actions with each owner read from Needs: the person's when a Level 2 need came from it, else Shepherdr's.
+ *  Read-only, whatever the switch says (the shadow, needs-compare.ts compareOwners, reads it with the switch off too) */
+export function ownedByNeeds(snap: NeedsSnap, now = Date.now()): Attention {
+  const att = attentionOf(snap, now)
+  const { needs, from } = withActionIds({ ...snap, places: snap.places ?? [], tasks: snap.tasks ?? [] }, now)
+  const mine = new Set(needs.filter((n) => n.level === 2 && from.has(n)).map((n) => from.get(n)!))
+  return { ...att, actions: att.actions.map((a): Action => ((a.owner === 'you') === mine.has(a.id) ? a : { ...a, owner: mine.has(a.id) ? 'you' : 'shepherdr' })) }
+}
+
+/** The readers' one door: today's attention while the switch is off (the very same object), Needs' owners while on */
+export const attentionNow = (snap: NeedsSnap & { off?: string[] }, now = Date.now()): Attention => (settlementOn(snap) ? ownedByNeeds(snap, now) : attentionOf(snap, now))
+
+/** attention.ts's yours (the person's open actions in a space, each task of a hand-up its own entry) through the door */
+export const yoursNow = (snap: NeedsSnap & { off?: string[] }, place?: string, now = Date.now()): Action[] =>
+  settlementOn(snap) ? yours({ ...snap, attention: ownedByNeeds(snap, now) }, place, now) : yours(snap, place, now)
 
 /** The person's Accept a task waits on, from its needs (dmalis/shepherdr#861): each need of the person's that opens
  *  its Ready card (attention.ts's Ready for review: a hold of its merge, the plain Accept, the vision file, Proof, Ban

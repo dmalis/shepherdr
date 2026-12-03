@@ -71,6 +71,10 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // core rebuild layer 11 (docs/specs/layers/11-guards-and-prompts.md): the guard's one decision, read by each agent's
   // guard folder at its next start (shepherdr_task/guard.py); off, the guard's own rules decide alone
   { id: "guard-intent", name: "Guard reads what a command means", offByDefault: true, about: "Agents' guard judges what a command does, not its exact words. It keeps agents from typing into a trust, permission or sign-in prompt, or an agent's own menu, on Shepherdr's own session (not yet the Herdr app's). It no longer takes an Assistant's word that you asked for hc, systemctl, launchctl, pkill or shepherdr commands that would stop, restart, update or reconfigure the live Shepherdr; a kill by process number or a copy over the live install still takes it, for now. Applies to agents started after you switch it. Off, the guard works as before." },
+  // core rebuild layer 10 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): who may settle a need, read from the
+  // switches at that moment. Its id is what authority.py, settings-safe.ts BOUNDARY and needs.ts SETTLEMENT read (Everywhere's
+  // plugins_on); listed here so the snapshot's `off` carries it to the readers (the tray, voice, Radar) and it can be switched
+  { id: "settlement", name: "Settlement", offByDefault: true, about: "Only who may decide a question can answer it, read from your switches at that moment, and Needs you, voice and the phone list only what is yours. Off, answers and Needs you work as before." },
   { id: "outbox", name: "Messages kept as records", offByDefault: true, about: "Keeps each question a task asks its Assistant as a record with its delivery state, so its worker sees whether it reached the Assistant, or why not yet. Off, questions are told as before; ones kept while it was on still show their state." },
 ];
 
