@@ -109,6 +109,10 @@ test("Dismiss closes a question, a permission or a plan without an answer, and s
 
 // The web served from another machine than the agent's: its asks wait in its own machine's data/chat-asks, read and
 // answered through herdr-core's link (machine.exec there; here a sh on a second throwaway home).
+// A test that answers there has this limit of its own: that side is a real sh (ANSWER) that syncs to disk before it goes
+// on, and a sync(1) that flushes the whole disk for one file (uutils') takes seconds on a busy one.
+const REAL_SYNCS = 30_000;
+
 test("another machine's ask: a card here, answered there", async () => {
   const there = mkdtempSync(join(tmpdir(), "shep-asks-m3-"));
   const td = join(there, "data", "chat-asks");
@@ -143,7 +147,7 @@ test("another machine's ask: a card here, answered there", async () => {
   expect(readFileSync(join(td, "end", "t12.1700000000.7"), "utf8")).toBe("Allowed on the web\n");
   expect(asks.of("m3/t12").length).toBe(0);
   expect(asks.endsOf("m3/t12")[0]).toMatchObject({ how: "Allowed on the web" });
-});
+}, REAL_SYNCS);
 
 test("another machine's ask answered there first: it closes here with how", async () => {
   const there = mkdtempSync(join(tmpdir(), "shep-asks-m4-"));
@@ -343,27 +347,30 @@ test("dmalis/shepherdr#670's review: two picks on another machine at once: only 
   for (const d of ["req", "ans", "end"]) mkdirSync(join(td, d), { recursive: true });
   const local = "t77.1700000000.9";
   writeFileSync(join(td, "req", `${local}.json`), JSON.stringify(four));
-  // its hook there looks a moment later (both picks on their way by then), takes one answer and is done
-  const hookThere = Bun.spawn(["sh", "-c", 'sleep 0.6; for f in "$0"/ans/*.json; do [ -f "$f" ] && mv "$f" "$f.got" && cp "$f.got" "$f.sent" && rm -f "$0/req/${f##*/}" && exit 0; done', td], { stdout: "ignore", stderr: "ignore" });
+  // its hook there looks once a pick was refused (so another's answer is in place), takes that one and is done
+  const refused = join(there, "refused");
+  const hookThere = Bun.spawn(["sh", "-c", 'until [ -e "$1" ]; do sleep 0.05; done; for f in "$0"/ans/*.json; do [ -f "$f" ] && mv "$f" "$f.got" && cp "$f.got" "$f.sent" && rm -f "$0/req/${f##*/}" && exit 0; done', td, refused], { stdout: "ignore", stderr: "ignore" });
   loops.push(hookThere);
   // herdr-core runs each machine.exec on its own, side by side
   const hub: any = { async call(_m: string, p: any) {
     const r = Bun.spawn(p.argv, { env: { ...process.env, HERDR_APP_HOME: there }, stdin: p.input ? Buffer.from(p.input, "base64") : "ignore", stdout: "pipe", stderr: "ignore" });
     const out = await new Response(r.stdout).arrayBuffer();
-    return { code: await r.exited, stdout: Buffer.from(out).toString("base64") };
+    const code = await r.exited;
+    if (code === 5) writeFileSync(refused, ""); // ANSWER's exit for a second pick
+    return { code, stdout: Buffer.from(out).toString("base64") };
   } };
   const asks = new Asks();
   asks.remote(hub, () => ["m6/t77"]);
   await (asks as any).poll();
   const picks = await Promise.allSettled([asks.answer(`m6/${local}`, { choice: 0 }), asks.answer(`m6/${local}`, { choice: 3 })]);
+  expect(picks.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
   await hookThere.exited;
   const got = JSON.parse(readFileSync(join(td, "ans", `${local}.json.got`), "utf8")).hookSpecificOutput.decision.updatedInput.answers["Which way?"];
   const way = ["North", "East", "South", "West"];
-  expect(picks.map((x) => x.status).sort()).toEqual(["fulfilled", "rejected"]);
   expect(way[picks[0].status === "fulfilled" ? 0 : 3]).toBe(got);
   const no = picks.find((x) => x.status === "rejected") as PromiseRejectedResult;
   expect(String(no.reason)).toMatch(/wasn't sent|answered already/);
-});
+}, REAL_SYNCS);
 
 test("dmalis/shepherdr#670's review: another machine's hook that stopped without the pick: refused there too", async () => {
   const there = mkdtempSync(join(tmpdir(), "shep-asks-m5-"));
@@ -387,4 +394,4 @@ test("dmalis/shepherdr#670's review: another machine's hook that stopped without
   expect(existsSync(join(td, "ans", "t74.1700000000.9.json"))).toBe(false);
   expect(readFileSync(join(td, "end", "t74.1700000000.9"), "utf8")).toBe(RAN_OUT);
   expect(asks.of("m5/t74").length).toBe(0);
-});
+}, REAL_SYNCS);
