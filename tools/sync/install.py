@@ -1437,7 +1437,8 @@ def ensure_owner(s):
     """Layer 5b's wiring: the installed `shepherdr-task scheduler --ensure` before health reads .scheduler.json, so the
     scheduler line reads the owner started on the installed code (with its switch off, --ensure is today's rule). Its
     own outcome is the scheduler line's to judge."""
-    run([sys.executable, names.task_entry(s.tasks_bin), "scheduler", "--ensure"], timeout=60)
+    if getattr(s, "tasks_bin", None):      # (a test's stand-in site has none)
+        run([sys.executable, names.task_entry(s.tasks_bin), "scheduler", "--ensure"], timeout=60)
 
 
 def checks(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sleep):
