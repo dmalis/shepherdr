@@ -117,7 +117,11 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
   // layer 12c (switch Conversations and marks): recorded in Delivery's store before it is held or typed; a refusal is
   // the send's, and nothing goes (service/sends.ts)
-  await sends.record(b.chat, cid, body);
+  const kept = await sends.record(b.chat, cid, body);
+  // 12d: the store is the lasting record of what went (sent.json keeps an answer an hour): one its agent took is never
+  // typed again under its id, and one the service stopped while typing may have gone in (#921), so neither is
+  if (kept?.state === "taken") return { ok: true, at: kept.since ?? Date.now(), already: true };
+  if (kept?.state === "unknown") throw new Error(MAY_HAVE_GONE);
   // once it goes: the chat knows it again by its words (its id and files), so the page sees it went in
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
   // starting: hc said its agent is still starting (dmalis/shepherdr#921): held the same way, tried again by the held
@@ -127,11 +131,13 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // paste; a gated one is kept on disk, as one waiting for an answer is, and restored by a restart)
   const forTurn = (starting = false, gated = false) => {
     void sends.move(cid, "held", { cause: starting ? HeldCause.STARTING : gated ? causeOf(gate(hub, a)) : boxWatch.blocks(a) ? HeldCause.DEVELOPER_TYPING : HeldCause.WORKING });
-    const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), at: Date.now(), ...(starting ? { starting } : {}), ...(gated || (starting && safeDelivery()) ? { text, files: sent } : {}), ...(gated ? { gated } : {}), ...(again ? { again: true } : {}) };
+    // 12d (#598): with its record in the store, a turn hold is kept on disk as well, so a restart never leaves it held
+    const turn = !!kept && !starting && !gated;
+    const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), at: Date.now(), ...(starting ? { starting } : {}), ...(gated || turn || (starting && safeDelivery()) ? { text, files: sent } : {}), ...(gated ? { gated } : {}), ...(turn ? { turn } : {}), ...(again ? { again: true } : {}) };
     held.push(row);
     // (layer 9d, safe-delivery on: one held for its start by herdr-core's refusal is kept on disk too, and only one
     // kept is acknowledged as waiting)
-    if (gated || (starting && safeDelivery())) keptOrRefused(row);
+    if (gated || turn || (starting && safeDelivery())) keptOrRefused(row);
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
   };
@@ -201,7 +207,8 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean; gated?: boolean };
+// turn (12d, switch Conversations and marks): held for its agent's turn with its record in the store, kept on disk too
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean; gated?: boolean; turn?: boolean };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -224,19 +231,20 @@ const unsure = new Map<string, Held & { going: number }>();
 // layer 9d (safe-delivery on): one the held line refused for good (its agent ended): failed, and so after a restart too
 // (send-once.ts keeps failures in memory only), never unknown; a day at most
 const refusedRows = new Map<string, Held & { failed: string }>();
-const kept = ({ addr, kind, body, cid, text, files, at, atStart, dialog, again, gated, starting, going: g, failed }: Held & { going?: number; failed?: string }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again } : {}), ...(gated ? { gated } : {}), ...(starting ? { starting } : {}), ...(g ? { going: g } : {}), ...(failed ? { failed } : {}) });
+const onDisk = ({ addr, kind, body, cid, text, files, at, atStart, dialog, again, gated, starting, turn, going: g, failed }: Held & { going?: number; failed?: string }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again } : {}), ...(gated ? { gated } : {}), ...(starting ? { starting } : {}), ...(turn ? { turn } : {}), ...(g ? { going: g } : {}), ...(failed ? { failed } : {}) });
 function saveHeld() {
   const on = safeDelivery();
   for (const [cid, r] of refusedRows) if (Date.now() - (r.at ?? 0) > KEEP_HELD) refusedRows.delete(cid);
-  const list = held.filter((h) => (h.answer || h.gated || (on && h.starting)) && h.cid).map(kept);
-  list.push(...[...going.values(), ...unsure.values(), ...refusedRows.values()].map(kept));
+  const list = held.filter((h) => (h.answer || h.gated || h.turn || (on && h.starting)) && h.cid).map(onDisk);
+  list.push(...[...going.values(), ...unsure.values(), ...refusedRows.values()].map(onDisk));
   return save("held", "Held messages", HELD_FILE(), JSON.stringify(list), 0o600); // dmalis/shepherdr#599
 }
 /** layer 9d: what a hold that couldn't be kept on disk says (safe-delivery on): never acknowledged as waiting */
 export const NOT_KEPT = "Not saved: Shepherdr couldn't keep it to wait for its agent. Send it again in a moment.";
 /** A new hold, saved; with safe-delivery on, one whose save failed is taken back and refused (a restart would lose it). */
 function keptOrRefused(row: Held) {
-  if (saveHeld() !== "not saved" || !safeDelivery()) return;
+  // (12d: a turn hold kept for its record is refused the same way: its record says failed, never held for ever)
+  if (saveHeld() !== "not saved" || !(safeDelivery() || row.turn)) return;
   const i = held.indexOf(row);
   if (i >= 0) held.splice(i, 1);
   if (row.cid) noteFailed(row.addr, row.cid, NOT_KEPT);
@@ -256,14 +264,16 @@ function restoreHeld(hub: Hub, compat: Compat) {
       // layer 9d (on): a hold of any age comes back (stalled, since it was held); off: a day at most, as before
       if (!h.cid || held.some((x) => x.cid === h.cid) || (!on && Date.now() - (h.at ?? 0) > KEEP_HELD)) continue;
       // layer 9d: one that was going in when the service stopped may have gone: never typed again (switch or not)
-      if (h.going) { unsure.set(h.cid, { ...h, hub, going: h.going } as any); continue; }
+      // (12d: its record says so too, unknown: never delivered nor not delivered, as nobody knows)
+      if (h.going) { unsure.set(h.cid, { ...h, hub, going: h.going } as any); void sends.move(h.cid, "unknown", { why: MAY_HAVE_GONE }); continue; }
       // layer 9d: one refused for good stays failed
       const failed = (h as any).failed;
       if (failed) { refusedRows.set(h.cid, { ...h, hub, failed } as any); noteFailed(h.addr, h.cid, failed); continue; }
       const { addr: a, cid, text = "", files = [] } = h;
       delete h.going;
-      // a gated one (layer 9c) waits for its agent's word again, not for an answer; so does one held for its start
-      held.push({ ...h, hub, answer: !h.gated && !h.starting, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
+      // a gated one (layer 9c) waits for its agent's word again, not for an answer; so does one held for its start, and
+      // one held for its agent's turn (12d)
+      held.push({ ...h, hub, answer: !h.gated && !h.starting && !h.turn, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
     }
   } catch {}
   if (held.length) drain();

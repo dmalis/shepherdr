@@ -3,12 +3,12 @@
 // with the real shepherdr-task on a throwaway store: recorded before it is typed, its mark moved as the send goes, read
 // back as the page reads it (`shepherdr-task messages --json`). The expected marks are written by hand.
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
 import { Hub } from "./hub.ts";
-import { act, forgetHeld } from "./actions.ts";
+import { act, forgetHeld, MAY_HAVE_GONE } from "./actions.ts";
 import { forgetAll } from "./send-once.ts";
 import { boxWatch, wholeIn } from "./box-watch.ts";
 import { recipientOf, Sends, sends } from "./sends.ts";
@@ -48,7 +48,12 @@ beforeEach(() => {
   forgetHeld(true);
   switchTo(true);
 });
-const switchTo = (on: boolean) => writeFileSync(settings, JSON.stringify({ everywhere: { plugins_on: on ? ["conversations"] : [] } }));
+const switchTo = (on: boolean, also: string[] = []) => writeFileSync(settings, JSON.stringify({ everywhere: { plugins_on: [...(on ? ["conversations"] : []), ...also] } }));
+const HELD = () => join(dir, "data", "held.json");
+async function until(ok: () => boolean, ms = 8000) {
+  for (const end = Date.now() + ms; Date.now() < end && !ok();) await Bun.sleep(50);
+  expect(ok()).toBe(true);
+}
 
 /** each chat message the store holds: its id, words and its one mark, as the page's read gives it */
 function store(): { id: string; body: string; state: string; cause?: string; seen: string }[] {
@@ -61,7 +66,7 @@ function store(): { id: string; body: string; state: string; cause?: string; see
 }
 
 /** a space whose Assistant (t1, Codex) rests; `seenAtSend`: what the store held when each send reached the terminal */
-function space(o: { asks?: boolean; refuse?: boolean } = {}) {
+function space(o: { asks?: boolean; refuse?: boolean; typing?: () => void } = {}) {
   const sent: string[] = [];
   const seenAtSend: ReturnType<typeof store>[] = [];
   const hub = new Hub("hc");
@@ -71,6 +76,7 @@ function space(o: { asks?: boolean; refuse?: boolean } = {}) {
       if (m === "terminal.read") return { text: IDLE };
       if (m === "terminal.send") {
         seenAtSend.push(store());
+        o.typing?.();
         if (o.refuse) throw new Error("terminal gone");
         sent.push(p.text);
         return { started: false };
@@ -168,8 +174,8 @@ test("the moves of one message reach the store in the order the send made them",
 test("off, or a chat on another machine: the store is never asked", async () => {
   const calls: string[][] = [];
   const run = async (a: string[]) => (calls.push(a), { code: 0, stdout: '{"ok":true}' });
-  expect(await new Sends(run, () => false).record("p:sp1", "c", "hi")).toBe(false);
-  expect(await new Sends(run, () => true).record("p:mini:sp1", "c", "hi")).toBe(false);
+  expect(await new Sends(run, () => false).record("p:sp1", "c", "hi")).toBeNull();
+  expect(await new Sends(run, () => true).record("p:mini:sp1", "c", "hi")).toBeNull();
   await new Sends(run, () => false).move("c", "typed");
   expect(calls).toEqual([]);
 });
@@ -185,4 +191,77 @@ test("Delivered only on the log's message of these very words, never a longer on
   expect(wholeIn([{ ...longer[0]!, text: body }, longer[1]!], { ...w, body })).toBe(true);
   // the message of these words from before it went (its receipt) is not this one
   expect(wholeIn([{ ...longer[0]!, text: words }], { ...w, prior: "u1" })).toBe(false);
+});
+
+// ---- 12d: the review's items (docs/specs/layers/12-the-page.md, "12d") ----------------------------------------------
+
+/** the service stops and starts again: what it held in memory is gone, what it kept on disk is read again */
+function restart() {
+  forgetHeld();
+  forgetAll();
+}
+const working = (w: ReturnType<typeof space>) => w.hub.terminals.set("t1", { ...RESTING, status: { state: "working", app: "codex" } });
+
+test("on: a turn hold (Ctrl+Enter on a working agent) is kept across a restart, and goes once its agent rests", async () => {
+  const w = space();
+  working(w);
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "Fix the login page", cid: "s-8", hold: true }, w.compat)).toMatchObject({ ok: true, waiting: true });
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-8", state: "held", cause: "working" }]);
+  restart();
+  // after the restart its agent rests: the first action takes the line up again, and it goes, once
+  const after = space();
+  await act(after.hub, { type: "send-state", cid: "s-8" }, after.compat);
+  await until(() => after.sent.length > 0);
+  expect(after.sent).toEqual(["Fix the login page"]);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-8", state: "typed" }]);
+});
+
+test("off: a turn hold stays in memory only, as before", async () => {
+  switchTo(false);
+  const w = space();
+  working(w);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Fix the login page", cid: "s-off-2", hold: true }, w.compat);
+  expect(existsSync(HELD()) ? readFileSync(HELD(), "utf8") : "").not.toContain("s-off-2");
+});
+
+test("on: a replay under the same id of one its agent took is never typed again, once the page's kept answer is gone", async () => {
+  const w = space();
+  await send(w, "Fix the login page", "s-9");
+  boxWatch.onTaken?.("s-9");
+  await sends.idle();
+  // an hour later (sent.json keeps an answer an hour), or after it was lost: only the store knows it went
+  forgetAll();
+  rmSync(join(dir, "data", "sent.json"), { force: true });
+  const again = space();
+  expect(await send(again, "Fix the login page", "s-9")).toMatchObject({ ok: true, already: true });
+  expect(again.sent).toEqual([]);
+  expect(store()).toMatchObject([{ id: "chat:s-9", state: "taken" }]);
+});
+
+test("on, with safe delivery: one the service stopped while typing is unknown, never typed again under its id", async () => {
+  switchTo(true, ["safe-delivery"]);
+  const o: { asks?: boolean; typing?: () => void } = { asks: true };
+  // what the disk held at the moment it was being typed: the service stops right there
+  const atTyping = join(dir, "held-at-typing.json");
+  o.typing = () => copyFileSync(HELD(), atTyping);
+  const w = space(o);
+  expect(await send(w, "Fix the login page", "s-10")).toMatchObject({ ok: true, waiting: true });
+  o.asks = false;
+  await until(() => w.sent.length > 0);
+  await sends.idle();
+  restart();
+  copyFileSync(atTyping, HELD());
+  const after = space();
+  expect(await act(after.hub, { type: "send-state", cid: "s-10" }, after.compat)).toMatchObject({ state: "failed", error: MAY_HAVE_GONE });
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-10", state: "unknown", seen: "not-yet-confirmed" }]);
+  await expect(send(after, "Fix the login page", "s-10")).rejects.toThrow(MAY_HAVE_GONE);
+  // past the held line's own file and the page's kept answer (a day, an hour, or lost): the store still says so
+  restart();
+  rmSync(HELD(), { force: true });
+  rmSync(join(dir, "data", "sent.json"), { force: true });
+  await expect(send(after, "Fix the login page", "s-10")).rejects.toThrow(MAY_HAVE_GONE);
+  expect(after.sent).toEqual([]);
 });
