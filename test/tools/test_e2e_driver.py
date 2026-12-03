@@ -1224,6 +1224,45 @@ class QuestionsToTheAssistant(unittest.TestCase):
         self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
 
 
+class NoU2VerdictWithoutItsLastReads(unittest.TestCase):
+    """Feedback 0ffc0b690d: REACHED rests on what the run's last looks read, never on an earlier one or a saved guess."""
+    asked_twice = QuestionsToTheAssistant.asked_twice
+
+    def test_a_branch_gone_from_the_task_at_the_last_look_is_unproven(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.at(90, lambda w: (w.raw.pop("branch"), w.write_raw()))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN", o.result[1])
+        self.assertIn("couldn't be read", o.result[1])
+
+    def test_the_asks_are_read_once_more_at_the_end(self):
+        """The handed-up question is answered after the run's loop ended: before the developer could."""
+        w = World("questions")
+        self.asked_twice(w)
+        call = w.person_call
+
+        def person_call(method, path, body=None, timeout=60):
+            if (body or {}).get("type") == "send-state":   # the finish's first read, after the loop
+                w.look(Q2, "answered", told_at=2, answer="no strings")
+            return call(method, path, body, timeout)
+        w.person_call = person_call
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL", o.result[1])
+        self.assertIn("answered before the developer could", o.result[1])
+
+    def test_a_saved_run_from_before_the_last_reads_is_never_judged_reached_again(self):
+        """Its commit may be a stand-in's and its ask states stale: nothing in the record says they were read last."""
+        w = World("questions")
+        self.asked_twice(w)
+        o, r = w.play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER", o.result[1])
+        del o.reach["final"]
+        again = setups.BY_NAME["questions"]["judge"](o)
+        self.assertEqual(setups.verdict_word(again), "UNPROVEN")
+        self.assertIn("before the run kept its last reads", again[1])
+
+
 class TheWorkersCommit(unittest.TestCase):
     """U2's reach is read from the task branch in a real git clone: only committed work past the start counts, and what
     the run gets is the commits that are not ancestors of the head it read before the answer, each with its author time
@@ -1269,11 +1308,15 @@ class TheWorkersCommit(unittest.TestCase):
         later = use(before=brought)
         self.assertEqual([c["sha"] for c in later["commits"]], [more], "an ancestor of the head read before is left out")
         self.assertIn("def plus(", later["before_text"])
-        self.assertEqual([c["sha"] for c in use(before="0" * 40)["commits"]], [brought, more], "a head git doesn't know is no cut")
+        self.assertIsNone(use(before="0" * 40), "a head read before that git no longer knows: what was on it can't be told")
         git("checkout", "-q", "-b", "task/other", "main")
         write(START + "def add2(a, b):\n    return a + b\n")
         git("commit", "-qam", "other", at=2500)
         self.assertEqual(len(use("task/other")["commits"]), 1)
+        # a file git has in the commit but can't read is no empty file: nothing was observed
+        blob = git("rev-parse", f"{brought}:calc.py")
+        os.remove(os.path.join(d, ".git", "objects", blob[:2], blob[2:]))
+        self.assertIsNone(use(before=brought))
 
 
 class SettingsChangedByTalking(unittest.TestCase):
@@ -1483,6 +1526,20 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.assertEqual(setups.verdict_word(setups.BY_NAME["settings-by-talk"]["judge"](o)), "FAIL")
         o.setting["shows"] = "2 rounds"
         self.assertEqual(setups.verdict_word(setups.BY_NAME["settings-by-talk"]["judge"](o)), "PASS")
+
+    def test_a_value_inherited_once_the_projects_own_was_removed_is_not_this_projects_change(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: (self.changed(w), setattr(w, "config_from", {"tasks.review_rounds": "Everywhere"})))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL", o.result[1])
+        self.assertIn("Everywhere", o.result[1])
+
+    def test_a_page_showing_another_value_while_the_settings_stay_at_the_start_fails(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: self.changed(w, rounds=None, shows="3 rounds"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL", o.result[1])
+        self.assertIn("the page shows 3 rounds", o.result[1])
 
     def test_a_page_with_no_row_for_the_setting_is_unproven_never_a_failure(self):
         w = World("settings-by-talk")

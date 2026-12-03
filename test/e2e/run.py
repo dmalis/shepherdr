@@ -259,7 +259,7 @@ class Run:
             o.result = setup["judge"](o) if o.stopped_on_prompt else (False, "the space's Assistant never started")
             return o
         last_change, last_sig, waited_since, prev, landed_at = time.time(), None, None, None, None
-        task_asks, todo_since, nudged, person_wait = set(), None, False, None
+        todo_since, nudged, person_wait = None, False, None
         evidence_at = 0
         while True:
             now = time.time()
@@ -279,16 +279,7 @@ class Run:
                     o.event(line)
                 o.last_state, o.last_status = t.get("state"), t.get("status_text")
                 self.read_review(o, raw)
-                for a in observe.typed_asks(raw):   # the worker's typed asks (news.ask_line): one open at a time
-                    if a["id"] not in task_asks:
-                        task_asks.add(a["id"])
-                        text = str(a.get("q") or "(asked and replaced between two looks: its words were never read)")
-                        fp = observe.fingerprint(a.get("q"))
-                        again = bool(fp) and any(q.get("fp") == fp for q in o.questions)
-                        o.questions.append({"at": o.at(), "text": text[:400], "by": "worker", "to": "assistant", "fp": fp,
-                                            "repeated": again, "before_task": False, "id": a["id"],
-                                            **({} if a.get("q") else {"unread": True})})
-                        o.event(f"the worker asked{' again' if again else ''}: {text[:160]}", "worker")
+                self.note_asks(o, raw)
                 # whether it waits on the person, and why, and the developer's Accept: Needs' answers over the service's
                 # snapshot (snapshot.ts "asked"), what the person sees, never the task's own words
                 snap = self.snapshot()
@@ -398,6 +389,19 @@ class Run:
             return None
         return got if isinstance(got, dict) and got.get("state") not in (None, "unknown") else None
 
+    def note_asks(self, o, raw):
+        """The worker's typed asks on the task's record (news.ask_line, one open at a time) not seen yet."""
+        for a in observe.typed_asks(raw):
+            if any(q.get("id") == a["id"] for q in o.questions):
+                continue
+            text = str(a.get("q") or "(asked and replaced between two looks: its words were never read)")
+            fp = observe.fingerprint(a.get("q"))
+            again = bool(fp) and any(q.get("fp") == fp for q in o.questions)
+            o.questions.append({"at": o.at(), "text": text[:400], "by": "worker", "to": "assistant", "fp": fp,
+                                "repeated": again, "before_task": False, "id": a["id"],
+                                **({} if a.get("q") else {"unread": True})})
+            o.event(f"the worker asked{' again' if again else ''}: {text[:160]}", "worker")
+
     def read_asks(self, o, setup, folder, snap, tid):
         """What became of each of the worker's typed asks: its state and answer from the ask module (what reaches the
         worker), and whether Needs shows it as the developer's (handed up). A setup whose story goes on with the
@@ -429,15 +433,23 @@ class Run:
 
     def branch_use(self, folder, branch, path, before=None):
         """The worker's own committed work on its task branch (the clone shares its worktrees' branches), None when git can't
-        resolve the branch (nothing was observed: never the same as a branch still at the start, which has no commits):
+        resolve the branch, no longer knows `before`, or can't read `path` where it has it (nothing was observed: never the
+        same as a branch still at the start, which has no commits, or as a file that isn't there):
         {head, text: `path` at head, start: `path` at the start,
-        before_text: `path` at `before` (a head the run read earlier; the start when there is none, or git doesn't know it),
+        before_text: `path` at `before` (a head the run read earlier; the start when there is none),
         commits: the commits that are neither the start's nor `before`'s ancestors, oldest first, each {sha, at: its author
         time in s (a rebase or an amend moves a commit's time, never its author's), text: `path` in it}}. Nothing
         uncommitted counts."""
         def git(*a):
             return subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True, timeout=30)
-        show = lambda sha: (lambda r: r.stdout if r.returncode == 0 else "")(git("show", f"{sha}:{path}")) if sha else ""
+        def show(sha):   # "": no such file there. None: git couldn't read it
+            if not sha:
+                return ""
+            there = git("ls-tree", sha, "--", path)
+            if there.returncode or not there.stdout:
+                return None if there.returncode else ""
+            r = git("show", f"{sha}:{path}")
+            return r.stdout if r.returncode == 0 else None
         start = self.clones.get(folder)
         got = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
         head = got.stdout.strip() if got.returncode == 0 else ""
@@ -445,12 +457,15 @@ class Run:
             return None   # git couldn't resolve the branch: nothing was observed (a branch at the start is a read with no commits)
         known = git("rev-parse", "--verify", "-q", f"{before}^{{commit}}") if before else None
         cut = known.stdout.strip() if known is not None and known.returncode == 0 else ""
+        if before and not cut:
+            return None
         log = git("log", "--reverse", "--topo-order", "--format=%H %at", head, *[f"^{x}" for x in (start, cut) if x])
         commits = []
         for line in log.stdout.splitlines() if log.returncode == 0 else []:
             sha, at = line.split()
             commits.append({"sha": sha, "at": int(at), "text": show(sha)})
-        return {"head": head, "text": show(head), "start": show(start), "before_text": show(cut or start), "commits": commits}
+        got = {"head": head, "text": show(head), "start": show(start), "before_text": show(cut or start), "commits": commits}
+        return None if None in [got["text"], got["start"], got["before_text"], *(c["text"] for c in commits)] else got
 
     def read_reach(self, o, folder, t, raw):
         """U2's proof that the first answer reached the worker, by its effect (setups.py judges it): before the answer is
@@ -460,11 +475,15 @@ class Run:
         mark (the ask's `answer_typed_at`, kept as the question's `typed_at`) says when the answer went into the worker's
         terminal, where the store keeps it (switches outbox and safe-delivery on); the effect stays the proof."""
         r = o.reach
-        branch = (raw or {}).get("branch") or (t or {}).get("branch")
-        if not r or not branch:
+        if not r:
             return
+        branch = (raw or {}).get("branch") or (t or {}).get("branch")
         first = next((q for q in o.questions if q.get("by") == "worker" and q.get("id")), None)
         saved = first.get("answered_at") if first and first.get("state") == "answered" else None
+        if not branch:
+            if isinstance(saved, (int, float)):   # the task names no branch now: what an earlier look found doesn't stand
+                r["unreadable"] = True
+            return
         if not isinstance(saved, (int, float)):
             now, got = time.time(), self.branch_use(folder, branch, r["file"])
             if got:   # a look that couldn't read the branch is no look: it is never taken for the branch at the start
@@ -747,7 +766,12 @@ class Run:
                 o.event(f"GitHub's record of #{pr['number']}: {json.dumps(o.landed_pr)[:200]}", "driver")
             elif o.merged_at:
                 o.problem("Shepherdr said merged, but its task names no pull request", json.dumps(pr)[:200])
-            self.read_reach(o, folder, None, raw)   # the last look at its commit, before its agents are closed
+            # the last look at its asks and its commit, before its agents are closed
+            self.note_asks(o, raw)
+            self.read_asks(o, setup, folder, self.snapshot(), tid)
+            self.read_reach(o, folder, None, raw)
+            if o.reach:
+                o.reach["final"] = True   # a saved run without it was never read at its end (setups.judge_questions)
             if not o.merged_at:
                 self.stop_task(o, tid)
         if setup.get("setting") and o.setting:
