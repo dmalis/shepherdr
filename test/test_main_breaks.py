@@ -52,6 +52,9 @@ class FakeGH:
     def __init__(self, test):
         self.test, self.checks, self.required, self.queue, self.refuse, self.down, self.calls = test, {}, ["check"], {}, set(), False, []
         self.into = "main"   # the branch its pull request merges into, as the merge call reads it right before (#882)
+        # layer 8: the repo's Actions switch (True on, False off) and its workflows on GitHub ({path: state});
+        # None: GitHub doesn't answer that read
+        self.actions, self.workflows = None, None
 
     def __call__(self, *a, cwd=None):
         self.calls.append(a)
@@ -65,6 +68,10 @@ class FakeGH:
             return True, json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [
                 {"context": n} if isinstance(n, str) else {"context": n[0], "integration_id": n[1]}
                 for n in self.required]}}]), ""
+        if a[0] == "api" and a[1] == "repos/o/r/actions/permissions" and self.actions is not None:
+            return True, json.dumps({"enabled": self.actions, "allowed_actions": "all"}), ""
+        if a[:3] == ("api", "--paginate", "repos/o/r/actions/workflows?per_page=100") and self.workflows is not None:
+            return True, "".join(f"{p}\t{st}\n" for p, st in self.workflows.items()), ""
         if a[0] == "api" and a[1] == "repos/o/r/branches/main":
             return True, json.dumps({"name": "main", "protected": False}), ""
         query = next((x for x in a if x.startswith("query=")), "")
@@ -111,6 +118,9 @@ class Base(unittest.TestCase):
         self.clock = [main_breaks.ms_of("2026-12-01T10:20:00Z")]  # the same day as the runs below
         self.gh = FakeGH(self)
         self.patch(github, "gh", self.gh)
+        for kept in (github._WORKFLOW_STATES, github._ACTIONS_ON):   # one repo's GitHub reads, kept across tests
+            kept.clear()
+            self.addCleanup(kept.clear)
         self.patch(main_breaks, "now", lambda: self.clock[0])
         self.settings({})
         self.task.update(state="ready", pr={"number": 7, "repo": "o/r", "url": "u7"}, auto_merge="checks")
@@ -741,6 +751,80 @@ class LeftOut(Base):
             self.main_commit(f"pushed {i}")
         ok, err, held = self.merge()
         self.assertTrue(ok, err)
+
+
+class CITurnedOff(Base):
+    """Layer 8 (#832, the developer's "merges never wait on me"): a repo whose CI is turned off on GitHub (Actions
+    disabled, no workflow listed, or every one switched off) never counts "no checks" as a broken main; a check its
+    rules require, a failed one and an unreadable read still hold."""
+
+    def setUp(self):
+        super().setUp()
+        self.gh.required = []
+        self.main_commit("green, back when CI ran", run("check", "SUCCESS", 5))
+        self.main_commit("pushed after CI was turned off")   # no rollup at all
+
+    def test_ci_on_still_holds_a_newest_commit_with_no_checks(self):
+        """The pinned old behaviour: Actions on and a workflow active that runs on pushes to main"""
+        self.gh.actions, self.gh.workflows = True, {".github/workflows/check.yml": "active"}
+        os.makedirs(os.path.join(self.main, ".github", "workflows"), exist_ok=True)
+        self.commit(self.main,"on:\n  push:\n    branches: [main]\njobs: {}", ".github/workflows/check.yml")
+        self.gh.checks[self.git(self.main, "rev-parse", "HEAD")] = None
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit has no checks on GitHub yet"))
+
+    def test_actions_disabled_for_the_repo_merges(self):
+        self.gh.actions = False
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+        self.assertFalse(held)
+        self.assertNotIn("base_wait", self.task)
+
+    def test_no_workflow_listed_or_every_one_switched_off_merges(self):
+        for listed in ({}, {".github/workflows/check.yml": "disabled_manually",
+                            ".github/workflows/nightly.yml": "disabled_inactivity"}):
+            github._WORKFLOW_STATES.clear()
+            self.next_pass()
+            self.gh.actions, self.gh.workflows = True, listed
+            ok, err, held = self.merge()
+            self.assertTrue(ok, (listed, err))
+
+    def test_an_active_workflow_whose_file_is_gone_from_main_merges(self):
+        """GitHub keeps listing a deleted workflow as active for a while: no file at main's newest commit runs on it"""
+        self.gh.actions, self.gh.workflows = True, {".github/workflows/check.yml": "active"}
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+
+    def test_a_required_check_a_failed_one_and_an_unreadable_read_still_hold(self):
+        self.gh.actions = False
+        self.gh.required = ["check"]
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+        self.gh.required = []
+        self.next_pass()
+        self.main_commit("an outside CI reports red", {"__typename": "StatusContext", "context": "ci/outside",
+                                                       "state": "FAILURE", "targetUrl": "https://ci.example/1",
+                                                       "createdAt": "2026-12-01T10:00:00Z"})
+        self.assertRegex(self.merge()[1], r"^Waits: main is red since \d\d:\d\d \(ci/outside\)$")
+        # Actions' switch and the workflows can't be read: as before, no answer is never "CI off"
+        self.next_pass()
+        self.gh.actions, self.gh.workflows = None, None
+        github._WORKFLOW_STATES.clear()
+        github._ACTIONS_ON.clear()
+        self.main_commit("pushed, nothing reported")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
+    def test_its_own_pull_request_expects_no_checks_while_actions_is_off(self):
+        """The pull request's side: workflow files that run on it count for nothing while Actions is off"""
+        wt = self.task["worktree"]
+        os.makedirs(os.path.join(wt, ".github", "workflows"), exist_ok=True)
+        sha = self.commit(wt, "on: [pull_request]\njobs: {}", ".github/workflows/check.yml")
+        self.gh.workflows = {".github/workflows/check.yml": "active"}
+        self.gh.actions = True
+        self.assertEqual(github.expected_checks(self.store, self.task, sha), "yes")
+        self.task["pr"].pop("expects", None)
+        github._ACTIONS_ON.clear()
+        self.gh.actions = False
+        self.assertIsNone(github.expected_checks(self.store, self.task, sha))
 
 
 class TheQueue(Base):

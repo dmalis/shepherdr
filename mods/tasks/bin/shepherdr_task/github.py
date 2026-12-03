@@ -1294,6 +1294,44 @@ def workflow_states(repo):
     return found
 
 
+# layer 8 (#832): Actions turned off for a whole repo runs no workflow, whatever their own states say. Kept as long.
+_ACTIONS_ON = {}
+
+
+def actions_on(repo):
+    """Whether GitHub Actions is on for repo (its Actions permissions' `enabled`): True, False, or None when GitHub
+    couldn't say (read as on)."""
+    if not repo:
+        return None
+    at, found = _ACTIONS_ON.get(repo, (0, None))
+    if now() - at < WORKFLOW_STATES_MS:
+        return found
+    ok, out, _ = gh("api", f"repos/{repo}/actions/permissions")
+    try:
+        got = json.loads(out).get("enabled") if ok else None
+    except (ValueError, AttributeError):
+        got = None
+    found = got if isinstance(got, bool) else None
+    _ACTIONS_ON[repo] = (now(), found)
+    return found
+
+
+def ci_turned_off(repo, folder, base, oid, fetched=None):
+    """Layer 8 (#832): True only when GitHub says no workflow can run on pushes to base at commit oid: Actions off for
+    the repo, no workflow listed, every one switched off, or none of the active ones there runs on pushes to it. False
+    whenever GitHub couldn't say (a read it didn't answer is never "CI off")."""
+    if actions_on(repo) is False:
+        return True
+    states = workflow_states(repo)
+    if states is None:
+        return False
+    active = {p for p, st in states.items() if st == "active"}
+    if not active:
+        return True
+    from .skipped_push import push_ci
+    return push_ci(folder, base, oid, fetched, only=active) is False
+
+
 def expected_checks(s, task, sha):
     """Whether checks will come for its pull request at commit sha, from its repo's workflows there:
     "yes", "maybe" or None (workflow_checks()). Kept on the pull request per commit."""
@@ -1306,6 +1344,8 @@ def expected_checks(s, task, sha):
     ok, out, _ = git(main, "ls-tree", "--name-only", f"{ref}:{WORKFLOWS}") if ref else (False, "", "")
     found = None
     states = workflow_states(pr.get("repo")) if ok else None
+    if ok and actions_on(pr.get("repo")) is False:
+        out = ""   # layer 8 (#832): Actions off for the repo: none of its workflows runs
     for name in out.split() if ok else []:
         if states and states.get(f"{WORKFLOWS}/{name}", "active") != "active":
             continue

@@ -160,7 +160,7 @@ def verdict(rows, sha, missing=False):
 ACTIONS = "github-actions"   # the app [skip ci] stops: GitHub Actions' own runs, never an outside CI's
 
 
-def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_ci=None):
+def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_ci=None, ci_off=None):
     """The base's state from its newest commits (newest first, as GitHub's GraphQL gives them) and the checks it
     requires (a set, maybe empty): {"state": green / red / running / missing / none, "sha", "ci", "failed": [{name,
     url, at}]}.
@@ -174,8 +174,13 @@ def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_
       at least one).
     - No CI (nothing required, no check on any of its last SEEN commits, none seen here before) is none, nothing
       holds, only with proof no workflow runs on pushes to it (push_ci(oid) is False, skipped_push.push_ci): an empty
-      history alone is no answer."""
+      history alone is no answer.
+    - CI turned off on GitHub (layer 8, #832: ci_off(oid), github.ci_turned_off: Actions off for the repo, no workflow
+      listed or active, or none active there runs on pushes to it) is none too, whatever was seen before, while
+      nothing is required and the newest commit reports no check at all: what it does report still decides."""
     newest = (commits[0] if commits else {}).get("oid")
+    if not required and ci_off is not None and commits and not rows_of(commits[0]) and ci_off(newest):
+        return {"state": "none", "ci": False, "off": True, "sha": newest}
     ci = bool(required) or ci_before or seen_ci or any(rows_of(c) for c in commits)
     if not ci and push_ci is not None and push_ci(newest) is not False:
         ci = True   # a workflow there runs on pushes to it (its first run may not be reported yet), or can't be read
@@ -303,11 +308,13 @@ def look(s, repo, base):
     except Exception:  # noqa: BLE001: an answer Herdr can't read is no answer: never a crash in the middle of a merge
         got = None
     if got:
+        from .github import ci_turned_off
         from .skipped_push import push_ci, skips
         folder, fetched = (getattr(s, "loc", None) or {}).get("folder"), []
         got = judge(*got[:2], ci_before=bool(p.get("ci")), seen_ci=got[2],
                     skipped=lambda oid: skips(folder, base, oid, fetched),
-                    push_ci=lambda oid: push_ci(folder, base, oid, fetched))
+                    push_ci=lambda oid: push_ci(folder, base, oid, fetched),
+                    ci_off=lambda oid: ci_turned_off(repo, folder, base, oid, fetched))
     lk = got or {"state": "unknown"}
     if lk.get("ci") and not p.get("ci"):
         p["ci"] = True   # this base runs CI: from now on a commit with no check at all is no answer, never "no CI"
