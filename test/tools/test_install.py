@@ -625,6 +625,30 @@ class Outcomes(World):
         self.up[0] = 0      # the baseline's service is up again
         self.assertEqual(self.rollback(sleep=sleep)["outcome"], "rolled-back")
 
+    def test_a_task_cli_that_answers_late_passes_and_doctor_is_asked_once(self):
+        """The tasks line is asked again until its deadline (it answered nothing in the first seconds); doctor is one
+        try (#846's design round): a doctor that fails fails the install at once, readiness is the web line's."""
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting(0)
+        late = lambda s, timeout=30: None if t[0] >= 4 else "the installed shepherdr-task didn't answer"
+        with mock.patch.object(install, "tasks_answer", late):
+            out = self.health(sleep=sleep)
+        self.assertEqual(out["outcome"], "installed", out)
+        self.assertGreaterEqual(t[0], 4)
+
+    def test_doctor_failing_is_one_try_and_fails_at_once(self):
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting(0)
+        asked = []
+        with mock.patch.object(install, "doctor", lambda s: asked.append(t[0]) or "shepherdr doctor didn't pass"):
+            with self.assertRaises(Refused) as e:
+                self.health(sleep=sleep)
+        self.assertEqual((e.exception.fields["outcome"], len(asked)), ("rollback", 1), e.exception.fields)
+        self.assertIn("health failed at doctor: shepherdr doctor didn't pass", e.exception.why)
+        self.assertEqual(t[0], 0, "nothing waited")
+
     def test_a_real_failure_rolls_back_without_waiting(self):
         """Another app on the port is no restart: the web line fails at once, nothing waits."""
         self.set(plan=["ok", "ok"])
