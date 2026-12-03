@@ -55,9 +55,6 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // layer 3d (docs/specs/layers/3d-start-intent.md): off until its Insiders proof, then removed with its off path
   { id: "start-intent", name: "Start and Add for later", offByDefault: true, about: "A task added for later says so on its row, with who added it, and nothing starts it until a start." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
-  // dmalis/shepherdr#844, layer 5: the task store's archive (shepherdr-task's store.py, "the archive"), off until the
-  // rebuild switches it over; only shepherdr-task reads it (base.plugin_opted_in), so it has no page part
-  { id: "task-archive", name: "Task archive", offByDefault: true, about: "Moves archived Done tasks out of each task list into an archive file beside it, a day after they were archived, so the list stays small. They still show under Archived and can be brought back. Off again, nothing more moves and the archived ones still show." },
 ];
 
 function file(): any { try { return readSettings(); } catch { return {}; } }

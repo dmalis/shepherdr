@@ -123,16 +123,17 @@ test("the service's read: an unchanged list is one line, a changed one sends onl
 
 // layer 5's archive (shepherdr-task's store.py, "the archive"): archived Done tasks set aside in a JSON Lines file beside
 // the list, which names it; the service reads each list back whole, so the Archived row shows them as before
-test("the service's read puts a list's archive back with it: the live list wins, a torn line is left out", async () => {
+test("the service's read puts a list's archive back with it: the live list wins, past its committed end is left out", async () => {
   const { h, dir } = home();
   const name = ".archive-0123456789ab.jsonl";
-  const live = { folder: "/x/shop", prefix: "SHOP", archive: name, tasks: [{ id: 3, title: "Open", state: "todo" },
-    { id: 2, title: "Brought back", state: "done", archived: 5 }] };
-  writeFileSync(join(dir, "shop.json"), JSON.stringify(live));
-  writeFileSync(join(dir, name), [{ task: { id: 1, title: "Old", state: "done", archived: 1 } },
+  const committed = [{ task: { id: 1, title: "Old", state: "done", archived: 1 } },
     { task: { id: 2, title: "Stale copy", state: "done", archived: 1 } },
-    { task: { id: 1, title: "Old, renamed", state: "done", archived: 1 } }].map((r) => JSON.stringify(r)).join("\n")
-    + '\n{"task":{"id":9,"tit');
+    { task: { id: 1, title: "Old, renamed", state: "done", archived: 1 } }].map((r) => JSON.stringify(r) + "\n").join("");
+  const live = { folder: "/x/shop", prefix: "SHOP", archive: name, archive_len: Buffer.byteLength(committed),
+    tasks: [{ id: 3, title: "Open", state: "todo" }, { id: 2, title: "Brought back", state: "done", archived: 5 }] };
+  writeFileSync(join(dir, "shop.json"), JSON.stringify(live));
+  // past the committed end: a save that was never committed, and a torn line
+  writeFileSync(join(dir, name), committed + JSON.stringify({ task: { id: 1, title: "Refused", state: "done" } }) + '\n{"task":{"id":9,"tit');
   const got = await readTaskLists(run(h));
   expect(got.cut).toEqual([]);
   expect(got.lists[0].tasks.map((t) => [t.id, t.title])).toEqual([[3, "Open"], [2, "Brought back"], [1, "Old, renamed"]]);

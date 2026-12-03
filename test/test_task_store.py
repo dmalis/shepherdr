@@ -266,12 +266,13 @@ def read(p):
 
 
 @contextlib.contextmanager
-def archive_on(root, on=True):
-    """The layer's switch (Settings › Plugins, Task archive: everywhere.plugins_on), on or off, for what runs inside."""
+def archive_on(root, on=True, ready=True):
+    """The layer's switch (everywhere.plugins_on's task-archive), on or off, for what runs inside; ready: its
+    precondition met (store.ARCHIVE_READY: the rollback runs the down step), as the wiring task will set it."""
     path = os.path.join(root, "settings-on.json" if on else "settings-off.json")
     with open(path, "w") as f:
         json.dump({"everywhere": {"plugins_on": ["task-archive"] if on else []}}, f)
-    with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}):
+    with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}), mock.patch.object(store, "ARCHIVE_READY", ready):
         yield
 
 
@@ -315,6 +316,80 @@ class Archive(Scratch):
             self.save(shop, lambda s: s.data["tasks"][0].update(title="touched"))
         self.assertEqual(self.live_ids(shop), [1, 2, 3, 4, 5])
         self.assertFalse([n for n in os.listdir(self.tasks_dir) if n.endswith(".jsonl")], "no archive file")
+
+    def test_the_switch_does_nothing_before_the_rollback_runs_the_down_step(self):
+        """Its precondition (the Assistant, 2026-12-03): switched on in the settings file, nothing moves until the
+        install step's rollback runs fold_archive."""
+        shop = seed(self.root, "shop", [done(1), done(2)])
+        with archive_on(self.root, ready=False):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1, 2])
+        self.assertFalse(store.ARCHIVE_READY, "on only once the rollback's wiring lands")
+
+    def test_a_write_whose_sync_failed_is_written_again_before_the_task_leaves(self):
+        """The bytes reached the file but weren't confirmed: the task stays, and the next save writes it again past the
+        committed end, never counting on the unconfirmed copy."""
+        shop = seed(self.root, "shop", [done(1), done(2)])
+        real = durable._write_all
+
+        def written_then_failed(fd, data):
+            real(fd, data)
+            raise OSError(5, "Input/output error")
+        with archive_on(self.root):
+            with mock.patch.object(durable, "_write_all", written_then_failed):
+                self.save(shop, lambda s: s.data.update(touched=1))
+            self.assertEqual(self.live_ids(shop), [1, 2])
+            self.save(shop, lambda s: s.data.update(touched=2))
+        self.assertEqual(self.live_ids(shop), [])
+        d = store.read_list(self.path(shop))
+        with open(os.path.join(self.tasks_dir, d["archive"]), "rb") as f:
+            body = f.read()
+        self.assertEqual(len(body), d["archive_len"], "the unconfirmed copy cut, then written once")
+        self.assertEqual([json.loads(x)["task"]["id"] for x in body.splitlines()], [1, 2])
+        self.assertEqual(task_store.find("SHOP-2")["title"], "Run 2")
+
+    def test_a_refused_save_of_a_task_set_aside_keeps_its_last_saved_record(self):
+        shop = seed(self.root, "shop", [done(1)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+
+            def step(name, path):
+                if name == "replace":
+                    raise OSError(5, "Input/output error")
+            with mock.patch.object(durable, "step", step), self.assertRaises(durable.NotSaved):
+                self.save(shop, lambda s: s.find("SHOP-1").update(title="Refused"))
+        self.assertEqual(task_store.find("SHOP-1")["title"], "Run 1")
+        with store.Store(store.locate(shop), write=False) as s:
+            self.assertEqual(s.find("Run 1")["id"], 1)
+
+    def test_an_exact_title_set_aside_wins_over_part_of_a_live_one(self):
+        shop = seed(self.root, "shop", [done(1, title="Review notes"), {"id": 2, "title": "Review notes later", "state": "todo"}])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [2])
+        with store.Store(store.locate(shop), write=False) as s:
+            self.assertEqual(s.find("Review notes")["id"], 1)
+            self.assertEqual(s.find("notes later")["id"], 2)
+
+    def test_a_task_with_news_still_to_tell_stays_in_the_list(self):
+        """The news pass reads what it still owes (a run's told words, a closed ask's notices) off the task in its list."""
+        shop = seed(self.root, "shop", [done(1, quiet="told", told="Nothing to change today"),
+                                        done(2, ask_closed=[{"id": "a1", "how": "moved-on"}]), done(3)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1, 2])
+
+    def test_a_task_held_across_a_release_keeps_what_is_changed_after(self):
+        shop = seed(self.root, "shop", [done(1)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+            with store.Store(store.locate(shop)) as s:
+                t = s.find("SHOP-1")
+                t["title"] = "Before the release"
+                with s.released():
+                    pass
+                t["title"] = "After the release"
+        self.assertEqual(task_store.find("SHOP-1")["title"], "After the release")
 
     def test_hundreds_of_done_tasks_end_small_and_every_reader_finds_each(self):
         from shepherdr_task import feedback_tie, queues

@@ -426,8 +426,15 @@ LIST_BOUND = 4 * 1024 * 1024    # past this, a save says so: half herdr-core's 8
 _ARCHIVE_NAME = re.compile(r"\.archive-[0-9a-f]{12}\.jsonl")
 
 
+# The switch's precondition (the Assistant, 2026-12-03): the install step's rollback by tag runs fold_archive (the fence,
+# the staged copy, the journal) before the install tag before this one is put back, since that tag's reader knows no
+# archive. Until that task lands, the switch is in no Settings page and this stays False: nothing is set aside, whatever
+# the settings file says. The wiring task sets it True and lists the switch in service/next.ts PLUGINS.
+ARCHIVE_READY = False
+
+
 def archive_on():
-    return plugin_opted_in(ARCHIVE_SWITCH)
+    return ARCHIVE_READY and plugin_opted_in(ARCHIVE_SWITCH)
 
 
 def archive_file(path, d):
@@ -436,25 +443,36 @@ def archive_file(path, d):
     return os.path.join(os.path.dirname(path), name) if isinstance(name, str) and _ARCHIVE_NAME.fullmatch(name) else None
 
 
+def archive_len(d):
+    """The archive's committed end, as list d keeps it ("archive_len", bytes): only that much of the file is the
+    archive. What lies past it was written for a save that was never committed (it failed, or crashed before the list
+    was replaced): never read, and cut by the next write."""
+    n = d.get("archive_len") if isinstance(d, dict) else None
+    return n if type(n) is int and n > 0 else 0
+
+
 def read_archive(path, d):
-    """{id: task} kept in list d's archive, each id's last line; a line that can't be read (a torn last one) is left
+    """{id: task} kept in list d's archive (its committed part), each id's last line; a line that can't be read is left
     out. {} when it has none; Fail when it names one that can't be read (never read as empty)."""
     f, out = archive_file(path, d), {}
-    if not f:
+    if not f or not archive_len(d):   # nothing committed to it yet
         return out
     try:
         with open(f, "rb") as fh:
-            for line in fh:
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                t = r.get("task") if isinstance(r, dict) else None
-                if isinstance(t, dict) and type(t.get("id")) is int:
-                    out[t["id"]] = t
+            committed = fh.read(archive_len(d))
+        if len(committed) < archive_len(d):
+            raise OSError(5, f"shorter than its list says ({archive_len(d)} bytes)")
     except OSError as e:
         raise Fail(f"Can't read the archive of the task list for {d.get('folder')} ({f}: {e.strerror or e}). "
                    "Nothing was changed. Fix it first.")
+    for line in committed.splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        t = r.get("task") if isinstance(r, dict) else None
+        if isinstance(t, dict) and type(t.get("id")) is int:
+            out[t["id"]] = t
     return out
 
 
@@ -476,6 +494,7 @@ def fold_archive(path):
         back = set_aside_tasks(path, d) if f else []
         d["tasks"].extend(back)
         d.pop("archive")
+        d.pop("archive_len", None)
         rev = d.get("revision")
         d["revision"], d["operation_id"] = (rev if type(rev) is int and rev > 0 else 0) + 1, uuid.uuid4().hex
         try:
@@ -864,29 +883,35 @@ class Store:
     def set_aside(self):
         """Each archived Done task nothing here still reads in the list, out to its archive (the archive's rule above);
         one whose write to the archive fails stays, said on stderr."""
+        from .news import owes   # what the news pass still has to tell reads the task in its list
         tasks, t0 = self.data["tasks"], now()
         waited = {i for o in tasks if isinstance(o, dict) and o.get("state") != TaskState.DONE for i in o.get("after") or []}
         out = [t for t in tasks if isinstance(t, dict) and type(t.get("id")) is int and t.get("state") == TaskState.DONE
-               and type(t.get("archived")) in (int, float) and t0 - t["archived"] >= SET_ASIDE_AFTER and t["id"] not in waited]
+               and type(t.get("archived")) in (int, float) and t0 - t["archived"] >= SET_ASIDE_AFTER and t["id"] not in waited
+               and not owes(t)]
         if not out:
             return
         named = "archive" in self.data
         self.data.setdefault("archive", f".archive-{uuid.uuid4().hex[:12]}.jsonl")
         f = archive_file(self.path, self.data)
         try:
-            kept = read_archive(self.path, self.data) if os.path.exists(f) else {}
+            kept = read_archive(self.path, self.data)
         except Fail:
+            if not named:
+                self.data.pop("archive")
             return   # never written over: its readers say why
+        # a record the committed part holds as it is (confirmed on disk before it was committed) isn't written again;
+        # the rest goes past the committed end, where anything left (never committed, nor maybe synced) is cut first
         lines = "".join(json.dumps({"task": t}, separators=(",", ":")) + "\n" for t in out if kept.get(t["id"]) != t)
         try:
-            if lines:
-                durable.append(f, lines, self.top())
+            end = durable.append(f, lines, archive_len(self.data), self.top())
         except OSError as e:
-            if not named and not os.path.exists(f):
+            if not named:
                 self.data.pop("archive")
             print(f"Kept in the task list for {self.loc['name']}: {len(out)} archived task(s) couldn't be written to its "
                   f"archive ({e.strerror or e}).", file=sys.stderr)
             return
+        self.data["archive_len"] = end   # committed with the list's save, in the same replace
         gone = {id(t) for t in out}
         tasks[:] = [t for t in tasks if id(t) not in gone]
 
@@ -927,6 +952,7 @@ class Store:
         if not (self.lock and self.write):
             yield
             return
+        held = list(self.data.get("tasks") or [])   # the save may set some aside: the caller still holds them
         self.save()
         had, pid = os.path.exists(self.path), self.data.get("project_id")
         if self.holding:
@@ -961,7 +987,7 @@ class Store:
                     f"for slow work, so nothing it did after that was saved (what it saved before is kept). {OUTSIDE}")
                 raise self.failed
             if fresh is not None:
-                mine = {t.get("id"): t for t in self.data.get("tasks") or []}
+                mine = {t.get("id"): t for t in held if isinstance(t, dict)}
                 tasks = []
                 for t in fresh["tasks"]:
                     old = mine.get(t.get("id")) if isinstance(t, dict) else None
@@ -1037,14 +1063,11 @@ class Store:
             t = self.bring_back(n)   # set aside in the archive: back in the list, where a change to it is saved
             if t is not None:
                 return t
-        hits = by_title(self.data["tasks"], ref)
-        if not hits and self.data.get("archive"):
-            aside = by_title(set_aside_tasks(self.path, self.data), ref)
-            if len(aside) == 1:
-                return self.bring_back(aside[0]["id"])
-            hits = aside
+        # by title over the list and its archive at once, so an exact title set aside wins over a part of a live one's
+        aside = set_aside_tasks(self.path, self.data) if self.data.get("archive") else []
+        hits = by_title(self.data["tasks"] + aside, ref)
         if len(hits) == 1:
-            return hits[0]
+            return self.bring_back(hits[0]["id"]) if any(hits[0] is x for x in aside) else hits[0]
         if hits:
             raise Fail(f"{len(hits)} tasks here fit {quoted(ref)}, so nothing was done. Name one by its key (for commands "
                        f"only; never say it to the person) or its full title:\n" +
