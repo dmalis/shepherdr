@@ -98,9 +98,12 @@ export function compactArgs(agent, v) {
 // Permission modes as each CLI has them (Claude: --permission-mode, or
 // --dangerously-skip-permissions for full access; Codex: its sandbox and approvals, and Approve for me: its own
 // automatic review answers what it would ask, #1464).
+export const FULL_ACCESS_ABOUT = "Runs without asking you; its questions still come as cards. Claude Code's own check on risky " +
+  "deletes stays unless CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 is set where Shepherdr starts.";
 const PERMS = {
   claude: [{ id: "manual", label: "Ask" }, { id: "auto", label: "Auto" }, { id: "acceptEdits", label: "Accept edits" },
-    { id: "plan", label: "Plan" }, { id: "bypassPermissions", label: "Full access" }],
+    // dmalis/shepherdr#847: what Full access now means, on its row (launch.py ask_hooks)
+    { id: "plan", label: "Plan" }, { id: "bypassPermissions", label: "Full access", about: FULL_ACCESS_ABOUT }],
   codex: [{ id: "read-only", label: "Read only" }, { id: "auto", label: "Auto" },
     { id: "approve", label: "Approve for me" }, { id: "full", label: "Full access" }],
 };
@@ -497,8 +500,9 @@ export function argvFor(pick, old) {
     if (pick.model) a.push("--model", pick.model);
     if (pick.effort) a.push("--effort", pick.effort);
     a.push(...compactArgs("claude", pick.compact));
-    // dmalis/shepherdr#670: its question hook's day-long wait comes with it (core/ask-wait.js)
-    a.push("--settings", JSON.stringify(withAskWait({ fastMode: Boolean(pick.fast) })));
+    // dmalis/shepherdr#670: its question hook's day-long wait comes with it (core/ask-wait.js); #847: Full access's
+    // only on its question tool
+    a.push("--settings", JSON.stringify(withAskWait({ fastMode: Boolean(pick.fast) }, pick.perm === "bypassPermissions")));
     if (pick.perm === "bypassPermissions") a.push("--dangerously-skip-permissions");
     else if (pick.perm) a.push("--permission-mode", pick.perm === "manual" ? "default" : pick.perm);
     if (same && old.session) return { argv: [...a, "--resume", old.session], resume: true, base: a };

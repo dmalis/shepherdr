@@ -54,8 +54,18 @@ app. The warnings line says each of them too.
 
 ## Permissions
 
-Permissions in the picker lists the agent's own modes. Claude Code: Default, Auto, Accept edits, Plan, Bypass. Codex:
+Permissions in the picker lists the agent's own modes. Claude Code: Ask, Auto, Accept edits, Plan, Full access. Codex:
 Read only, Auto, Approve for me, Full access.
+
+Claude Code's Full access (dmalis/shepherdr#847) starts it with `--dangerously-skip-permissions` and without
+Shepherdr's permission hook: while any PermissionRequest hook is set, Claude Code ignores
+`CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, its own documented off switch for the prompt it still shows in
+bypass mode before a removal it can't rule out ([permission modes](https://code.claude.com/docs/en/permission-modes)).
+Set that variable where Shepherdr starts its agents (Shepherdr's launch keeps it) and such commands run unasked; the
+agents' guard on PATH still stops real removals. Its questions still come as cards and under Needs you, through a
+PreToolUse hook on its question tool only. Every other mode keeps the permission hook, so its prompts come as cards.
+Each Claude agent Shepherdr starts carries its own hook in its launch settings; the person's `~/.claude/settings.json`
+holds none of Shepherdr's question hooks any more, and an update takes out the one an earlier install wrote.
 
 Codex's Approve for me starts it with `--approve-for-me`. It works in the folder as Auto does, but when it needs more
 (the network, a file outside the folder), Codex's own automatic review answers instead of you: a safe step runs, a

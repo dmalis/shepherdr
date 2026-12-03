@@ -164,7 +164,9 @@ class Install(unittest.TestCase):
         # The agents' hooks run from Shepherdr's own folder.
         hooks = json.load(open(self.p(".claude/settings.json")))
         self.assertEqual(hooks["model"], "x")
-        self.assertEqual(hooks["hooks"]["PermissionRequest"][0]["hooks"][0]["command"], f"sh '{self.p(SHARE)}/hooks/ask-hook.sh'")
+        # dmalis/shepherdr#847: Claude's question hook comes with each launch, never in the person's settings file (where
+        # it switched off CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS for every Claude session)
+        self.assertNotIn("PermissionRequest", hooks["hooks"])
         self.assertEqual(hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"], f"sh '{self.p(SHARE)}/hooks/session-note.sh'")
         for f in ("ask-hook.sh", "ask-end.py", "session-note.sh"):
             self.assertTrue(os.path.isfile(self.p(SHARE, "hooks", f)), f)
@@ -1635,11 +1637,11 @@ class SwitchFromTheWindow(unittest.TestCase):
         # the keys 3.1 merged are out, the person's from before back (alt-1), theirs kept (ctrl-k); our one key is in
         self.assertEqual(json.load(open(self.p(APP, "keys.json"))),
                          {"global": {"ctrl-k": "mine.open", "alt-1": "space.select:1", "ctrl-shift-o": "mod.open:open-shepherdr"}})
-        # the old hook entries are replaced, not doubled; the person's own hook stays
+        # the old hook entries are taken out, Claude's question hook not put back (#847); the person's own hook stays
         claude = json.load(open(self.p(".claude/settings.json")))
         self.assertEqual(claude["model"], "x")
         cmds = [h["command"] for e in claude["hooks"]["PermissionRequest"] for h in e["hooks"]]
-        self.assertEqual(cmds, ["mine --ask", f"sh '{self.p(SHARE)}/hooks/ask-hook.sh'"])
+        self.assertEqual(cmds, ["mine --ask"])
         self.assertEqual([h["command"] for e in claude["hooks"]["SessionStart"] for h in e["hooks"]], [f"sh '{self.p(SHARE)}/hooks/session-note.sh'"])
         codex = open(self.p(".codex/hooks.json")).read()
         self.assertNotIn("mods/chat", codex)
@@ -2302,11 +2304,28 @@ class AskHookTimeout(unittest.TestCase):
             with open(os.path.join(self.root, f), "w") as h:
                 json.dump(before, h)
         self.sh.set_hooks(self.sh.Run(self.root, False), {}, True)
-        for f in (".claude/settings.json", ".codex/hooks.json"):
-            with open(os.path.join(self.root, f)) as h:
-                after = json.load(h)
-            self.assertEqual(after["hooks"]["PermissionRequest"], before["hooks"]["PermissionRequest"], f)
-            self.assertEqual(after["model"], "x")
+        with open(os.path.join(self.root, ".codex/hooks.json")) as h:
+            after = json.load(h)
+        self.assertEqual(after["hooks"]["PermissionRequest"], before["hooks"]["PermissionRequest"])
+        self.assertEqual(after["model"], "x")
+        # dmalis/shepherdr#847: Claude's comes out (each launch carries its own); everything else of the person's stays
+        with open(os.path.join(self.root, ".claude/settings.json")) as h:
+            after = json.load(h)
+        self.assertEqual(after, {"model": "x", "hooks": {"SessionStart": before["hooks"]["SessionStart"]
+                                                         + [after["hooks"]["SessionStart"][-1]]}})
+        self.assertIn("session-note.sh", after["hooks"]["SessionStart"][-1]["hooks"][0]["command"])
+
+    def test_an_update_takes_claudes_question_hook_out_of_the_persons_settings(self):
+        # dmalis/shepherdr#847: while any PermissionRequest hook is set, Claude Code ignores the developer's
+        # CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS; ours goes on every install, update and --no-hooks run, the
+        # person's own PermissionRequest hook stays
+        mine = {"hooks": [{"type": "command", "command": "mine --ask"}]}
+        for add in (True, None, False):
+            with open(os.path.join(self.root, ".claude/settings.json"), "w") as h:
+                json.dump({"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": self.ours, "timeout": 1800}]}, mine]}}, h)
+            self.sh.set_hooks(self.sh.Run(self.root, False), {}, add)
+            with open(os.path.join(self.root, ".claude/settings.json")) as h:
+                self.assertEqual(json.load(h)["hooks"]["PermissionRequest"], [mine], add)
 
     def test_the_hook_waits_as_long_as_its_timeouts(self):
         # ask-hook.sh's own limit for Claude is the timeout each launch gives it; Codex's stays 30 minutes

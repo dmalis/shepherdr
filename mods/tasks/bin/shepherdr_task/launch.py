@@ -151,6 +151,51 @@ def _allow_hook(h):
     return isinstance(h, dict) and " _allow --command " in str(h.get("command", ""))
 
 
+# dmalis/shepherdr#847 (layer 11): Full access (Settings › Agents; Claude's --dangerously-skip-permissions) starts with no
+# PermissionRequest hook of Shepherdr's. Claude Code ignores CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS (the
+# developer's own off switch for its "can't rule out a dangerous removal" prompt) while any PermissionRequest hook is set
+# (code.claude.com/docs/en/permission-modes, "Why the critical-path removal prompt stays on"), so that choice never took
+# effect. Its question tool keeps its card through a PreToolUse hook on that one tool, which leaves the variable on (both
+# reproduced with Claude Code 2.1.336). Every other mode keeps the PermissionRequest hook. Turned down: dropping the hook
+# for every launch (no card for any prompt), and --setting-sources or disableAllHooks to hide the person's settings
+# file's copy (they drop the person's own CLAUDE.md, skills, plugins or hooks): that copy is no longer installed
+# (bin/shepherdr HOOKS), each start carries its own. A reviewer carries none: don't-ask mode never runs one.
+QUESTION_TOOL = "AskUserQuestion"
+
+
+def full_access(argv):
+    """Whether a Claude argv starts in Full access (bypass permissions), as Settings › Agents writes it."""
+    from .settings import argv_perm
+    return agent_key(argv) == "claude" and argv_perm(argv) == "bypassPermissions"
+
+
+def _ours(entry):
+    """Whether a hooks entry is Shepherdr's question hook: a worker's _allow, or a launch's own ask-hook.sh."""
+    return isinstance(entry, dict) and isinstance(entry.get("hooks"), list) and any(
+        _allow_hook(h) or (isinstance(h, dict) and "SHEPHERDR_ASK_CHAINED=1 " in str(h.get("command", ""))) for h in entry["hooks"])
+
+
+def ask_hooks(hooks, argv, own):
+    """A Claude launch's --settings hooks with Shepherdr's question hook as its mode wants it (#847, above): in Full access
+    only a PreToolUse hook on its question tool; else `own`, the PermissionRequest entry it asks through (a worker's
+    _allow, an Assistant's ASK_WAIT_COMMAND), added unless it has one (_waited gives it its day). Hooks of anyone else's
+    are kept as they are."""
+    hooks = dict(hooks) if isinstance(hooks, dict) else {}
+    pre = [e for e in hooks.get("PreToolUse") or [] if not _ours(e)] if isinstance(hooks.get("PreToolUse"), list) else []
+    asks = _waited(hooks.get("PermissionRequest"))
+    if full_access(argv):
+        asks = [e for e in asks if not _ours(e)]
+        pre.append({"matcher": QUESTION_TOOL, "hooks": [{"type": "command", "command": ASK_WAIT_COMMAND, "timeout": CLAUDE_ASK_TIMEOUT}]})
+    elif own and not any(_ours(e) for e in asks):
+        asks.append(own)
+    for event, entries in (("PermissionRequest", asks), ("PreToolUse", pre)):
+        if entries:
+            hooks[event] = entries
+        else:
+            hooks.pop(event, None)
+    return hooks
+
+
 def _waited(entries):
     """PermissionRequest entries with a worker's own hook (_allow) given its day (an older launch's 30 minutes
     raised, a longer one kept) and the Assistant's launch hook (ASK_WAIT_COMMAND) taken out: a worker has its own."""
@@ -166,19 +211,17 @@ def _waited(entries):
 
 
 def with_ask_wait(out, assistant):
-    """A Claude argv (from its claude word on), resumed by a carry-over as it was launched, whose question hook waits
-    a day: a worker's own (_allow) raised from an older launch's 30 minutes; an Assistant's launch hook added once."""
+    """A Claude argv (from its claude word on), resumed by a carry-over as it was launched, with its question hook as
+    its mode wants it (ask_hooks): it waits a day (a worker's own _allow raised from an older launch's 30 minutes, an
+    Assistant's launch hook added once), and Full access asks only through its question tool's (#847)."""
     cur, i = _settings_in(list(out))
     if i is None and "--settings" in out[:-1]:
         return out  # a --settings it can't read stays as it is
-    hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
-    asks = _waited(hooks.get("PermissionRequest"))
-    if assistant:
-        asks.append({"hooks": [{"type": "command", "command": ASK_WAIT_COMMAND, "timeout": CLAUDE_ASK_TIMEOUT}]})
-    elif not asks:
-        return out
-    hooks["PermissionRequest"] = asks
-    return _with_settings(list(out), i, {**cur, "hooks": hooks})
+    own = {"hooks": [{"type": "command", "command": ASK_WAIT_COMMAND if assistant else ask_command(own_path()),
+                      "timeout": CLAUDE_ASK_TIMEOUT}]}
+    hooks = ask_hooks(cur.get("hooks"), out, own)
+    merged = {**cur, "hooks": hooks} if hooks else {k: v for k, v in cur.items() if k != "hooks"}
+    return out if merged == cur else _with_settings(list(out), i, merged)
 
 
 def assistant_ask_wait(argv):
@@ -251,13 +294,7 @@ def own_argv(argv, folder=None, tmp=None):
         hook = {"hooks": [{"type": "command", "command": ask_command(path), "timeout": CLAUDE_ASK_TIMEOUT}]}
         cur, i = _settings_in(out)
         merged = _allowing(cur, rules)
-        hooks = dict(cur.get("hooks") or {}) if isinstance(cur.get("hooks"), dict) else {}
-        asks = _waited(hooks.get("PermissionRequest"))
-        ours = any(_allow_hook(h) for e in asks if isinstance(e, dict) for h in e.get("hooks") or [])
-        if not ours:
-            asks.append(hook)
-        hooks["PermissionRequest"] = asks
-        merged["hooks"] = hooks
+        merged["hooks"] = ask_hooks(cur.get("hooks"), out, hook)   # #847: Full access asks only through its questions'
         # #1021: a Ready worker rests for hours; Claude Code's idle compaction would start a turn
         # nobody asked for about hourly, and each one flips the task back to Working.
         merged.setdefault("idleCompaction", False)
@@ -588,11 +625,12 @@ def resume_argv(argv, session, folder=None):
 # CLAUDE_CODE_CHILD_SESSION, SESSION_ID, MESSAGING_*... Claude Code then saves no transcript (the
 # web Chat can't find the conversation) and skips the folder-trust prompt. hc can only add
 # variables, so the launch unsets them first: CLAUDECODE, CLAUDE_PID and CLAUDE_CODE_*, keeping the
-# person's own Claude Code config (_USE_*, _SKIP_*, _DISABLE_*, _OAUTH_*..., CLAUDE_CONFIG_DIR).
+# person's own Claude Code config (_USE_*, _SKIP_*, _DISABLE_*, _OAUTH_*..., #847: _EVEN_MORE_DANGEROUSLY_*,
+# CLAUDE_CONFIG_DIR).
 # The same line is core/clean-env.js CLEAN_ENV and mods/coordinator/restart.sh's (test_repo keeps
 # them equal).
 CLEAN_ENV = ("for v in $(env | sed -nE 's/^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_[A-Za-z0-9_]+)=.*/\\1/p' | "
-             "grep -vE '^CLAUDE_CODE_(USE|SKIP|DISABLE|ENABLE|MAX|OAUTH|CLIENT|API)_'); do unset \"$v\"; done;")
+             "grep -vE '^CLAUDE_CODE_(USE|SKIP|DISABLE|ENABLE|MAX|OAUTH|CLIENT|API|EVEN_MORE_DANGEROUSLY)_'); do unset \"$v\"; done;")
 
 
 def mcp_wrap(argv, folder):

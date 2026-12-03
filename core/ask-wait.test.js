@@ -21,3 +21,25 @@ test("a Claude Assistant's start carries it; Codex's never does (its own hook st
   // the hook finds its own copy by this mark, and steps aside for it (hooks/ask-hook.sh)
   expect(ASK_WAIT_COMMAND.startsWith("SHEPHERDR_ASK_CHAINED=1 ")).toBe(true);
 });
+
+// dmalis/shepherdr#847: a PermissionRequest hook switches off the developer's CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS:
+// Full access asks only its questions, through a PreToolUse hook on that one tool (launch.py ask_hooks, the same rule)
+const question = { matcher: "AskUserQuestion", hooks: ours.hooks };
+
+test("Full access carries only its question tool's hook, the person's own hooks kept", () => {
+  const mine = { hooks: [{ type: "command", command: "my-own-hook", timeout: 5 }] };
+  const full = withAskWait({ hooks: { PermissionRequest: [ours], PreToolUse: [mine], Stop: [] } }, true);
+  expect(full).toEqual({ hooks: { PreToolUse: [mine, question], Stop: [] } });
+  expect(withAskWait(full, true)).toEqual(full);
+  // back from Full access: its question hook goes, the PermissionRequest one comes back
+  expect(withAskWait(full)).toEqual({ hooks: { PermissionRequest: [ours], PreToolUse: [mine], Stop: [] } });
+});
+
+test("an Assistant's start carries the hook its mode wants", () => {
+  const settingsOf = (argv) => JSON.parse(argv[argv.indexOf("--settings") + 1]);
+  for (const perm of ["manual", "auto", "acceptEdits", "plan", "bypassPermissions"]) {
+    const { hooks } = settingsOf(argvFor({ agent: "claude", model: "opus", perm }, { agent: null, argv: [] }).argv);
+    if (perm === "bypassPermissions") expect(hooks).toEqual({ PreToolUse: [question] });
+    else expect(hooks).toEqual({ PermissionRequest: [ours] });
+  }
+});

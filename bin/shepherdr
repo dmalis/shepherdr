@@ -555,8 +555,8 @@ WINDOW_RAN = ("spaces-chat", "tabs-tasks", "workspace-chrome-shepherdr", "chat",
 HOOKS = [  # (file under home, event, entry): the agents' question and permission cards
     (".claude/settings.json", "SessionStart",
      {"matcher": "^(startup|resume|clear|compact)$", "hooks": [{"type": "command", "command": "sh '{share}/hooks/session-note.sh'", "timeout": 10}]}),
-    (".claude/settings.json", "PermissionRequest",
-     {"hooks": [{"type": "command", "command": "sh '{share}/hooks/ask-hook.sh'", "timeout": 1800}]}),
+    # dmalis/shepherdr#847: Claude's question hook is no longer here: each Claude agent Shepherdr starts carries its own
+    # in its launch --settings (shepherdr-task's launch.py ask_hooks), so Full access can start without one (RETIRED_HOOKS)
     (".codex/hooks.json", "SessionStart",
      {"hooks": [{"type": "command", "command": "sh '{share}/hooks/session-note.sh'", "timeout": 10}]}),
     # Codex's approvals on the chat's card too (SHEP-91); a task worker's own hook hands them on instead
@@ -565,6 +565,10 @@ HOOKS = [  # (file under home, event, entry): the agents' question and permissio
 ]
 # The same hooks as 3.1 and older wrote them (in the Herdr app's chat mod): replaced by ours, never kept beside them
 OLD_HOOK = re.compile(r"sh '[^'\n]*/herdr-app/mods/chat/(session-note|ask-hook)\.sh'")
+# dmalis/shepherdr#847: hooks an earlier install wrote that no longer belong there, taken out by every install and update
+# (file, event, command): Claude's PermissionRequest hook in the person's settings, which switched off
+# CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS for every Claude session, Full access too
+RETIRED_HOOKS = [(".claude/settings.json", "PermissionRequest", "sh '{share}/hooks/ask-hook.sh'")]
 
 
 class Stop(Exception):
@@ -1553,12 +1557,16 @@ def put_back(r, rec, only=None):
 def set_hooks(r, rec, add):
     """The agents' hooks in Claude Code's and Codex's settings. add True: ours go in (once); False: ours come out;
     None (--no-hooks): neither. Every time, the entries a 3.1 install wrote (…/herdr-app/mods/chat/) come out: those
-    files are gone. -> the record's hooks."""
+    files are gone; so do RETIRED_HOOKS (#847). -> the record's hooks."""
     share = r.p(SHARE)
     done = [] if add is not None else list(rec.get("hooks") or [])
     by_file = {}
     for f, event, entry in HOOKS:
         by_file.setdefault(f, []).append((event, json.loads(json.dumps(entry).replace("{share}", share))))
+    retired = {}
+    for f, event, cmd in RETIRED_HOOKS:
+        by_file.setdefault(f, [])
+        retired.setdefault(f, set()).add((event, cmd.replace("{share}", share)))
     for f, entries in by_file.items():
         path = r.p(f)
         text = read(path)
@@ -1574,14 +1582,14 @@ def set_hooks(r, rec, add):
         hooks = d.setdefault("hooks", {})
         mine = {e["hooks"][0]["command"] for _, e in entries}
 
-        def goes(group):
+        def goes(group, event):
             cmds = [h.get("command") or "" for h in (group.get("hooks") or []) if isinstance(h, dict)] if isinstance(group, dict) else []
-            return any(OLD_HOOK.fullmatch(c) or (add is False and c in mine) for c in cmds)
+            return any(OLD_HOOK.fullmatch(c) or (add is False and c in mine) or (event, c) in retired.get(f, ()) for c in cmds)
         changed = added = False
         for event, lst in list(hooks.items()):
             if not isinstance(lst, list):
                 continue
-            keep = [g for g in lst if not goes(g)]
+            keep = [g for g in lst if not goes(g, event)]
             if len(keep) != len(lst):
                 hooks[event], changed = keep, True
             if not keep:

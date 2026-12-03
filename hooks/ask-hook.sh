@@ -1,5 +1,6 @@
 #!/bin/sh
-# The PermissionRequest hook of Claude Code (~/.claude/settings.json) and Codex (~/.codex/hooks.json,
+# The PermissionRequest hook of Claude Code (each agent Shepherdr starts, in its launch --settings: dmalis/shepherdr#847;
+# a Full access one's PreToolUse hook on its question tool) and Codex (~/.codex/hooks.json,
 # and a task worker's own `shepherdr-task _allow`, which hands it what it doesn't allow itself, also on a
 # machine that only runs tasks, where a sync keeps a copy in ~/.local/share/shepherdr-tools/ask/): lets
 # the person answer a permission, a question (AskUserQuestion) or a plan (ExitPlanMode) on the
@@ -93,6 +94,34 @@ trap 'ended "$(how declined)"' TERM INT HUP
 mkdir -p "$d/req" "$d/ans" "$d/end" 2>/dev/null || exit 0
 find "$d/end" "$d/seen" "$d/ans" -type f -mmin +1440 -delete 2>/dev/null
 cat > "$req.tmp" 2>/dev/null && mv "$req.tmp" "$req" 2>/dev/null || done_
+# dmalis/shepherdr#847: a Claude in Full access asks only its questions here, through a PreToolUse hook on its question
+# tool (a PermissionRequest hook would switch off the developer's CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS:
+# shepherdr-task's launch.py ask_hooks). Claude shows no prompt of its own while it runs, so nothing is answered in the
+# terminal meanwhile; the card's answer (a PermissionRequest decision, core/asks.js) goes back in PreToolUse's words, and
+# no decision (Answer in terminal) lets Claude ask in its terminal.
+pre=0
+grep -q '"hook_event_name" *: *"PreToolUse"' "$req" 2>/dev/null && pre=1
+as_pre() {
+  if command -v jq >/dev/null 2>&1; then
+    jq -c '.hookSpecificOutput.decision // empty | select(.behavior == "allow" or .behavior == "deny")
+      | {hookSpecificOutput: ({hookEventName: "PreToolUse", permissionDecision: .behavior}
+        + (if .behavior == "allow" then (if .updatedInput then {updatedInput: .updatedInput} else {} end)
+           else {permissionDecisionReason: (.message // "")} end))}'
+  else
+    python3 -c 'import json, sys
+try:
+    d = json.load(sys.stdin)["hookSpecificOutput"]["decision"]
+except Exception:
+    sys.exit(0)
+o = {"hookEventName": "PreToolUse", "permissionDecision": d.get("behavior")}
+if o["permissionDecision"] == "allow" and d.get("updatedInput"):
+    o["updatedInput"] = d["updatedInput"]
+elif o["permissionDecision"] == "deny":
+    o["permissionDecisionReason"] = d.get("message") or ""
+if o["permissionDecision"] in ("allow", "deny"):
+    print(json.dumps({"hookSpecificOutput": o}))'
+  fi
+}
 # Codex's request (its turn_id): how long a card may go unread before Codex asks in its terminal.
 unseen=-1
 # dmalis/shepherdr#670: how long the card waits, in seconds, as the hook's timeout in the CLI's settings: Claude
@@ -149,7 +178,7 @@ i=0
 while [ "$(( $(date +%s) - began ))" -lt "$limit" ]; do
   if [ -f "$ans" ] && mv "$ans" "$ans.got" 2>/dev/null; then
     # its receipt (ans/<id>.json.sent) only once the answer is written to the CLI: what the app counts as delivered
-    cat "$ans.got" 2>/dev/null && mv "$ans.got" "$ans.sent" 2>/dev/null
+    if [ "$pre" = 1 ]; then as_pre < "$ans.got"; else cat "$ans.got"; fi 2>/dev/null && mv "$ans.got" "$ans.sent" 2>/dev/null
     done_
   fi
   if [ "$unseen" -ge 0 ] && [ ! -f "$seen" ] && [ "$i" -ge "$unseen" ]; then
@@ -157,7 +186,7 @@ while [ "$(( $(date +%s) - began ))" -lt "$limit" ]; do
   fi
   if [ "$watch" = 1 ]; then
     case "$(status)" in
-      blocked) armed=1 ;;
+      blocked) [ "$pre" = 1 ] || armed=1 ;;   # a PreToolUse hook's agent shows no prompt of its own to answer
       gone) ended "Agent stopped" ;;
       working|idle|done) [ "$armed" = 1 ] && ended "$(how answered)" ;;
     esac

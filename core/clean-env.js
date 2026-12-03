@@ -4,10 +4,11 @@
 // saving off ("inherited CLAUDE_CODE_CHILD_SESSION marker", the web Chat can't find the conversation) and skips the
 // folder-trust prompt. hc can only add variables, never remove them, so each launch starts with this shell line:
 // it unsets CLAUDECODE, CLAUDE_PID and CLAUDE_CODE_*, keeping the person's own Claude Code config
-// (CLAUDE_CODE_USE_BEDROCK, _SKIP_*, _DISABLE_*, _OAUTH_TOKEN…, and CLAUDE_CONFIG_DIR, which never matches).
+// (CLAUDE_CODE_USE_BEDROCK, _SKIP_*, _DISABLE_*, _OAUTH_TOKEN…, dmalis/shepherdr#847: Full access's
+// _EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS, and CLAUDE_CONFIG_DIR, which never matches).
 // POSIX sh (sed -E and grep -E work on GNU and macOS). The same line is in shepherdr-task (launch.py CLEAN_ENV) and
 // mods/coordinator/restart.sh; test/test_repo.py keeps them equal.
-export const CLEAN_ENV = `for v in $(env | sed -nE 's/^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_[A-Za-z0-9_]+)=.*/\\1/p' | grep -vE '^CLAUDE_CODE_(USE|SKIP|DISABLE|ENABLE|MAX|OAUTH|CLIENT|API)_'); do unset "$v"; done;`;
+export const CLEAN_ENV = `for v in $(env | sed -nE 's/^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_[A-Za-z0-9_]+)=.*/\\1/p' | grep -vE '^CLAUDE_CODE_(USE|SKIP|DISABLE|ENABLE|MAX|OAUTH|CLIENT|API|EVEN_MORE_DANGEROUSLY)_'); do unset "$v"; done;`;
 
 // Where agent CLIs install, after the holder's own PATH (which keeps its order): a holder started over ssh, as on a
 // linked Mac, has only /usr/bin:/bin:/usr/sbin:/sbin, and claude's native installer, hc and shepherdr-task live in

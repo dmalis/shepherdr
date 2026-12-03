@@ -2819,3 +2819,121 @@ class CommandLineWords(unittest.TestCase):
         self.assertEqual(len(self.th.sends()), before, "nothing sent to the Assistant again")
         with open(os.path.join(self.th.store, ".feedback.json")) as f:
             self.assertEqual(json.load(f)["problems"]["abc1234567"], row, "read only")
+
+
+class FullAccessAsksOnlyItsQuestions(unittest.TestCase):
+    """dmalis/shepherdr#847 (layer 11): Claude Code ignores the developer's CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS
+    while any PermissionRequest hook is set (code.claude.com/docs/en/permission-modes; reproduced with Claude Code
+    2.1.336). Every Claude agent Shepherdr starts carries its question hook in its own launch settings (the person's
+    settings file no longer holds one): Full access only a PreToolUse hook on its question tool, so its questions keep
+    their card; every other mode the PermissionRequest hook, so its prompts keep reaching Needs you. Checked on each
+    start path: a worker's start, resume, restart and carry-over, an Assistant's start, restart and carry-over."""
+
+    MODES = ("manual", "auto", "acceptEdits", "plan", "bypassPermissions")
+
+    @staticmethod
+    def hooks(argv):
+        return json.loads(argv[argv.index("--settings") + 1]).get("hooks", {})
+
+    def assertAsks(self, argv, full, who):
+        """argv carries Shepherdr's question hook as its mode wants it, and only that one."""
+        hooks = self.hooks(argv)
+        ours = lambda c: " _allow --command " in c or "SHEPHERDR_ASK_CHAINED=1 " in c   # noqa: E731
+        asks = [h["command"] for e in hooks.get("PermissionRequest", []) for h in e["hooks"]]
+        pre = [(e.get("matcher"), h["command"], h["timeout"]) for e in hooks.get("PreToolUse", []) for h in e["hooks"]]
+        if full:
+            self.assertEqual(asks, [], f"{who}: no PermissionRequest hook switches the developer's variable off")
+            self.assertEqual([(m, ours(c), t) for m, c, t in pre], [("AskUserQuestion", True, 86400)], who)
+        else:
+            self.assertEqual([ours(c) for c in asks], [True], who)
+            self.assertEqual(pre, [], who)
+
+    def test_a_workers_start_resume_and_restart_in_each_mode(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        import shepherdr_task.launch as L
+        from shepherdr_task import settings
+        tree, tmp, ran = tempfile.mkdtemp(), tempfile.mkdtemp(), []
+
+        def run(argv, *a, **k):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"address": "t9"}), "")
+        s = SimpleNamespace(key=lambda t: "dev#6", dirty=False)
+        task = {"id": 6, "title": "fake", "agents": []}
+        with mock.patch.object(L, "run", run), mock.patch.object(L, "folder_for", lambda s, t: tree), \
+                mock.patch.object(L.task_tmp, "ensure", lambda s, t: tmp), mock.patch.object(L, "mcp_wrap", lambda a, f: a), \
+                mock.patch.object(L, "agent_name", lambda *a: "dev-6-fake"), mock.patch.object(L, "track", lambda *a: None), \
+                mock.patch.object(L, "coordinator_tab", lambda a: None), mock.patch.object(L, "in_shell", lambda a: a), \
+                mock.patch.object(L, "low_priority", lambda a, n: a), mock.patch.object(L, "clean_env", lambda a: a), \
+                mock.patch.object(L, "guard_argv", lambda a: a):
+            for mode in self.MODES:
+                first = settings.argv_for({"agent": "claude", "model": "opus", "perm": mode})
+                L.launch(s, task, first, "sp1", message="the brief")
+                started = ran[-1][ran[-1].index("claude"):-1]
+                L.launch(s, task, first, "sp1", resume=L.resume_argv(started, "S1", tree))
+                resumed = ran[-1][ran[-1].index("claude"):]
+                for who, argv in (("start", started), ("resume", resumed)):
+                    self.assertAsks(argv, mode == "bypassPermissions", f"{mode} {who}")
+                # switched to the other side of Full access (shepherdr-task switch: the live --settings kept)
+                other = "auto" if mode == "bypassPermissions" else "bypassPermissions"
+                L.launch(s, task, [*settings.argv_for({"agent": "claude", "perm": other}), "--settings",
+                                   started[started.index("--settings") + 1]], "sp1")
+                self.assertAsks(ran[-1][ran[-1].index("claude"):], other == "bypassPermissions", f"{mode} -> {other}")
+
+    def test_a_carried_over_worker_and_assistant_in_each_mode(self):
+        from shepherdr_task import carry_over, launch, settings
+        for mode in self.MODES:
+            full = mode == "bypassPermissions"
+            argv = launch.own_argv(settings.argv_for({"agent": "claude", "model": "opus", "perm": mode}))
+            worker = {"argv": ["env", "X=1", *argv, "the brief"], "labels": {"shepherdr.task": "dev#6"}}
+            again, _ = carry_over.resume_command(worker, {"session": "S1", "kind": "claude"})
+            self.assertAsks(again, full, f"{mode} worker")
+            assistant = {"argv": ["sh", "-c", "x", *settings.argv_for({"agent": "claude", "perm": mode})], "labels": {}}
+            again, _ = carry_over.resume_command(assistant, {"session": "S2", "kind": "claude"})
+            self.assertAsks(again, full, f"{mode} Assistant")
+            # resumed again: still one, the same
+            twice, _ = carry_over.resume_command({**assistant, "argv": again}, {"session": "S3", "kind": "claude"})
+            self.assertEqual(self.hooks(twice), self.hooks(again), mode)
+        # started before this change, with its PermissionRequest hook, in Full access: resumed without it
+        allow = {"type": "command", "command": "/x/python3 /x/shepherdr-task _allow --command /x/shepherdr-task", "timeout": 86400}
+        mine = {"hooks": [{"type": "command", "command": "my-own-hook"}]}
+        old = json.dumps({"fastMode": True, "hooks": {"PermissionRequest": [{"hooks": [allow]}], "Stop": [mine]}})
+        worker = {"argv": ["claude", "--dangerously-skip-permissions", "--settings", old], "labels": {"shepherdr.task": "dev#6"}}
+        again, _ = carry_over.resume_command(worker, {"session": "S4", "kind": "claude"})
+        self.assertAsks(again, True, "an older Full access worker")
+        st = json.loads(again[again.index("--settings") + 1])
+        self.assertEqual((st["fastMode"], st["hooks"]["Stop"]), (True, [mine]), "the rest of its settings kept")
+
+    def test_an_assistants_start_and_restart_in_each_mode(self):
+        # every Assistant start (the service's, through vision start's eval) and restart (revive) runs assistant_ask_wait
+        from shepherdr_task import launch, settings
+        for mode in self.MODES:
+            argv = ["sh", "-c", "x", "shepherdr", *settings.argv_for({"agent": "claude", "model": "opus", "perm": mode})]
+            out = launch.assistant_ask_wait(argv)
+            self.assertEqual(out[:4], argv[:4])
+            self.assertAsks(out, mode == "bypassPermissions", mode)
+            self.assertEqual(launch.assistant_ask_wait(out), out, f"{mode}: once")
+        # Codex never gets Claude's hooks
+        codex = settings.argv_for({"agent": "codex", "perm": "full"})
+        self.assertEqual(launch.assistant_ask_wait(codex), codex)
+
+    def test_a_reviewer_is_refused_never_asked(self):
+        # don't-ask mode never runs a PermissionRequest hook (reproduced: a refused Bash call ran none), so a reviewer
+        # carries no question hook and never needed the settings file's copy
+        from shepherdr_task import settings
+        argv = shlex.split(settings.reviewer_command("claude", model="opus", effort="high", fast=True))   # a shell line
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "dontAsk")
+        if "--settings" in argv:
+            self.assertNotIn("ask-hook", argv[argv.index("--settings") + 1])
+            self.assertNotIn("_allow", argv[argv.index("--settings") + 1])
+
+    def test_an_agents_start_keeps_the_developers_variable(self):
+        # the launch's clean line drops a parent session's markers, never the developer's own Claude Code config
+        from shepherdr_task import launch
+        env = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "CLAUDECODE": "1", "CLAUDE_CODE_CHILD_SESSION": "1",
+               "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS": "1", "CLAUDE_CODE_USE_BEDROCK": "1"}
+        out = subprocess.run(launch.clean_env(["env"]), env=env, stdout=subprocess.PIPE, universal_newlines=True, check=True).stdout
+        names = {line.split("=", 1)[0] for line in out.splitlines()}
+        self.assertIn("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", names)
+        self.assertIn("CLAUDE_CODE_USE_BEDROCK", names)
+        self.assertFalse({"CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"} & names)
