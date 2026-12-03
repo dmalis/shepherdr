@@ -116,9 +116,9 @@ class Table(Base):
     def test_who_may_not_settle_is_refused(self):
         self.ask()
         with self.assertRaises(outbox.Refused) as e:
-            self.settle(pick="rename", may_settle=lambda conversation, caller: caller == DEV)
+            self.settle(pick="rename", may_settle=lambda conversation, caller, copy: caller == DEV)
         self.assertEqual(e.exception.reason, Refusal.NOT_ALLOWED)
-        self.assertEqual(self.settle(pick="rename", by=DEV, may_settle=lambda c, caller: caller == DEV)["state"], "closed")
+        self.assertEqual(self.settle(pick="rename", by=DEV, may_settle=lambda c, caller, copy: caller == DEV)["state"], "closed")
 
     def test_staff_never_settles_and_an_unknown_id_is_refused(self):
         self.ask()
@@ -212,7 +212,7 @@ class HandUp(Base):
         self.assertEqual(again, c, "a retry is the first result")
 
     def test_2_a_take_back_one_member_refuses_settles_nothing(self):
-        def may(conversation, caller):
+        def may(conversation, caller, copy):
             return conversation != Q8 or caller == DEV   # Who decides leaves SHOP-8's question to the developer
         with self.assertRaises(outbox.Refused) as e:
             self.settle("hand-up:shop:1", how="withdrawn", words="Keep it", by=ASSISTANT, may_settle=may)

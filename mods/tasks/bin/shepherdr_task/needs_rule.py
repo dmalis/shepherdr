@@ -14,6 +14,7 @@ AUTHORITY = tuple(RULE["authority"])
 _ROW1, _UP = RULE["rows"]["1"], RULE["rows"]["2"]["up"]
 _DEFAULTS = {k: declared_row(k) for k in AUTHORITY}
 _SETTLE = {int(k): v for k, v in RULE["settle"].items() if k.isdigit()}
+_BY_SOURCE = {k: v for k, v in RULE["settle"]["sources"].items() if k != "about"}
 # the facts' names for the two switches the table reads (needs.ts's RuleFacts)
 _FACT = {"ban-risk": ("banRisk", "tasks.ban_risk"), "review-not-green": ("reviewNotGreen", "tasks.review_not_green")}
 
@@ -52,11 +53,12 @@ def may_settle(need, caller, authority):
              "decides": _declared(authority, "tasks.decides"), "banRisk": _declared(authority, "tasks.ban_risk"),
              "reviewNotGreen": _declared(authority, "tasks.review_not_green")}
     row = (rule(facts) or {"row": 4})["row"]
-    who = list(_SETTLE[4 if row == 2 else row])
+    own = _BY_SOURCE.get(need.get("source"))   # a hand-up's card: its kind says who answers it, whatever its row
+    who = list(own or _SETTLE[4 if row == 2 else row])
     pos = caller.get("position")
     because = (None if pos == Position.DEVELOPER else "staff" if pos == Position.STAFF else "shepherdr" if pos == Position.SHEPHERDR
                else "other-space" if not caller.get("space") or caller.get("space") != need.get("space")
-               else None if Position.ASSISTANT in who else "developer-only" if row == 1 else "who-decides")
+               else None if Position.ASSISTANT in who else "developer-only" if row == 1 or own else "who-decides")
     return {"may": because is None, "who": who, "because": because}
 
 

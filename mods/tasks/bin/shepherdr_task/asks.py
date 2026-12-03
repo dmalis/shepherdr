@@ -237,7 +237,10 @@ def cmd_answer(args):
             w = wait_record.open_wait(t)
             a = t.get("ask") if isinstance(t.get("ask"), dict) else None
             from .landing import answer_refused
-            no = answer_refused(s, t, a, args, land is None)   # dmalis/shepherdr#730: whose, and how
+            from . import settlement
+            settling = settlement.on()
+            # dmalis/shepherdr#730: whose, and how; with settlement on, whose is may_settle's, asked by settle below
+            no = answer_refused(s, t, a, args, land is None, person=not settling)
             if no:
                 raise Fail(no)
             at = now()
@@ -254,6 +257,15 @@ def cmd_answer(args):
                     raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
                 if wait_record.answered(w):
                     raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+            if settling:
+                # layer 10c: whether the caller may settle it, from the store's copy as it stands, before the answer
+                # does anything (its decision kept, its words staged); settle decides again below, last
+                from .vision_hold import by_person
+                person = by_person(args)
+                settlement.check(s, t, args.wait, me, person)
+                said = ("Land: " + str(land) if land is not None else "Follow-up" if follow is not None else
+                        "Review more" if more else f"Final check: {final}" if final is not None else "")
+                said = " ".join(x for x in (said, text) if x)
             notice, want = None, (None, None)
             # dmalis/shepherdr#617: the decision (a round's grant, or the cap's hand-up; Final check the person's) is
             # checked and kept before the wait is answered: a refusal leaves it open and answerable
@@ -310,13 +322,21 @@ def cmd_answer(args):
             s.dirty = True
             worker = None if crashed or line else worker_of(s, t)
             by = f"assistant:{t.get('space') or ''}" if me.get("shepherdr.role") == "coordinator" else "developer"
+            if settling:
+                # layer 10c: settle decides, last, once every check above passed: asking may_settle in its own
+                # transaction on the store's copy. A refusal leaves today's record unsaved and its staged words unsent
+                # (answer_first: they go only once this save holds their token); the same command again after a
+                # failed save of this list is settle's first result, and finishes it
+                settlement.answer(s, t, args.wait, how, said, me, person)
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
     from .answer_first import read_back
     read_back(lambda: open_store(args, wait=LOCK_WAIT), args.id, want)
-    # layer 9b: settle computes beside this path (safe-delivery on), every difference logged; the cutover is layer 10's
-    from .settle_shadow import answered as shadow
-    shadow(ref, args.wait, how, None if settled else text, by)
+    # layer 9b: settle computes beside this path (safe-delivery on), every difference logged; with settlement on
+    # (layer 10c) settle decided above, so there is nothing to shadow
+    if not settling:
+        from .settle_shadow import answered as shadow
+        shadow(ref, args.wait, how, None if settled else text, by)
     # layer 9d: its Assistant answered by the ask's id, so its question reached it (evidence 3, cited: outbox.confirm);
     # the person's own answer from their shell is no evidence the Assistant had it
     if me.get("shepherdr.role") == "coordinator":

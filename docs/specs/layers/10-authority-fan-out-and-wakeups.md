@@ -16,7 +16,7 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 |---|---|---|---|
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
 | **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
-| **10c** | Settlement's cutover behind `settlement` (off): every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; the tray, voice and Radar to `needsOf`; the rollback after writes | 9b, 9c, 10b | once 9b and 9c merge |
+| **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows, the switch-on proof | 9b, 10b | part 1: this pull request; part 2 next |
 | **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | last |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
@@ -257,11 +257,100 @@ and `test_assistant_decides`'s switch-off case). On:
   proofs) need a core each and a channel's tag; they run with 10c's switch-on proof, where settles first read the
   copy. Serve from's boundary path is covered by the guard only (its script needs a real core).
 
+## Part 10c, part 1: every answer through settle
+
+Cut in two (the Assistant's answer, 2026-12-03): this part moves the answers, part 2 the three readers. Behind the
+layer's switch, `settlement` (off): **off, every answer path is as before** (`TheAnswerCommand.test_switched_off_…`).
+
+### One path: `settlement.py`
+
+- **Where every answer goes in:** `shepherdr-task answer` is the one command every answer reaches today: the page's
+  cards and the landing card (`service/actions.ts`, `--land`), voice (its `answer` action, the same route), the
+  Assistant's own answers, `--follow-up`, `--review-more` and `--final-check`. With the switch on it asks
+  `settlement.check` after today's checks that the wait is open and a reply (their words stay), before the answer does
+  anything (its decision checked and kept, its words staged): a refusal stops it there, nothing written. Then
+  `settlement.answer` settles **last**, still in the list's lock, once every check of the decision passed, so an
+  answer refused by its own decision's check (a `--follow-up` with nothing to move) never closes the conversation
+  (the review round's first blocker). A settle refused there leaves today's record unsaved and its staged words
+  unsent (they go only once the list's save holds their token, answer_first). A settle that commits and a list save
+  that then fails: the worker's `wait-for` reads the store's answer (9b), and the same command again is settle's
+  first result and finishes it. Today's wait record carries the answer to its worker until 10d moves the sends.
+- **`answer(s, t, wait, how, words, labels, by_person)`:** `authority.ready()` first (a copy behind the file is
+  refused, `BEING_APPLIED`, and caught up for the next try), and again inside settle's transaction (`settle`'s
+  `ready`, `authority.current`): a save whose copy didn't commit (`NotConfirmed`) after `ready()` said yes is never
+  read as the old value (the round's third blocker); the wait recorded as its question if it isn't
+  (`record_wait`, the migration of one wait); then `outbox.settle`, whose `may_settle` is asked inside settle's
+  transaction with the authority copy read on the same connection (`authority_copy(db=…)`), resolved for the task as
+  `settings.settings_for` resolves the file, then the task's own value. So a switch changed while a wait is open holds
+  from then (edge case 3), and a settle commits wholly before a revocation's save or after it under the new value.
+- **The caller** is the caller check's: the developer by their own shell or card (`vision_hold.by_person`), an
+  Assistant by its terminal's labels, **its space from its labels, never from the task it answers** (8g: another
+  space's Assistant is refused by id), staff and anything that can't be told apart refused. A refusal names who may
+  settle it (`needs_rule.refusal_words`), also when the contract refuses the sender before `may_settle` is asked.
+- **The need's facts** (`need_of`, one or two needs, each must let the caller): a review decision Herdr asked (the
+  ask's `review`: a round, a follow-up, Final check) is a `decision`, so Who decides reads it as it stands now (the
+  round's second blocker: Who decides saved as the developer while it was open); one kept for the developer when it
+  was asked (the ask's `person`, #730) is also the `review-not-green` hold, read as its switch stands now; every other
+  reply wait (a worker's typed ask, an inferred wait, a landing decision request) is a `wait`, handed up or not. A
+  worker's own ask is no decision here: today it asks its Assistant only what Who decides leaves to it. **Turned
+  down:** reading Who decides into every typed ask (row 3), which would refuse the Assistant answers it gives today
+  with no switch saying so; and a landing request as a decision (Merge, not Who decides, decides a landing:
+  `landing.py`'s own gates, as today).
+- **Once:** the same answer again is the first result (#731); another is refused naming what won ("already settled
+  by …"). The answer command's own "answered already" check comes first and keeps its words.
+- **The 9b shadow** is not run with the switch on: settle decided.
+
+### A hand-up's own card is the developer's
+
+10a's follow-up: `needs-rule.json`'s `settle.sources` names a source whose own kind says who may answer it, whatever
+row it reads: a hand-up's card (kinds.json's hand-up resolves only by the developer). Each question it covers keeps
+its own row, so with Who decides the Assistant, the Assistant still settles a covered question (its take-back), while
+an answer on the card itself is the developer's. Both readers, played from `may-settle.cases.json` (four cases).
+
+### The open waits migrated
+
+`migrate()` (`shepherdr-task _settlement-migrate`, run when the switch is turned on) records every open reply wait of
+every task as its question, under its natural key (`question:<task>:<wait>`), in the very shape a typed ask records
+itself (`ask_outbox.question_of`, one shape, the same bytes), each once: run again, nothing new; a wait an ask
+recorded already is the same message; a wait answered already, its worker yet to move on, is no question. A wait it
+misses is recorded when it is answered.
+
+### The raw-compare rule for Need's words, in Needs' files
+
+`test_repo.ClosedSets.test_needs_own_files_compare_a_needs_words_through_its_enum`: the words only `Need` has (`yes`,
+`decision`, which layer 2 left out as everyday words) are a raw compare in Needs' own files (`needs_rule.py`,
+`settlement.py`, `may-settle.ts`, `needs.ts`); everywhere else they stay out. A word another set shares stays the
+ratchet's.
+
+### The guard (`SettlementGuard`, widened)
+
+Only `settlement.py` asks `needs_rule.may_settle`; today's answer write (`wait_record.settle_answered`) is made only by
+the answer command, after `settlement.answer`, and by `overrides.settle_stale` (a hold gone: a clear, never a settle).
+
+### Proof (`test/test_settlement.py`)
+
+Its own Assistant settles, another space's and staff are refused with who may; the developer's hold is theirs, then
+the Assistant's once the switch is turned off while the wait is open, and the other way round; a task's own value is
+read; a copy behind the file refuses once and goes next; the same answer again, another told what won; the migration
+of a populated set (a typed ask, an inferred wait, a conflict, an answered wait), each once and answerable once; the
+answer command through settle, refused before today's record, untouched with the switch off. An answer reaching its
+asker with the Assistant down: the closing is the store's, to the worker, pending until delivered (promise 6).
+
+### Left for part 2 and 10d
+
+- **Part 2:** the tray, voice and Radar read `needsOf` (their shadows first), and the switch-on proof live (with 10b's
+  synced revocation and the Stable peer's fence on two throwaway cores).
+- **From the review round, below the bar:** a question recorded before its task moved space still names the old
+  Assistant, so the new one is refused by the contract until 10d's reconciliation carries open questions with a move.
+- **10d:** the hand-up card recorded in the store with the sends, so `alert --settled` (the take-back) goes through
+  settle too; today it closes the task lists' records only, after each covered question was answered through settle.
+  A wait Shepherdr clears (`overrides.settle_stale`, a hold gone) closes its stored question by reconciliation.
+
 ### Must-adds, each to its test or its part
 
 | Item (#834, rebuild.md) | Where |
 |---|---|
-| 8a every answer path checked against the wait's owner (#750, #274) | The rule: `may-settle.cases.json` (staff, Shepherdr, another space, row 1, row 3); every path through it: 10c |
+| 8a every answer path checked against the wait's owner (#750, #274) | The rule: `may-settle.cases.json` (staff, Shepherdr, another space, row 1, row 3); every path through it: 10c part 1 (`test_settlement`, `SettlementGuard`) |
 | 8b hold and release fan out to a scope once; a hold beyond its one task (from layer 2) | `fan-out.json`'s hold and resume cases; the shape: `control.json`'s project hold |
 | 8c one open wait per cause | `fan-out.json`'s stall renewal |
 | 8d setting news wakes only who it concerns | `fan-out.json`'s setting cases (concerns, scope); `setting` is next-turn in kinds.json, so it never starts a turn |
@@ -272,13 +361,13 @@ and `test_assistant_decides`'s switch-off case). On:
 | 8i each promise's failure state checked after every module (#438, #595, #696) | 10d, with the live paths |
 | 8j main-moved heads-ups held | Covered: the contract's held reach (`control.json`); `fan-out.json`'s same cause |
 | 8k a wake only if idle (#741) | 9c's send gate (the contract's delivery class says wake; the gate types it only to a resting agent) |
-| The raw-compare rule for `need`'s words, `yes` and `decision`, scoped to Needs' files (from layer 2) | 10c, where those files change |
+| The raw-compare rule for `need`'s words, `yes` and `decision`, scoped to Needs' files (from layer 2) | 10c part 1: `ClosedSets.test_needs_own_files_compare_a_needs_words_through_its_enum` |
 | Edge case 3: settlement authority never outlives its switch | The rule stores nothing (the revoked case in `may-settle.cases.json`); the boundary: 10b |
 | Edge case 6: quiet tests and builds keep their protection in the stall table | 10d |
 | The developer's words on workers and the Assistant (#834, 2026-12-02): a worker's question goes to its Assistant first, a worker never addresses the developer, the developer may be brought to a worker by the Assistant | The contract's `staff-never-to-developer` (layer 2); `may_settle` refuses staff; being brought to a worker: 10c's answer paths |
 | Who decides covers what it covers; an Assistant may set a task's Review, rounds and proof, listed on the Start card and hand-in; #920's items | `may_settle` reads Who decides live; who may set Review, rounds and proof on one authority record, with #920's must-keeps: 10b part 2 (`authority.may_set`, `test/test_assistant_decides.py`); the reviewer-fallback items: layer 13 |
-| #928's project-setting request under Needs you | 10c (an `override` need, row 1: `developer-only` here) |
-| #883's must-keeps (Needs you holds only what is the developer's; the hand-up group's take-back) | Unchanged here; 10c moves those paths onto `settle` and keeps each test |
+| #928's project-setting request under Needs you | 10c part 2, with the readers (an `override` need, row 1: `developer-only` in the rule already) |
+| #883's must-keeps (Needs you holds only what is the developer's; the hand-up group's take-back) | Unchanged: their tests pass as they are (the switch off); the landing answer goes through `settle` in 10c part 1, Needs you's reader in part 2, the take-back with the hand-up card's record in 10d |
 | Proof: the settle under a revocation, the synced revocation, the Stable peer's fence, the crash between save and copy, the keeper's stale whole file | 10b |
-| Proof: the cutover (every open wait migrated and answerable once, the readers' shadows clean, a card pinned until answered, an answer reaching its asker with the Assistant down) | 10c |
+| Proof: the cutover (every open wait migrated and answerable once, the readers' shadows clean, a card pinned until answered, an answer reaching its asker with the Assistant down) | 10c: the migration, answerable once, and the answer to its asker in part 1 (`test_settlement`); the readers' shadows and the pinned card in part 2 |
 | Proof: one answer wakes every eligible recipient, a dropped wake recovered by the sweep and counted, the budget table on a recorded day; numbers | 10d |
