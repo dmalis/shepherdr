@@ -24,6 +24,7 @@ import { AgentState } from "../web/shared/protocol-gen.ts";
 import { agentState } from "./agent-state.ts";
 import { boxText, inBox } from "../core/send.js";
 import { dialogOpen } from "../core/screens.js";
+import { kindOf } from "../core/chat-reader.js";
 import { DATA } from "./paths.ts";
 import { save } from "./saves.ts";
 
@@ -31,8 +32,11 @@ import { save } from "./saves.ts";
 export type Held = "exact" | "marked" | "edited";
 /** one app send watched. prior: the log's last item with the same words before it went (priorIn), so an earlier
  *  message of the same words, answered, never counts for this one. seen: the first look that found it in the box; left: shown as Not sent since then;
- *  submitted: when Shepherdr pressed its Enter (once); discarded: the developer's Discard */
-export type Watched = { addr: string; kind: string; cid: string; body: string; text: string; at: number; prior?: string; seen?: number; left?: { since: number; held: Held; busy: boolean }; submitted?: number; discarded?: number };
+ *  submitted: when Shepherdr pressed its Enter (once); discarded: the developer's Discard; logOnly (layer 12e): only its
+ *  log's receipt is looked for (a started agent's first message, one a restart found may have gone in): never Entered,
+ *  cleared, marked Not sent nor holding a later send, as the box may hold the developer's own new words; its kind ("":
+ *  not known yet) is read from its terminal once it is up */
+export type Watched = { addr: string; kind: string; cid: string; body: string; text: string; at: number; prior?: string; logOnly?: boolean; seen?: number; left?: { since: number; held: Held; busy: boolean }; submitted?: number; discarded?: number };
 /** what one look saw: the box (null: none shows, undefined: unreadable), the agent's word, a dialog of its own open,
  *  whether its log has an answer after the message */
 export type Look = { box: string | null | undefined; state: AgentState; dialog: boolean; replied: boolean };
@@ -52,6 +56,8 @@ export const KEEP = 24 * 60 * 60_000;
 /** The rule for one watched send at one look. Pure. */
 export function judge(w: Watched, look: Look, now: number): Verdict {
   if (look.state === AgentState.GONE) return Verdict.GONE;
+  // (12e: one watched for its log only: its receipt, else nothing to do at this look)
+  if (w.logOnly) return look.replied ? Verdict.TAKEN : Verdict.CLEAR;
   const held = look.box ? inBox(look.box, w.body) : null;
   if (look.replied && !held) return Verdict.TAKEN;
   if (look.box === undefined) return Verdict.UNKNOWN;
@@ -96,7 +102,7 @@ export class BoxWatch {
   bind(io: BoxIo) { this.io = io; }
 
   /** watch one app send that went in (its cid, the words typed, the words the developer wrote) */
-  watch(addr: string, kind: string, s: { cid: string; body: string; text: string; at: number; prior?: string }) {
+  watch(addr: string, kind: string, s: { cid: string; body: string; text: string; at: number; prior?: string; logOnly?: boolean }) {
     this.restore();
     const was = this.list.find((w) => w.cid === s.cid);
     this.list = [...this.list.filter((w) => w.cid !== s.cid), { addr, kind, ...s, ...(was?.prior !== undefined && s.prior === undefined ? { prior: was.prior } : {}) }];
@@ -123,7 +129,7 @@ export class BoxWatch {
     const now = this.io?.now() ?? Date.now();
     let found = false;
     for (const w of this.list) {
-      if (w.addr !== addr || w.cid === cid || !inBox(boxText(screen, w.kind), w.body)) continue;
+      if (w.addr !== addr || w.cid === cid || w.logOnly || !inBox(boxText(screen, w.kind), w.body)) continue;
       found = true;
       w.seen ??= now;
     }
@@ -132,6 +138,14 @@ export class BoxWatch {
   }
   /** the log's receipt to keep with a send about to go (priorIn) */
   priorOf(addr: string, text: string) { return priorIn(this.io?.items(addr), text); }
+  /** 12e: its log's position now, as a receipt to keep: {prior} (none: no earlier message of these words), or null
+   *  when its log can't be read now (then no later message can be told apart from an earlier one) */
+  positionOf(addr: string, text: string): { prior?: string } | null {
+    const items = this.io?.items(addr);
+    if (!Array.isArray(items)) return null;
+    const prior = priorIn(items, text);
+    return prior ? { prior } : {};
+  }
   /** what the chat shows of this agent's left words: a page is told when it changes */
   markOf(addr: string): string {
     return JSON.stringify(this.leftOf(addr).map((w) => [w.cid, w.left?.since ?? null, w.left?.held ?? null, !!w.left?.busy, !!w.discarded]));
@@ -165,6 +179,9 @@ export class BoxWatch {
         const ws = this.list.filter((w) => w.addr === addr && !(w.discarded && !w.left));
         if (!ws.length) continue;
         const k = io.terminal(addr);
+        // (12e: a started agent's kind, once its terminal is known; until then it waits)
+        for (const w of ws) if (!w.kind) w.kind = kindOf(k) ?? "";
+        if (ws[0].kind !== "claude" && ws[0].kind !== "codex") continue;
         const word = agentState(k ?? null);
         const screen = word.state === AgentState.GONE ? undefined : await this.screen(addr);
         const box = screen === undefined ? undefined : boxText(screen, ws[0].kind);
@@ -327,7 +344,8 @@ export function loggedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at
   return i >= 0 && !(w.prior && idOf(items![i]) === w.prior);
 }
 /** Layer 12c: the log's message that counts for this send holds exactly its words (what was typed, or the developer's
- *  own words), not only its first ones: the receipt Delivery records as taken. */
+ *  own words), not only its first ones: the receipt Delivery records as taken. (12e: a started agent's first message
+ *  is watched with what its start typed, its template's words and the developer's, as its body: exactly that.) */
 export function wholeIn(items: any[] | undefined, w: Pick<Watched, "text" | "body" | "at" | "prior">): boolean {
   const i = lastSaid(items, w.text, w.at - CLOCKS);
   if (i < 0 || (w.prior && idOf(items![i]) === w.prior)) return false;

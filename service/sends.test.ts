@@ -8,9 +8,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
 import { Hub } from "./hub.ts";
-import { act, forgetHeld, MAY_HAVE_GONE } from "./actions.ts";
+import { act, firstWhenIdle, forgetFirsts, forgetHeld, MAY_HAVE_GONE } from "./actions.ts";
 import { forgetAll } from "./send-once.ts";
-import { boxWatch, wholeIn } from "./box-watch.ts";
+import { boxWatch, judge, wholeIn } from "./box-watch.ts";
+import { AgentState } from "../web/shared/protocol-gen.ts";
 import { recipientOf, Sends, sends } from "./sends.ts";
 import { appHome } from "./paths.ts";
 import { spawnSync } from "./spawn.ts";
@@ -19,6 +20,9 @@ setDefaultTimeout(30_000);
 const TASK = join(import.meta.dir, "..", "mods", "tasks", "bin", "shepherdr-task");
 const SPACE = { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1", "shepherdr.space": "sp1", "shepherdr.agent": "codex" };
 const IDLE = "● ready\n────\n› \n────\n";
+/** the Assistant's template as herdr-core keeps it: its words go before the developer's first message */
+const TEMPLATE = "---\nname: assistant\ndescription: The Assistant\ncommand: codex\n---\nYou are the Assistant.\n";
+const FIRST = (task: string) => `You are the Assistant.\n\n${task}`;
 const RESTING: any = { address: "t1", state: "live", agent: "codex", argv: ["codex"], foreground: { name: "codex", argv: ["codex"], pid: 10 }, status: { state: "idle", app: "codex" }, turn: 1, labels: SPACE };
 
 const VARS = ["SHEPHERDR_HC", "SHEPHERDR_TASK_SETTINGS", "SHEPHERDR_HERDR_TASK", "SHEPHERDR_TASK_STORE", "SHEPHERDR_DATA"];
@@ -30,8 +34,9 @@ beforeAll(() => {
   const hc = join(dir, "hc");
   settings = join(dir, "settings.json");
   writeFileSync(join(dir, "screen"), IDLE);
-  // (put: a file copied to another machine lands at /remote/<its name>)
-  writeFileSync(hc, `#!/bin/sh\nif [ "$1" = read ]; then cat ${JSON.stringify(join(dir, "screen"))}; exit 0; fi\nif [ "$1" = put ]; then echo '{"path":"/remote/a.png"}'; exit 0; fi\necho "hc $1: not in this test" >&2\nexit 1\n`, { mode: 0o755 });
+  // (put: a file copied to another machine lands at /remote/<its name>; run: a new Assistant starts as run.json says,
+  // when a test wrote one)
+  writeFileSync(hc, `#!/bin/sh\nif [ "$1" = read ]; then cat ${JSON.stringify(join(dir, "screen"))}; exit 0; fi\nif [ "$1" = put ]; then echo '{"path":"/remote/a.png"}'; exit 0; fi\nif [ "$1" = run ] && [ -f ${JSON.stringify(join(dir, "run.json"))} ]; then cat ${JSON.stringify(join(dir, "run.json"))}; exit 0; fi\nif [ "$1" = machine ] && [ -f ${JSON.stringify(join(dir, "machines.json"))} ]; then cat ${JSON.stringify(join(dir, "machines.json"))}; exit 0; fi\necho "hc $1: not in this test" >&2\nexit 1\n`, { mode: 0o755 });
   process.env.SHEPHERDR_HC = hc;
   process.env.SHEPHERDR_TASK_SETTINGS = settings;
   process.env.SHEPHERDR_HERDR_TASK = TASK;
@@ -48,6 +53,9 @@ beforeEach(() => {
   process.env.SHEPHERDR_TASK_STORE = join(dir, `store-${++n}`);
   forgetAll();
   forgetHeld(true);
+  boxWatch.forget(true);
+  forgetFirsts(true);
+  rmSync(join(dir, "run.json"), { force: true });
   switchTo(true);
 });
 const switchTo = (on: boolean, also: string[] = []) => writeFileSync(settings, JSON.stringify({ everywhere: { plugins_on: [...(on ? ["conversations"] : []), ...also] } }));
@@ -75,6 +83,8 @@ function space(o: { asks?: boolean; refuse?: boolean; typing?: () => void } = {}
   (hub as any).client = {
     call: async (m: string, p: any) => {
       if (m === "terminal.get") return hub.terminals.get("t1");
+      // (12e: a new Assistant's start reads its template there; anything else a start runs goes)
+      if (m === "machine.exec") return { code: 0, stdout: Buffer.from(p.argv.join(" ").includes('cat "$dir/$1.md"') ? TEMPLATE : "").toString("base64"), stderr: "" };
       if (m === "terminal.read") return { text: IDLE };
       if (m === "terminal.send") {
         seenAtSend.push(store());
@@ -367,7 +377,8 @@ test("on: a message to an ended Assistant is recorded before it starts again, th
 
 test("on: an ended Assistant that couldn't start again, nor a fresh one: Not delivered, with why", async () => {
   const w = ended(null);
-  await expect(act(w.hub, { type: "send", chat: "p:sp1", text: "hello", cid: "e-2" }, w.compat)).rejects.toThrow();
+  // (12e, 12d's follow-up: a start that failed answers as a refusal, so the page shows Not delivered with Send again)
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "hello", cid: "e-2" }, w.compat)).toMatchObject({ ok: false, notSent: true });
   await sends.idle();
   expect(store()).toMatchObject([{ id: "chat:e-2", state: "failed", seen: "not-delivered" }]);
   expect(w.sent).toEqual([]);
@@ -445,5 +456,180 @@ test("review: a file message to an ended Assistant on another machine reaches it
     expect(store()).toMatchObject([{ id: "chat:e-3", state: "typed" }]);
   } finally {
     sends.there = null;
+  }
+});
+
+// ---- 12e: a started agent's first message reaches Delivered; 12d's follow-ups ---------------------------------------
+
+/** a space sp2 with no Assistant yet, beside sp1's: its first message starts one (t9) through hc run */
+function fresh(sent: { first_message: { sent: boolean } } = { first_message: { sent: true } }) {
+  const w = space();
+  w.compat.spaceList.push({ id: "sp2", machine: null, folder: "/srv/garden", assistant: null });
+  writeFileSync(join(dir, "run.json"), JSON.stringify({ address: "t9", ...sent }));
+  return w;
+}
+/** t9 came up, rests, and its log has `text` from the developer, then its answer */
+function answered(w: ReturnType<typeof space>, text: string) {
+  w.hub.terminals.set("t9", { ...RESTING, address: "t9" });
+  const now = Date.now();
+  w.compat.reader = (a: string) => (a === "t9" ? { conv: { items: [{ kind: "user", id: `u-${now}`, text, at: now }, { kind: "agent", id: "a1", text: "On it", at: now + 1 }] } } : null);
+}
+
+test("12e: a new space's Assistant: its first message is Delivered once its log shows it answered", async () => {
+  const w = fresh();
+  expect(await act(w.hub, { type: "send", chat: "p:sp2", text: "Plan the garden", cid: "f-1" }, w.compat)).toMatchObject({ ok: true, started: true, addr: "t9" });
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:f-1", state: "typed", seen: "not-yet-confirmed" }]);
+  answered(w, FIRST("Plan the garden"));
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:f-1", state: "taken", seen: "delivered" }]);
+});
+
+test("12e: a first message held for its Assistant's own screen is Delivered once its log shows it answered", async () => {
+  const w = fresh();
+  await sends.record("p:sp2", "f-2", "Plan the garden");
+  w.hub.terminals.set("t9", { ...RESTING, address: "t9", turn: 0 });
+  firstWhenIdle(w.hub, "t9", "Plan the garden", 50, "f-2");
+  await until(() => w.sent.length > 0);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:f-2", state: "typed" }]);
+  answered(w, "Plan the garden");
+  // (the service's watch reads this hub's terminals and logs from its first action on)
+  await act(w.hub, { type: "send-state", cid: "f-2" }, w.compat);
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:f-2", state: "taken", seen: "delivered" }]);
+});
+
+test("12e: off, a new Assistant starts as before, and nothing watches its log", async () => {
+  switchTo(false);
+  const w = fresh();
+  await act(w.hub, { type: "send", chat: "p:sp2", text: "Plan the garden", cid: "f-3" }, w.compat);
+  expect(boxWatch.get("f-3")).toBeUndefined();
+  expect(store()).toEqual([]);
+});
+
+test("12e: a new Assistant that didn't start is Not delivered, with Send again (a refusal), never Not yet confirmed", async () => {
+  const w = space();
+  w.compat.spaceList.push({ id: "sp2", machine: null, folder: "/srv/garden", assistant: null });
+  const r: any = await act(w.hub, { type: "send", chat: "p:sp2", text: "Plan the garden", cid: "f-4" }, w.compat);
+  expect(r).toMatchObject({ ok: false, notSent: true });
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:f-4", state: "failed", seen: "not-delivered" }]);
+  // Send again: the same message, started afresh
+  writeFileSync(join(dir, "run.json"), JSON.stringify({ address: "t9", first_message: { sent: true } }));
+  expect(await act(w.hub, { type: "send", chat: "p:sp2", text: "Plan the garden", cid: "f-4" }, w.compat)).toMatchObject({ ok: true, started: true });
+});
+
+test("12e: one the service stopped while typing (unknown) is still Delivered once its agent's log shows it", async () => {
+  const w = space();
+  working(w);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Fix the login page", cid: "s-14", hold: true }, w.compat);
+  restart();
+  const atTyping = join(dir, "held-at-typing-14.json");
+  const after = space({ typing: () => copyFileSync(HELD(), atTyping) });
+  // its log, read as it went: nothing of these words yet
+  after.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [] } } : null);
+  await act(after.hub, { type: "send-state", cid: "s-14" }, after.compat);
+  await until(() => after.sent.length > 0);
+  await sends.idle();
+  // the service stopped right there: nothing after the typing reached the disk
+  restart();
+  boxWatch.forget(true);
+  copyFileSync(atTyping, HELD());
+  const again = space();
+  const now = Date.now();
+  again.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [{ kind: "user", id: "u1", text: "Fix the login page", at: now }, { kind: "agent", id: "a1", text: "On it", at: now + 1 }] } } : null);
+  await act(again.hub, { type: "send-state", cid: "s-14" }, again.compat);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-14", state: "unknown" }]);
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-14", state: "taken", seen: "delivered" }]);
+  expect(again.sent).toEqual([]);
+});
+
+test("12e: a started agent's first message counts only as exactly what its start typed (its template's words, then the developer's)", () => {
+  const w = { text: "continue", body: FIRST("continue"), at: 1_000_000, prior: undefined };
+  const log = (text: string) => [{ id: "u1", kind: "user", text, at: 1_000_100 }, { id: "a1", kind: "agent", text: "On it.", at: 1_000_200 }];
+  expect(wholeIn(log(FIRST("continue")), w)).toBe(true);
+  // review: another message that ends with the same words is not this one
+  expect(wholeIn(log("Do not continue"), w)).toBe(false);
+  expect(wholeIn(log(FIRST("Do not continue")), w)).toBe(false);
+  expect(wholeIn(log(FIRST("continue and the shed")), w)).toBe(false);
+});
+
+test("12e, review: a new Assistant whose template's words aren't known here isn't watched: it stays Not yet confirmed", async () => {
+  const w = fresh();
+  // (herdr-core's own template, unread: what its start typed isn't known)
+  (w.hub as any).client.call = async (m: string) => { if (m === "machine.exec") throw new Error("no exec"); throw new Error(`${m}: not in this test`); };
+  await act(w.hub, { type: "send", chat: "p:sp2", text: "continue", cid: "f-5" }, w.compat);
+  expect(boxWatch.get("f-5")).toBeUndefined();
+});
+
+test("12e, review: a send restored as unknown, or a first message, is watched in its log only: never Entered, cleared or Not sent", () => {
+  const w = { addr: "t1", kind: "codex", cid: "x", body: "continue", text: "continue", at: 1, logOnly: true };
+  // its exact words in the box (the developer's own new draft) with its agent resting: nothing is pressed
+  expect(judge({ ...w, seen: 0 }, { box: "continue", state: AgentState.RESTING, dialog: false, replied: false }, 60_000)).toBe("clear");
+  expect(judge(w, { box: "continue", state: AgentState.RESTING, dialog: false, replied: true }, 60_000)).toBe("taken");
+  boxWatch.watch("t1", "codex", w);
+  expect(boxWatch.holds("t1", "● ready\n────\n› continue\n────\n")).toBe(false);
+  expect(boxWatch.blocks("t1")).toBe(false);
+});
+
+test("12e, review: a send restored as unknown whose log couldn't be read as it went stays unknown, whatever its log shows later", async () => {
+  const w = space();
+  working(w);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Fix the login page", cid: "s-15", hold: true }, w.compat);
+  restart();
+  const atTyping = join(dir, "held-at-typing-15.json");
+  // (no log to read as it went)
+  const after = space({ typing: () => copyFileSync(HELD(), atTyping) });
+  await act(after.hub, { type: "send-state", cid: "s-15" }, after.compat);
+  await until(() => after.sent.length > 0);
+  await sends.idle();
+  restart();
+  boxWatch.forget(true);
+  copyFileSync(atTyping, HELD());
+  const again = space();
+  const now = Date.now();
+  // an earlier message of the same words, answered: it can't be told apart from this one
+  again.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [{ kind: "user", id: "u0", text: "Fix the login page", at: now }, { kind: "agent", id: "a0", text: "On it", at: now + 1 }] } } : null);
+  await act(again.hub, { type: "send-state", cid: "s-15" }, again.compat);
+  expect(boxWatch.get("s-15")).toBeUndefined();
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-15", state: "unknown" }]);
+});
+
+test("12e, review: a start that may have gone (its link lost as it started) is unknown, never a refusal, and never started again", async () => {
+  let started = 0;
+  const lost = Object.assign(new Error("Lost the link to mini as the action started: it may have run there."), { maybe: true });
+  await expect(sends.starting("SHOP-7/worker", "st-7", "Carry on", async () => { started++; throw lost; })).rejects.toThrow("may have run");
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:st-7", state: "unknown", seen: "not-yet-confirmed" }]);
+  await expect(sends.starting("SHOP-7/worker", "st-7", "Carry on", async () => (started++, { ok: true }))).rejects.toThrow(MAY_HAVE_GONE);
+  expect(started).toBe(1);
+});
+
+test("12e, review: a new Assistant on another machine whose start failed may have started there: unknown, and Send again starts nothing", async () => {
+  sends.there = async (_m, argv, stdin) => {
+    const r = spawnSync(["python3", TASK, ...argv], { env: process.env, stdin: stdin === undefined ? "ignore" : Buffer.from(stdin) });
+    return { code: r.exitCode ?? 1, stdout: r.stdout.toString() };
+  };
+  writeFileSync(join(dir, "machines.json"), JSON.stringify({ machines: [{ name: "mini", state: "connected" }] }));
+  try {
+    const w = space();
+    w.compat.spaceList.push({ id: "mini/sp2", machine: "mini", folder: "/srv/garden", assistant: null });
+    const r: any = act(w.hub, { type: "send", chat: "p:mini:sp2", text: "Plan the garden", cid: "f-6" }, w.compat);
+    await expect(r).rejects.toThrow();
+    await sends.idle();
+    expect(store()).toMatchObject([{ id: "chat:f-6", state: "unknown" }]);
+    // its start went through this time: the same id still starts nothing
+    writeFileSync(join(dir, "run.json"), JSON.stringify({ address: "t9", first_message: { sent: true } }));
+    await expect(act(w.hub, { type: "send", chat: "p:mini:sp2", text: "Plan the garden", cid: "f-6" }, w.compat)).rejects.toThrow(MAY_HAVE_GONE);
+  } finally {
+    sends.there = null;
+    rmSync(join(dir, "machines.json"), { force: true });
   }
 });
