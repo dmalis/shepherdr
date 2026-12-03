@@ -103,7 +103,10 @@ export interface DecisionProps {
   /** it can't be answered here, and why (Last known, a machine out of reach): drawn to read, nothing to press */
   readOnly?: string
   /** inside its folded row (the chat's tray): no frame, and the row above is its who and its question */
-  flat?: { labelledBy: string }
+  /** under its folded row, which names it; showTitle: the row's question isn't this one (a later step of several) */
+  flat?: { labelledBy: string; showTitle?: boolean }
+  /** the first choice takes the focus (a step that replaced the one just answered, which had it) */
+  focusFirst?: boolean
   className?: string
   data?: Record<`data-${string}`, string | undefined>
 }
@@ -143,31 +146,31 @@ export function DecisionCard(p: DecisionProps) {
   const ro = !!p.readOnly
   const optErr = !ro && !!p.acts?.now?.error && !!p.options?.some((o) => o.id === p.acts!.now!.which)
   const busy = waiting(p.acts?.now)
-  const kicker = !p.flat && (p.who || p.since || p.step)
+  const kicker = (!p.flat && (p.who || p.since)) || p.step
+  const showTitle = !!p.title && (!p.flat || !!p.flat.showTitle)
   return (
     <section
       className={cx('card dc', p.flat && 'flat', ro && 'ro', p.className)}
       data-card={p.id}
       data-decision={p.kind}
       {...p.data}
-      aria-labelledby={p.flat ? p.flat.labelledBy : p.title ? tid : undefined}
+      aria-labelledby={showTitle ? tid : p.flat?.labelledBy}
       aria-describedby={p.why ? wid : undefined}
-      aria-busy={busy || undefined}
       onFocus={() => { focusedCard = p.id }}
     >
       {kicker && (
         <p className="dc-k">
-          <I n={mark.n} c={ro ? 'c-mute' : mark.c} />
-          {p.who && <span className="dc-who">{p.who}</span>}
+          {!p.flat && <I n={mark.n} c={ro ? 'c-mute' : mark.c} />}
+          {p.who && !p.flat && <span className="dc-who">{p.who}</span>}
           {p.step && <span className="dc-step">{p.step}</span>}
-          {p.since ? <span className="dc-at"><Since at={p.since} /></span> : null}
+          {p.since && !p.flat ? <span className="dc-at"><Since at={p.since} /></span> : null}
         </p>
       )}
       {ro && <p className="dc-ro"><I n="clock" />{p.readOnly}</p>}
-      {p.title && !p.flat && <p className="dc-q" id={tid}>{p.title}</p>}
+      {showTitle && <p className="dc-q" id={tid}>{p.title}</p>}
       {p.why && <p className="dc-why" id={wid}>{p.why}</p>}
       {p.children}
-      {!!p.options?.length && <Options options={p.options} several={!!p.several} acts={p.acts} readOnly={ro || !!p.readChoices} />}
+      {!!p.options?.length && <Options options={p.options} several={!!p.several} acts={p.acts} readOnly={ro || !!p.readChoices} focusFirst={p.focusFirst} />}
       {/* a choice's press that failed says so under the choices, where the eye is; an action's under its button */}
       {optErr && <ActError acts={p.acts!} />}
       {p.own && !ro && (p.own.open ? p.own.box : (
@@ -185,8 +188,10 @@ export function DecisionCard(p: DecisionProps) {
 
 /** the choices: a row each, its words then what it changes; to read only, a list of the same (exported for a card
  *  that lists several questions' choices, each under its own) */
-export function Options({ options, several, acts, readOnly }: { options: DecisionOption[]; several: boolean; acts?: CardActs; readOnly: boolean }) {
+export function Options({ options, several, acts, readOnly, focusFirst }: { options: DecisionOption[]; several: boolean; acts?: CardActs; readOnly: boolean; focusFirst?: boolean }) {
   const id = useId()
+  const group = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (focusFirst) group.current?.querySelector<HTMLButtonElement>('button.dc-opt:not(:disabled)')?.focus({ preventScroll: true }) }, [focusFirst])
   if (readOnly)
     return (
       <ul className="dc-opts" aria-label="Its choices">
@@ -207,7 +212,7 @@ export function Options({ options, several, acts, readOnly }: { options: Decisio
   return (
     <>
     <span className="vh" role="status">{going ? `${going.label}: ${going.busy ?? 'Sending…'}` : ''}</span>
-    <div className="dc-opts" role="group" aria-label={several ? 'Pick any' : 'Pick one'} onKeyDown={moveIn}>
+    <div ref={group} className="dc-opts" role="group" aria-label={several ? 'Pick any' : 'Pick one'} onKeyDown={moveIn}>
       {options.map((o, i) => {
         const mine = waiting(p) && p!.which === o.id
         const shown = (mine && !!p!.shown) || !!o.going

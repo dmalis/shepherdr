@@ -167,6 +167,16 @@ export function kindOf(q: Pick<OpenQuestion, 'kind' | 'question' | 'typed'>): De
 /** a row's id, for the card it opens to be named by it */
 export const rowId = (q: Pick<OpenQuestion, 'id'>) => `qrow-${q.id.replace(/[^\w-]/g, '-')}`
 
+/** a question whose machine can't be read now, not an agent's card: what it asked, why and its choices as last
+ *  read, nothing to press until the link is back */
+function StaleCard({ q, flat }: { q: OpenQuestion; flat: { labelledBy: string } }) {
+  const choices = q.handUp?.choices ?? q.typed?.choices ?? []
+  return (
+    <DecisionCard id={q.id} kind={kindOf(q)} flat={flat} readOnly={`Can’t reach ${q.stale} now. Answer here once it’s back.`}
+      why={q.handUp?.why} options={choices.map((c, i) => ({ id: `s${i}`, label: c }))} />
+  )
+}
+
 /** the decision card folded: its mark, the question cut with … (whole once opened), the task that asked in the
  *  Assistant's chat and since when; on a phone under it */
 function Row({ snap, q, named, open, toggle }: { snap: Snapshot; q: OpenQuestion; named: boolean; open: boolean; toggle: () => void }) {
@@ -192,7 +202,8 @@ export function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQues
   return (
     <div className="qtray-p" id={`qtray-${q.id}`} ref={ref}>
       {/* its machine out of reach: the question stays, its answers wait for the link (nothing would get there) */}
-      {q.stale ? <DecisionCard id={q.id} kind={kindOf(q)} flat={flat} readOnly={`Can’t reach ${q.stale} now. Answer here once it’s back.`} />
+      {q.stale && q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} flat={flat} down={q.stale} />
+        : q.stale ? <StaleCard q={q} flat={flat} />
         : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} flat={flat} />
         : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} flat={flat} />
         : q.kind === 'decision' ? <DecisionAnswer snap={snap} q={q} thread={thread} flat={flat} />

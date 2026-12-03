@@ -78,7 +78,7 @@ const optionOf = (c: Question['choices'][number], i: number, o: Partial<Decision
  *  never presses keys in an agent's menus (Nothing that risks a ban, docs/agents-and-terms.md): the card says what it
  *  asks and opens the terminal for you to answer there. Hook asks (Claude Code's documented hooks) keep their buttons.
  *  A decision card of the prompt kind: its choices are said, to read, never pressed here (VISION promise 5). */
-function TerminalCard({ q, chat, who, since, flat }: { q: Question; chat: string; who: string; since?: number; flat?: { labelledBy: string } }) {
+function TerminalCard({ q, chat, who, since, flat, readOnly }: { q: Question; chat: string; who: string; since?: number; flat?: { labelledBy: string }; readOnly?: string }) {
   const [showTerminal, setShowTerminal] = useState(false)
   const terminal = q.terminalChat ?? q.by?.chat ?? chat
   const context = q.screen?.startsWith(q.title + '\n') ? q.screen.slice(q.title.length).trimStart() : q.screen
@@ -91,6 +91,7 @@ function TerminalCard({ q, chat, who, since, flat }: { q: Question; chat: string
       title={q.title || 'It asks you something'}
       why={q.onlyTerminal ?? 'Only you can answer it, in its own terminal: no agent answers it for you.'}
       flat={flat}
+      readOnly={readOnly}
       options={q.choices.map((c, i) => optionOf(c, i))}
       readChoices
       actions={has('terminal') ? (
@@ -107,7 +108,7 @@ function TerminalCard({ q, chat, who, since, flat }: { q: Question; chat: string
         : context ? <span style={{ whiteSpace: 'pre-line' }}>{context}</span>
         : q.parts?.map((p) => <span key={p.title}>{p.title}</span>)}
       <Advice q={q} />
-      {!has('terminal') && <span className="s">Answer in the terminal.</span>}
+      {!has('terminal') && !readOnly && <span className="s">Answer in the terminal.</span>}
       {showTerminal && <Term stream={terminal} />}
       <TrustTip q={q} />
     </DecisionCard>
@@ -118,7 +119,8 @@ function TerminalCard({ q, chat, who, since, flat }: { q: Question; chat: string
  *  in garden-app"). `past`: its chat is last known (fork #596): an open one shows as history, to read, with no buttons.
  *  `since`: when it was asked (its message's time). `flat`: inside its folded row in the chat's tray, which says the
  *  question and who asks. */
-export function QuestionCard({ q, chat, place, past = false, since, flat }: { q: Question; chat: string; place?: string; past?: boolean; since?: number; flat?: { labelledBy: string } }) {
+/** down: its machine can't be read now (the tray's stale row says which): readable, nothing to press */
+export function QuestionCard({ q, chat, place, past = false, since, flat, down }: { q: Question; chat: string; place?: string; past?: boolean; since?: number; flat?: { labelledBy: string }; down?: string }) {
   const snap = useSnap()
   // its buttons answer at once and wait together (pending.ts), until the answer shows on the card
   const acts = useCardActs(`q:${q.id}`, `${q.sent ?? ''}|${q.closed ?? ''}`)
@@ -136,9 +138,10 @@ export function QuestionCard({ q, chat, place, past = false, since, flat }: { q:
   // answered: the question and your answer, one quiet line (the agent's reply follows it in the chat)
   if (q.sent !== undefined) return <DecisionDone id={q.id} title={questionTitle(q)} said={`You answered: ${q.said || q.choices[q.sent]?.label || 'Answered'}`} />
   if (q.closed) return <DecisionDone id={q.id} icon="minus" title={questionTitle(q)} said={q.closed} />
-  if (terminalQuestion(q)) return <TerminalCard q={q} chat={chat} who={who} since={since} flat={flat} />
-  // its machine out of reach: the question to read, and that its answer waits for the link
-  const readOnly = m ? `Can’t reach ${m.name}: this waits until the link is back` : undefined
+  // its machine out of reach: the question to read, and that its answer waits for the link (a terminal's too)
+  const unreachable = m?.name ?? down
+  const readOnly = unreachable ? `Can’t reach ${unreachable}: this waits until the link is back` : undefined
+  if (terminalQuestion(q)) return <TerminalCard q={q} chat={chat} who={who} since={since} flat={flat} readOnly={readOnly} />
   const base = { id: q.id, who, since, flat, acts, readOnly, data: { 'data-ask': '' } } as const
 
   /** a pick that sends its answer */
@@ -210,7 +213,9 @@ export function QuestionCard({ q, chat, place, past = false, since, flat }: { q:
     const last = part + 1 === q.parts.length
     const toggle = (i: number) => setPicked(picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i])
     return (
-      <DecisionCard {...base} kind="question" step={`${part + 1} of ${q.parts.length}`} title={cur.title} why={part === 0 ? questionWhy(q, who) : undefined}
+      // under the tray's row (the first step's question) a later step shows its own; the step after an answer takes
+      // the focus its pick had
+      <DecisionCard {...base} flat={flat && { ...flat, showTitle: part > 0 }} focusFirst={part > 0} kind="question" step={`${part + 1} of ${q.parts.length}`} title={cur.title} why={part === 0 ? questionWhy(q, who) : undefined}
         several={cur.multi}
         options={other !== null ? [] : cur.choices.map((c, i) => optionOf(c, i, cur.multi ? { id: `p${i}`, on: picked.includes(i), pick: () => toggle(i) }
           : last ? { id: `p${i}`, run: send({ answers: [...answers, { choice: i }] }) } : { id: `p${i}`, pick: () => next({ choice: i }) }))}
