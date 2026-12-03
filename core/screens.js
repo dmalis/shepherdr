@@ -248,6 +248,8 @@ const BARE_AFTER = 6;
 // What a read that decides a send takes (the Hub's onMenu; shepherdr_task/agent_menu.py HISTORY): the screen and this
 // many lines of history above it, so a short pane whose menu heading scrolled off its visible rows still shows it.
 export const MENU_HISTORY = 40;
+// A pane with fewer rows than this may have scrolled a menu's heading off (ScreenWatch reads its history then).
+const SHORT_PANE = 12;
 // head: its heading's first words (the Auto mode opt-in: its first choice, for its title scrolls off a short pane);
 // choice: a choice only it has, its first words; foot: its key line (null: none, BARE_AFTER); cursor: the selection
 // cursor on a choice; prompt: the input prompt that shows it answered (null: its footer last is enough); reset: where
@@ -365,8 +367,15 @@ export class ScreenWatch {
       // The live list doesn't say when it started or how wide it is: hc get does.
       if (k.created_ms === undefined) { try { k = { ...JSON.parse((await this.io.hc(["get", addr, "--json"])).stdout || "{}"), ...k }; } catch {} }
       if (k.created_ms && now - k.created_ms < FIRST_LOOK) return;
-      const r = await this.io.hc(["read", addr]);
+      let r = await this.io.hc(["read", addr]);
       if (r.code !== 0) return;
+      // layer 6c's review: a pane so short its menu's heading scrolled off its visible rows (the send is refused there,
+      // MENU_HISTORY) is read again with that history, so its Needs you card shows too. Only a short pane: a taller one
+      // shows a menu's heading whole (its first choice is at most a few rows above its last)
+      if (String(r.stdout ?? "").split("\n").length < SHORT_PANE && !agentMenuOf(r.stdout ?? "")) {
+        const h = await this.io.hc(["read", addr, "--lines", String(MENU_HISTORY)]).catch(() => null);
+        if (h?.code === 0 && agentMenuOf(h.stdout ?? "")) r = h;
+      }
       const text = start ? r.stdout ?? "" : dialogScreen(r.stdout ?? "", k);
       if (text === null) {
         this.last.delete(addr);
