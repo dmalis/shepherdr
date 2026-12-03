@@ -122,3 +122,88 @@ Nothing live calls the rule or reads `seen` yet: the contract gains data and two
 | Edge case 1: resend evidence never authorizes a duplicate chat | `test_evidence.Rules.test_a_bare_message_is_never_typed_again_on_its_own` |
 | `settle` by id after the deadline, the same result (#731); a second answer told "already settled by the card"; a typed reply settles the matching card (#572); `wait-for` returns what arrived; `messagesOf` says how many it left out (#634); the hand-up's settlement must-keeps; gap 10, open waits listed after a resume; deep-modules.md's open item 6 | 9b |
 | A message to an agent that can't take it held, named, its sender told; a note to a held task delivered without resuming it; a plain-text question is not a question call; a send whole or held, no key presses after sends; a recommendation on prompt cards (#600: the contract's prompt already carries `recommendation`, the card is filled from it here); #921's held-line must-keeps; edge case 7 (`--op new`); decision 10's lost-message repro; U2's delivery mark (#861) | 9c |
+
+## Part 9b: settlement, built and shadowed
+
+communication.md's G4 and "The interface" on layer 7's conversation store (`outbox.py`), beside today's answer paths:
+nothing the developer or an agent relies on moves to it here (rebuild.md, "Settlement's cutover, pinned": the cutover
+is layer 10's, 10c). Built with **codebase-design** (Delivery's interface grows by two calls, no second store),
+**tdd** (the cases through `settle`, `messages_of` and `wait-for`, on both adapters and on the real file with two
+processes).
+
+### One record: the messages, replayed
+
+- **No conversation table.** A conversation's state is what its messages say: `settle` and `messages_of` replay a
+  conversation's family (the opener, everything whose `re` reaches it, the questions a hand-up covers and the hand-ups
+  covering them) through the contract's own book (`protocol.Conversations.take`), the same rule the fixtures play.
+  So there is one rule for every move and one record, the messages; a state column beside them would be a second
+  writer of the same fact. **Turned down:** a `conversations` table kept beside the messages (a second record that
+  can disagree, and a migration); replaying the whole store (it grows without bound).
+- **A parent outside the store is the book's root:** a worker's question has `re` `task:<key>`, a task no message
+  records yet, so the replay reads it as an opener of its own.
+- **Compare and set is SQLite's write lock:** the replay, the check and the write are one `begin immediate`
+  transaction, so of two settles at once one wins and the other reads the winner (G4).
+
+### The interface (`outbox.py`)
+
+- `settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None) -> record`: `how` one of `answered`,
+  `no-answer-needed`, `withdrawn`, `moved-on` (`outbox.How`). `by` is the caller check's answer. It writes one closing
+  message under a natural key (`answer:<id>`, `withdrawal:<id>`), to everyone the conversation concerns (the asker;
+  on a hand-up every covered question's asker too), with a `pending` mark each, in one transaction. Returns the
+  conversation as `messages_of` shows it.
+  - **Settled already:** the same answer again (sender, pick, words and parts) returns the first result, at any time
+    after any wait's deadline (#731); another is `Refused` (`closed`) naming what won and who gave it: "already
+    settled by the developer's card: …" (#833).
+  - **Who may settle** is the book's `may_settle` (10a's rule, wired by 10c); refused before anything is written.
+  - **A hand-up:** the developer's answer closes every covered question still open, in the same write. A take-back
+    (`withdrawn` by the Assistant, with its words) answers each covered question still open with those words, and
+    the hand-up closes as taken back: all of it in one write, or nothing (a question the Assistant may not settle
+    refuses the whole). When a covered question's own settle closes the last one open, the hand-up closes as taken
+    back in that write.
+- `messages_of(scope=None, *, since=None, limit=100) -> {"conversations", "left_out"}`: `task:<key>`, `space:<id>`
+  or everywhere; each conversation once, newest activity first, its messages in order, each recipient's mark with its
+  since, cause and `seen` (delivered, not delivered, not yet confirmed, withdrawn: 9a's `Contract.seen`). Past
+  `limit`, `left_out` counts what it didn't return (#634). The one read the task page and the page (12b) use.
+- `deliver` gains the conversation checks for what it names: a hand-up whose covered question is settled, or that
+  supersedes one no longer open, is refused before a row (the hand-up must-keeps 1 and 5).
+
+### Shadowed, behind `safe-delivery` (off)
+
+- `shepherdr-task answer` (today's path, unchanged) also settles the typed ask's question in the store when the
+  switch is on and the question is recorded there, and logs every difference between the two answers to the
+  analytics log (`settle-shadow`): today's saved and settle refused, or the other way round.
+- **wait-for reads the store whatever the switch says** (the reader before the writer): an ask with no outcome on its
+  task but closed in the store returns that answer (settle needs no live recipient); both closed and differing, the
+  task's answer stands and the difference is logged. Every wait-for (an ask's, a reviewer's or a helper's) returns
+  `arrived`: the messages the store recorded to its caller while it waited, with sender and text (#833: 42 empty
+  results).
+
+### Follow-ups taken here
+
+- **9a: a free-text part requires words** (both readers): a part with no choices, and a question with no options,
+  takes words and never a pick, so no pick is invented for it.
+- **7b: a crash across the real send and receipt:** a pass killed after herdr-core took the line and before its
+  receipt committed types it again as the same message (G3: a question's effect is applied once, by `answer`), one
+  record and one mark; a pass killed after the receipt committed and before the news outbox was saved never types it
+  again (the news pass drops a line whose question is typed or taken already).
+
+### The guard (`test/test_repo.py`, `SettlementGuard`)
+
+- A conversation's state is read only through `messages_of`/`settle` (the book is built over the store only in
+  `outbox.py`), and no other file of shepherdr_task builds a `Conversations` book.
+
+### Must-adds, each to its test
+
+| Item (#833) | Where |
+|---|---|
+| `settle` by id after the deadline, the same result (#731) | `test_settle.Table.test_the_same_answer_again_is_the_first_result` |
+| A second answer told "already settled by the card" | `Table.test_a_second_answer_is_told_what_won` |
+| Two answers at once, one wins, a reconnect reads the same | `Files.test_two_settles_at_once_one_wins` |
+| A crash mid-settle: all of it or none | `Files.test_a_crash_inside_settle_leaves_nothing` |
+| `messages_of` says how many it left out (#634) | `Table.test_messages_of_says_how_many_it_left_out` |
+| `wait-for` returns what arrived while it waited | `Wait.test_wait_for_returns_what_arrived`, `Wait.test_a_helper_wait_returns_what_arrived` |
+| Hand-up must-keeps 1 to 5, on real locks | `HandUp.*`, `Files.test_a_member_added_during_a_take_back` |
+| A typed reply settles the matching card (#572) | `settle` takes words; the matching rule stays #572's (milestone 5) |
+| Gap 10, open waits listed after a resume | `Table.test_open_conversations_of_a_task_are_listed` (`messages_of(task)`'s open ones); the command is 10c's |
+| A free-text part requires words (9a's follow-up) | `test_protocol.ManyPart`, `BothLanguages` |
+| A crash across the real send and receipt (7b's follow-up) | `test_settle.Crash` |

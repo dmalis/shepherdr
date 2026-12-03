@@ -43,7 +43,7 @@ function partsApart(parts: Rec[] | undefined): boolean {
 }
 
 /** One shape for a many-part question's answer (#833): answered, it names every part once by its id, each pick one of
- *  that part's own choices, and no pick for the whole; no answer needed carries no parts; a question with no parts
+ *  that part's own choices, a part with none answered in words, and no pick for the whole; no answer needed carries no parts; a question with no parts
  *  takes none. protocol.py's _answers_its_parts. */
 function answersItsParts(parts: Rec[] | undefined, p: Rec): boolean {
   if (parts === undefined || p.outcome !== AnswerOutcome.ANSWERED) return !("parts" in p);
@@ -54,7 +54,9 @@ function answersItsParts(parts: Rec[] | undefined, p: Rec): boolean {
   if (named.length !== want.length || named.some((n, i) => n !== want[i])) return false;
   return (p.parts as Rec[]).every((a) => {
     const part = asked.get(a.part)!;
-    return !("pick" in a) || !("options" in part) || (part.options as Rec[]).some((o) => o.id === a.pick);
+    // a part with choices takes one of them; a part with none takes words, never an invented pick
+    if (!("options" in part)) return "words" in a && !("pick" in a);
+    return !("pick" in a) || (part.options as Rec[]).some((o) => o.id === a.pick);
   });
 }
 
@@ -416,6 +418,8 @@ export class Conversations {
         if ("pick" in p && "options" in op && !(op.options as Rec[]).map((o) => o.id).includes(p.pick)) {
           return refused(Refusal.WRONG_TARGET);
         }
+        // a question with no choices takes words, never an invented pick (protocol.py's take)
+        if ("pick" in p && conv.kind === Kind.QUESTION && !("options" in op)) return refused(Refusal.WRONG_TARGET);
         if (!answersItsParts(op.parts, p)) return refused(Refusal.WRONG_TARGET);
       }
       if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);

@@ -678,6 +678,8 @@ class Conversations:
                     return _refused(Refusal.WRONG_TARGET)
                 if "pick" in p and "options" in op and p["pick"] not in [o["id"] for o in op["options"]]:
                     return _refused(Refusal.WRONG_TARGET)
+                if "pick" in p and conv["kind"] == Kind.QUESTION and "options" not in op:  # words, never an invented pick
+                    return _refused(Refusal.WRONG_TARGET)
                 if not _answers_its_parts(op.get("parts"), p):
                     return _refused(Refusal.WRONG_TARGET)
             if conv["state"] not in moves["from"]:
@@ -782,7 +784,7 @@ def _parts_apart(parts):
 
 def _answers_its_parts(parts, p):
     """One shape for a many-part question's answer (#833): answered, it names every part once by its id, each pick
-    one of that part's own choices, and no pick for the whole; no answer needed carries no parts; a question with no
+    one of that part's own choices, a part with none answered in words, and no pick for the whole; no answer needed carries no parts; a question with no
     parts takes none."""
     if parts is None or p.get("outcome") != AnswerOutcome.ANSWERED:
         return "parts" not in p
@@ -792,8 +794,9 @@ def _answers_its_parts(parts, p):
     named = [a["part"] for a in p["parts"]]
     if sorted(named) != sorted(asked):
         return False
-    return all("pick" not in a or "options" not in asked[a["part"]]
-               or a["pick"] in [o["id"] for o in asked[a["part"]]["options"]] for a in p["parts"])
+    # a part with choices takes one of them; a part with none takes words, never an invented pick (#946's follow-up)
+    return all("words" in a and "pick" not in a if "options" not in asked[a["part"]]
+               else "pick" not in a or a["pick"] in [o["id"] for o in asked[a["part"]]["options"]] for a in p["parts"])
 
 
 _KIND = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")
