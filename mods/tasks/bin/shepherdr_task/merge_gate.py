@@ -403,6 +403,9 @@ def _merge_now(s, t, accept=False):
         again = pr_view(t)
         if (again or {}).get("state") == "MERGED":
             v = again
+        elif not ok and again and (held := landing.unbound_hold(t, again.get("headRefOid"), again.get("baseRefName"),
+                                                                accept, s, head_waits(t, again))):
+            return held   # dmalis/shepherdr#923: the refusal's reread shows another head or branch: the Accept ends
         elif ok:
             # Open after gh said yes: GitHub's merge queue has it (merges once the queue's checks pass).
             t["merge_queued"] = now()
@@ -595,23 +598,25 @@ def in_base(s, t):
         git(main, "merge-base", "--is-ancestor", tip, ref)[0] for ref in (base, f"refs/remotes/{remote_of(main)}/{base}")))
 
 
-def ff_merge(s, t):
+def ff_merge(s, t, tip=None):
     """Lands a task's branch in its base branch here when that is a fast-forward (the base is
     checked out in the main folder and the branch already holds it: exactly the tested work, no
     new combination). Returns whether it did; git refuses to touch uncommitted files.
-    dmalis/shepherdr#730: with a landing record, exactly the commit it names (the branch's tip when it was written)."""
+    dmalis/shepherdr#730: with a landing record, exactly the commit it names (the branch's tip when it was written).
+    #923 (layer 8): else exactly tip, the commit its caller checked (branch_tip: refs/heads, never a tag of its name),
+    by its commit, never its name; a branch moved since either is its agent's to merge."""
     main, br, base = s.loc["folder"], t.get("branch"), t.get("base") or "main"
     ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
-    what = t.get("landing_local") or br
-    if not (br and git(main, "merge-base", "--is-ancestor", base, what)[0]):
+    what = t.get("landing_local") or tip or branch_tip(s, t)
+    if not (br and what and git(main, "merge-base", "--is-ancestor", f"refs/heads/{base}", what)[0]):
         return False
-    if t.get("landing_local") and branch_tip(s, t) != what:
-        return False   # its branch moved since its record: its agent merges it, the record says which commit
+    if branch_tip(s, t) != what:
+        return False   # its branch moved since its record or its check: its agent merges it, the record says which commit
     if ok and cur == base:
         return git(main, "merge", "--ff-only", what)[0]
     # A base not checked out here (a task's own --base): its branch moves forward to the task's
     # (git refuses unless it's a fast-forward, or when another worktree has it checked out).
-    return git(main, "fetch", ".", f"{what}:{base}")[0]
+    return git(main, "fetch", ".", f"{what}:refs/heads/{base}")[0]
 
 
 def cmd_accept(args):
@@ -712,8 +717,9 @@ def cmd_accept(args):
         elif merge_guard.local(t, s, accept=t["merge_by"] == "person"):
             # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix; SD-576: the person's holds)
             raise Fail(merge_guard.local(t, s, accept=t["merge_by"] == "person"))
-        elif unbound := landing.unbound_here(s, t):
+        elif unbound := landing.unbound_here(s, t, tip=(tip := branch_tip(s, t))):
             # dmalis/shepherdr#923: its branch moved since the commit the person accepted: nothing merged, asked again
+            # (layer 8: tip, read once here, is the commit its fast-forward below lands, or nothing)
             from .overrides import Stale
             raise Stale(unbound)
         elif merged_here(s, t) or in_base(s, t):
@@ -722,7 +728,7 @@ def cmd_accept(args):
             if not t["merged"]:
                 t["nothing_to_merge"] = True
             finish(s, t, even_if_busy=True)
-        elif landing.local_record(s, t, accept=t["merge_by"] == "person", exact=True) or ff_merge(s, t):
+        elif landing.local_record(s, t, accept=t["merge_by"] == "person", exact=True, tip=tip) or ff_merge(s, t, tip):
             # dmalis/shepherdr#730: its landing record (None) first, kept for its agent's merge below too
             how = "merged"
             t["merged"] = True

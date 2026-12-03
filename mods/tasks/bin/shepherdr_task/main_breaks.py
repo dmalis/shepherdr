@@ -361,9 +361,11 @@ def waits(err):
 def bypass(t, head):
     """Whether task t merges while its base holds (GitHub's admin bypass): only on the person's own Accept of head, the
     commit being merged (landing.accepted: merge_gate.cmd_accept keeps landing_accepted only for an Accept from the
-    person, never from an agent's terminal, and drops it when the task is handed in again). Their Merge is no Accept."""
+    person, never from an agent's terminal, and drops it when the task is handed in again). Their Merge is no Accept.
+    dmalis/shepherdr#934 (layer 8): that Accept alone, whatever the Merge setting: who merges it in the end (merge_by:
+    Shepherdr's own retry under On its own) never takes the person's Accept back."""
     from .landing import accepted
-    return t.get("merge_by") == "person" and accepted(t, head)
+    return accepted(t, head)
 
 
 def _drop(s, t, *keys):
