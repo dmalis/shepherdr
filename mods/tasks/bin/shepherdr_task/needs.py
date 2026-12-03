@@ -46,19 +46,35 @@ def cmd_status(args):
     progress = {"text": shown, "at": said, "set": said, **({"done": args.done} if args.done is not None else {}),
                 **({"left": left} if left is not None else {})}
 
-    def put(s):
+    def at_work(s):
         t = s.find(args.id)
         if t["state"] not in ("running", "ready"):
             raise Fail(f"{s.name(t)} isn't being worked on ({STATUSES.get(t['state'], t['state'])}); nothing to report.")
+        return t
+
+    def put(s):
+        t = at_work(s)
         t["progress"] = dict(progress)
         s.dirty = True
         return t, view(s, t, [detail(k) for k in live_agents(s.key(t))])
 
     queued = False
+    from . import owner
     try:
-        # #1130: a status line never waits minutes behind a busy list
-        with open_store(args, wait=STATUS_WAIT) as s:
-            t, v = put(s)
+        if owner.client():
+            # layer 5b: the owner saves it (task_changes.progress); the list is read here without its lock
+            with open_store(args, write=False) as s:
+                ref = s.ref(at_work(s))
+            from .task_changes import Change
+            from .task_store import change
+            change(ref, Change("progress", progress=progress), wait=STATUS_WAIT)
+            with open_store(args, write=False) as s:
+                t = s.find(ref)
+                v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
+        else:
+            # #1130: a status line never waits minutes behind a busy list
+            with open_store(args, wait=STATUS_WAIT) as s:
+                t, v = put(s)
     except Busy:
         # #1490: nor is it dropped: kept aside, the list's next holder puts it on its task (Store.take_progress())
         with open_store(args, write=False) as s:

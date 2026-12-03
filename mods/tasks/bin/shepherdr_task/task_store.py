@@ -123,8 +123,20 @@ def change(task_id, fn, storage=None, wait=CHANGE_WAIT):
     (Fail, store.Busy, durable.SaveError) rather than lost: when fn raises, the task isn't there, the list is busy for
     longer than `wait` or its save fails, nothing of fn's change is kept unconfirmed. fn works on a copy, put in place
     only once it returns: a refusal it raises keeps nothing of it, even one the store would save on (save_store). A
-    task set aside in its list's archive is changed back in its list (the live list wins)."""
+    task set aside in its list's archive is changed back in its list (the live list wins).
+
+    With no storage given and the owner's switch on (layer 5b), the owner saves it: fn must be a named change
+    (task_changes.Change), which crosses as its name and arguments. With the owner down the change is refused with
+    words (owner.WriteDown), never saved here around it."""
     pre, n = _key(task_id)
+    if storage is None:
+        from . import owner
+        if owner.client():
+            from .task_changes import Change
+            if not isinstance(fn, Change):
+                raise Fail(f"{task_id} wasn't changed: with the task owner on, a change reaches it only as a named "
+                           "change (task_changes).")
+            return owner.write("/v1/change", {"id": task_id, **fn.wire(), "wait": wait})["task"]
 
     def edit(d):
         t = next((t for t in d["tasks"] if isinstance(t, dict) and t.get("id") == n), None)
@@ -139,5 +151,9 @@ def change(task_id, fn, storage=None, wait=CHANGE_WAIT):
 
 
 def archive(task_id, storage=None, by="you"):
-    """The task set aside (set_archived) -> the task as saved."""
+    """The task set aside (set_archived) -> the task as saved. Through the owner when its switch is on (change)."""
+    if storage is None:
+        from . import owner
+        if owner.client():
+            return owner.write("/v1/archive", {"id": task_id, "by": by})["task"]
     return change(task_id, lambda t: set_archived(t, by), storage)

@@ -1181,8 +1181,14 @@ def store_files(folder=None):
     """`folder`'s list path, or every task list in STORE (see is_task_list)."""
     if folder:
         return [store_path(locate(folder)["folder"])[1]]
+    return [p for p in list_paths() if is_task_list(read_list(p))]
+
+
+def list_paths():
+    """Every file in STORE that may be a task list (a .json name), unread: store_files reads each to keep the lists,
+    the owner's memory (owner.Memory) parses each once and keeps what it read."""
     names = sorted(f for f in os.listdir(STORE) if f.endswith(".json")) if os.path.isdir(STORE) else []
-    return [p for p in (os.path.join(STORE, f) for f in names) if is_task_list(read_list(p))]
+    return [os.path.join(STORE, f) for f in names]
 
 
 def other_repo_words(path, d, pid):

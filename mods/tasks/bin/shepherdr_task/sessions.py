@@ -151,7 +151,9 @@ def subagent_rollout(path):
 
 
 def refresh_sessions(s, task, live):
-    """Records each live agent's current session (it changes on /clear)."""
+    """Records each live agent's current session (it changes on /clear) -> what changed, [{address, session, log}]
+    (the owner's named change task_changes.sessions, for a read that saves through it)."""
+    seen = []
     for k in live:
         k = detail(k)
         pid = (k.get("foreground") or {}).get("pid")
@@ -162,6 +164,8 @@ def refresh_sessions(s, task, live):
         if sid and (a.get("session"), a.get("log")) != (sid, log):
             a["session"], a["log"] = sid, log
             s.dirty = True
+            seen.append({"address": a["address"], "session": sid, "log": log})
+    return seen
 
 
 # ---- a lost agent's log (SHEP-26) -----------------------------------------------------------

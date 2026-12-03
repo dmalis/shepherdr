@@ -10,6 +10,15 @@ def back_to_work(s, t, why, said=WORKING_AGAIN, auto=False):
     ready. why: what took it back, for its Assistant's news ("SHEP-7 is working again: why").
     auto: only its agent's own turn took it back (a message, a background job's notice), not a
     fix asked for: Ready again when that turn changed nothing (tick's settle_back())."""
+    if not back_to_work_task(t, why, said, auto):
+        return False
+    s.dirty = True
+    return True
+
+
+def back_to_work_task(t, why, said=WORKING_AGAIN, auto=False):
+    """back_to_work on the task alone (also the owner's named change, task_changes.back_to_work) -> whether it
+    changed."""
     if t["state"] != "ready":
         return False
     t["state"] = "running"
@@ -18,7 +27,6 @@ def back_to_work(s, t, why, said=WORKING_AGAIN, auto=False):
     t["back"] = {"at": now(), "why": why, **({"auto": True, "progress": t.get("progress")} if auto else {})}
     # by: Herdr's words, not its agent's (on_it() counts only an agent's own line).
     t["progress"] = {"text": fit(said), "at": now(), "set": now(), "by": "shepherdr"}
-    s.dirty = True
     return True
 
 

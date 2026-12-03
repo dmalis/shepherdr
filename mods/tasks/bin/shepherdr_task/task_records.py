@@ -22,6 +22,28 @@ from .store import is_task_list, locate, open_store, OtherRepo, quoted, read_lis
 from .task_store import set_archived
 
 
+def read_here():
+    """How list and show open a list: a read that saves what it learns where it can ("try"); with the task owner on
+    (layer 5b), a plain read here, and what it learned goes to the owner (learned)."""
+    from . import owner
+    return False if owner.client() else "try"
+
+
+def learned(s, t, changes):
+    """What a read learned about a task (a session, back at work), saved by the owner as named changes, where it can:
+    as the "try" read, a busy list or an owner down leaves it for the next read, and the read goes on."""
+    from . import durable, owner
+    from .task_changes import Change
+    from .task_store import change
+    if not owner.client():
+        return
+    for name, kw in changes:
+        try:
+            change(s.ref(t), Change(name, **kw))
+        except (Fail, durable.SaveError):
+            return
+
+
 def cmd_where(args):
     loc = locate(args.folder)
     with Store(loc, write="try") as st:  # makes ~/.herdr/tasks and moves old lists in, where it can (#900)
@@ -48,7 +70,7 @@ def cmd_list(args):
             continue
         with contextlib.ExitStack() as held:
             try:
-                s = held.enter_context(Store(locate(folder), write="try"))
+                s = held.enter_context(Store(locate(folder), write=read_here()))
             except OtherRepo as e:  # dmalis/shepherdr#599: that one left out, the rest still listed
                 if not args.all:
                     raise
@@ -64,7 +86,9 @@ def cmd_list(args):
                 # dmalis/shepherdr#560: its reviewers too (task_agents), as news reads it
                 mine, helpers = task_agents(s.key(t)) if t["state"] in (TaskState.RUNNING, TaskState.READY) else ([], [])
                 if mine:
-                    refresh_sessions(s, t, mine)
+                    seen = refresh_sessions(s, t, mine)
+                    if seen:
+                        learned(s, t, [("sessions", {"seen": seen})])
                 v = assistant_wait.word(t, view(s, t, mine, helpers), on)
                 if t["state"] == TaskState.QUEUED:
                     v["reason"] = queue_reason(s, t)
@@ -95,15 +119,18 @@ def cmd_list(args):
 def cmd_show(args):
     from .review_ledger import REVIEWED, rounds_used  # a later module's: imported when called
     show_moved(args)  # dmalis/shepherdr#54: by an old key, the task where it moved to
-    with open_store(args, write="try") as s:
+    with open_store(args, write=read_here()) as s:
         t = s.find(args.id)
         live = [detail(k) for k in live_agents(s.key(t))]
-        refresh_sessions(s, t, live)
+        seen = refresh_sessions(s, t, live)
+        if seen:
+            learned(s, t, [("sessions", {"seen": seen})])
         # Back at work since it said ready: saved at once, so the Accept card (which reads this)
         # says it's Working, not Ready.
         if busy_again(t, live):
             # #1489: its agent's own turn, as tick's back_pass() says it: Ready again once that turn changes nothing
             back_to_work(s, t, "its agent is at work again", auto=True)
+            learned(s, t, [("back_to_work", {"why": "its agent is at work again", "auto": True})])
         from . import assistant_wait  # dmalis/shepherdr#799: a wait that is its Assistant's, worded so
         v = assistant_wait.word(t, view(s, t, live), assistant_wait.assistants())
         if t["state"] == TaskState.QUEUED:

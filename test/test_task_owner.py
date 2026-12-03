@@ -18,7 +18,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import owner, scheduler, store, task_store  # noqa: E402
+from shepherdr_task import owner, scheduler, store, task_changes, task_store  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 from harness import short_dir  # noqa: E402
 
@@ -417,6 +417,221 @@ class Fence(Scratch):
         with mock.patch.object(owner.durable, "confirm_dir", side_effect=OSError(5, "Input/output error")):
             with self.assertRaises(OSError):
                 owner.fence("why")
+
+
+class Writes(Scratch):
+    """Part 2: change and archive served. A change crosses to the owner by name (task_changes), is saved there under
+    its list's lock, and comes back as saved, or refused with words; with the owner down a write is refused, never
+    done around it."""
+
+    def progress(self, text="Fixing it"):
+        return task_changes.Change("progress", progress={"text": text, "at": 1, "set": 1})
+
+    def on_disk(self, ref):
+        return task_store.find(ref, storage=task_store.JsonFiles())
+
+    def test_a_named_change_is_saved_through_the_owner(self):
+        self.switch(True)
+        srv = self.serve()
+        got = task_store.change("SHOP-1", self.progress())
+        self.assertEqual(got["progress"]["text"], "Fixing it")
+        self.assertEqual(self.on_disk("SHOP-1")["progress"]["text"], "Fixing it")
+        self.assertEqual(srv.served, 1)
+
+    def test_a_read_after_a_write_through_the_owner_sees_it(self):
+        self.switch(True)
+        self.serve()
+        task_store.change("SHOP-1", self.progress("Step two"))
+        self.assertEqual(task_store.find("SHOP-1")["progress"]["text"], "Step two")
+
+    def test_archive_is_served(self):
+        self.switch(True)
+        srv = self.serve()
+        got = task_store.archive("SHOP-3")
+        self.assertEqual(got["archived_by"], "you")
+        self.assertTrue(self.on_disk("SHOP-3")["archived"])
+        self.assertNotIn("SHOP-3", [t["ref"] for t in task_store.tasks()])
+        self.assertEqual(srv.served, 2)
+
+    def test_with_the_switch_off_a_change_writes_the_files_as_before(self):
+        srv = self.serve()
+        with mock.patch.object(owner, "call", side_effect=AssertionError("asked the owner")):
+            task_store.change("SHOP-1", self.progress())
+            task_store.change("SHOP-1", lambda t: t.update(note="a plain function, as before"))
+        self.assertEqual(self.on_disk("SHOP-1")["note"], "a plain function, as before")
+        self.assertEqual(srv.served, 0)
+
+    def test_with_the_owner_down_a_write_is_refused_with_words_and_nothing_changed(self):
+        self.switch(True)
+        before = self.on_disk("SHOP-1")
+        with mock.patch.object(owner, "wake") as wake, self.assertRaises(owner.WriteDown) as e:
+            task_store.change("SHOP-1", self.progress())
+        self.assertIn("Not saved", str(e.exception))
+        self.assertIn("isn't running", str(e.exception))
+        self.assertEqual(self.on_disk("SHOP-1"), before)
+        wake.assert_called_once()
+
+    def test_only_a_named_change_crosses_to_the_owner(self):
+        self.switch(True)
+        self.serve()
+        with self.assertRaises(Fail) as e:
+            task_store.change("SHOP-1", lambda t: t.update(state="done"))
+        self.assertIn("named change", str(e.exception))
+        self.assertEqual(self.on_disk("SHOP-1")["state"], "running")
+
+    def test_a_refusal_in_a_change_comes_back_with_its_words_and_keeps_nothing(self):
+        self.switch(True)
+        self.serve()
+        with self.assertRaises(Fail) as e:
+            task_store.change("SHOP-3", self.progress())   # a To do task: nothing to report
+        self.assertIn("isn't being worked on", str(e.exception))
+        self.assertNotIn("progress", self.on_disk("SHOP-3"))
+
+    def test_an_unknown_change_is_refused(self):
+        with self.assertRaises(Fail) as e:
+            task_changes.Change("make-it-done")
+        self.assertIn("make-it-done", str(e.exception))
+        self.serve()
+        with self.assertRaises(Fail) as e:   # and from an older or newer client, by the owner too
+            owner.call("/v1/change", body={"id": "SHOP-1", "change": "make-it-done", "args": {}})
+        self.assertIn("make-it-done", str(e.exception))
+
+    def test_a_busy_list_is_busy_through_the_owner(self):
+        from shepherdr_task import durable
+        self.switch(True)
+        self.serve()
+        path = store.store_files(self.shop)[0]
+        with durable.Lock(store.lock_path(path)):
+            with self.assertRaises(store.Busy):
+                task_store.change("SHOP-1", self.progress(), wait=0.2)
+        self.assertNotIn("progress", self.on_disk("SHOP-1"))
+
+    def test_a_save_that_fails_in_the_owner_comes_back_not_saved(self):
+        from shepherdr_task import durable
+        self.switch(True)
+        self.serve()
+        with mock.patch.object(store.Store, "commit", side_effect=durable.NotSaved("Not saved: the disk is full.")):
+            with self.assertRaises(durable.NotSaved) as e:
+                task_store.change("SHOP-1", self.progress())
+        self.assertIn("disk is full", str(e.exception))
+
+    def test_an_answer_lost_after_the_change_went_is_not_confirmed(self):
+        """The owner took the change but its answer never came: maybe saved, so never said as refused."""
+        from shepherdr_task import durable
+        self.switch(True)
+        self.serve()
+        real = owner.answer
+
+        def slow(*a):
+            time.sleep(1)
+            return real(*a)
+        with mock.patch.object(owner, "answer", slow), mock.patch.object(owner, "ANSWER_S", 0.3):
+            with self.assertRaises(durable.NotConfirmed) as e:
+                task_store.change("SHOP-1", self.progress())
+        self.assertIn("show", str(e.exception))
+        time.sleep(1)   # the owner's slow answer ends before it closes
+        self.assertEqual(self.on_disk("SHOP-1")["progress"]["text"], "Fixing it", "it was saved: not confirmed, not lost")
+
+
+OWNER_CHILD = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from shepherdr_task import owner
+srv = owner.serve()
+owner.SERVING = srv.memory
+print("up", flush=True)
+sys.stdin.read()
+srv.close()
+"""
+
+
+class Commands(Scratch):
+    """status, show and list with the switch on: the list read here without its lock, and every write sent to a real
+    owner process (another pid) as a named change; nothing saved here."""
+
+    def setUp(self):
+        super().setUp()
+        import subprocess
+        from shepherdr_task import needs, task_records
+        self.switch(True)
+        self.child = subprocess.Popen([sys.executable, "-c", OWNER_CHILD, os.path.join(ROOT, "mods", "tasks", "bin")],
+                                      env=dict(os.environ, SHEPHERDR_TASK_STORE=self.tasks_dir), stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_child)
+        self.assertEqual(self.child.stdout.readline().strip(), "up")
+        for p in (mock.patch.object(needs, "own_core_check", lambda: None),
+                  mock.patch.object(needs, "live_agents", lambda key: []),
+                  mock.patch.object(task_records, "live_agents", lambda key: []),
+                  mock.patch.object(task_records, "task_agents", lambda key: ([], [])),
+                  mock.patch.object(owner, "wake")):
+            p.start()
+            self.addCleanup(p.stop)
+        self.no_lock = mock.patch.object(store.Store, "take_lock", side_effect=AssertionError("locked the list here"))
+        self.no_lock.start()
+        self.addCleanup(self.no_lock.stop)
+        self.needs, self.records = needs, task_records
+
+    def stop_child(self):
+        with contextlib.suppress(Exception):
+            self.child.stdin.close()
+        self.child.wait(10)
+        self.child.stdout.close()
+
+    def run_cmd(self, fn, **kw):
+        import argparse
+        import io
+        args = argparse.Namespace(**{"json": True, "folder": None, "id": None, **kw})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fn(args)
+        return json.loads(out.getvalue())
+
+    def on_disk(self, ref):
+        return task_store.find(ref, storage=task_store.JsonFiles())
+
+    def test_status_is_saved_by_the_owner(self):
+        v = self.run_cmd(self.needs.cmd_status, id="SHOP-1", text="Reading the code", done=10, left="20m")
+        self.assertEqual(v["progress"]["text"], "Reading the code")
+        self.assertEqual((self.on_disk("SHOP-1")["progress"]["text"], self.on_disk("SHOP-1")["progress"]["done"]),
+                         ("Reading the code", 10))
+
+    def test_status_with_the_owner_down_is_refused_and_nothing_kept(self):
+        self.stop_child()
+        with self.assertRaises(owner.WriteDown):
+            self.run_cmd(self.needs.cmd_status, id="SHOP-1", text="Reading the code", done=10, left="20m")
+        self.assertNotIn("progress", self.on_disk("SHOP-1"))
+        self.assertFalse(os.path.exists(store.progress_dir(store.store_files(self.shop)[0])))
+
+    def test_status_for_a_task_not_at_work_is_refused_with_its_words(self):
+        with self.assertRaises(Fail) as e:
+            self.run_cmd(self.needs.cmd_status, id="SHOP-3", text="Working", done=None, left=None)
+        self.assertIn("isn't being worked on", str(e.exception))
+
+    def test_status_with_a_busy_list_is_kept_aside_as_before(self):
+        from shepherdr_task import durable
+        path = store.store_files(self.shop)[0]
+        with durable.Lock(store.lock_path(path)), mock.patch.object(self.needs, "STATUS_WAIT", 0.3):
+            v = self.run_cmd(self.needs.cmd_status, id="SHOP-1", text="Kept aside", done=50, left="5m")
+        self.assertTrue(v["queued"])
+
+    def test_show_reads_here_and_sends_a_changed_session_to_the_owner(self):
+        from shepherdr_task import sessions
+        self.no_lock.stop()
+        self.change(self.shop, lambda d: d["tasks"][0].update(agents=[{"address": "t1", "session": "old"}]))
+        self.no_lock.start()
+        live = [{"address": "t1", "foreground": {"pid": 4242}, "state": "live"}]
+        with mock.patch.object(self.records, "live_agents", lambda key: live), \
+                mock.patch.object(self.records, "detail", lambda k: k), mock.patch.object(sessions, "detail", lambda k: k), \
+                mock.patch.object(sessions, "agent_running", lambda k: True), \
+                mock.patch.object(sessions, "session_of", lambda pid: ("new", "/logs/new.jsonl")):
+            v = self.run_cmd(self.records.cmd_show, id="SHOP-1")
+        self.assertEqual(v["title"], "Fix login")
+        a = self.on_disk("SHOP-1")["agents"][0]
+        self.assertEqual((a["session"], a["log"]), ("new", "/logs/new.jsonl"))
+
+    def test_list_reads_here_without_the_lock(self):
+        v = self.run_cmd(self.records.cmd_list, folder=self.shop, all=False, archived=False)
+        self.assertEqual([t["title"] for t in v["tasks"]], ["Fix login", "Next"])
 
 
 if __name__ == "__main__":
