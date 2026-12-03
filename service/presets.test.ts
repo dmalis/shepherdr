@@ -98,3 +98,26 @@ test("17a: What applies here reads the same layers: a repo's preset, below the r
   expect(none.merge).toMatchObject({ value: "On its own when checks pass", from: "default" });
   expect(none.decides).toMatchObject({ label: "Approvals", value: "Auto", from: "default" });
 });
+
+test("17: the preset preview says what Apply does, an approval gate inherited from Everywhere too", async () => {
+  const { preview } = await import("../web/src/preset-row.tsx");
+  const repoOf = () => config().repos!.find((x) => x.key === CASES.repo) as any;
+  // Everywhere's explicit Changes to the vision file: any explicit value wins over a preset, so Apply keeps it
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { vision_changes: "merge" } } }));
+  const before = repoOf();
+  const shown = preview(before, (k) => before.own.includes(k), "live_product").changes.join("\n");
+  setConfig(`repo:${CASES.repo}`, "preset", { id: "live_product", apply: true });
+  const after = repoOf();
+  expect([before.visionChanges, after.visionChanges]).toEqual(["merge", "merge"]);
+  expect(shown).not.toContain("vision file");
+  // what Apply does change, it says
+  expect([before.proof, after.proof]).toEqual([false, true]);
+  expect(shown).toContain("Proof: Off → On");
+  // a gate nobody set: the preset's gate applies, and the preview says so
+  writeFileSync(file, JSON.stringify({}));
+  const none = repoOf();
+  const said = preview(none, (k) => none.own.includes(k), "live_product").changes.join("\n");
+  setConfig(`repo:${CASES.repo}`, "preset", { id: "live_product", apply: true });
+  expect([none.visionChanges, repoOf().visionChanges]).toEqual(["merge", "accept"]);
+  expect(said).toContain("Changes to the vision file");
+});

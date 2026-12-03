@@ -206,6 +206,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   const textOf = (k: string, was?: string) => (text(k)?.trim() ? text(k)! : was ?? "");
   if (preset) own.push("preset");
   const byPreset = Object.fromEntries(Object.entries(base.byPreset ?? {}).filter(([id]) => !own.includes(id)));
+  // layer 17: an approval gate set by hand here or below, as withGates reads one (any value, not null)
+  const gatesSet = [...new Set([...(base.gatesSet ?? []), ...PRESET_GATES.filter((k) => has(k.slice(6)))])];
   return {
     own,
     lv: {
@@ -240,6 +242,7 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       dailyNote: dailyNote ?? base.dailyNote ?? DAILY_NOTE_DEFAULT,
       buildToLast: buildToLast ?? base.buildToLast ?? BUILD_TO_LAST_DEFAULT,
       preset: preset ?? base.preset ?? PRESET_DEFAULT,
+      ...(gatesSet.length ? { gatesSet } : {}),
       ...(Object.keys(byPreset).length ? { byPreset } : {}),
     },
   };
@@ -255,7 +258,8 @@ function withGates(lv: LevelConfig, preset: string | null, explicit: any[]): Lev
   const t = Object.fromEntries(open.map((k) => [k.slice(6), presetValues(preset)[k]]));
   const { lv: out, own } = levelOf({ tasks: t }, lv);
   for (const f of ["mergeSet", "banRiskSet", "visionChangesSet", "mainBreaksSet"] as const) if (!(lv as any)[f]) delete (out as any)[f];
-  return { ...out, byPreset: { ...lv.byPreset, ...Object.fromEntries(own.map((id) => [id, preset])) } };
+  const { gatesSet: _filled, ...kept } = out;   // a preset's gate is no value set by hand
+  return { ...kept, ...(lv.gatesSet ? { gatesSet: lv.gatesSet } : {}), byPreset: { ...lv.byPreset, ...Object.fromEntries(own.map((id) => [id, preset])) } };
 }
 
 /** SHEP-335: a repo (or plain folder) tasks work in, on its machine: its key in settings.json "repos" (core/host.js

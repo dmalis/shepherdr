@@ -2054,6 +2054,9 @@ export interface LevelConfig {
    *  rows its preset (or a level below's) fills, by their own id, with that preset's id: their source line */
   preset?: string
   byPreset?: Record<string, string>
+  /** layer 17: the approval gates (PRESET_GATES' keys) this level or one below sets by hand: no preset's Apply here
+   *  changes them (withGates), so its preview leaves them out */
+  gatesSet?: string[]
   /** fork #551, #603: Approvals, once Who decides (tasks.decides): Auto (assistant, the default) or Ask me (person) */
   decides?: 'person' | 'assistant'
   /** fork #581: the project's vision file (tasks.vision), a path inside the project; VISION.md unless set; false: off for this project */

@@ -39,6 +39,7 @@ VALUES = {"accept": "accept", "wait": "accept", "ask": "accept", "hold": "accept
 LINE = {"accept": "wait for the person's Accept: a pull request that changes {path} never merges on its own, whatever "
                   "Merge says",
         "merge": "like any other change: a change to {path} merges as Merge says"}
+ASKS = {"merge": 0, "accept": 1}   # how much each asks of the developer: a task's own value never asks less (mode)
 WHY = "Waits for your Accept: it changes the project's vision file"
 UNREAD = "Waits for your Accept: Herdr couldn't read whether it changes the project's vision file"
 LINKED = ("Waits for your Accept: the project's vision file is a link, or inside one, so Herdr can't read "
@@ -69,7 +70,7 @@ def mode(s, t=None, space=None):
         got = (set_here or DEFAULT, by_layer(s, space, "tasks", KEY, set_here, object()) if set_here else None)
     except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default
         got = (DEFAULT, None)
-    return got if got[0] == "accept" or not own else (own, "task")
+    return got if not own or ASKS[got[0]] > ASKS[own] else (own, "task")
 
 
 def watched(s, t):
