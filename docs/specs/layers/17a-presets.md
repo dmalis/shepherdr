@@ -127,7 +127,9 @@ A Codex audit of 17a found three ways around a gate; each is closed where its ru
   task's own `vision_changes` only asks more: its `accept` holds, its `merge` never loosens the settings' `accept`. So
   `vision_changes` stays out of the override guard: a task's own value can no longer weaken anything. Turned down:
   guarding it as a card the person confirms, since a change to the vision file waits for their own Accept whatever
-  the task's settings say (AGENTS.md, Rules); to loosen it, they change the repo's setting.
+  the task's settings say (AGENTS.md, Rules); to loosen it, they change the repo's setting. The review round found
+  the same way round through the path: `vision_hold.watched` now watches the file the project's settings name
+  whenever the task sets its own `vision` (off, or another path, now or kept at its start).
 - **Proof with the switch off.** `overrides.GUARDED` now holds Proof on both paths (`GUARDED_ON` is the same tuple), so
   add and edit route it through `auto_settles`, the same `authority.may_set` the switch on uses: the task's own
   Assistant under Auto sets it as its own, a worker's change is a card, Ask me makes it a card. A schedule's Proof

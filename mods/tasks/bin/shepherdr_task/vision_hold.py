@@ -75,15 +75,20 @@ def mode(s, t=None, space=None):
 
 def watched(s, t):
     """The vision file this task's merges watch (a path inside its project), or None: the plugin off, or the vision
-    off for its project or for it now, or no path resolved at its start. The one it started with."""
+    off for its project now, or no path resolved at its start. The one it started with; layer 17 (the gates hold on every
+    path): a task's own --set vision, off or another path, never moves it off the file its project's settings name."""
     from . import vision
     if not vision.on():
         return None
-    now = vision.path_of(s, t)[0]
+    t = t or {}
+    own = (t.get("set") or {}).get(vision.KEY)
+    now = vision.path_of(s, {**t, "set": {k: x for k, x in (t.get("set") or {}).items() if k != vision.KEY}})[0]
     if not now:
-        return None   # the vision off for its project (or for it) now: nothing is held, as Settings says
+        return None   # the vision off for its project now: nothing is held, as Settings says
     v = vision.kept(t)
     if v:
+        if own is not None and own != "":
+            return now   # its own value (now, or kept at its start) is no way around the project's file
         return None if v.get("state") == "off" else v.get("path")
     # no path resolved at its start (started with the plugin off, or before it): nothing resolved, nothing watched; the
     # task follows Merge, as the brief's "the path is the one resolved at task start" says

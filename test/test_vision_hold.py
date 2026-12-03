@@ -187,6 +187,19 @@ class TheHold(Base):
         self.use({})
         self.assertEqual(self.policy("auto"), "auto")
 
+    def test_a_tasks_own_vision_never_takes_the_hold_off_its_projects_file(self):
+        """Layer 17 review (the gates hold on every path): a task's own --set vision, off or another path, now or kept
+        from its start, never moves the hold off the file its project's settings name."""
+        self.change()
+        for own, kept in ((False, "used"), (False, "off"), ("docs/other.md", "missing")):
+            with self.subTest(own=own, kept=kept):
+                self.task.pop("vision_held", None)
+                self.task["set"] = {"vision": own}
+                self.task["vision"] = {"state": kept, "path": own or "VISION.md", "at": 1}
+                self.assertEqual(self.policy("auto"), "ask")
+                self.assertEqual(vision_hold.watched(self.store, self.task), "VISION.md")
+        self.task.pop("set")
+
     def test_the_vision_turned_off_after_the_task_started_holds_nothing(self):
         """review round 1: a task that kept its file at start, then its project's vision switched off"""
         self.change()
