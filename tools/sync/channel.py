@@ -290,18 +290,29 @@ def failed_words(s, st, seen, have):
     return None
 
 
-def off_unhealthy(s):
+def off_unhealthy(s, task=None, folder=None):
     """Before a rollback's or recover's update: `current` moved off a release that isn't healthy (the failed
     candidate, whose mark unmark took) onto the installer's own way back (Root.way_back). The update runs the
     baseline's installer, which may be older than #848's fix: its recover, blind to the record's `failed`, would
     finish (start and mark) a release current names that isn't healthy (Codex's review). Only the link moves: the
     update itself stops and starts both. -> None, or why nothing may be asked: current names a release that isn't
-    healthy and there is no way back, so the older installer would still find it there (Codex's second review)."""
+    healthy and there is no way back, so the older installer would still find it there (Codex's second review).
+
+    `current` moves only after a confirmed stop (#846's must-keep 1): a release the record lists failed is stopped
+    first, by the installing runner's --status (stop_failed), never by its own, possibly older, runner (must-keep 5);
+    one that can't be seen stopped holds the rollback with the runner's words, current where it was."""
     from .install import tasks_module
     r = root(s.p)
     cur = r.current_id()
     if not cur or r.healthy(cur):
         return None
+    if task:
+        _, _, still = stop_failed(s, task, folder)
+        if still:
+            return still
+        cur = r.current_id()        # the runner may have moved it back already
+        if not cur or r.healthy(cur):
+            return None
     back, no = r.way_back(cur)
     if back:
         tasks_module("channel_install").point(r, back)
@@ -445,6 +456,8 @@ def held_stopping(s, task, folder, why):
     """A hold's words once a failed release at current was asked to stop (stop_failed), even though nothing else
     moves: said stopped, or why it may still run (Codex's third review)."""
     stopped, _, still = stop_failed(s, task, folder)
+    if still and still in why:      # off_unhealthy already said it
+        return why
     return why + ("; it is stopped" if stopped else f"; {still}" if still else "")
 
 

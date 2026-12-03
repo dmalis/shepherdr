@@ -2653,6 +2653,43 @@ class ChannelInstall(unittest.TestCase):
         told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
         self.assertIn("Insiders stays stopped until a merge installs and passes", told)
 
+    def test_current_never_moves_off_a_failed_release_that_may_still_run(self):
+        """#846's must-keep 1 and 5, in the rollback: the candidate passed its runner's activation and failed doctor, so
+        its service runs at `current`. The rollback asks the installing runner to stop it (never its own runner) before
+        current moves back to the baseline: one that can't be seen stopped holds the rollback, current stays, the
+        words say the release may still run; once it stops, the rollback goes back."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True, still_runs=True)
+        out = self.go(self.C, then=("health", "rollback"))
+        self.assertEqual(out[1][1].get("outcome"), "rollback", out)
+        self.assertEqual((out[2][1].get("outcome"), out[2][1].get("gate")), ("held", "rollback"), out)
+        self.assertIn("may still run: ", out[2][1]["refused"])
+        self.assertEqual(out[2][1]["refused"].count("may still run"), 1, out[2][1]["refused"])
+        self.assertNoHash(out[2][1]["refused"])
+        self.assertEqual(self.current(), self.C[:12], "current stays on the release that may still run")
+        self.assertIn(["stopped", self.C[:12]], self.calls(), "the installing runner was the one asked")
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg.update(still_runs=False, doctor_fails=False)
+        self.save()
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual(back.get("outcome"), "rolled-back", back)
+        self.assertEqual(self.current(), self.B[:12])
+
+    def test_a_fallback_that_fails_doctor_is_stopped_by_the_installing_runner(self):
+        """#846's must-keep 3: the rollback's baseline is activated, then fails doctor too. The rollback is broken, and
+        the release it left running is stopped all the same, by the installing runner's --status (never its own), the
+        words saying so; a stop that can't be seen carries the runner's words instead."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True)
+        out = self.go(self.C, then=("health", "rollback"))
+        self.assertEqual(out[2][1].get("outcome"), "broken", out)
+        self.assertIn("health on the baseline failed at doctor", out[2][1]["refused"])
+        self.assertIn(["stopped", self.B[:12]], self.calls(), "the failed fallback was stopped, by the pipeline's runner")
+        self.assertIn("it is stopped", out[2][1]["refused"])
+        self.assertNoHash(out[2][1]["refused"])
+
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
         self.go(self.B)

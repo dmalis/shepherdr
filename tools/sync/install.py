@@ -876,7 +876,7 @@ def ask_once(p, s, key, run_key, folder):
     a call that died in between is told apart from an ask the updater refused (never_sent). -> the ask."""
     # first, before the ask is recorded: the baseline's installer may be older than #848's fix, so current is moved
     # off a release that isn't healthy, or nothing is asked (held: a retry checks again)
-    why = channel.off_unhealthy(s) if s.channel else None
+    why = channel.off_unhealthy(s, run_key, folder) if s.channel else None
     if why:     # kept for finish (channel.unresolved): the phase is rolling-back
         raise Refused(channel.unresolved(p, channel.held_stopping(s, run_key, folder, why)), outcome="held",
                       kind="pipeline", gate=key)
@@ -1739,7 +1739,10 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     failed, words = res.failed, res.record
     if failed:
         broken(p, cand, base_sha, f"health on the baseline ({step_words(*failed)})", health=words)
-        raise Refused(f"health on the baseline failed at {failed[0]}: {failed[1]}", outcome="broken", lines=words)
+        said = f"health on the baseline failed at {failed[0]}: {failed[1]}"
+        if s.channel:       # the fallback it activated failed doctor too: stopped by the installing runner (#846)
+            said = channel.held_stopping(s, run_key, folder, said)
+        raise Refused(said, outcome="broken", lines=words)
     # a channel's words name the merged tasks, never a commit (channel.rolled_back_words)
     titles = {"from": channel.title(s, cand), "back": channel.title(s, base_sha)} if s.channel else None
     with state.locked(p) as st:
