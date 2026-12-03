@@ -69,7 +69,7 @@ test('a handed-up wait is the card under Needs you, with its choices', () => {
 test('the seams in the chat it relies on (client.tsx)', () => {
   const src = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
   // the news row is the person's by its own wait; none drawn for what newsRow leaves out
-  expect(src).toContain('!!m.news.live && rowTheirs(snap, t.id, m.news.needs), !!t?.queueUnsure)')
+  expect(src).toContain('!!m.news.live && rowTheirs(snap, t.id, m.news.needs), queueLined(t, drawn))')
   expect(src).toContain('if (!row) continue')
   // QuietRow: its label sits in .ql, its words fold behind a button with aria-expanded
   expect(src).toMatch(/function QuietRow\(\{ icon, label, meta = \[\], body, startOpen = false, kind \}: \{ icon: IconName; label: ReactNode;/)

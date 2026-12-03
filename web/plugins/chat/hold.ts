@@ -18,6 +18,11 @@ export function cardsAfter<C extends ChatCard>(cards: C[], messages: Pick<Messag
   })
 }
 
+/** the cards a chat that starts drawing at the message at `from` shows: one from before it waits for its rows (a card
+ *  with no time stands at the chat's end). `from` unset: all of them */
+export const cardsFrom = <C extends ChatCard>(cards: C[], from: number | undefined): C[] =>
+  from === undefined ? cards : cards.filter((c) => (c.at ?? Infinity) >= from)
+
 /** its messages are not here yet: no chat yet, or its log still being found */
 export const messagesComing = (chat: Chat | undefined) => !chat || (chat.notice === 'opening' && !chat.messages.length)
 

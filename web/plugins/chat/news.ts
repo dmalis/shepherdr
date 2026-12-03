@@ -5,7 +5,9 @@
 // landing, a reply it answers) makes no row: nothing there is the developer's, and the task in Tasks says it.
 import { forAssistant } from '@shared/needs-you.ts'
 import { tierLabel, type Tier } from '@shared/needs-words.ts'
+import { lineKey } from '@shared/chat-lines.ts'
 import type { Message } from '@shared/types.ts'
+import type { ChatCard } from './hold.ts'
 
 type News = NonNullable<Message['news']>
 export type NewsRow = { label: string; body: string }
@@ -27,9 +29,14 @@ function tierOf(n: News, theirs: boolean): Tier {
   return forAssistant(n.needs) ? 'shepherdr' : 'person'
 }
 
+/** Whether the chat draws this task's merge queue line now (`cards`: the cards it draws), so its logged warning is
+ *  never said twice and never left unsaid: a line the chat cuts off (a long chat still filling in) leaves the row. */
+export const queueLined = (t: { id: string; queueUnsure?: boolean } | undefined, cards: ChatCard[]): boolean =>
+  !!t?.queueUnsure && cards.some((c) => c.key === lineKey('queue', t.id))
+
 /** null: nothing to draw (the app shows started, ready and done by itself, from the task's status, and a wait
  *  Shepherdr handles is not the developer's). theirs: its task waits on the person now (needs-you.ts waitsOnPerson).
- *  lined: its task's own line says an earlier merge queue entry to check now (web/shared/chat-lines.ts) */
+ *  lined: its task's own line says an earlier merge queue entry to check now, drawn in this chat (queueLined) */
 export function newsRow(n: News, title: string, theirs = false, lined = false): NewsRow | null {
   if (n.mark === 'started' || n.mark === 'ready' || n.mark === 'done') return null
   const said = String(n.text ?? '').replace(/\s+/g, ' ').trim()

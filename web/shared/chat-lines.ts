@@ -17,6 +17,8 @@ import { statusWord, tstate, withShepherdr } from './view.ts'
 /** what the line is about: a decision of the developer's, how the task ended, a stop, a reviewer that waits for their
  *  word, an earlier merge queue entry to look at */
 export type LineKind = 'decision' | 'done' | 'stopped' | 'reviewer' | 'queue'
+/** a line's key: <kind>:<task id> */
+export const lineKey = (kind: LineKind, task: string) => `${kind}:${task}`
 /** the one tap a task's own chat offers on the line (its Assistant's chat only opens the task) */
 export type LineAct = 'restart' | 'retry' | 'checked' | 'follow-up'
 
@@ -60,7 +62,7 @@ export function decisionsOf(snap: QuestionSnap, now = Date.now()): Set<string> {
 /** one task's lines now. theirs: its hand-in waits on the developer's own decision (decisionsOf) */
 export function taskLines(t: Task, theirs: boolean): ChatLine[] {
   const line = (kind: LineKind, at: number | undefined, what: string, todo?: string, act?: LineAct): ChatLine =>
-    ({ key: `${kind}:${t.id}`, kind, task: t.id, ...(at !== undefined ? { at } : {}), what, ...(todo ? { todo } : {}), ...(act ? { act } : {}) })
+    ({ key: lineKey(kind, t.id), kind, task: t.id, ...(at !== undefined ? { at } : {}), what, ...(todo ? { todo } : {}), ...(act ? { act } : {}) })
   // an earlier merge queue entry nobody can name (dmalis/shepherdr#576): only the developer can look on GitHub, and
   // only their "I checked GitHub" clears it, after a merge and once archived too. Said once: by this line, never a
   // news row as well
