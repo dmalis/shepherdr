@@ -2,7 +2,7 @@
 // channel other than Stable (snap.channel) shows its name as a neutral chip at the top of whatever is on screen: a
 // chat's or a task's header, on a phone too. Not the list's top row: at its narrowest (240 px) the name, the bell and
 // Search leave 44 px, and the chip needs 56 without cutting the name. It names the install, it isn't a state: no
-// status colour, nothing to press. Settings › About has its Channel row, and a space
+// status colour, nothing to press. Settings › About has its Channel row, Settings › Channels Stable's moves up, and a space
 // whose project runs on another channel says so in its message box's place. The tab's name is the alerts plugin's
 // (appName); the installed app's is the service's (static.ts).
 import { definePlugin, useSnap } from '@client/kernel.ts'
@@ -46,7 +46,7 @@ function AboutRow() {
 
 type Moves = NonNullable<Snapshot['stableMoves']>
 
-/** phase 2, Settings › About on Stable with Insiders beside it: what Stable waits for before it moves up to an
+/** phase 2, Settings › Channels on Stable with Insiders beside it (#995: its own page, out of About): what Stable waits for before it moves up to an
  *  Insiders tag (the install step's promote gates), each with where its value comes from. Read only: the developer
  *  changes them by asking their Assistant (channels.promote_hours, channels.promote_e2e) */
 export function MovesRows({ moves }: { moves: Moves | undefined }) {
@@ -63,7 +63,7 @@ export function MovesRows({ moves }: { moves: Moves | undefined }) {
   )
 }
 
-function MovesAbout() {
+function ChannelsPage() {
   return <MovesRows moves={useSnap()?.stableMoves} />
 }
 
@@ -90,7 +90,9 @@ export default definePlugin({
   setup(reg) {
     reg.header.push({ order: 0, phone: true, View: HeaderChip })
     reg.taskHeader.push({ order: 0, View: HeaderChip })
-    reg.aboutRows.push(AboutRow, MovesAbout)
+    reg.aboutRows.push(AboutRow)
+    // listed after Usage while Insiders runs beside Stable (settingsSections); its rows for Settings' search
+    reg.settings.push({ name: 'Channels', icon: 'branch', order: 5, scope: 'all', View: ChannelsPage, rows: [{ label: 'Stable moves up after', words: 'insiders promote hours' }, { label: 'End-to-end run first', words: 'insiders e2e promote' }] })
     reg.boxInstead.push({ when: elsewhereOf, View: ElsewhereBox })
   },
 })

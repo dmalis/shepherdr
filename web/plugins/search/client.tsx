@@ -8,7 +8,7 @@ import { definePlugin, getState, go, openArtifact, openSettings, registry, setUI
 import { available, focusTask, keysOf, recents, runCommand, used } from '@client/commands.ts'
 import { fuzzy } from '@client/keys.ts'
 import { Kbd } from '@client/kbd.tsx'
-import { ALL } from '@client/settings-rows.tsx'
+import { settingsSections } from '@client/settings-rows.tsx'
 import { spaceRows } from '@client/list.tsx'
 import { I, Row } from '@client/ui.tsx'
 import type { IconName } from '@client/icons.ts'
@@ -84,8 +84,7 @@ function itemsOf(snap: Snapshot): { things: Item[]; commands: Item[]; actions: I
     ? Object.entries(snap.automations ?? {}).flatMap(([place, list]) =>
         list.map((a, i) => ({ key: `sched:${place}:${a.id ?? i}`, kind: 'Schedule' as const, label: a.name, sub: `${placeOf(snap, place) ? spaceLabel(snap, place) : ''} · ${a.when}`, icon: 'clock' as const, run: () => { go(place); setUI({ pane: 'tasks', task: null, tab: 'Scheduled' }) } })))
     : []
-  const own = registry.settings.filter((x) => x.scope !== 'space').map((x) => [x.name, x.icon] as [string, IconName])
-  const pages: Item[] = [...ALL.slice(0, -1), ...own, ...ALL.slice(-1)].map(([name, icon]) => ({ key: `set:${name}`, kind: 'Settings', label: `Settings › ${name}`, icon, words: 'preferences', run: () => openSettings('all', name) }))
+  const pages: Item[] = settingsSections(snap).map(([name, icon]) => ({ key: `set:${name}`, kind: 'Settings', label: `Settings › ${name}`, icon, words: 'preferences', run: () => openSettings('all', name) }))
   return { things: [...spaces, ...tasks, ...repos, ...arts, ...scheds, ...pages], commands, actions }
 }
 

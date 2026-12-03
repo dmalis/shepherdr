@@ -10,7 +10,7 @@ import { canStartCall, DictRow, SlotsView, TEXT_IN_CALL, useDictation } from '@c
 import type { Sample } from '@client/meter.ts'
 import { boxPart } from '@client/commands.ts'
 import { definePlugin, getState, go, launchHref, notice, openArtifact, openSettings, openTask, registry, setUI, tryAct, useStore, useUI, type SetText, type Thread } from '@client/kernel.ts'
-import { ALL } from '@client/settings-rows.tsx'
+import { settingsSections } from '@client/settings-rows.tsx'
 import { closeTop as closeLayer } from '@client/overlay.tsx'
 import { later } from '@client/later.tsx'
 import { isEverything, placeOf, taskOf } from '@shared/view.ts'
@@ -94,7 +94,7 @@ export async function voiceNav(nav: Nav): Promise<NavAck> {
   }
   if (nav.kind === 'settings') {
     // Settings' own sections and every plugin's page, as the window lists them (dmalis/shepherdr#995)
-    const names = [...ALL.map(([n]) => n), ...registry.settings.filter((x) => x.scope !== 'space').map((x) => x.name)]
+    const names = settingsSections(snap).map(([n]) => n)
     const want = str(nav.section).toLowerCase()
     const sec = want ? names.find((n) => n.toLowerCase().includes(want) || want.includes(n.toLowerCase())) : null
     if (want && !sec) return no(`Settings has no page like "${str(nav.section)}": its pages are ${names.join(', ')}`)

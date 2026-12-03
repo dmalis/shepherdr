@@ -5,7 +5,10 @@
 // say two names; settings-index.test.tsx renders every section and fails on a label that isn't on its page.
 // Comes with Settings (later.tsx), never on the first screen.
 import { declaredRow } from '../shared/settings-schema.ts'
+import type { Snapshot } from '../shared/types.ts'
 import { canKeepAwake } from './awake.ts'
+import { levelAt } from './settings-source.tsx'
+import { visionChangesShown } from './vision-row.tsx'
 
 /** one row of the window: its label as shown, its section, and what else finds it */
 export interface Entry {
@@ -21,8 +24,9 @@ export interface Entry {
   everywhere?: true
   /** the row that shows this one: while it is off, a result rings that row instead (macOS points at the switch) */
   under?: string
-  /** whether this device shows the row at all; a row it never shows is no result */
-  shown?: () => boolean
+  /** whether the row shows at all, on this device and at this scope ('all' or 'repo:<key>'), by the row's own rule;
+   *  a row that doesn't show is no result */
+  shown?: (snap: Snapshot, place: string) => boolean
 }
 
 const declared = (key: string) => {
@@ -50,7 +54,7 @@ export const INDEX: Entry[] = [
   { label: 'Sides', sec: 'General', words: 'left right chat pane layout' },
   { label: 'Motion', sec: 'General', words: 'animation reduced reduce' },
   { label: 'Haptics and sounds', sec: 'General', words: 'vibration vibrate sound tick' },
-  { label: 'Keep the screen on', sec: 'General', words: 'awake sleep lock display', shown: canKeepAwake },
+  { label: 'Keep the screen on', sec: 'General', words: 'awake sleep lock display', shown: () => canKeepAwake() },
   { label: 'Icon', sec: 'General', words: 'emoji everything' },
   // Notifications
   { label: 'Alerts on this device', sec: 'Notifications', words: 'push notify notification buzz phone' },
@@ -58,7 +62,7 @@ export const INDEX: Entry[] = [
   // Tasks: Starting, Working, Telling you
   { label: 'Task agent', sec: 'Tasks', words: 'model effort speed worker claude codex', k: 'agents.Tasks' },
   d('tasks.worktrees', 'Tasks', { words: 'branch checkout git', k: 'worktrees' }),
-  d('tasks.base', 'Tasks', { words: 'main branch', k: 'base', project: true }),
+  d('tasks.base', 'Tasks', { words: 'main branch', k: 'base', project: true, under: declaredRow('tasks.worktrees')!.label }),
   { label: 'Before the agent starts', sec: 'Tasks', words: 'setup command install bun npm', k: 'setup' },
   d('tasks.start_notes', 'Tasks', { words: 'notes steps brief first', k: 'start_notes' }),
   d('tasks.finish_notes', 'Tasks', { words: 'notes steps brief last done', k: 'finish_notes' }),
@@ -80,7 +84,7 @@ export const INDEX: Entry[] = [
   d('tasks.main_breaks', 'Merge and landing', { words: 'red ci failing hold', k: 'main_breaks' }),
   d('tasks.ask_first_for', 'Merge and landing', { words: 'phrases hold accept', k: 'ask_first_for' }),
   d('tasks.ban_risk', 'Merge and landing', { words: 'ban account terms', k: 'ban_risk' }),
-  d('tasks.vision_changes', 'Merge and landing', { words: 'vision.md accept', k: 'vision_changes' }),
+  d('tasks.vision_changes', 'Merge and landing', { words: 'vision.md accept', k: 'vision_changes', shown: (snap, place) => visionChangesShown(snap, levelAt(snap.config, place)) }),
   // Agents and models
   { label: 'Chats', sec: 'Agents and models', words: 'assistant model effort chats run on', k: 'agents.Chats' },
   { label: 'Tasks', sec: 'Agents and models', words: 'worker model effort tasks run on', k: 'agents.Tasks' },

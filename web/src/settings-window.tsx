@@ -7,9 +7,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import type { Snapshot } from '@shared/types.ts'
 import { isEverything, placeOf, spaceLabel } from '@shared/view.ts'
 import type { IconName } from './icons.ts'
-import { registry, setUI, useUI } from './kernel.ts'
+import { getState, registry, setUI, useUI } from './kernel.ts'
 import { calm } from './motion.ts'
-import { ALL } from './settings-rows.tsx'
+import { settingsSections } from './settings-rows.tsx'
 import { Section } from './settings.tsx'
 import { changedAt } from './settings-source.tsx'
 import { findSettings, INDEX, isPart, type Entry } from './settings-index.ts'
@@ -17,8 +17,6 @@ import { AppliesTo } from './applies-to.tsx'
 import { cx, I, IB, Row } from './ui.tsx'
 import './settings-window.css'
 
-/** a space's own window: its four pages (SHEP-335), then a plugin's for spaces */
-const SPACE: [string, IconName][] = [['Space', 'hash'], ['Agents', 'agent'], ['Tasks', 'tasks'], ['Secrets', 'key']]
 /** the sidebar's groups, with a gap between them as macOS System Settings spaces its own: how work goes, this device
  *  and you, what Shepherdr runs on, then the plugins' (any section not named here) and About */
 const GROUPS: Record<string, number> = { Tasks: 0, Review: 0, 'Merge and landing': 0, 'Agents and models': 0, General: 1, Notifications: 1, Secrets: 2, Machines: 2, Usage: 2, Channels: 2, About: 4 }
@@ -30,10 +28,11 @@ type Win = { scope: string; sec: string | null; repo?: string | null }
 
 let spot: Pick<Entry, 'label' | 'under'> | null = null
 /** open a result's section and, once its page is drawn, point at its row; a result that is the page itself (Secrets,
- *  Usage) only opens it */
-function open(s: Win, e: Entry) {
+ *  Usage) only opens it. `jump` counts the results opened, so one on the page already open still jumps. */
+function open(s: Win, e: Entry, jump: () => void) {
   spot = e.label === e.sec ? null : e
   setUI({ settings: { ...s, sec: e.sec } })
+  jump()
 }
 
 /** a row's label as it shows: its own words, without the small print under them */
@@ -47,7 +46,7 @@ export function labelOf(row: Element): string {
 /** on a new page: back to its top, or to the row search opened. A page that comes later (laterView) draws its rows a
  *  moment after, so the row is looked for again on the next frames, a second at most; a row that a switch above it
  *  hides (Review's while review is off) is pointed at by that switch, once the page has drawn without it. */
-function useSpot(pg: RefObject<HTMLElement | null>, cur: string | null) {
+function useSpot(pg: RefObject<HTMLElement | null>, cur: string | null, jumps: number) {
   useLayoutEffect(() => {
     const want = spot
     spot = null
@@ -67,30 +66,24 @@ function useSpot(pg: RefObject<HTMLElement | null>, cur: string | null) {
       void unit.offsetWidth
       unit.classList.add('st-spot')
       unit.addEventListener('animationend', () => unit.classList.remove('st-spot'), { once: true })
-      unit.querySelector<HTMLElement>('button:not(:disabled), input, textarea, [role="button"][tabindex="0"]')?.focus({ preventScroll: true })
+      // focus goes to the row itself, never a control in it: a Return still held from the search would press that
+      // control (a row's Reset clears a project's value). Tab goes on into the row, as from a macOS settings pane.
+      unit.tabIndex = -1
+      unit.focus({ preventScroll: true })
     }
     look()
     return () => cancelAnimationFrame(raf)
-  }, [cur])
+  }, [cur, jumps])
 }
 
 /* ---------- what the window holds ---------- */
 
-export function sectionsOf(snap: Snapshot, space: boolean): [string, IconName][] {
-  const own = registry.settings.filter((x) => (space ? x.scope !== 'all' : x.scope !== 'space')).map((x) => [x.name, x.icon] as [string, IconName])
-  if (space) return [...SPACE, ...own]
-  // Channels (Insiders beside Stable) after Usage; a plugin's own pages after Plugins, before About
-  const at = ALL.findIndex(([x]) => x === 'Usage') + 1
-  const channels: [string, IconName][] = snap.stableMoves ? [['Channels', 'branch']] : []
-  return [...ALL.slice(0, at), ...channels, ...ALL.slice(at, -1), ...own, ALL.at(-1)!]
-}
-
 /** every row search can find in this window, at this scope: the built-in index, each plugin's switch and own page */
-export function entriesOf(snap: Snapshot, secs: string[], project: boolean): Entry[] {
-  const pages: Entry[] = registry.settings.flatMap((x) => (x.rows ?? []).map((label) => ({ label, sec: x.name })))
+export function entriesOf(snap: Snapshot, secs: string[], place: string): Entry[] {
+  const project = place !== 'all'
+  const pages: Entry[] = registry.settings.flatMap((x) => (x.rows ?? []).map((r) => (typeof r === 'string' ? { label: r, sec: x.name } : { ...r, sec: x.name })))
   const plugins: Entry[] = (snap.config?.plugins ?? []).map((p) => ({ label: p.name, sec: 'Plugins', words: 'plugin feature switch on off' }))
-  const channels: Entry[] = snap.stableMoves ? [{ label: 'Stable moves up after', sec: 'Channels', words: 'insiders promote hours' }, { label: 'End-to-end run first', sec: 'Channels', words: 'insiders e2e promote' }] : []
-  return [...INDEX, ...plugins, ...channels, ...pages].filter((e) => secs.includes(e.sec) && !(project ? e.everywhere : e.project) && (!e.shown || e.shown()))
+  return [...INDEX, ...plugins, ...pages].filter((e) => secs.includes(e.sec) && !(project ? e.everywhere : e.project) && (!e.shown || e.shown(snap, place)))
 }
 
 /** the rows this scope sets itself, each once: a project's on its three pages, Everywhere's on any page; null when it
@@ -103,25 +96,35 @@ export function changedList(snap: Snapshot, entries: Entry[], place: string): En
 
 /* ---------- the search field, its results and its keys ---------- */
 
+/** a phone's section page has no search: Cmd/Ctrl K goes back to the list first */
+function back(): boolean {
+  const { ui } = getState()
+  if (!ui.phone || !ui.settings?.sec) return false
+  setUI({ settings: { ...ui.settings, sec: null } })
+  return true
+}
+
 const mac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 /** Cmd/Ctrl K or F reach the search from anywhere in Settings, as VS Code's and macOS's; by the character the key types,
- *  so every keyboard layout gets it. A menu or dialog over Settings keeps its own keys. */
-function useFindKey(box: RefObject<HTMLInputElement | null>, on: boolean) {
+ *  so every keyboard layout gets it. A menu or dialog over Settings (overlay.tsx's layers, each a [data-layer]) keeps
+ *  its own keys. On a phone, from a section's page, it goes back to the list and its search. */
+function useFindKey(box: RefObject<HTMLInputElement | null>, on: boolean, back: () => boolean) {
   useEffect(() => {
     if (!on) return
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       const c = e.key.toLowerCase()
-      if ((c !== 'k' && c !== 'f') || document.querySelector('.layer')) return
+      if ((c !== 'k' && c !== 'f') || document.querySelector('[data-layer]:not([data-gone])')) return
       e.preventDefault()
       e.stopPropagation()
-      box.current?.focus()
-      box.current?.select()
+      const find = () => { box.current?.focus(); box.current?.select() }
+      if (back()) requestAnimationFrame(find)
+      else find()
     }
     addEventListener('keydown', key, true)
     return () => removeEventListener('keydown', key, true)
-  }, [box, on])
+  }, [box, on, back])
 }
 
 function SearchBox({ q, setQ, box, onKey, list, lit }: { q: string; setQ: (q: string) => void; box: RefObject<HTMLInputElement | null>; onKey: (e: KE<HTMLInputElement>) => void; list: boolean; lit?: string }) {
@@ -177,7 +180,7 @@ export function SettingsWindow({ snap }: { snap: Snapshot }) {
   const ph = useUI((u) => u.phone)
   const space = s.scope !== 'all' && !isEverything(snap, s.scope) ? placeOf(snap, s.scope) : undefined
   const place = space ? space.id : 'all'
-  const L = useMemo(() => sectionsOf(snap, !!space), [snap.stableMoves, space?.id])
+  const L = useMemo(() => settingsSections(snap, !!space), [snap.stableMoves, space?.id])
   const icons = useMemo(() => new Map(L), [L])
   const title = space ? `Settings for ${spaceLabel(snap, space.id)}` : 'Settings'
   const cur = s.sec ?? (ph ? null : L[0]![0])
@@ -185,20 +188,21 @@ export function SettingsWindow({ snap }: { snap: Snapshot }) {
   // the rows this scope sets, listed in the sidebar (the scope line's Show)
   const [shown, setShown] = useState(false)
   const [active, setActive] = useState(0)
+  const [jumps, setJumps] = useState(0)
   const box = useRef<HTMLInputElement>(null)
   const pg = useRef<HTMLDivElement>(null)
-  useFindKey(box, !space)
-  useSpot(pg, cur)
+  useFindKey(box, !space, back)
+  useSpot(pg, cur, jumps)
   const scope = s.repo ? `repo:${s.repo}` : 'all'
   const repoName = s.repo ? snap.config?.repos?.find((r) => r.key === s.repo)?.name ?? 'this project' : null
-  const entries = useMemo(() => (space ? [] : entriesOf(snap, L.map((x) => x[0]), !!s.repo)), [snap, L, s.repo, space])
+  const entries = useMemo(() => (space ? [] : entriesOf(snap, L.map((x) => x[0]), s.repo ? `repo:${s.repo}` : 'all')), [snap, L, s.repo, space])
   const sets = useMemo(() => changedList(snap, entries, scope), [snap, entries, scope])
   const query = q.trim()
   const list = query ? findSettings(query, entries) : shown ? sets ?? [] : null
   useEffect(() => setActive(0), [query, shown])
   useEffect(() => setShown(false), [s.repo])
   useEffect(() => { document.getElementById(`st-r${active}`)?.scrollIntoView({ block: 'nearest' }) }, [active])
-  const pick = (e: Entry) => open(s, e)
+  const pick = (e: Entry) => open(s, e, () => setJumps((n) => n + 1))
   const onKey = (e: KE<HTMLInputElement>) => {
     if (e.key === 'Escape' && (q || shown)) { e.preventDefault(); e.stopPropagation(); setQ(''); setShown(false) }
     else if (!list?.length) return

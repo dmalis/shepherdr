@@ -69,10 +69,12 @@ root space keeps its name, Everything. A project is a folder Shepherdr works in 
 
 ### Changed only
 
-A filter that keeps only the rows whose value differs from where it would otherwise come from: on Everywhere, a value
-set in the settings file; on a project, one set for that project. It reads the same sources the rows show (`from`,
-else the project's own list), never a second judgement. Rows with no source to read (this device's own, such as
-Theme) aren't filtered: they say so.
+The rows a scope sets itself: on Everywhere, a value set in the settings file; on a project, one set for that project.
+It reads the same sources the rows show (`from`, else the project's own list), never a second judgement. **Set, not
+different** (decided in review round 1): a project's value that equals Everywhere's today is still counted, because it
+stays when Everywhere's changes, and its row says "Set here" with Reset. VS Code's Modified counts a set value the same
+way; comparing values would hide the one row Reset applies to. Rows with no source to read (this device's own, such
+as Theme) aren't counted.
 
 ### The phone
 
@@ -171,12 +173,19 @@ sidebar. From B nothing ships; a live, editable result list waits until every ro
 - **Settings opens on Tasks**, whose first row is Approvals (#603), then the preset (17a), so the two switches that
   decide how much reaches the developer are the first thing they see.
 - **Search:** typing turns the sidebar into the results; the first is lit, the arrow keys move, Enter opens. The page
-  scrolls the row to the middle and rings it for two seconds (a fade only), and focus moves to its control. Esc
+  scrolls the row to the middle and rings it for two seconds (a fade only), and focus moves to the row itself, never a
+  control in it: a Return still held from the search would press that control (review round 1 found a row's Reset). Esc
   empties the field, a second Esc closes Settings. Cmd/Ctrl K or F focuses it from anywhere in Settings.
 - **The scope** sits at the top of Tasks, Review and Merge and landing: Applies to, Everywhere or a project. Under it,
   one line: "3 set here" or "Nothing set here: every value is Everywhere's", with Show, which lists those rows in the
   sidebar, each opening as a search result does. Without the sources' read (`rebuild.effective_settings` off),
   Everywhere's line says it can't tell, rather than guess.
+- **Channels** is the channel plugin's own page (its two read-only rows, out of About), listed after Usage only while
+  Insiders runs beside Stable. The window, the app's search and voice read one list of sections (`settingsSections`,
+  settings-rows.tsx).
+- **A row that doesn't show** at a scope is no result there, by the row's own rule (Changes to the vision file with
+  the vision off; Keep the screen on without a wake lock). A row its switch hides is found by that switch (Review's
+  rows by Reviewers, Base branch by Worktrees).
 - **The pages** are today's rows, unchanged. Review and Merge and landing lose their one group title, which only
   repeated the page's.
 - **The phone:** the list with the search over it; a result or a section pushes its page in, with Back.

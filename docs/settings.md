@@ -10,7 +10,7 @@ each pushed in with Back, as iOS Settings.
   Plugins and each plugin's own page; About.
 - **Search** (⌘K or ⌘F inside Settings) finds a row by its name or the words people use for it ("dark" finds Theme,
   "approvals" Who decides). The results replace the sidebar, each with its section under it; opening one opens its
-  page, brings the row to the middle, rings it for a moment and moves focus to its control. A row its switch hides
+  page, brings the row to the middle, rings it for a moment and moves focus to the row (never a control in it, so a Return still held presses nothing; Tab goes on into the row). A row its switch hides
   (Review's while review is off) is shown by that switch. The index is `web/src/settings-index.ts`; a plugin's page
   names its rows (`rows` on its settings section), and a test fails when an indexed row isn't on its page.
 - **The scope:** Tasks, Review and Merge and landing share Applies to at their top, Everywhere or one project, kept as
@@ -217,7 +217,7 @@ Shepherdr never writes an agent's own settings files and never types `/compact` 
 
 With Shepherdr Insiders installed beside Stable (docs/specs/channels.md), Stable moves up only to an exact Insiders
 install tag, by a run the developer says yes to (`tools/pipeline allow-stable`, from a terminal of their own). Two
-switches say what that run waits for first, Everywhere only, and Settings › About shows both with their source:
+switches say what that run waits for first, Everywhere only, and Settings › Channels shows both with their source:
 
 - **Stable moves up after** (`channels.promote_hours`, default 48): the hours Insiders ran that tag's commit healthily.
   A newer Insiders install starts the count again.

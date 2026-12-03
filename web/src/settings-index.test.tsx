@@ -1,6 +1,7 @@
 // Settings' search (dmalis/shepherdr#995): what a query finds, in what order, and that every indexed row is really on
 // its section's page.
 import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { snapshot } from '../demo/data.ts'
@@ -60,9 +61,11 @@ test('every indexed row is on its section’s page, at the scope it is indexed f
   }
   const missing: string[] = []
   // a result that is the page itself only opens it; a row this device never shows is no result
-  for (const e of INDEX.filter((e) => e.label !== e.sec && (!e.shown || e.shown()))) {
+  for (const e of INDEX.filter((e) => e.label !== e.sec)) {
     const at = e.project ? [shop] : e.everywhere || !isPart(e.sec) ? [null] : [null, shop]
-    for (const repo of at) {
+    // a row its own rule hides at this scope (Keep the screen on without a wake lock, Changes to the vision file with
+    // the vision off) is no result there
+    for (const repo of at.filter((r) => !e.shown || e.shown(snap, r ? `repo:${r}` : 'all'))) {
       const page = same(draw(e.sec, repo))
       // a row its switch hides is found by that switch (Review's rows while review is off)
       if (!page.includes(same(e.label)) && !(e.under && page.includes(same(e.under)))) missing.push(`${e.sec} › ${e.label}${repo ? ' (shop)' : ''}`)
@@ -73,29 +76,47 @@ test('every indexed row is on its section’s page, at the scope it is indexed f
   Object.assign(getState(), { snap: null })
 })
 
-test('every row a plugin page names for search is on that page, Everywhere’s or a project’s', async () => {
+test('every row a plugin page names for search is on that page, at the scope search offers it', async () => {
   const pages: SettingsSection[] = []
   // each plugin's setup, into a registry that keeps only its settings pages
   const reg = new Proxy({ settings: pages }, { get: (t, k) => (k === 'settings' ? t.settings : []) }) as unknown as Registry
-  for (const name of ['triage', 'shortcuts', 'analytics']) (await import(`../plugins/${name}/client.tsx`)).default.setup(reg)
+  for (const name of ['channel', 'triage', 'shortcuts', 'analytics']) (await import(`../plugins/${name}/client.tsx`)).default.setup(reg)
   // voice's client loads its call, which its own tests load first with a fake page: its settings page by itself
   const voice = await import('../plugins/voice/settings.tsx')
   pages.push({ name: voice.NAME, icon: 'mic', order: 80, scope: 'all', View: voice.VoiceSettings, rows: voice.ROWS })
   pages.sort((a, b) => a.order - b.order)
-  const snap = snapshot('triage') as Snapshot
+  // Triage's page comes later (laterView): here before it is drawn
+  warmLater([], 0)
+  await new Promise((r) => setTimeout(r, 1500))
+  const snap = { ...snapshot('triage'), stableMoves: { hours: 24, hoursFrom: 'Default', e2e: true, e2eFrom: 'Default' } } as Snapshot
   Object.assign(getState(), { snap })
   const shop = snap.config!.repos!.find((r) => r.name === 'shop')!.key
+  expect(pages.map((p) => p.name)).toEqual(['Channels', 'Triage', 'Shortcuts', 'Voice', 'Personal analytics'])
   const missing: string[] = []
-  expect(pages.map((p) => p.name)).toEqual(['Triage', 'Shortcuts', 'Voice', 'Personal analytics'])
   for (const p of pages) {
     expect(p.rows?.length).toBeGreaterThan(0)
-    const drawn = [null, shop].map((repo) => {
+    const draw = (repo: string | null) => {
       setUI({ settings: { scope: 'all', sec: p.name, repo } })
       return same(text(renderToStaticMarkup(<p.View place="all" />)))
-    }).join(' ')
-    for (const r of p.rows ?? []) if (!drawn.includes(same(r))) missing.push(`${p.name} › ${r}`)
+    }
+    for (const r of p.rows ?? []) {
+      const row = typeof r === 'string' ? { label: r } : r
+      const at = 'project' in row && row.project ? [shop] : 'everywhere' in row && row.everywhere ? [null] : [null, shop]
+      for (const repo of at) if (!draw(repo).includes(same(row.label))) missing.push(`${p.name} › ${row.label}${repo ? ' (shop)' : ''}`)
+    }
   }
   expect(missing).toEqual([])
   setUI({ settings: null })
   Object.assign(getState(), { snap: null })
+})
+
+// The reviewer's blocker (round 1): focus moved to the found row's first control, and that was Merge's Reset, so a
+// Return still held from the search cleared a project's value. Focus goes to the row itself; Tab goes on into it.
+// Proven in a browser by shots (a held Return after opening Merge on shop leaves shop's Merge set); here the rule.
+test('opening a result focuses its row, never a control in it', () => {
+  const src = readFileSync(new URL('./settings-window.tsx', import.meta.url), 'utf8')
+  const spot = src.slice(src.indexOf('function useSpot('), src.indexOf('/* ---------- what the window holds'))
+  expect(spot).toContain('unit.tabIndex = -1')
+  expect(spot).toContain('unit.focus({ preventScroll: true })')
+  expect(spot).not.toMatch(/querySelector[^\n]*\.focus\(/)
 })

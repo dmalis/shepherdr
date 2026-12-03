@@ -398,7 +398,7 @@ throwaway sessions, free ports), then the switch-over's step 7:
   `base.py`: the core check and the channel's app home. Tests: `test/test_channel_install.py`, `test/test_channel.py`.
 - `self_update.py` (`--channel insiders`, run from the candidate, read-only store rows), `state.Paths(channel=…)` and
   `Site` from the root, the upstream-sync skill's install part, `test/tools/test_install.py`. AGENTS.md's line on the Insiders session.
-- `web/plugins/channel/`: the chip, the About row, the other channel's notice.
+- `web/plugins/channel/`: the chip, the About row, the Channels page, the other channel's notice.
 
 ## Phase 2: projects move, Stable moves up
 
@@ -416,7 +416,7 @@ It builds on phase 1's one root and changes none of it. Two parts:
 - **Promote:** Stable installs an exact Insiders install tag (`insiders-<version>-<n>`), never main's tip.
 - **Back:** Stable returns to the install it ran before its last promote.
 - **The developer's yes for Stable:** one use, for one run, given only from a terminal of the developer's own.
-- **Moving Stable up** (Settings › About, on Stable with Insiders beside it): the two gates' values and their sources.
+- **Moving Stable up** (Settings › Channels, on Stable with Insiders beside it): the two gates' values and their sources.
 
 ### Part 1: promote
 
@@ -450,7 +450,7 @@ It builds on phase 1's one root and changes none of it. Two parts:
   the install step through the effective-settings module, with their source: a refusal names the setting, its value
   and where it comes from ("of the 48 that Moving Stable up asks (channels.promote_hours, the default)"). A settings
   file that can't be trusted holds the promote: it never passes on defaults. The developer lowers them by asking their
-  Assistant; Settings › About shows both, read only, on Stable while Insiders is installed beside it.
+  Assistant; Settings › Channels shows both, read only, on Stable while Insiders is installed beside it.
 - **Its record:** each promote is kept in Stable's sync state (`promotions`, its last 50 as the state's other lists): the
   tag, its commit, the run, the yes, what each gate found, the install it left (`from`: commit, version, tag) and its
   outcome. A back marks it, never removes it.

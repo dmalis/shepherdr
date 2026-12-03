@@ -172,6 +172,11 @@ export function VisionRow({ snap, place, lv, own }: { snap: Snapshot; place: str
 /** fork #616, Landing's (slice 4): whether a change to the vision file waits for your Accept; with the vision off, nothing
  *  is held, so no row */
 export function VisionChangesHere({ snap, place, lv, own }: { snap: Snapshot; place: string; lv: LevelConfig; own: (k: string) => boolean }) {
-  const pluginOn = snap.config?.plugins.find((p) => p.id === 'vision')?.on !== false
-  return pluginOn && lv.vision !== false ? <VisionChangesRow place={place} lv={lv} own={own} /> : null
+  return visionChangesShown(snap, lv) ? <VisionChangesRow place={place} lv={lv} own={own} /> : null
+}
+
+/** whether a level shows Changes to the vision file: the vision plugin on and the level's vision not off (Settings'
+ *  search offers the row only then, #995) */
+export function visionChangesShown(snap: Snapshot, lv: Pick<LevelConfig, 'vision'> | undefined): boolean {
+  return snap.config?.plugins.find((p) => p.id === 'vision')?.on !== false && lv?.vision !== false
 }
