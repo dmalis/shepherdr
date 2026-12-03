@@ -1,0 +1,377 @@
+"""dmalis/shepherdr#848 phase 2 part 2 (docs/specs/channels.md, "Part 2: a project moves"): a project moves between
+Stable and Insiders by one command, drain then switch, its records carried over, resuming after a crash at any step,
+and back the same way.
+
+Every test works on a throwaway home: two channels' task stores and settings files in a temp folder, a scratch git
+repo, and a fake core per channel (its live terminals and its shared document). Never the person's install or projects.
+"""
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+from shepherdr_task import channel, layout, need_rows, project_move as pm, store  # noqa: E402
+
+PERSON = {"env": {}, "procs": [(100, "bash", {})], "live": False}   # the developer's own terminal
+
+
+def git(*a, cwd):
+    return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class FakeCore:
+    """A channel's core: its live terminals and the shared document, written at the version read."""
+
+    def __init__(self, spaces=(), terminals=()):
+        self.value, self.version = {"spaces": [dict(s) for s in spaces], "pins": ["keep"]}, 1
+        self.live = [dict(k) for k in terminals]
+        self.killed = []
+
+    def terminals(self):
+        return [copy.deepcopy(k) for k in self.live]
+
+    def working(self, k):
+        return (k.get("status") or {}).get("state") in ("working", "blocked")
+
+    def kill(self, address):
+        self.killed.append(address)
+        self.live = [k for k in self.live if k["address"] != address]
+
+    def doc(self, name):
+        assert name == "shepherdr"
+        return copy.deepcopy(self.value), self.version
+
+    def set_doc(self, name, value, version):
+        if version != self.version:
+            return False
+        self.value, self.version = copy.deepcopy(value), self.version + 1
+        return True
+
+
+class Crash(Exception):
+    pass
+
+
+class Move(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="shep-move-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.repo = os.path.join(self.home, "proj")
+        os.makedirs(os.path.join(self.repo, "web"))
+        git("init", "-q", cwd=self.repo)
+        self.other = os.path.join(self.home, "other")
+        os.makedirs(self.other)
+        git("init", "-q", cwd=self.other)
+        self.stores = {n: os.path.join(self.home, n, "tasks") for n in ("stable", "insiders")}
+        self.settings = {n: os.path.join(self.home, n, "settings.json") for n in ("stable", "insiders")}
+        for d in self.stores.values():
+            os.makedirs(d)
+        spaces = [{"id": "sp1", "name": "proj", "folder": self.repo, "machine": None},
+                  {"id": "sp2", "name": "other", "folder": self.other, "machine": None},
+                  {"id": "sp1", "name": "proj on mac", "folder": self.repo, "machine": "mac"}]
+        self.cores = {"stable": FakeCore(spaces, [
+            {"address": "t1", "labels": {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1"}, "status": {"state": "idle"}},
+            {"address": "t2", "labels": {"shepherdr.task": "proj#2", "shepherdr.role": "worker"}, "status": {"state": "idle"}},
+            {"address": "t3", "labels": {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp2"}, "status": {"state": "working"}},
+            {"address": "t4", "labels": {"shepherdr.task": "other#1"}, "status": {"state": "working"}}]),
+            "insiders": FakeCore()}
+        # the project's task list: two tasks, one set aside in its archive, a schedule and an open question
+        arch = ".archive-0123456789ab.jsonl"
+        line = (json.dumps({"task": {"id": 1, "title": "old", "state": "done"}}) + "\n").encode()
+        with open(os.path.join(self.stores["stable"], arch), "wb") as f:
+            f.write(line)
+        self.write_list("stable", "proj.json", {
+            "folder": self.repo, "prefix": "PRJ", "archive": arch, "archive_len": len(line),
+            "tasks": [{"id": 2, "title": "a ready one", "state": "ready"}, {"id": 3, "title": "a todo", "state": "todo"}],
+            "automations": [{"id": "a1", "title": "nightly", "when": {"every": "day"}}],
+            "person_asks": [{"id": "q1", "question": "which colour?"}]})
+        self.write_list("stable", "other.json", {"folder": self.other, "tasks": [{"id": 1, "state": "running"}]})
+        self.write_settings("stable", {
+            "everywhere": {"tasks": {"review": True}},
+            "repos": {self.repo: {"tasks": {"review_rounds": 3}}, self.other: {"tasks": {"review_rounds": 1}}},
+            "spaces": {"sp1": {"agents": {"reactions": False}}, "sp2": {"agents": {"reactions": True}}}})
+        self.write_settings("insiders", {"everywhere": {"tasks": {"review": False}}})
+        need_rows.raise_need({"id": "n1", "source": "alert", "why": "proj#2 needs you", "task": "proj#2"},
+                             storage=need_rows.NeedsFile(self.stores["stable"]))
+        need_rows.raise_need({"id": "n2", "source": "alert", "why": "other#1 needs you", "task": "other#1"},
+                             storage=need_rows.NeedsFile(self.stores["stable"]))
+
+    # ---- helpers ----
+    def write_list(self, ch, name, d):
+        with open(os.path.join(self.stores[ch], name), "w") as f:
+            json.dump(d, f)
+
+    def read_list(self, ch, name):
+        return store.read_list(os.path.join(self.stores[ch], name))
+
+    def write_settings(self, ch, d):
+        with open(self.settings[ch], "w") as f:
+            json.dump(d, f)
+
+    def read_settings(self, ch):
+        with open(self.settings[ch]) as f:
+            return json.load(f)
+
+    def sides(self):
+        return {n: pm.Side(n, self.stores[n], self.settings[n], self.cores[n]) for n in ("stable", "insiders")}
+
+    def move(self, to="insiders", folder=None, **kw):
+        return pm.move(folder or self.repo, to, sides=self.sides(), **{**PERSON, **kw})
+
+    def assert_on_insiders(self):
+        self.assertEqual(git("config", "--local", "--get", "shepherdr.channel", cwd=self.repo), "insiders")
+        moved = self.read_list("insiders", "proj.json")
+        self.assertEqual([t["title"] for t in moved["tasks"]], ["a ready one", "a todo"])
+        self.assertEqual(moved["automations"][0]["title"], "nightly")
+        self.assertEqual(moved["person_asks"][0]["question"], "which colour?")
+        # its archive came with it, read by the store's own reader
+        self.assertEqual([t["title"] for t in store.set_aside_tasks(os.path.join(self.stores["insiders"], "proj.json"), moved)], ["old"])
+        self.assertIsNone(self.read_list("stable", "proj.json"))
+        self.assertEqual(self.read_list("stable", "other.json")["folder"], self.other)
+        ins, st = self.read_settings("insiders"), self.read_settings("stable")
+        self.assertEqual(ins["repos"], {self.repo: {"tasks": {"review_rounds": 3}}})
+        self.assertEqual(ins["spaces"], {"sp1": {"agents": {"reactions": False}}})
+        self.assertEqual(ins["everywhere"], {"tasks": {"review": False}})   # each channel's own
+        self.assertEqual(st["repos"], {self.other: {"tasks": {"review_rounds": 1}}})
+        self.assertEqual(st["spaces"], {"sp2": {"agents": {"reactions": True}}})
+        self.assertEqual([r["id"] for r in need_rows.open_needs(need_rows.NeedsFile(self.stores["insiders"]))], ["n1"])
+        self.assertEqual([r["id"] for r in need_rows.open_needs(need_rows.NeedsFile(self.stores["stable"]))], ["n2"])
+        ins_spaces = self.cores["insiders"].value["spaces"]
+        self.assertEqual([(s["id"], s["folder"]) for s in ins_spaces], [("sp1", self.repo)])
+        self.assertEqual([(s["id"], s.get("machine")) for s in self.cores["stable"].value["spaces"]], [("sp2", None), ("sp1", "mac")])
+        self.assertEqual(self.cores["stable"].value["pins"], ["keep"])
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+        self.assertNotIn("shepherdr.moving", git("config", "--local", "--list", cwd=self.repo))
+
+    # ---- the plan ----
+    def test_the_plan_says_what_moves_and_which_agents_end_and_writes_nothing(self):
+        before = self.read_list("stable", "proj.json")
+        p = pm.plan(self.repo, "insiders", sides=self.sides())
+        self.assertIsNone(p["refused"])
+        self.assertEqual((p["from"], p["to"], p["tasks"], p["schedules"], p["questions"], p["needs"]),
+                         ("stable", "insiders", 2, 1, 1, 1))
+        self.assertEqual(sorted(p["settings"]), sorted([f"repos/{self.repo}", "spaces/sp1"]))
+        self.assertEqual(p["agents"], ["the Assistant of space sp1", "the worker of task proj#2"])
+        words = pm.plan_words(p)
+        self.assertIn("These end in Shepherdr Stable, and start again in Shepherdr Insiders", words)
+        self.assertIn("the worker of task proj#2", words)
+        self.assertIn("Nothing moved yet", words)
+        self.assertEqual(self.read_list("stable", "proj.json"), before)
+        self.assertEqual(self.cores["stable"].killed, [])
+        self.assertNotIn("shepherdr.moving", git("config", "--local", "--list", cwd=self.repo))
+
+    def test_a_subfolder_names_its_repo(self):
+        p = pm.plan(os.path.join(self.repo, "web"), "insiders", sides=self.sides())
+        self.assertEqual(p["project"], os.path.realpath(self.repo))
+
+    # ---- the move ----
+    def test_a_project_moves_to_insiders_with_its_records(self):
+        got = self.move()
+        self.assertEqual(got["state"], "moved")
+        self.assert_on_insiders()
+        self.assertEqual(sorted(self.cores["stable"].killed), ["t1", "t2"])   # the project's only
+        # the list taken out is kept aside, never deleted
+        aside = os.path.join(self.stores["stable"], pm.MOVED)
+        kept = [f for _, _, fs in os.walk(aside) for f in fs]
+        self.assertIn("proj.json", kept)
+        self.assertIn(".archive-0123456789ab.jsonl", kept)
+
+    def test_back_is_the_same_move_the_other_way(self):
+        self.move()
+        got = self.move("stable")
+        self.assertEqual(got["state"], "moved")
+        self.assertNotIn("shepherdr.channel", git("config", "--local", "--list", cwd=self.repo))
+        self.assertEqual([t["title"] for t in self.read_list("stable", "proj.json")["tasks"]], ["a ready one", "a todo"])
+        self.assertIsNone(self.read_list("insiders", "proj.json"))
+        self.assertEqual(self.read_settings("stable")["repos"][self.repo], {"tasks": {"review_rounds": 3}})
+        self.assertNotIn(self.repo, self.read_settings("insiders").get("repos", {}))
+        self.assertIn("sp1", [s["id"] for s in self.cores["stable"].value["spaces"] if not s.get("machine")])
+        self.assertEqual(self.cores["insiders"].value["spaces"], [])
+        self.assertIn("n1", [r["id"] for r in need_rows.open_needs(need_rows.NeedsFile(self.stores["stable"]))])
+
+    def test_a_crash_after_any_step_resumes_to_the_same_end(self):
+        for at in pm.STEPS:
+            with self.subTest(at=at):
+                self.tearDown_once()
+                self.setUp()
+                hit = []
+
+                def stop(step, at=at):
+                    if step == at and not hit:
+                        hit.append(step)
+                        raise Crash(step)
+                with mock.patch.object(pm, "_after", stop):
+                    with self.assertRaises(Crash):
+                        self.move()
+                    self.assertTrue(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+                    self.assertEqual(self.move()["state"], "moved")
+                self.assert_on_insiders()
+
+    def tearDown_once(self):
+        shutil.rmtree(self.home, True)
+
+    def test_a_crash_between_the_copy_and_setting_the_source_aside_resumes(self):
+        real = pm._aside
+        calls = []
+
+        def once(*a):
+            calls.append(a)
+            if len(calls) == 1:
+                raise Crash("aside")
+            return real(*a)
+        with mock.patch.object(pm, "_aside", once):
+            with self.assertRaises(Crash):
+                self.move()
+            # Stable's list is still there and still the record until the move goes on: a change to it is carried
+            d = self.read_list("stable", "proj.json")
+            d["tasks"][1]["title"] = "a todo, edited"
+            self.write_list("stable", "proj.json", d)
+            self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual(self.read_list("insiders", "proj.json")["tasks"][1]["title"], "a todo, edited")
+
+    # ---- drain ----
+    def test_a_running_task_holds_the_move_and_nothing_new_starts_meanwhile(self):
+        d = self.read_list("stable", "proj.json")
+        d["tasks"][1]["state"] = "running"
+        self.write_list("stable", "proj.json", d)
+        got = self.move()
+        self.assertEqual(got["state"], "draining")
+        self.assertEqual(got["waits"], ["proj#3"])
+        self.assertEqual(git("config", "--local", "--get", "shepherdr.moving", cwd=self.repo), "insiders")
+        self.assertEqual(self.cores["stable"].killed, [])
+        self.assertIsNotNone(self.read_list("stable", "proj.json"))
+        with mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "SHEPHERDR_ROOT"}, clear=True):
+            self.assertEqual(channel.runs_here(self.repo),
+                             "This project is moving to Shepherdr Insiders: it takes work again once the move is done.")
+        d["tasks"][1]["state"] = "ready"
+        self.write_list("stable", "proj.json", d)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assert_on_insiders()
+
+    def test_an_assistant_at_work_holds_the_move(self):
+        self.cores["stable"].live[0]["status"] = {"state": "working"}
+        got = self.move()
+        self.assertEqual((got["state"], got["waits"]), ("draining", ["the Assistant of space sp1"]))
+
+    def test_a_task_started_by_older_code_after_drain_sends_the_move_back_to_drain(self):
+        """Stable's older code doesn't read the hold: the lists step looks again under the list's own lock."""
+        real = pm._agents
+
+        def start_one(ctx):
+            out = real(ctx)
+            d = self.read_list("stable", "proj.json")
+            d["tasks"][1]["state"] = "running"
+            self.write_list("stable", "proj.json", d)
+            return out
+        with mock.patch.dict(pm.STEP_FNS, {"agents": start_one}):
+            got = self.move()
+        self.assertEqual(got["state"], "draining")
+        self.assertEqual(pm.record(os.path.join(self.repo, ".git"))["step"], "drain")
+        self.assertIsNone(self.read_list("insiders", "proj.json"))
+
+    def test_the_list_moves_under_the_lock_older_code_takes(self):
+        path = os.path.join(self.stores["stable"], "proj.json")
+        held = []
+        real = pm._copy
+        # another process taking the list's lock as every Shepherdr's Store does (flock, not waiting)
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\ntry:\n    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                 "except OSError:\n    sys.exit(7)\n")
+
+        def check(src, dst):
+            held.append(subprocess.run([sys.executable, "-c", probe, store.lock_path(path)]).returncode == 7)
+            return real(src, dst)
+        with mock.patch.object(pm, "_copy", check):
+            self.move()
+        self.assertTrue(held and all(held))
+
+    # ---- refusals ----
+    def test_an_agents_terminal_is_refused_before_anything_is_written(self):
+        for kw in ({"env": {"HC_TERMINAL_ID": "t9"}}, {"procs": [(1, "bash", {}), (2, "claude", {})]}, {"procs": None, "env": {"SHEPHERDR_CALLER_PROC": "/nonexistent"}}):
+            with self.subTest(kw=kw):
+                with self.assertRaises(pm.Refused) as e:
+                    self.move(**kw)
+                self.assertIn("Only the developer moves a project", str(e.exception))
+                self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+                self.assertNotIn("shepherdr.moving", git("config", "--local", "--list", cwd=self.repo))
+
+    def test_refusals_say_why_and_write_nothing(self):
+        plain = os.path.join(self.home, "plain")
+        os.makedirs(plain)
+        with self.assertRaises(pm.Refused) as e:
+            self.move(folder=plain)
+        self.assertIn("isn't a git repo", str(e.exception))
+        with self.assertRaises(pm.Refused) as e:
+            self.move("stable")
+        self.assertIn("runs on Shepherdr Stable already", str(e.exception))
+        self.write_list("insiders", "proj.json", {"folder": self.repo, "tasks": []})
+        with self.assertRaises(pm.Refused) as e:
+            self.move()
+        self.assertIn("already keeps a task list", str(e.exception))
+        os.remove(os.path.join(self.stores["insiders"], "proj.json"))
+        s = self.read_settings("stable")
+        s["everywhere"]["plugins_on"] = ["outbox"]
+        self.write_settings("stable", s)
+        with self.assertRaises(pm.Refused) as e:
+            self.move()
+        self.assertIn("Messages kept as records", str(e.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+        self.assertIsNotNone(self.read_list("stable", "proj.json"))
+
+    def test_a_move_under_way_is_finished_before_another(self):
+        d = self.read_list("stable", "proj.json")
+        d["tasks"][1]["state"] = "running"
+        self.write_list("stable", "proj.json", d)
+        self.move()
+        with self.assertRaises(pm.Refused) as e:
+            self.move("stable")
+        self.assertIn("is under way: finish it first (--to insiders)", str(e.exception))
+
+    def test_a_channel_not_installed_is_refused(self):
+        with self.assertRaises(pm.Refused) as e:
+            pm.side("insiders", home=self.home, env={})
+        self.assertIn("isn't installed on this machine", str(e.exception))
+
+    def test_both_channels_places_come_from_layout(self):
+        root = layout.channel_root("insiders", self.home)
+        layout.write_marker(root, "insiders")
+        ins = pm.side("insiders", home=self.home, env={"HOME": self.home})
+        self.assertEqual((ins.store, ins.settings, ins.core.session),
+                         (os.path.join(root, "data", "tasks"), os.path.join(root, "config", "settings.json"), "shepherdr-insiders"))
+        st = pm.side("stable", home=self.home, env={"HOME": self.home, "SHEPHERDR_ROOT": root, "SHEPHERDR_HOME": os.path.join(self.home, "sh")})
+        self.assertEqual((st.store, st.core.session), (os.path.join(self.home, "sh", "data", "tasks"), "shepherdr"))
+
+
+class MovedHere(unittest.TestCase):
+    """Under a channel's root, a project moved there by the developer's move is its own; a line set by hand isn't."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="shep-moved-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.root = layout.channel_root("insiders", self.home)
+        layout.write_marker(self.root, "insiders")
+        self.repo = os.path.join(self.home, "dev", "proj")
+        os.makedirs(self.repo)
+        git("init", "-q", cwd=self.repo)
+        git("config", "--local", "shepherdr.channel", "insiders", cwd=self.repo)
+
+    def test_moved_here_runs_here(self):
+        env = {"SHEPHERDR_ROOT": self.root, "HOME": self.home}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(channel.runs_here(self.repo), "Shepherdr Insiders works only in ~/development/shepherdr-test.")
+            with open(os.path.join(self.repo, ".git", pm.LAST), "w") as f:
+                json.dump({"to": "insiders", "from": "stable"}, f)
+            self.assertIsNone(channel.runs_here(self.repo))
+            git("config", "--local", "--unset", "shepherdr.channel", cwd=self.repo)
+            self.assertIsNotNone(channel.runs_here(self.repo))
+
+
+if __name__ == "__main__":
+    unittest.main()
