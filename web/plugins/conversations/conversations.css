@@ -4,7 +4,7 @@
    mark changes in place. */
 .mk{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;min-width:24px;height:20px;padding:0 2px;
   margin-inline-start:4px;border-radius:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);vertical-align:middle}
-.mk:hover{background:var(--control)}
+@media (hover:hover){.mk:hover{background:var(--control)}}
 .mk:focus-visible{outline:2px solid var(--link);outline-offset:1px}
 .mk.mk-look,.mk.mk-not-delivered{color:var(--amber)}
 .mk .mk-w{white-space:nowrap}

@@ -11,8 +11,8 @@
 import { definePlugin, useSnap, type Thread } from '@client/kernel.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { cx, I } from '@client/ui.tsx'
-import { lineOf, markWords, recipientWords, ticksOf, type PageConversation, type Ticks } from '@shared/marks.ts'
-import { Seen } from '@shared/protocol-gen.ts'
+import { lineOf, markWords, recipientWords, SENT, ticksOf, type PageConversation, type Ticks } from '@shared/marks.ts'
+import { Position, Seen } from '@shared/protocol-gen.ts'
 import type { Message, Snapshot } from '@shared/types.ts'
 import './conversations.css'
 
@@ -25,10 +25,10 @@ const clock = (at: number) => {
 /** who an address is, in the chat's words: You, Shepherdr (a space's Assistant), a task by its title, else its role */
 export function namer(snap: Snapshot | null): (address: string) => string {
   return (a) => {
-    if (a === 'developer') return 'You'
-    if (a === 'shepherdr') return 'Shepherdr'
+    if (a === Position.DEVELOPER) return 'You'
+    if (a === Position.SHEPHERDR) return 'Shepherdr'
     const [role = a, ...rest] = a.split(':')
-    if (role === 'assistant') return 'Shepherdr'
+    if (role === Position.ASSISTANT) return 'Shepherdr'
     const home = (rest.at(-1) ?? '').split('#')[0]
     if (role === 'worker') {
       const t = snap?.tasks.find((x) => x.id === home)
@@ -38,7 +38,7 @@ export function namer(snap: Snapshot | null): (address: string) => string {
   }
 }
 
-const ICON = { sent: 'check', delivered: 'checks', 'not-delivered': 'warn', withdrawn: 'check' } as const
+const ICON = { [SENT]: 'check', [Seen.DELIVERED]: 'checks', [Seen.NOT_DELIVERED]: 'warn', [Seen.WITHDRAWN]: 'check' } as const
 
 /** a message's marks: one button, its icon only (its words are its name); a tap opens each recipient's own */
 export function Marks({ ticks, name, words = false }: { ticks: Ticks; name: (a: string) => string; words?: boolean }) {
@@ -106,7 +106,7 @@ export function AnsweredPins({ thread }: { thread: Thread }) {
   const name = namer(snap)
   const pins = mineOf(snap, thread).flatMap((c) => {
     const l = lineOf(c, name)
-    return l.show === 'answered' ? [{ c, l }] : []
+    return l.show === 'pinned' ? [{ c, l }] : []
   })
   if (!pins.length) return null
   return (

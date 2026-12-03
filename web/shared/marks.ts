@@ -10,7 +10,7 @@
 //   lineOf(conversation, name)  the developer's open card (drawn by its own card), the answered card kept pinned until
 //                               its asker has the answer, or the conversation's one quiet line
 // Fed by the demo until Delivery's messagesOf reaches the page (layer 12b reads the conversation store for it).
-import { AnswerOutcome, ConversationState, HeldCause, Kind, Seen } from './protocol-gen.ts'
+import { AnswerOutcome, ConversationState, HeldCause, Kind, Position, Seen } from './protocol-gen.ts'
 import type { Mark } from './protocol-gen.ts'
 
 /** one recipient's mark as the page gets it: Delivery's state, what its sender sees of it, since when, and why */
@@ -44,7 +44,10 @@ export interface PageConversation {
   messages: PageMessage[]
 }
 
-export type Tick = 'sent' | 'delivered' | 'not-delivered' | 'withdrawn'
+/** a message's mark: Delivery's own words for delivered, not delivered and withdrawn; sent (one check) for every
+ *  recipient not yet confirmed */
+export const SENT = 'sent'
+export type Tick = typeof SENT | Exclude<Seen, typeof Seen.NOT_YET_CONFIRMED>
 export interface Each {
   to: string
   seen: Seen
@@ -86,16 +89,16 @@ export function ticksOf(m: Pick<PageMessage, 'to' | 'marks'>): Ticks {
   const live = each.filter((e) => e.seen !== Seen.WITHDRAWN)
   const waiting = live.filter((e) => e.seen !== Seen.DELIVERED).map((e) => e.to)
   const failed = live.find((e) => e.seen === Seen.NOT_DELIVERED)
-  if (each.length && !live.length) return { tick: 'withdrawn', amber: false, each, waiting }
-  if (failed) return { tick: 'not-delivered', amber: true, each, waiting, ...(failed.cause ? { cause: failed.cause } : {}) }
-  if (!waiting.length && live.length) return { tick: 'delivered', amber: false, each, waiting }
-  return { tick: 'sent', amber: waiting.length < live.length, each, waiting }
+  if (each.length && !live.length) return { tick: Seen.WITHDRAWN, amber: false, each, waiting }
+  if (failed) return { tick: Seen.NOT_DELIVERED, amber: true, each, waiting, ...(failed.cause ? { cause: failed.cause } : {}) }
+  if (!waiting.length && live.length) return { tick: Seen.DELIVERED, amber: false, each, waiting }
+  return { tick: SENT, amber: waiting.length < live.length, each, waiting }
 }
 
 export function markWords(t: Ticks): string {
-  if (t.tick === 'delivered') return 'Delivered'
-  if (t.tick === 'withdrawn') return 'Withdrawn'
-  if (t.tick === 'not-delivered') return t.cause ? `Not delivered: ${causeWords(t.cause)}` : 'Not delivered'
+  if (t.tick === Seen.DELIVERED) return 'Delivered'
+  if (t.tick === Seen.WITHDRAWN) return 'Withdrawn'
+  if (t.tick === Seen.NOT_DELIVERED) return t.cause ? `Not delivered: ${causeWords(t.cause)}` : 'Not delivered'
   return 'Sent'
 }
 
@@ -110,7 +113,7 @@ export function recipientWords(e: Each, name: (address: string) => string): stri
 }
 
 const ASKS: Kind[] = [Kind.QUESTION, Kind.HAND_UP, Kind.LANDING, Kind.PROPOSAL, Kind.PROMPT]
-const DEVELOPER = 'developer'
+const DEVELOPER = Position.DEVELOPER
 type Rec = Record<string, unknown>
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const firstLine = (s: string) => s.split('\n')[0]!.trim()
@@ -131,9 +134,9 @@ function picked(ask: PageMessage, answer: PageMessage): string {
 
 /** the end of a line: how the message stands with its recipients */
 function standing(t: Ticks, name: (a: string) => string, waitingWord: string): string {
-  if (t.tick === 'delivered') return 'delivered'
-  if (t.tick === 'withdrawn') return 'withdrawn'
-  if (t.tick === 'not-delivered') return t.cause ? `not delivered: ${causeWords(t.cause)}` : 'not delivered'
+  if (t.tick === Seen.DELIVERED) return 'delivered'
+  if (t.tick === Seen.WITHDRAWN) return 'withdrawn'
+  if (t.tick === Seen.NOT_DELIVERED) return t.cause ? `not delivered: ${causeWords(t.cause)}` : 'not delivered'
   return t.amber ? `not yet with ${list(t.waiting.map(name))}` : waitingWord
 }
 
@@ -141,7 +144,7 @@ export type Shown =
   /** an open question to the developer: theirs to answer, on its own card (pinned); nothing more is drawn */
   | { show: 'card'; ask: PageMessage }
   /** the developer answered, and the asker hasn't got it yet: the card stays pinned where it was */
-  | { show: 'answered'; ask: PageMessage; answer: PageMessage; text: string; ticks: Ticks; amber: boolean; at: number }
+  | { show: 'pinned'; ask: PageMessage; answer: PageMessage; text: string; ticks: Ticks; amber: boolean; at: number }
   /** the conversation's one quiet line */
   | { show: 'line'; text: string; ticks: Ticks; amber: boolean; at: number }
 
@@ -168,9 +171,9 @@ export function lineOf(c: PageConversation, name: (address: string) => string): 
   const t = ticksOf(answer)
   const pick = picked(ask, answer)
   if (answer.from === DEVELOPER) {
-    if (t.tick === 'delivered' || t.tick === 'withdrawn')
+    if (t.tick === Seen.DELIVERED || t.tick === Seen.WITHDRAWN)
       return { show: 'line', text: `You answered ${c.about ?? name(ask.from)}: ${pick}`, ticks: t, amber: false, at: answer.at }
-    return { show: 'answered', ask, answer, text: `Answered: ${pick} · ${standing(t, name, `waiting for ${list(t.waiting.map(name))}`)}`, ticks: t, amber: t.amber, at: answer.at }
+    return { show: 'pinned', ask, answer, text: `Answered: ${pick} · ${standing(t, name, `waiting for ${list(t.waiting.map(name))}`)}`, ticks: t, amber: t.amber, at: answer.at }
   }
   const said = (answer.payload as Rec | undefined)?.outcome === AnswerOutcome.NO_ANSWER_NEEDED ? pick : `answered: ${pick}`
   return { show: 'line', text: `${head} · ${said} · ${standing(t, name, 'sent')}`, ticks: t, amber: t.amber, at: answer.at }

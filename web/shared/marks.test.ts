@@ -116,8 +116,8 @@ test("a question to the developer, open: it is the developer's card (drawn by it
 test('answered by the developer, the asker not confirmed yet: the card stays pinned, "Answered: <pick> · waiting for <asker>"', () => {
   const c = conv('closed', [question(['developer']), answer('developer', ['worker:SHOP-2'], { 'worker:SHOP-2': m('typed', 'not-yet-confirmed') })])
   const l = lineOf(c, name)
-  expect(l.show).toBe('answered')
-  if (l.show !== 'answered') return
+  expect(l.show).toBe('pinned')
+  if (l.show !== 'pinned') return
   expect(l.text).toBe('Answered: Keep the current one · waiting for Fix login')
   expect(l.ticks.tick).toBe('sent')
 })
@@ -134,7 +134,7 @@ test('once the asker has it, the card folds into its quiet line: "You answered <
 test("the developer's answer couldn't be delivered: the card stays, amber, with the cause", () => {
   const c = conv('closed', [question(['developer']), answer('developer', ['worker:SHOP-2'], { 'worker:SHOP-2': m('failed', 'not-delivered', 'no-agent') })])
   const l = lineOf(c, name)
-  if (l.show !== 'answered') throw new Error(l.show)
+  if (l.show !== 'pinned') throw new Error(l.show)
   expect(l.amber).toBe(true)
   expect(l.text).toBe('Answered: Keep the current one · not delivered: no agent in that role')
 })
