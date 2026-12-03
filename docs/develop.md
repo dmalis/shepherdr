@@ -161,6 +161,17 @@ with harness.Throwaway() as th:
 
 `test/test_harness.py` checks the harness itself; `SHEPHERDR_REAL_CORE=1` adds its real throwaway-core case.
 
+### A real agent on a throwaway core
+
+- **Its first message after its start screens, never at start.** A Claude Code or Codex started with a prompt on a
+  folder it doesn't trust drops that prompt behind its trust screen (feedback e648c03419). Start it in a folder its
+  own configuration already trusts (rebuild.md, "The runner (R)"), with no prompt, then `HC_SESSION=<it> hc send` the
+  prompt once `hc get` shows a status. A trust screen that appears anyway stops the run: no agent answers it.
+- **Two words mean resting.** herdr-core reports a rested agent as `idle` before its first turn and `done` after one
+  (feedback ef59c9f004): a wait for `idle` alone never ends on a worker that took a turn. Wait with plain `hc wait`
+  (it ends at a turn's end, a block, an error or an exit), or treat both as resting, as `agent_word.agent_state()`
+  does.
+
 ### The timing harness
 
 How fast Shepherdr reacts, measured the same way before and after a change (docs/specs/communication.md, Build order
