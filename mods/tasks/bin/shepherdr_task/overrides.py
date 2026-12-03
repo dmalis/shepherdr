@@ -433,6 +433,8 @@ def keep(t, fields, auth):
 def value_words(field, v):
     if v is None:
         return "its setting's again"
+    if isinstance(v, bool):
+        return "on" if v else "off"
     if field == "merge":
         return {"decides": "Your Assistant decides", "ask": "Ask the developer first", "checks": "On its own when checks pass",
                 "auto": "On its own"}.get(v, str(v))
@@ -445,11 +447,46 @@ def value_words(field, v):
     return str(v)
 
 
+def in_force(s, t, fields):
+    """{field: the value its Settings line shows for task t now} (settings.task_settings), for the guarded fields;
+    Merge's as set (settings.merge_setting: its line reads how a task in the folder itself lands, not the value)."""
+    from .settings import merge_setting, task_settings
+    try:
+        got = {FIELD_OF.get(x.get("label")): x.get("value") for x in task_settings(s, t)}
+        got["merge"] = merge_setting(s, t)
+    except Exception:  # noqa: BLE001: a line it can't read is never "the same": the request is made as before
+        return {}
+    return {f: got[f] for f in fields if f in got}
+
+
 def request(s, t, fields, t2, labels, words=None, new=False, by=None, why=""):
     """An agent's guarded change: kept on task t as one request per field for the developer to confirm (its card),
     nothing else changed. -> Asked (saved: the requests), to raise; new: add's, which adds it without them. by: who
-    asked, in words (the switch on: from caller(), else asker(labels)); why: the words saying why it is theirs."""
+    asked, in words (the switch on: from caller(), else asker(labels)); why: the words saying why it is theirs.
+    Layer 8 (#832): a field the change leaves as its Settings line shows it now asks nothing, and an open request for
+    it is withdrawn (the agent put it back): never a card for the value already in force, nor a second card."""
     said = " ".join(str(words or "").split())   # kept whole (dmalis/shepherdr#598)
+    now_, then = in_force(s, t, fields), in_force(s, t2, fields)
+    # only a value the task holds itself (its own --set, its brief's Review, an open request it puts back): one a
+    # folder's setting gives stays the developer's to pin, as before
+    held = set(t.get("set") or {}) | {r["field"] for r in asks_of(t)} | (
+        {"review", "review_rounds"} if isinstance(t.get("brief_review"), dict) else set())
+    # a Reset (the field back to its settings') is a change of the task's own record, whatever its line shows
+    same = [f for f in fields if f in held and f in (t2.get("set") or {}) and f in now_ and f in then and now_[f] == then[f]]
+    if same:
+        gone = [r for r in asks_of(t) if r["field"] in same]
+        if gone:
+            t["override_asks"] = [r for r in asks_of(t) if r["field"] not in same]
+            if not t["override_asks"]:
+                t.pop("override_asks")
+            s.dirty = True
+        fields = [f for f in fields if f not in same]
+        if not fields:
+            what = ", ".join(f"{NAMES[f]} is already {value_words(f, now_[f])}" for f in same)
+            took = (f"; withdrew request {', '.join(r['id'] for r in gone)}, which asked to change it" if gone else "")
+            return Asked(f"{s.name(t)}: {what} for this task, so there is nothing to ask{took}. Nothing in this edit "
+                         "was changed: run the rest of it again without those settings." if not new else
+                         f"Its {what}, so there is nothing to ask{took}.")
     asks = [r for r in t.get("override_asks") or [] if isinstance(r, dict) and r.get("field") not in fields]
     made = []
     for f in fields:
@@ -953,12 +990,35 @@ def row(cfg):
 
 # ---- `shepherdr-task override`: the developer's answer to a request -------------------------------------------------
 
+def withdraw(args):
+    """Layer 8 (#832): `override <task> --request <id> --withdraw`, the agent that asked takes its request back (from
+    its own terminal too: a withdrawal only takes a card away, it changes no setting). Its card closes."""
+    from .store import open_store
+    from .output import say, view
+    with open_store(args) as s:
+        t = s.find(args.id)
+        r = next((x for x in asks_of(t) if x["id"] == args.request), None)
+        if not r:
+            raise Fail(f"{s.name(t)} has no such request now (answered already, withdrawn, or replaced by a newer one). "
+                       "Nothing was changed.")
+        t["override_asks"] = [x for x in asks_of(t) if x["id"] != args.request]
+        if not t["override_asks"]:
+            t.pop("override_asks")
+        s.dirty = True
+        out = view(s, t)
+    say(args, {**out, "field": r["field"], "withdrawn": True},
+        f"{s.name(t)}: request {r['id']} ({NAMES[r['field']]} to {value_words(r['field'], r.get('value'))}) withdrawn: "
+        "its card is gone and the settings stay.")
+
+
 def cmd_override(args):
     """The developer confirms (--yes) or declines (--no) a request an agent made to change one of a task's guarded
     settings: Shepherdr's app runs it from the task's card. Refused from any herdr-core terminal."""
     from .feedback_page import in_agent_terminal
     from .store import open_store
     from .output import say, view
+    if getattr(args, "withdraw", False):
+        return withdraw(args)
     if in_agent_terminal():
         raise Fail("Only the person answers a task's settings request, on its card in Shepherdr's app. Nothing was changed.")
     if bool(args.yes) == bool(args.no):
