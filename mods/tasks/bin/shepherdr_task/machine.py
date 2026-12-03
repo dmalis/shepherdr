@@ -211,8 +211,11 @@ def limits():
 
 
 def _state(*name):
-    """A file of shepherdr-task's own state here (layout.py's state root), as JSON: a dict, else None."""
-    one = os.environ.get("SHEPHERDR_HOME")
+    """A file of shepherdr-task's own state here (layout.py's state root), as JSON: a dict, else None. As layout.py's
+    roots(): a channel's root (SHEPHERDR_ROOT, which a channel's herdr-core passes to this exec) first, then
+    SHEPHERDR_HOME (layer 11c: Insiders' guard state is under its root). Run as one file over herdr-core's exec, so it
+    can't import layout.py."""
+    one = next((v for v in (os.environ.get("SHEPHERDR_ROOT"), os.environ.get("SHEPHERDR_HOME")) if v and os.path.isabs(v)), None)
     state = os.path.join(one, "state") if one and os.path.isabs(one) else os.path.join(
         os.environ.get("XDG_STATE_HOME") if os.path.isabs(os.environ.get("XDG_STATE_HOME") or "") else os.path.join(HOME, ".local", "state"), "shepherdr")
     try:

@@ -484,6 +484,21 @@ class IntentState(Stand):
         self.assertTrue(s["failed"])
         self.assertTrue(self.machine()["guard"]["failed"])
 
+    def test_a_channels_state_is_read_from_its_own_root(self):
+        """Layer 11c: on Insiders (a channel's root, SHEPHERDR_ROOT, which its herdr-core passes to machine.py's
+        exec) the guard writes its state under that root (layout.py's roots), and machine.py reads it there, never
+        Stable's."""
+        from shepherdr_task import layout
+        root = os.path.join(self.tmp, "insiders-root")
+        env = dict(os.environ, SHEPHERDR_ROOT=root)
+        where = layout.Where(env=env).roots["state"]
+        os.makedirs(where)
+        with open(os.path.join(where, "guard-intent.json"), "w") as f:
+            json.dump({"want": True, "on": True, "at": 7}, f)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "machine.py")],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(json.loads(r.stdout.splitlines()[-1]).get("guard"), {"want": True, "on": True, "at": 7})
+
 
 class Launch(unittest.TestCase):
     def test_every_task_agent_starts_guarded(self):
