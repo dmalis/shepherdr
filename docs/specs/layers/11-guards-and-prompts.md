@@ -179,6 +179,10 @@ sh function in `guard.py`'s `SCRIPT`, against the table row in `guard_intent.py`
   intent rules never stop a read-only command over a word (cases below).
 - **Never pre-trust, skip or edit:** no rule here answers, skips or pre-empts a trust, permission or sign-in prompt;
   the guard only stops agents from answering one.
+- **The installer takes out a hook command, never the developer's group** (#847 follow-up): `set_hooks` removes
+  Shepherdr's commands (the retired Claude question hook and 3.1's on every run, ours too on uninstall) from inside
+  each matcher group; the group goes only when no command is left in it. Turned down: dropping a whole group that
+  holds one of ours, which took the developer's own command and matcher with it.
 
 ## Must-add and must-keep, each to a test
 
@@ -208,6 +212,7 @@ sh function in `guard.py`'s `SCRIPT`, against the table row in `guard_intent.py`
 | 11c: #600's recommendation on trust, permission and sign-in, never an answer | `web/shared/prompt-advice.test.ts` |
 | 11c: a held command is a pinned question in its task's and space's trays | `web/shared/open-questions.test.ts` ("a held command is a pinned question …") |
 | 11c review round 1: every held command stays pinned (two on a task, under a newer alert, its task done) | `web/shared/open-questions.test.ts` ("every held command stays pinned …") |
+| The installer keeps the developer's own hooks: only Shepherdr's command leaves a shared group, in Claude's and Codex's files | `test_install.AskHookTimeout.test_a_retired_hook_in_the_developers_own_group_takes_out_only_its_command`, `…test_an_uninstall_takes_only_shepherdrs_commands_out_of_a_shared_group`, `…test_a_31_hook_in_the_developers_own_group_takes_out_only_its_command` |
 | 11c review round 1: the same command held in another session or folder is another question | `test_guard_intent.HeldAsk.test_the_same_command_held_in_another_session_or_folder_is_another_question` |
 
 ## The Feedback page's rows before the checkpoint (2026-12-03)
