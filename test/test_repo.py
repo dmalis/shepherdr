@@ -3,6 +3,7 @@ app, the shared core is plain JavaScript, every web plugin has its page, the one
 same everywhere it's stated, and every shell script parses."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -19,26 +20,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 J = lambda *p: os.path.join(ROOT, *p)
 # What ships (bin/shepherdr share_items) and what it's built from
 SHIPPED = ("mods", "bin", "hooks", "herdr", "templates", "service", "core", "web/src", "web/plugins", "web/shared")
-# dmalis/shepherdr#889: where the check of main's merge authors starts. What is older stays: history isn't rewritten.
-AUTHORS_FROM = "f17fe8ef7327251f0df3a688b764d12de0a8d2b1"
+# dmalis/shepherdr#889: main's commits dated after 2026-12-05T12:00Z must name a no-reply author. The Shepherdr doing
+# the merges names one by then; what is older stays, as history isn't rewritten.
+AUTHORS_CUTOFF = "2026-12-05T12:00:00+00:00"
 
 
-def authors_exposed(repo, ref="origin/main", start=AUTHORS_FROM):
-    """The commits main gained after `start` whose author isn't a GitHub no-reply address, counted only after the first
-    that is one: until then the Shepherdr doing the merges may be older than the one that names it (#889). -> their shas,
-    never an address (CI's log is public), or None where this checkout can't say (no history, no origin/main)."""
-    r = subprocess.run(["git", "-C", repo, "log", "--first-parent", "--reverse", "--format=%H %ae", f"{start}..{ref}"],
+def authors_exposed(repo, ref="origin/main"):
+    """main's commits dated (committed) after AUTHORS_CUTOFF whose author isn't a GitHub no-reply address. -> their
+    shas, newest first, never an address (CI's log is public), or None where this checkout has no `ref`."""
+    r = subprocess.run(["git", "-C", repo, "log", "--first-parent", "--format=%H %ct %ae", ref, "--"],
                        capture_output=True, text=True)
     if r.returncode:
         return None
-    armed, bad = False, []
-    for line in r.stdout.splitlines():
-        sha, _, email = line.partition(" ")
-        if re.fullmatch(r"[^@\s]+@users\.noreply\.github\.com", email, re.I):
-            armed = True
-        elif armed:
-            bad.append(sha)
-    return bad
+    cutoff = datetime.datetime.fromisoformat(AUTHORS_CUTOFF).timestamp()
+    rows = (line.split(" ", 2) for line in r.stdout.splitlines())
+    return [sha for sha, at, email in rows
+            if int(at) > cutoff and not re.fullmatch(r"[^@\s]+@users\.noreply\.github\.com", email, re.I)]
 
 
 def accept_check_misses(sources):
@@ -3308,67 +3305,63 @@ class EffectiveSettingsOneDeclaration(unittest.TestCase):
 
 
 class MergeAuthors(unittest.TestCase):
-    """dmalis/shepherdr#889: what main gains is authored by a GitHub no-reply address. The check reads from
-    AUTHORS_FROM on and arms itself at the first such commit; its own cases run on a throwaway repo."""
+    """dmalis/shepherdr#889: what main gains after AUTHORS_CUTOFF (2026-12-05T12:00Z) is authored by a GitHub no-reply
+    address; its own cases run on a throwaway repo."""
 
     PERSON, NO_REPLY = "someone@example.com", "1+dev@users.noreply.github.com"
+    BEFORE, AT, AFTER = "2026-12-05T11:59:59+00:00", "2026-12-05T12:00:00+00:00", "2026-12-05T12:00:01+00:00"
 
     def setUp(self):
         self.repo = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.repo, True)
         self.git("init", "-q", "-b", "main")
-        self.start = self.commit(self.PERSON)
+        self.commit(self.PERSON, self.BEFORE)
 
-    def git(self, *args, author=NO_REPLY):
-        env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": author,
-               "GIT_COMMITTER_NAME": "c", "GIT_COMMITTER_EMAIL": self.NO_REPLY}
+    def git(self, *args, author=NO_REPLY, at=AFTER):
+        env = {**os.environ, "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": author, "GIT_AUTHOR_DATE": at,
+               "GIT_COMMITTER_NAME": "c", "GIT_COMMITTER_EMAIL": self.NO_REPLY, "GIT_COMMITTER_DATE": at}
         return subprocess.run(["git", "-C", self.repo, "-c", "commit.gpgsign=false", *args], env=env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def commit(self, author):
-        self.git("commit", "-q", "--allow-empty", "-m", "x", author=author)
+    def commit(self, author, at=AFTER):
+        self.git("commit", "-q", "--allow-empty", "-m", "x", author=author, at=at)
         return self.git("rev-parse", "HEAD")
 
-    def exposed(self, start=None):
-        return authors_exposed(self.repo, "main", start or self.start)
+    def exposed(self):
+        return authors_exposed(self.repo, "main")
 
-    def test_personal_authors_pass_until_the_first_no_reply_one(self):
-        self.commit(self.PERSON)
-        self.commit(self.PERSON)
+    def test_the_cutoff_is_noon_utc_on_5_december(self):
+        self.assertEqual(AUTHORS_CUTOFF, "2026-12-05T12:00:00+00:00")
+
+    def test_personal_authors_pass_up_to_the_cutoff(self):
+        self.commit(self.PERSON, self.BEFORE)
+        self.commit(self.PERSON, self.AT)
         self.assertEqual(self.exposed(), [])
 
-    def test_after_it_a_personal_author_is_named_by_its_commit_alone(self):
-        self.commit(self.PERSON)
-        self.commit(self.NO_REPLY)
+    def test_after_it_a_personal_author_is_named_by_its_commit_alone_with_no_no_reply_one_ever(self):
         first = self.commit(self.PERSON)
-        self.commit(self.NO_REPLY)
         second = self.commit("x@users.noreply.github.com.example.com")
-        self.assertEqual(self.exposed(), [first, second])
-
-    def test_a_no_reply_author_at_or_before_the_start_does_not_arm_it(self):
-        start = self.commit(self.NO_REPLY)
-        self.commit(self.PERSON)
-        self.assertEqual(self.exposed(start), [])
+        self.assertEqual(self.exposed(), [second, first])
+        self.commit(self.NO_REPLY)
+        self.assertEqual(self.exposed(), [second, first])
 
     def test_only_main_s_own_commits_are_read_not_a_merged_branch_s(self):
-        self.commit(self.NO_REPLY)
         self.git("checkout", "-q", "-b", "side")
         self.commit(self.PERSON)
         self.git("checkout", "-q", "main")
         self.git("merge", "-q", "--no-ff", "-m", "m", "side")
         self.assertEqual(self.exposed(), [])
 
-    def test_a_checkout_without_the_start_or_main_cannot_say(self):
-        self.assertIsNone(self.exposed("0" * 40))
-        self.assertIsNone(authors_exposed(self.repo, "origin/main", self.start))
+    def test_a_checkout_without_main_cannot_say(self):
+        self.assertIsNone(authors_exposed(self.repo, "origin/main"))
 
     def test_main_s_merge_authors(self):
         bad = authors_exposed(ROOT)
         if bad is None:
-            self.skipTest("no history or no origin/main here")
-        self.assertEqual(bad, [], "these commits on main name an author that isn't a GitHub no-reply address (not "
-                                  "printed: this log is public). docs/develop.md, \"A squash merge or merge commit\", "
-                                  "says what to do")
+            self.skipTest("no origin/main here")
+        self.assertEqual(bad, [], f"these commits on main, after the cutoff {AUTHORS_CUTOFF}, name an author that isn't "
+                                  "a GitHub no-reply address (not printed: this log is public). docs/develop.md, "
+                                  "\"A squash merge or merge commit\", says what to do")
 
     def test_ci_reads_main_with_its_history(self):
         with open(J(".github", "workflows", "check.yml"), encoding="utf-8") as fh:
