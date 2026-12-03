@@ -2342,6 +2342,32 @@ class DeliveryEvidenceGuard(unittest.TestCase):
                      if self.TABLE.search(text) and rel not in self.SEEN_READERS)
         self.assertEqual(bad, [], "what a sender sees of a mark comes from the contract's seen(mark)")
 
+    # ---- layer 9d: the marks' writes, not only the rule's names (9a's follow-up) ---------------------------------------
+    OUTBOX = "mods/tasks/bin/shepherdr_task/outbox.py"
+    JUDGE_USE = re.compile(r"from \.evidence import|from \. import [^\n]*\bevidence\b|\bevidence\.judge\b|import \{[^}]*\bjudge\b[^}]*\} from \"[./]*(protocol/)?evidence(\.ts)?\"")
+    MARK_SQL = re.compile(r"(update|insert into)\s+marks\b|(update|insert into|delete from)\s+operations\b", re.I)
+    BY_HAND = re.compile(r"""\bmark\([^)]*(Mark\.(TAKEN|TYPED)\b|["'](taken|typed)["'])""")
+
+    def test_judge_is_asked_only_by_delivery(self):
+        """A mark turns taken, and a message is typed again on its own, only on the verdict Delivery's confirm() asks
+        for (outbox.py); the service's evidence.ts is played by its fixture runner alone until the page reads marks."""
+        bad = sorted(rel for rel, text in ClosedSets.code_files().items() if self.JUDGE_USE.search(text)
+                     and rel not in {self.OUTBOX, "service/protocol/evidence-play.ts"})
+        self.assertEqual(bad, [], "ask outbox.confirm(): it moves the mark on evidence.judge's verdict")
+
+    def test_every_move_to_typed_or_taken_goes_through_delivery(self):
+        files = ClosedSets.code_files()
+        sql = sorted(rel for rel, text in files.items() if self.MARK_SQL.search(text) and rel != self.OUTBOX)
+        self.assertEqual(sql, [], "the marks and operations are written by outbox.py alone")
+        by_hand = sorted(rel for rel, text in files.items() if self.BY_HAND.search(text))
+        self.assertEqual(by_hand, [], "typed through outbox.typed() (each try kept), taken through outbox.confirm()")
+        # inside the outbox: the one write to taken is confirm()'s, on judge's verdict
+        src = files[self.OUTBOX]
+        confirm = src[src.index("def confirm("):src.index("\ndef ", src.index("def confirm(") + 1)]
+        self.assertIn("judge(", confirm)
+        self.assertEqual(src.count("Mark.TAKEN, None"), 1, "one move to taken, confirm()'s")
+        self.assertIn("return Mark.TAKEN, None", confirm)
+
 
 class AuthorityGuard(unittest.TestCase):
     """Layer 10 (docs/specs/layers/10-authority-fan-out-and-wakeups.md, part 10a): who may settle a need is the Needs
@@ -2377,6 +2403,7 @@ class SendGateGuard(unittest.TestCase):
     send path in 9d. A new place fails here: send through a gated path, or ask the gate and add it to GATED."""
 
     HOMES = {"mods/tasks/bin/shepherdr_task/send_gate.py", "service/send-gate.ts"}
+    SHADOW = "mods/tasks/bin/shepherdr_task/settle_shadow.py"   # 9b: settle computed beside answer, behind the same switch
     SWITCH = re.compile(r"""["']safe-delivery["']""")
     SEND = re.compile(r"""\[\s*["']hc["']\s*,\s*["']send["']|\[\s*["']send["']\s*,|\bhub\.send\(""")
     GATED = {
@@ -2396,7 +2423,7 @@ class SendGateGuard(unittest.TestCase):
     def test_the_switch_is_read_only_by_the_gate(self):
         files = ClosedSets.code_files()
         bad = sorted(rel for rel, text in files.items()
-                     if self.SWITCH.search(text) and rel not in self.HOMES | {"service/next.ts"})
+                     if self.SWITCH.search(text) and rel not in self.HOMES | {"service/next.ts", self.SHADOW})
         self.assertEqual(bad, [], "the send gate's switch is read by send_gate.held and send-gate.ts gate() alone")
         self.assertEqual(sorted(self.HOMES - set(files)), [])
 
@@ -2409,6 +2436,46 @@ class SendGateGuard(unittest.TestCase):
         files = ClosedSets.code_files()
         self.assertGreaterEqual(files["mods/tasks/bin/shepherdr_task/news.py"].count("gate_holds(k)"), 2)
         self.assertGreaterEqual(len(re.findall(r"\bgate\((?:m\.)?hub,", files["service/actions.ts"])), 5)
+
+    # ---- layer 9d: the decision itself, on the last read before each send (9c's follow-ups) --------------------------
+    # each engine function that types, and what decides on its own last read of the agent: the gate, or news's NOT_YET
+    ENGINE_SENDS = {"news_send": "waits_for_news", "person_send": "gate_holds", "plain_send": "gate_holds"}
+    # the service's sends that don't take the last look, each with why
+    SERVICE_UNGATED = {
+        "hub.send(f.addr, f.text)": "a new Assistant's first message (holdFirst): its own wait for idle past its start "
+                                    "screens; the word says starting until it is taken (9c, turned down)",
+        "hub.send(a, reactionLine(": "a reaction: gate() is asked right before it (9c)",
+    }
+
+    def test_each_engine_send_decides_on_its_own_last_read(self):
+        import ast
+        src = ClosedSets.code_files()["mods/tasks/bin/shepherdr_task/news.py"]
+        found = {}
+        for fn in ast.walk(ast.parse(src)):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            body = ast.get_source_segment(src, fn) or ""
+            if self.SEND.search(body) and not any(isinstance(n, ast.FunctionDef) and n is not fn and self.SEND.search(
+                    ast.get_source_segment(src, n) or "") for n in ast.walk(fn)):
+                found[fn.name] = body
+        self.assertEqual(sorted(found), sorted(self.ENGINE_SENDS), "a new function that types: ask the gate on its last read")
+        for name, decides in self.ENGINE_SENDS.items():
+            body = found[name]
+            last_read = body.index('hc_json("get"')
+            self.assertGreater(body.index(f"{decides}(k)"), last_read, f"{name}: the decision on the read it types after")
+
+    def test_each_service_send_takes_the_last_look(self):
+        files = ClosedSets.code_files()
+        calls = re.findall(r"hub\.send\([^\n]*", files["service/actions.ts"])
+        gated = [c for c in calls if re.match(r"hub\.send\(args\[1\], args\[2\], false, true\)", c)]
+        ungated = [c for c in calls if c not in gated]
+        self.assertEqual(len(gated), 1, "the page's send and the held line type through asPerson, gated")
+        self.assertEqual(sorted(k for k in self.SERVICE_UNGATED if any(c.startswith(k) for c in ungated)),
+                         sorted(self.SERVICE_UNGATED))
+        self.assertEqual(len(ungated), len(self.SERVICE_UNGATED), "a new hub.send: pass gated (true), or name why not")
+        hub = files["service/hub.ts"]
+        self.assertIn("gated ? lastLook(record) : null", hub)
+        self.assertLess(hub.index("lastLook(record)"), hub.index('"terminal.send"'), "looked at before it types")
 
 
 class TaskStoreGuard(unittest.TestCase):

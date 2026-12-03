@@ -196,7 +196,7 @@ def look(ask_id):
     from .ask_outbox import stored as stored_
     stored = stored_(ref, ask_id) if ref else None
     if stored and not out:
-        return {**now, **stored, **(_typed(ref, ask_id) if stored["state"] == "answered" else {})}
+        return {**now, **stored, **_typed(ref, ask_id)}
     if stored and stored["state"] != {"answered": "answered", "settled": "settled"}.get(out.get("how"), "closed"):
         from .settle_shadow import differs
         differs("wait-for", f"question:{ref}:{ask_id}", out.get("how"), stored["state"])
@@ -255,8 +255,8 @@ def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
             say(f"wait-for: your question (wait {ask_id}) is {held_words(got) or SAYS[got['state']]}.")
         last = shown
         if got["state"] in ("answered", "settled"):
-            if ref and got["state"] == "answered":
-                from .ask_outbox import answer_reached   # layer 9d: its asker has the answer (evidence 3, cited)
+            if ref:
+                from .ask_outbox import answer_reached   # layer 9d: its asker has how it closed (evidence 3, cited)
                 answer_reached(ref, ask_id)
             return {**got, "why": "done"}
         if got["state"] == "closed":
