@@ -388,9 +388,22 @@ class Overrides(unittest.TestCase):
         # its own withdrawal, from its terminal
         self.asked(set=["merge=auto"])
         [r] = self.stored()["override_asks"]
+        # review round 1: another agent (its worker) takes neither path to it
+        self.me = WORKER
+        self.assertIn("only the agent that asked takes it back", self.refused_override(request=r["id"], withdraw=True))
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            merge_now = self.overrides.in_force(s, s.find(self.ref), ["merge"])["merge"]
+        from shepherdr_task.overrides import Asked
+        try:
+            self.edit_cmd(set=[f"merge={merge_now}"])   # its worker puts Merge "back": the Assistant's request isn't its own
+        except Asked:
+            pass
+        self.assertEqual([x["id"] for x in self.stored()["override_asks"]], [r["id"]], "the Assistant's request stays")
+        self.me = ASSISTANT
+        before = self.stored().get("set")
         said = self.say(self.overrides.cmd_override, request=r["id"], yes=False, no=False, withdraw=True)
         self.assertFalse(self.stored().get("override_asks"))
-        self.assertNotIn("merge", self.stored().get("set") or {})
+        self.assertEqual(self.stored().get("set"), before, "a withdrawal changes no setting")
         self.assertIn("withdrawn", said)
 
     def rounds_now(self):

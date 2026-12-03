@@ -179,7 +179,10 @@ def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_
       listed or active, or none active there runs on pushes to it) is none too, whatever was seen before, while
       nothing is required and the newest commit reports no check at all: what it does report still decides."""
     newest = (commits[0] if commits else {}).get("oid")
-    if not required and ci_off is not None and commits and not rows_of(commits[0]) and ci_off(newest):
+    # review round 1: only GitHub Actions is off: a check from anywhere else on the commits read (an outside CI's
+    # status or app) must still report
+    outside = any(r["app"] != ACTIONS for c in commits for r in rows_of(c))
+    if not required and ci_off is not None and commits and not outside and not rows_of(commits[0]) and ci_off(newest):
         return {"state": "none", "ci": False, "off": True, "sha": newest}
     ci = bool(required) or ci_before or seen_ci or any(rows_of(c) for c in commits)
     if not ci and push_ci is not None and push_ci(newest) is not False:

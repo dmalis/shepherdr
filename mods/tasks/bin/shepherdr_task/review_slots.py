@@ -896,7 +896,7 @@ CLAIM = re.compile(rf"{WHO}{LINK}{VERDICT}|\blgtm\b"
     r"|^[ (\"“]*(?:the )?(?:@|review\w*)[^;]*?(?:,| (?:and|but|then)\b) (?:it )?(?:\w+ly )?(?:(?:passed|approved)"
     rf"(?:(?: (?:it|this|the (?:change|fix|work))\b){HANDED}| ?(?=$|[.,;]|with\b))|found nothing\b|gave it a pass\b)", re.I)
 # "didn't pass", "never passed", "not approved", "no review has approved": no claim
-NEG = re.compile(r"\b(not|no|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
+NEG = re.compile(r"\bno\s+$|\b(not|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
                  re.I)
 REVIEW = re.compile(r"\b(review|reviews|reviewer|reviewers|reviewed|verdict|verdicts|findings)\b", re.I)
 LAND = re.compile(r"\b(merge|merged|merging|land|lands|landing|ship|hand it in|accept)\b", re.I)

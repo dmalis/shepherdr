@@ -1685,23 +1685,22 @@ def withdraw(t):
     if not (pr.get("repo") and pr.get("number")):
         t["merge_withdrawn"] = {"at": now(), "confirmed": True}
         return "Its merge is withdrawn: Shepherdr won't merge it."
-    from .github import queue_entry, unqueue
+    # review round 1: the one settling of a queue entry (queue_owed.settle): out of the queue, then off auto-merge
+    # (GitHub keeps that on a pull request it takes out of its queue), confirmed only on GitHub's word that both are off;
+    # one it didn't confirm stays owed (dequeue_owed), settled by the scheduler (owed_pass) and before any merge
+    from . import queue_owed
     try:
-        q = queue_entry(t)
-    except Exception:  # noqa: BLE001: an answer GitHub didn't give is said as such, never a crash in the Stop
-        q = None
-    if q is None:
-        ok, err = False, "GitHub couldn't say whether it is queued"
-    elif q.get("in") or q.get("auto"):
-        ok, err = unqueue(q)
-    else:
+        err, took = queue_owed.settle(t, pr["number"], pr["repo"])
+    except Exception as e:  # noqa: BLE001: an answer GitHub didn't give is said as such, never a crash in the Stop
+        err, took = str(e) or "GitHub didn't answer", False
+    if err is None:
         t["merge_withdrawn"] = {"at": now(), "confirmed": True}
-        return "Its merge is withdrawn: Shepherdr won't merge it, and GitHub confirmed it isn't queued there."
-    t["merge_withdrawn"] = {"at": now(), "confirmed": bool(ok), **({} if ok else {"why": str(err or "GitHub refused")[:300]})}
-    if ok:
-        return "Its merge is withdrawn: GitHub confirmed it left the merge queue."
-    return (f"Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue ({str(err or 'GitHub refused').strip()}):"
-            " it may still merge there.")
+        return ("Its merge is withdrawn: GitHub confirmed it left the merge queue and auto-merge." if took else
+                "Its merge is withdrawn: Shepherdr won't merge it, and GitHub confirmed it isn't queued there.")
+    queue_owed.owe(t, pr["number"], pr["repo"])
+    t["merge_withdrawn"] = {"at": now(), "confirmed": False, "why": str(err)[:300]}
+    return (f"Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue and auto-merge ({str(err).strip()}):"
+            " it may still merge there; Shepherdr keeps taking it out until GitHub confirms.")
 
 
 def unbound(t, head, into, same=None, s=None):

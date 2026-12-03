@@ -165,6 +165,9 @@ them. Each through the module that owns it; a test of what the caller sees for e
   (`overrides.request`). Turned down: matching a folder's own value, which would take a pin away from the developer.
 - **GitHub's passing errors** (`ghbudget.transient`: a 5xx, no server, a dropped link) at a merge are a wait the next
   pass retries, never a fix-it; ready's push GitHub refuses bare is tried twice more (`rebased_push.pauses`).
+- **A no-verdict round passes nothing** (review round 1; `review_records.passed_for`): a round from a reviewer's own log
+  with no verdict line no longer reads as passed, so When review isn't fully green holds it; `landing.result` now agrees
+  with the ledger's `covers_head` there. A worker's own `--report` round still counts as before.
 - **Rounds told as counted:** a worker's question about its review carries "Review rounds as Shepherdr counts them: n of
   m used" to its Assistant (`asks.rounds_words`).
 

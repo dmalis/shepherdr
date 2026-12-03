@@ -220,8 +220,11 @@ def passed_for(s, t, wt, head, carried=None):
         return True
     # a final check passes only on its own clear verdict (none given is no pass: the person reads it); dmalis/shepherdr#730:
     # a round with a reviewer skipped on the person's word is no pass either (ready takes it only by their word: refusal)
+    # layer 8 review round 1 (#832): a round from a reviewer's own log with no verdict line passes nothing either (the
+    # ledger's no_verdict): When review isn't fully green holds it, never Merge on its own
     heads = {r.get("head") for r in review_ledger.rounds_this_run(t) if r.get("head") and r.get("verdict") != "must_fix"
-             and not (r.get("final") and r.get("verdict") != "clear") and not r.get("waived")}
+             and not (r.get("final") and r.get("verdict") != "clear") and not r.get("waived")
+             and not (r.get("launch") and not r.get("verdict"))}
     if not heads or not head:
         return False
     if head in heads or head in review_ledger.moved_reviewed(t, heads):

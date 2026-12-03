@@ -358,7 +358,8 @@ class ReadyReadsOnlyAVerdictAsAClaim(unittest.TestCase):
                 "- Codex found 5 blockers, all fixed; the test suites pass"):
             self.assertEqual(review_slots.false_claims(t, said), [], said)
         # a bare "pass" after a singular review is a noun, but still a verdict after a reviewer's name or a colon
-        for said in ("Codex pass.", "Review: pass.", "Reviews pass."):
+        for said in ("Codex pass.", "Review: pass.", "Reviews pass.", "No blockers: Codex passed.",
+                     "No problems left, the review passed."):
             self.assertEqual(review_slots.false_claims(t, said), ["codex"], said)
 
 

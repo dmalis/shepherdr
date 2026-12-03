@@ -447,6 +447,22 @@ def value_words(field, v):
     return str(v)
 
 
+def asked_as(labels=None):
+    """Review round 1: who is asking now, exactly (caller(): "assistant:<project>", "worker:<task>", ... with the switch
+    on; else the terminal's kind and task), so only the agent that made a request takes it back."""
+    if on():
+        return str(who_calls() or "")
+    if labels is None:
+        from .launch import caller_labels
+        labels = caller_labels()
+    return f"{kind(labels)}:{(labels or {}).get('shepherdr.task') or ''}"
+
+
+def mine(r, me):
+    """Whether request r was made by `me` (asked_as()); one from before this kept no asker: never anyone's to take."""
+    return bool(me) and r.get("asked_as") == me
+
+
 def in_force(s, t, fields):
     """{field: the value its Settings line shows for task t now} (settings.task_settings), for the guarded fields;
     Merge's as set (settings.merge_setting: its line reads how a task in the folder itself lands, not the value)."""
@@ -473,10 +489,12 @@ def request(s, t, fields, t2, labels, words=None, new=False, by=None, why=""):
         {"review", "review_rounds"} if isinstance(t.get("brief_review"), dict) else set())
     # a Reset (the field back to its settings') is a change of the task's own record, whatever its line shows
     same = [f for f in fields if f in held and f in (t2.get("set") or {}) and f in now_ and f in then and now_[f] == then[f]]
+    me = asked_as(labels)
     if same:
-        gone = [r for r in asks_of(t) if r["field"] in same]
+        # only its own open request goes: another agent's (the Assistant's, a worker's) stays the developer's to answer
+        gone = [r for r in asks_of(t) if r["field"] in same and mine(r, me)]
         if gone:
-            t["override_asks"] = [r for r in asks_of(t) if r["field"] not in same]
+            t["override_asks"] = [r for r in asks_of(t) if r not in gone]
             if not t["override_asks"]:
                 t.pop("override_asks")
             s.dirty = True
@@ -491,7 +509,7 @@ def request(s, t, fields, t2, labels, words=None, new=False, by=None, why=""):
     made = []
     for f in fields:
         r = {"id": secrets.token_hex(6), "field": f, "value": (t2.get("set") or {}).get(f), "by": by or asker(labels),
-             "at": now(), **({"words": said} if said else {})}
+             "asked_as": me, "at": now(), **({"words": said} if said else {})}
         asks.append(r)
         made.append(r)
     t["override_asks"] = asks
@@ -1001,6 +1019,9 @@ def withdraw(args):
         if not r:
             raise Fail(f"{s.name(t)} has no such request now (answered already, withdrawn, or replaced by a newer one). "
                        "Nothing was changed.")
+        if not mine(r, asked_as()):
+            raise Fail(f"Request {r['id']} was made by {r.get('by') or 'another agent'}: only the agent that asked takes it "
+                       "back, and the developer answers it on its card. Nothing was changed.")
         t["override_asks"] = [x for x in asks_of(t) if x["id"] != args.request]
         if not t["override_asks"]:
             t.pop("override_asks")

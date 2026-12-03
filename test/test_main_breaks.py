@@ -813,6 +813,17 @@ class CITurnedOff(Base):
         self.main_commit("pushed, nothing reported")
         self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
 
+    def test_an_outside_ci_still_holds_with_actions_off(self):
+        """Review round 1: Actions off says nothing of another CI: one seen on the base's recent commits must report
+        on the newest too"""
+        self.gh.actions = False
+        self.next_pass()
+        self.main_commit("an outside CI reports red", {"__typename": "StatusContext", "context": "ci/outside",
+                                                       "state": "FAILURE", "targetUrl": "https://ci.example/1",
+                                                       "createdAt": "2026-12-01T10:00:00Z"})
+        self.main_commit("pushed, the outside CI hasn't reported yet")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
     def test_its_own_pull_request_expects_no_checks_while_actions_is_off(self):
         """The pull request's side: workflow files that run on it count for nothing while Actions is off"""
         wt = self.task["worktree"]
@@ -867,19 +878,29 @@ class StopWithdrawsAMerge(Base):
         self.assertEqual(self.gh.taken_out(), [7])
         for k in ("auto_merge", "merge_queued", "merge_asked"):
             self.assertNotIn(k, self.task)
-        self.assertIn("Its merge is withdrawn: GitHub confirmed it left the merge queue.", said)
+        self.assertIn("Its merge is withdrawn: GitHub confirmed it left the merge queue and auto-merge.", said)
         self.assertTrue(self.task["merge_withdrawn"]["confirmed"])
         self.assertEqual(self.task["state"], "ready", "a pause, nothing more")
+
+    def test_queued_and_set_to_auto_merge_both_go_before_it_is_confirmed(self):
+        """Review round 1: GitHub keeps auto-merge on a pull request it takes out of its queue: confirmed only once
+        both are off"""
+        self.task.update(merge_queued=1)
+        self.gh.queue[7] = {"in": True, "auto": True}
+        said = self.stop()
+        self.assertEqual(self.gh.queue[7], {"in": False, "auto": False})
+        self.assertIn("GitHub confirmed it left the merge queue and auto-merge.", said)
 
     def test_a_refusal_says_github_didn_t_confirm(self):
         self.task.update(merge_queued=1)
         self.gh.queue[7] = {"in": True, "auto": False}
         self.gh.refuse = {"dequeue"}
         said = self.stop()
-        self.assertIn("Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue (HTTP 502: Bad Gateway):"
-                      " it may still merge there.", said)
+        self.assertIn("Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue and auto-merge (HTTP 502:"
+                      " Bad Gateway): it may still merge there", said)
         self.assertNotIn("auto_merge", self.task)
         self.assertEqual(self.task["merge_withdrawn"]["confirmed"], False)
+        self.assertEqual(list(self.task["dequeue_owed"]), ["o/r#7"], "owed: the scheduler and the merge guard settle it")
 
     def test_merging_by_itself_with_nothing_on_github_is_withdrawn_here(self):
         self.gh.queue[7] = {"in": False, "auto": False}
