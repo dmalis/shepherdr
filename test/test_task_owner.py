@@ -250,14 +250,26 @@ class Client(Scratch):
             self.assertEqual(len(task_store.tasks()), 3)
             self.assertEqual(task_store.find("SHOP-3")["title"], "Next")
 
-    def test_a_read_with_the_owner_down_asks_for_it_once(self):
+    def test_a_read_with_the_owner_down_starts_it_in_the_background_once(self):
+        """The wiring: the start is a detached `scheduler --ensure`, never run inside the read (it would hold it)."""
         self.switch(True)
-        asked = []
-        with mock.patch.object(scheduler, "ensure_scheduler", lambda quiet=False, want=False: asked.append(1) or {}), \
+        started = []
+        with mock.patch.object(scheduler, "ensure_scheduler", side_effect=AssertionError("started inside the read")), \
+                mock.patch.object(owner.subprocess, "Popen", lambda argv, **kw: started.append((argv, kw))), \
                 mock.patch.object(owner, "_woken", False):
+            self.assertEqual(len(task_store.tasks()), 3)
             task_store.tasks()
-            task_store.tasks()
-        self.assertEqual(asked, [1])
+        self.assertEqual(len(started), 1)
+        argv, kw = started[0]
+        self.assertEqual(argv[-2:], ["scheduler", "--ensure"])
+        self.assertTrue(kw["start_new_session"])
+        self.assertEqual({kw[k] for k in ("stdin", "stdout", "stderr")}, {owner.subprocess.DEVNULL})
+
+    def test_a_start_that_cant_be_launched_never_fails_the_read(self):
+        self.switch(True)
+        with mock.patch.object(owner.subprocess, "Popen", side_effect=OSError(2, "gone")), \
+                mock.patch.object(owner, "_woken", False):
+            self.assertEqual(len(task_store.tasks()), 3)
 
     def test_a_socket_nobody_listens_on_is_down(self):
         self.switch(True)
@@ -421,6 +433,125 @@ class Fence(Scratch):
         with mock.patch.object(owner.durable, "confirm_dir", side_effect=OSError(5, "Input/output error")):
             with self.assertRaises(OSError):
                 owner.fence("why")
+
+    def test_while_fenced_no_save_sets_a_task_aside(self):
+        """The fence holds the layout: the rollback's own writes (its update's record) never make a new archive."""
+        with mock.patch.object(store, "ARCHIVE_READY", True), mock.patch.object(store, "plugin_opted_in", lambda n: True):
+            self.assertTrue(store.archive_on())
+            owner.fence("rolling back")
+            self.assertFalse(store.archive_on())
+            owner.unfence()
+            self.assertTrue(store.archive_on())
+
+
+class Timer(Scratch):
+    """What the per-minute timer runs: `scheduler --ensure` with SHEPHERDR_OWNER_TIMER=1, which starts nothing with
+    the switch off (the timer is behind it) and is `--ensure` with it on."""
+
+    def run_ensure(self, timer):
+        from shepherdr_task import automations
+        asked = []
+        args = types.SimpleNamespace(ensure=True, json=True, once=False)
+        env = {"SHEPHERDR_OWNER_TIMER": "1"} if timer else {}
+        with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(open(os.devnull, "w")), \
+                mock.patch.object(automations, "ensure_scheduler",
+                                  lambda **kw: asked.append(1) or {"running": True, "note": "ok"}):
+            automations.cmd_scheduler(args)
+        return asked
+
+    def test_with_the_switch_off_the_timer_starts_nothing(self):
+        self.assertEqual(self.run_ensure(timer=True), [])
+
+    def test_with_the_switch_on_the_timer_ensures_the_owner(self):
+        self.switch(True)
+        self.assertEqual(self.run_ensure(timer=True), [1])
+
+    def test_without_the_timer_ensure_is_as_before(self):
+        self.assertEqual(self.run_ensure(timer=False), [1])
+
+
+HC = None if os.environ.get("SHEPHERDR_REAL_CORE") != "1" else __import__("shutil").which("hc")
+
+
+@unittest.skipUnless(HC, "a real throwaway herdr-core: SHEPHERDR_REAL_CORE=1")
+class OwnerComesBack(unittest.TestCase):
+    """rebuild.md's proof, on a real throwaway herdr-core with the switch on: the owner killed (herdr-core's --keep
+    leaves a shell), then the timer's command, as the unit runs it, brings it back; with the fence up it doesn't."""
+
+    def setUp(self):
+        import harness
+        self.th = harness.Throwaway(name="own", real_core=True, settings={"plugins_on": ["task-owner"]})
+        self.addCleanup(self.th.close)
+        self.assertEqual(self.th.hc("server", "start").returncode, 0)
+
+    def timer(self):
+        import subprocess
+        return subprocess.run([sys.executable, os.path.join(ROOT, "test", "flow", "ht.py"), ROOT, "scheduler", "--ensure",
+                               "--json"], env=self.th.env(SHEPHERDR_OWNER_TIMER="1"), capture_output=True, text=True,
+                              timeout=60)
+
+    def owner_pid(self, wait=30, other=None):
+        """The pid answering on the owner's socket, waited for (a pid other than `other`), else None."""
+        end = time.time() + wait
+        while time.time() < end:
+            with mock.patch.object(store, "STORE", self.th.store):
+                with contextlib.suppress(owner.Down):
+                    pid = owner.call("/v1/health")["pid"]
+                    if pid != other:
+                        return pid
+            time.sleep(0.5)
+        return None
+
+    def test_the_owner_killed_comes_back_by_the_timer(self):
+        r = self.timer()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first = self.owner_pid()
+        self.assertIsNotNone(first, "the timer started the owner")
+        os.kill(first, 9)
+        back, said = None, []
+        for _ in range(10):     # the timer's next runs (a minute apart on a machine): herdr-core shows the shell soon
+            r = self.timer()
+            self.assertEqual(r.returncode, 0, r.stderr)
+            said.append(r.stdout.strip())
+            back = self.owner_pid(wait=3, other=first)
+            if back:
+                break
+        self.assertIsNotNone(back, f"the timer brought it back: {said}")
+
+    def test_with_the_fence_up_the_timer_starts_nothing(self):
+        self.timer()
+        first = self.owner_pid()
+        self.assertIsNotNone(first)
+        r = subprocess_fence(self.th, "fence")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        os.kill(first, 9)
+        said = []
+        for _ in range(6):
+            r = self.timer()
+            said.append(r.stdout.strip())
+            if "rollback" in r.stdout:
+                break
+            time.sleep(1)
+        self.assertIn("rollback", said[-1])
+        self.assertIsNone(self.owner_pid(wait=5, other=first), "nothing started it while fenced")
+        self.assertEqual(subprocess_fence(self.th, "unfence").returncode, 0)
+        self.timer()
+        self.assertIsNotNone(self.owner_pid(other=first), "lifted, the timer starts it again")
+
+
+FENCE_CHILD = r'''
+import sys
+sys.path.insert(0, sys.argv[1])
+from shepherdr_task import owner
+owner.fence("rolling back") if sys.argv[2] == "fence" else owner.unfence()
+'''
+
+
+def subprocess_fence(th, what):
+    """owner.fence or unfence as the throwaway's own code sees its state folder."""
+    import subprocess
+    return subprocess.run([sys.executable, "-c", FENCE_CHILD, os.path.join(ROOT, "mods", "tasks", "bin"), what],
+                          env=th.env(), capture_output=True, text=True, timeout=30)
 
 
 class Writes(Scratch):

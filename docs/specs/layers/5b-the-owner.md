@@ -116,16 +116,53 @@ them before the writes would make the owner a second writer beside the CLI's. Th
     Part 3's `caller()` replaces it (and with it the developer's own Herdr shell counts as theirs, #844's
     must-keep; until then a restore is run from a terminal outside Herdr).
 
-## Left for the wiring task
+## The wiring (the install step's pieces)
 
-The install step's own pieces (the Assistant, 2026-12-03), started after part 2 merges:
-- **The per-minute timer** in the install where a user manager exists (a systemd user timer, launchd
-  `StartInterval`), running `scheduler --ensure` ("Starting the owner", below).
-- **`scheduler --ensure` before the install step's health check** reads `.scheduler.json`.
-- **The fenced rollback with its down steps** (rebuild.md, "Which way"): `owner.fence` first, the channel's service
-  and owner stopped and waited for, each down step (`store.fold_archive`) staged and counted with the target tag's
-  reader, the journal, crash recovery, then `owner.unfence`. The archive's switch opens only after it lands.
-- **The owner killed comes back** on a throwaway machine (rebuild.md's proof), once the timer is in.
+The install step's own pieces (the Assistant, 2026-12-03), built after part 2 merged:
+- **The per-minute timer** (`bin/shepherdr`, `install_owner_timer`): every install writes `shepherdr-owner.timer`
+  and its oneshot `shepherdr-owner.service` (systemd user units: on boot, then each minute) or the launchd agent
+  `dev.shepherdr.owner` (`StartInterval` 60), each running the installed `shepherdr-task scheduler --ensure` with
+  `SHEPHERDR_OWNER_TIMER=1`. **Behind the switch:** with `task-owner` off that run starts nothing (pinned), so the
+  timer changes nothing until the switch goes on; an older CLI after a rollback ignores the variable and runs
+  today's rule. On the real home it is enabled where a user manager answers (`systemctl --user show-environment`,
+  launchd always); with none, the install says so and the owner comes back on the next `shepherdr-task` call. A
+  scratch root gets the files only. The units are not in the install record's files (an older installer would
+  delete them and leave the timer dangling); uninstall takes them away by name.
+- **`scheduler --ensure` before health** (`tools/sync/install.py`, `health_result`): Stable's health runs the
+  installed `shepherdr-task scheduler --ensure` before its checks, so the scheduler line reads the owner started on
+  the installed code; a channel's health already does (`channel_core.scheduler`). With the switch off, `--ensure` is
+  today's rule.
+- **`wake()` off the read's path:** a client that finds the owner down starts `scheduler --ensure` as a detached
+  process (its own session, no output) and goes on; the read is never held by the start.
+- **The fenced rollback with its down steps** (`tools/sync/down.py`, called by `install.rollback` before its
+  checkout). The store's layout is `store.LAYOUT` (2: the archive); a tag's is read from its `store.py` (`LAYOUT = n`,
+  else 2 when it has `read_archive`, else 1), and `store.DOWN[n]` is the step from layout n to n-1 (2:
+  `fold_archive`). Rolling back to a lower layout:
+  1. **Said before anything is fenced** when a layout between has no down step: the rollback is refused, nothing moved.
+  2. **Only when the store may hold the newer layout** (a list names an archive, or the archive's switch is on): else
+     there is nothing to fold, and the rollback is today's.
+  3. **Fence, then stop every writer, never trusting it to stop:** `owner.fence`; the service's unit stopped and waited
+     for (live Stable only); the owner's terminal killed, its pid waited for, then killed by signal; still alive, the
+     rollback stops (the fence lifted, the service started again, nothing moved). While fenced no save sets a task
+     aside (`store.archive_on`), so the update's own writes keep the folded layout.
+  4. **Stage and count:** every list and its archive copied to `rollback-staged/` in the state folder, each down step
+     run on the copies, then the target tag's own `store.read_list` (its code from `git archive`, in a scratch folder)
+     reads the staged lists: each list's task count and checksum (its tasks by id) must equal the live store's as
+     the installed code reads it (list and archive). A mismatch stops the rollback, nothing swapped.
+  5. **Journal and swap:** `rollback-journal.jsonl` in the state folder gets the plan (every list and its census),
+     then per list "swap <name> <staged sha>" synced before the rename and "swapped <name>" after. Each list is
+     swapped under its lock, and only if its live bytes are still the ones staged (a write since stops the rollback;
+     a list swapped already is readable by both codes). Then "done".
+  6. **After a crash** (the rollback resumed, its fence still up): a swap the journal names is finished by the
+     checksum at the list's path (there already: marked; else the staged copy put in place), the lists not yet
+     swapped are swapped, and the whole store is read again by the target's reader against the plan's census. With
+     no swap begun, the staging is undone and done again.
+  7. **Then the tag changes** (the update to the baseline), and only then `owner.unfence` and the journal removed;
+     health's `--ensure` starts the owner on the baseline's code. A rollback that ends broken leaves the fence up
+     with the journal, for the person (the tag never changed past a half-swapped store).
+  The archive's switch opens only after this lands (`store.ARCHIVE_READY`, its own change).
+- **The owner killed comes back:** `test_task_owner.Timer` proves what the timer runs, on a real throwaway
+  herdr-core: the owner killed, then the timer's command run as written brings it back.
 
 ## Starting the owner
 

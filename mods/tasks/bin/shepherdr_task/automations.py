@@ -1164,7 +1164,10 @@ def one_pass(report):
 
 def cmd_scheduler(args):
     if args.ensure:
-        out = ensure_scheduler()
+        from .owner import on
+        # the per-minute timer (bin/shepherdr's install_owner_timer) is behind the owner's switch: off, it starts nothing
+        out = ensure_scheduler() if on() or not os.environ.get("SHEPHERDR_OWNER_TIMER") else {
+            "running": None, "started": False, "note": "The task owner's switch is off: the timer starts nothing."}
         say(args, out, out["note"])
         return
     from . import base

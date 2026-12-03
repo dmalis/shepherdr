@@ -448,7 +448,8 @@ ARCHIVE_READY = False
 
 
 def archive_on():
-    return ARCHIVE_READY and plugin_opted_in(ARCHIVE_SWITCH)
+    from .owner import fenced      # the rollback's fence holds the layout: nothing is set aside while it is up
+    return ARCHIVE_READY and plugin_opted_in(ARCHIVE_SWITCH) and not fenced()
 
 
 def archive_file(path, d):
@@ -522,6 +523,12 @@ def fold_archive(path):
                 pass
             durable.sync_dir(os.path.dirname(path))
     return len(back)
+
+
+# The store's layout (the wiring task, tools/sync/down.py): 2 since the archive. DOWN[n] takes a list from layout n to
+# n-1, for the install step's rollback to a tag that reads the older one; a layout change adds its step here.
+LAYOUT = 2
+DOWN = {2: fold_archive}
 
 
 def backup_files():
