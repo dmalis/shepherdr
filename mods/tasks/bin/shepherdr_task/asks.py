@@ -16,13 +16,13 @@ import secrets
 from .base import Fail, now, own_core_check
 from .output import say
 from .store import Busy, open_store
+from .kept_writes import Missed, turn_wait
 from . import wait_record
 
 ASK_MAX = 300
 # #833 (Feedback 60): a decision's context (its numbers, each option's cost) beside the one-line question, which stays
 # the card's title. Its lines are kept on the ask; its Assistant's waiting line has them joined by " / " (one tag).
 CONTEXT_MAX = 1500
-LOCK_WAIT = 5  # as status: a busy list fails loudly, never hangs the agent
 
 # The Assistant's settings-note row (assistant_settings.rows), as asking.py's is, so upstream's templates stay as they
 # are. It never sends a message of its own (asking.not_alone): a running Assistant learns the command from the waiting
@@ -162,17 +162,21 @@ def cmd_ask(args):
     if len(context) > CONTEXT_MAX:
         raise Fail(f"--context is at most {CONTEXT_MAX} characters, and this one has {len(context)}: cut "
                    f"{len(context) - CONTEXT_MAX} or more. Nothing was asked.")
-    ask = {"id": secrets.token_hex(8), "q": q, "choices": _choices(getattr(args, "choice", None)), "at": now()}
+    # layer 5: a kept ask runs again with the wait id it was told (kept_writes), so it is asked once
+    ask = {"id": getattr(args, "ask_id", None) or secrets.token_hex(8), "q": q,
+           "choices": _choices(getattr(args, "choice", None)), "at": now()}
     if not ask["choices"]:
         ask.pop("choices")
     if context:
         ask["context"] = context
     me = caller()
+    asked = False
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             from .settings import settings_for
             t = s.find(args.id)
             name, ref = s.name(t), s.ref(t)
+            asked = ask["id"] in ((t.get("ask") or {}).get("id"), ((t.get("ask") or {}).get("prev") or {}).get("id"))
             if me.get("shepherdr.task") != s.key(t):
                 raise Fail(f"Ask only for your own task, from its worker's terminal: this one doesn't work on {name}.")
             if me.get("shepherdr.role") in ("reviewer", "helper", "coordinator"):
@@ -181,26 +185,38 @@ def cmd_ask(args):
             from .who_decides import ask_from_ready  # dmalis/shepherdr#551: after ready too, when the Assistant decides
             ask_from_ready(s, t)
             if t["state"] != "running":
-                raise Fail(f"{name} isn't being worked on now ({t['state']}): nothing was asked.")
-            from . import review_slots  # dmalis/shepherdr#775: a review is told to the Assistant as recorded
-            wrong = review_slots.told_wrong(t, name, [q], ask.get("choices") or [])
-            if wrong:
-                raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))
-            told = review_slots.ask_words(t) if review_slots.REVIEW.search(q) else None
-            # layer 8 (#832): the rounds as ready counts them, so the Assistant never promises one that isn't there
-            left = rounds_words(s, t) if review_slots.REVIEW.search(q) or "round" in q.casefold() else None
-            told = "; ".join(x for x in (told, left) if x) or None
-            if told:
-                ask["q"] = f"{q} ({told})"
-            had = wait_record.open_ask(t)
-            if had:
-                from . import ask_closed  # dmalis/shepherdr#639: its Assistant hears the old question closed
-                ask_closed.closed(t, had, "replaced", ask["at"], by=ask["id"])
-            wait_record.new_ask(t, ask)
-            wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
-            s.dirty = True
+                if not asked:   # a kept ask asked already (below) is said asked, whatever its task does by now
+                    raise Fail(f"{name} isn't being worked on now ({t['state']}): nothing was asked.")
+            had = None
+            if asked:
+                # a kept ask done again after its save (kept_writes: a crash before its record was let go): asked
+                # already, never twice
+                ask = dict(t["ask"] if (t.get("ask") or {}).get("id") == ask["id"] else t["ask"]["prev"])
+            else:
+                from . import review_slots  # dmalis/shepherdr#775: a review is told to the Assistant as recorded
+                wrong = review_slots.told_wrong(t, name, [q], ask.get("choices") or [])
+                if wrong:
+                    raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))
+                told = review_slots.ask_words(t) if review_slots.REVIEW.search(q) else None
+                # layer 8 (#832): the rounds as ready counts them, so the Assistant never promises one that isn't there
+                left = rounds_words(s, t) if review_slots.REVIEW.search(q) or "round" in q.casefold() else None
+                told = "; ".join(x for x in (told, left) if x) or None
+                if told:
+                    ask["q"] = f"{q} ({told})"
+                had = wait_record.open_ask(t)
+                if had:
+                    from . import ask_closed  # dmalis/shepherdr#639: its Assistant hears the old question closed
+                    ask_closed.closed(t, had, "replaced", ask["at"], by=ask["id"])
+                wait_record.new_ask(t, ask)
+                wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
+                s.dirty = True
     except Busy:
-        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
+        # layer 5: past its turn; an agent's is kept (kept_writes.run) and asked under this same wait id
+        raise Missed("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command "
+                     "again.", pins={"ask_id": ask["id"]}, view={"wait": ask["id"], "task": args.id},
+                     kept=f'{args.id}: kept your question (wait {ask["id"]}): the task list was busy for over a minute, '
+                          "so it is asked as soon as the list frees, on its own and only once. Nothing to rerun. End "
+                          f'your turn now: its answer comes as a <shepherdr-answer wait="{ask["id"]}"> message.')
     # layer 7's outbox (its switch on): the question recorded as a message, after its save; one this can't record now,
     # the news pass records before it tells it (ask_wait.record_ask)
     try:
@@ -243,7 +259,7 @@ def cmd_answer(args):
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
     me = caller()
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             t = s.find(args.id)
             name, ref, key = s.name(t), s.ref(t), s.key(t)
             # a task's own agents (any task's worker, reviewer or helper) never answer: the Assistant does, or the person
@@ -360,9 +376,13 @@ def cmd_answer(args):
                 # failed save of this list is settle's first result, and finishes it
                 settlement.answer(s, t, args.wait, how, said, me, person)
     except Busy:
-        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
+        # layer 5: past its turn; an agent's is kept (kept_writes.run): run again, a wait answered already is said so
+        raise Missed("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command "
+                     "again.", view={"wait": args.wait, "task": args.id},
+                     kept=f"{args.id}: kept your answer to wait {args.wait}: the task list was busy for over a minute, so "
+                          "it is saved and sent as soon as the list frees, on its own and only once. Nothing to rerun.")
     from .answer_first import read_back
-    read_back(lambda: open_store(args, wait=LOCK_WAIT), args.id, want)
+    read_back(lambda: open_store(args, wait=turn_wait()), args.id, want)
     # layer 9b: settle computes beside this path (safe-delivery on), every difference logged; with settlement on
     # (layer 10c) settle decided above, so there is nothing to shadow
     if not settling:

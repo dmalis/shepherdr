@@ -1044,6 +1044,11 @@ def stopped_pass(report):
             continue
         if not any(t.get("state") == "running" or t.get("stopped_by") or t.get("retry") for t in d.get("tasks") or []):
             continue
+        # layer 5: each Working task's terminals read from herdr-core first (hc ls, seconds each on a busy core), with
+        # the list let go: read in its lock, this pass held a big list for a minute (the holder found live, 2026-12-03)
+        slug = os.path.basename(path)[:-5]
+        seen = {f"{slug}#{t['id']}": [detail(k) for k in live_agents(f"{slug}#{t['id']}")]
+                for t in d.get("tasks") or [] if t.get("state") == "running"}
         with Store(locate(d["folder"])) as s:
             for t in s.data["tasks"]:
                 if t.pop("retry", None) is not None:  # an older version's provider retry: no longer made
@@ -1052,7 +1057,9 @@ def stopped_pass(report):
                     if clear_stopped(t):
                         s.dirty = True
                     continue
-                mine = [detail(k) for k in live_agents(s.key(t))]
+                mine = seen.get(s.key(t))
+                if mine is None:   # Working since the read above: read now
+                    mine = [detail(k) for k in live_agents(s.key(t))]
                 running = [k for k in mine if agent_running(k)]
                 # SHEP-189: a running task whose agents were all running and now are not has gone
                 # "stopped". Logged once at the moment it happens: which terminals, what Herdr saw.
@@ -1184,6 +1191,7 @@ PASSES = (
     ("logs_error", lambda report, folder: lost_logs_pass(report, folder)),
     ("browser_error", lambda report, folder: browser_pass(report)),
     ("leftovers_error", later("leftovers", "leftover_pass")),        # SHEP-565: what finished tasks left running stops
+    ("kept_error", later("kept_writes", "sweep_pass", True)),        # layer 5: an ask, answer or alert kept on a busy list
 )
 
 

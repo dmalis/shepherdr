@@ -9,12 +9,12 @@ import subprocess
 import sys
 import time
 
-from . import analytics, durable, layout, link, logs, overrides, urgent
+from . import analytics, durable, kept_writes, layout, link, logs, overrides, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
 from .commands import (
-    cmd_accept, cmd_add, cmd_alert, cmd_archive, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_ready, cmd_reply,
+    cmd_accept, cmd_add, cmd_archive, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_ready, cmd_reply,
     cmd_resume, cmd_review, cmd_review_more, cmd_reviewed, cmd_rm, cmd_show, cmd_start, cmd_state, cmd_status,
     cmd_setup_failed, cmd_stop, cmd_switch, cmd_unarchive, cmd_where,
 )
@@ -28,7 +28,6 @@ from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
 from .sandbox import cmd_sandbox
 from .after_merge import cmd_follow_up
 from .queue_owed import cmd_queue_checked
-from .asks import cmd_answer, cmd_ask
 from .person_ask import cmd_ask_answer
 
 # SHEP-370: a title a phone's task row shows uncut (only asked, never refused)
@@ -342,6 +341,9 @@ def main():
             return 2
         hold(argv[1], text, "send", keep_ms=TASK_KEEP_MS)
         return 0
+    if argv[:1] == ["_kept"] and len(argv) == 2:
+        # layer 5: an ask, answer or alert kept while its task list was busy, done now (kept_writes.replay)
+        return 0 if kept_writes.replay(argv[1]) in ("done", None) else 1
     if argv[:1] == ["_job"]:
         # an action here that was still running (link.PENDING, machine ""): its result, waiting again
         r = link.local_follow(argv[1] if len(argv) > 1 else "", argv, time.monotonic() + link.wait_s(), started=False)
@@ -617,7 +619,7 @@ def main():
                                                                      "(40 or 40%%), never a count of steps: 3 of 8 steps done is --done 37 "
                                                                      "(or --done 3/8)")
     c.add_argument("--left", help="your best guess of how long is left: 5m, 90s, 1h30m; on every status, the first too (a rough guess beats none)")
-    c = cmd("alert", cmd_alert, "tell the person something that can't wait: a toast and a sound. A task's agent's, or one "
+    c = cmd("alert", lambda a: kept_writes.run("alert", a), "tell the person something that can't wait: a toast and a sound. A task's agent's, or one "
             "--task names (a hand-up: that task's wait is the person's now), reaches them; any other stays in the bell: "
             "alert \"Deploy is down\" --body \"why\". From no agent's terminal (a systemd or cron timer), it is this "
             "machine's own alert, in the bell only: the same title again updates it, --settled with its title clears it. "
@@ -668,7 +670,7 @@ def main():
     c.add_argument("--accept", action="store_true",
                    help="a card that offers a task's Accept: accept it (with --rev), only as the card showed it")
     # Stalls 2d (docs/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
-    c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
+    c = cmd("ask", lambda a: kept_writes.run("ask", a), "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")
     # #833 (Feedback 60): its limits up front, never found only by a refusal; the detail goes in --context
     from .asks import ASK_MAX, CONTEXT_MAX
@@ -678,7 +680,7 @@ def main():
                    help=f"an answer to offer (up to {MAX_CHOICES}, at most {CHOICE_MAX} characters each)")
     c.add_argument("--context", help=f"what your Assistant needs to decide (the numbers, each option's cost), at most "
                                      f"{CONTEXT_MAX} characters: it reads it under the question")
-    c = cmd("answer", cmd_answer, "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
+    c = cmd("answer", lambda a: kept_writes.run("answer", a), "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
             "answer <task> --wait <id> \"<the answer>\", or --settled when nothing more is needed")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to its worker as typed news")
     c.add_argument("--wait", required=True, help="the wait it answers, as its news line gave it (wait=\"…\"); one over by now sends nothing")

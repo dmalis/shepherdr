@@ -18,11 +18,14 @@ import errno
 import fcntl
 import json
 import os
+import random
 import sys
 import time
 from time import monotonic, sleep   # a lock's wait: its own clock, whatever a test sets durable.time to
 
 DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+BACKOFF_FIRST = 0.05   # a lock's wait: its first sleep between tries (s), growing by half each time ...
+BACKOFF_MAX = 1.0      # ... up to this, each jittered down to half
 
 
 # ---- the one lock and the one whole-file write (layer 5, docs/specs/layers/5-the-task-store.md) ---------------------
@@ -59,15 +62,20 @@ class Lock:
         if self.f is None:
             return False
         end = None if not wait else monotonic() + wait
+        step = BACKOFF_FIRST
         while True:
             try:
                 fcntl.flock(self.f, fcntl.LOCK_EX | (0 if wait is None else fcntl.LOCK_NB))
                 self.held = True
                 return True
             except BlockingIOError:
-                if end is None or monotonic() >= end:
+                left = None if end is None else end - monotonic()
+                if left is None or left <= 0:
                     return False
-                sleep(0.2)
+                # a bounded, jittered backoff (SQLite's busy handler, PostgreSQL's lock_timeout): short tries first, as
+                # most holds are short, then up to BACKOFF_MAX apart; the jitter keeps two waiters from trying in step
+                sleep(min(left, step * random.uniform(0.5, 1.0)))
+                step = min(step * 1.5, BACKOFF_MAX)
 
     def release(self):
         """Lets go of it, the file kept open for take()."""

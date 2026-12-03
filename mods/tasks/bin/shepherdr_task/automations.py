@@ -1111,6 +1111,7 @@ ROUND_AFTER = (
     ("cli check", lambda report: cli_check_pass(report)),
     ("machines", lambda report: machines_pass(report)),
     ("home", later("home", "home_pass")),
+    ("kept writes", later("kept_writes", "sweep_pass")),   # layer 5: an ask, answer or alert kept on a busy list
 )
 
 
