@@ -160,3 +160,55 @@ decision).
   root only, removed after; never the live install, Insiders or their units. The installer and pipeline paths are also
   covered by `test_channel_install` (a real `shepherdr install --channel
   insiders` into a scratch home) and `test_install.ChannelInstall` (the pipeline over that runner's calls).
+
+# Layer 4b: the logs and the operations clean-up
+
+Built with **tdd** (old behaviour pinned first) and **observability-and-instrumentation** (what a line says). No
+switch: nothing a person sees in the app changes and no agent is reached differently. Its way back is the previous
+install tag; no record changes, so there is no down step.
+
+## 9. One log module per language
+
+`mods/tasks/bin/shepherdr_task/logs.py` and `service/logs.ts`. Every long-running or detached process writes through
+one of them.
+
+```
+logs.info | warn | error(msg, task=None, cause=None, **fields)      # Python
+log.info | warn | error(msg, { task, cause, ...fields }); log.child(fields)      # the service
+{"at": "...Z", "level": "info|warn|error", "proc": "scheduler|tick|…|service", "pid": 1, "task": null, "cause": null, "msg": "…", …}
+```
+
+- **One format**, held for both by `test/fixtures/log-line.json` (the keys, the levels, the redaction cases). `task`
+  and `cause` are on every line, null when there is none.
+- **Secrets are redacted** in both: a field named like one (`token`, `client_secret`, `Authorization`, `apiKey`), and
+  a text shaped like one (a bearer token, `key=value`, a known key prefix, a password in a URL).
+- **Bounded:** 2 MiB, then `.1` and `.2`. Python's processes share `<state>/logs/tasks.jsonl` and take its lock for
+  each line; the service writes `<state>/service/logs/service.jsonl` and is its one writer (its two small commands that
+  could write beside it print their answers and log rarely).
+- **The supervisor's copy** is the same line: the scheduler's herdr-core terminal, journald, launchd.
+- **Never in the way:** a log that can't be written changes nothing else.
+- **Not the plan's Pino** (the Assistant's decision, 2026-12-03): the installed service ships no `node_modules`, so
+  Pino would have meant vendoring a 140 KB bundle or a new install step, for one line format, child context and a size
+  bound. Python keeps `logging` with a JSON formatter, as planned; its rotation is its own, because
+  `RotatingFileHandler` loses lines when several processes rotate one file.
+
+**Deleted:** the scheduler's `HH:MM:SS` prints, `rename.log`, `stopped.log`, `.stops.jsonl`, `.machines-sync.log`,
+`.reach.log` (the last two grew without a bound), and every `console` call of the service. Files an older version
+wrote stay where they are; nothing reads them. A detached run's crash is a line with its traceback (`logs.crashes`).
+
+**Not a log, and kept:** records Shepherdr reads back (task lists, the stall history, analytics, chat settings events),
+the captured output of another program (an after-merge command, a setup, an install, a detached action), what a
+command prints to the person who ran it, and launchd's own `service.log`, which nothing bounds (follow-up).
+
+Guards: `test_repo.OneLogPerLanguage`.
+
+## 10. The operations clean-up
+
+- **The tile picture keeps Chrome's sandbox.** `shepherdr-artifact` no longer tries again with `--no-sandbox`: what it
+  draws is a page an agent wrote. Where Chrome refuses its sandbox there is no picture, and publish says why.
+- **The PipeWire lookups go:** `pw-record` and `pw-play` were looked up for the service's `PATH` (Stable's and a
+  channel's) after the code that ran them was gone.
+- **`emojibase-data` is no dependency:** `bun tools/emoji-data.ts` fetches the pinned release, checks its checksum and
+  writes the picker's data and its license, which the notices carry from there. At 17.0.0 it writes the same data as
+  was committed.
+- **The Python floor stays 3.8** until the fleet is checked.
