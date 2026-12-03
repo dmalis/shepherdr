@@ -276,7 +276,10 @@ def stop_both(root, timeout=None, confirm=False):
     # seen stopped only on a positive answer (the Assistant's check of 0786f21): systemd's not-running exit with
     # inactive or failed, and hc's list (live terminals only) with no scheduler; any other answer is not stopped
     r = subprocess.run(["systemctl", "--user", "is-active", ch["unit"]], capture_output=True, text=True, timeout=timeout)
-    still = [] if r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
+    unloaded = r.returncode == 4 and subprocess.run(        # a fresh root's first install: no unit yet, so nothing runs
+        ["systemctl", "--user", "show", "-p", "LoadState", "--value", ch["unit"]], capture_output=True, text=True,
+        timeout=timeout).stdout.strip() == "not-found"
+    still = [] if unloaded or r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
         "its service still runs" if r.returncode == 0 else "its service can't be seen stopped"]
     if booted:
         r = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True, env=env, timeout=timeout)

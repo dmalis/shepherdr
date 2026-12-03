@@ -2813,6 +2813,18 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual(public.problems(done["told"]), [], done["told"])
         self.assertIn("may still run", done["told"])
 
+    def test_a_failed_id_stays_in_the_record_after_its_release_is_pruned(self):
+        """Review of 46563a1 (#846's must-keep 2): the record's `failed` kept only releases still on disk, so a pruned
+        failed release could be installed again by its id. Failed ids are kept, whatever is on disk."""
+        self.plan("ok")
+        self.go(self.B)
+        root = channel.root(self.p)
+        root.save(dict(root.record(), failed=["pruned-long-ago"]))
+        channel.note(self.p, self.B[:12], failed=False)
+        channel.note(self.p, "another", failed=True)
+        self.assertEqual(root.record()["failed"], ["pruned-long-ago", "another"])
+        self.assertIn(self.B[:12], root.record()["passed"])
+
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
         self.go(self.B)

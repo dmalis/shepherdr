@@ -292,7 +292,7 @@ def unit_text(inst, r, bun):
            "HERDR_APP_HOME": os.path.join(r.root, "herdr-app"), "SHEPHERDR_PORT": str(r.ch["port"])}
     lines = "".join(f"Environment={k}={v}\n" for k, v in env.items())
     return (f"[Unit]\nDescription={'Shepherdr ' + r.name.capitalize()}: background work and the web app\n"
-            f"After=network-online.target\nConditionPathExists=!{r.current}/{FAILED}\n\n[Service]\nExecStart={bun} {main}\n{lines}Restart=always\nRestartSec=2\n\n"
+            f"After=network-online.target\n\n[Service]\nExecStart={bun} {main}\n{lines}Restart=always\nRestartSec=2\n\n"
             "[Install]\nWantedBy=default.target\n")
 
 
@@ -352,6 +352,12 @@ def health(r, rid):
     return (True, None) if ok else (False, words)
 
 
+def stopped(r):
+    """None when both the service and the scheduler are seen stopped (real home only), else why not (channel_run)."""
+    from . import channel_run
+    return channel_run.stop_both(r.root, confirm=True) if r.real else None
+
+
 def activate(r, rid):
     """The service on the release current names, then its health: marked healthy, or current pointed back at the last
     healthy release and the service started there again. -> (ok, why)."""
@@ -367,6 +373,9 @@ def activate(r, rid):
         return True, None
     back, no = r.way_back(rid)
     if back:
+        still = stopped(r)      # the candidate was restarted: current moves only once it is seen stopped (#846)
+        if still:
+            return False, f"{why}; current stays on {rid}: {still}"
         point(r, back)
         service(r, "restart")
         return False, f"{why}: current is back on {back}"
@@ -473,6 +482,9 @@ def install(inst, a, home):
     with open(tmp, "w") as f:
         f.write(text)
     os.replace(tmp, r.unit)
+    os.makedirs(r.unit + ".d", exist_ok=True)       # a drop-in: an older installer's rollback rewrites the unit, not this
+    with open(os.path.join(r.unit + ".d", "failed-release.conf"), "w") as f:
+        f.write(f"[Unit]\nConditionPathExists=!{r.current}/{FAILED}\n")
     point(r, rid)
     link_commands(r)
     for d in ("config", "data", "state", "cache"):
@@ -494,7 +506,7 @@ def uninstall(inst, a, home):
     (config, data, state, cache) and marker stay, as Stable's uninstall keeps the person's data, and so does a template
     the person edited (its hash isn't the one the install wrote, as Stable's uninstall tells them apart)."""
     r = Root(layout.root(), home)
-    gone = [r.unit, r.current, r.bin, r.releases, r.record_path]
+    gone = [r.unit, r.unit + ".d", r.current, r.bin, r.releases, r.record_path]
     wrote = r.record().get("templates") or {}
     kept = []
     for n, digest in sorted(wrote.items()):

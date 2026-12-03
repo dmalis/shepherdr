@@ -192,6 +192,9 @@ def held_words(s, st, seen):
     return None
 
 
+FAILED_KEEP = 50        # failed release ids a record keeps
+
+
 def note(p, rid, failed):
     """Insiders' record (installed.json, through its installer's Root.record and Root.save: one owner of its shape and
     its write) told that a release failed, or passed doctor: listed in `failed` or `passed`, out of the other, its
@@ -207,7 +210,10 @@ def note(p, rid, failed):
         return [was] if isinstance(was, str) else was
 
     def kept(key, add):
-        return [x for x in ids(key) if x != rid and os.path.isdir(r.release(x))] + ([rid] if add else [])
+        # `passed` keeps the releases still on disk; `failed` keeps every id (the newest FAILED_KEEP): a pruned failed
+        # release is never installed again by its id (#846's must-keep 2)
+        return [x for x in ids(key) if x != rid and (key == "failed" or os.path.isdir(r.release(x)))][-FAILED_KEEP:] \
+            + ([rid] if add else [])
     if not failed and rid in ids("failed"):
         return
     new = dict(rec, failed=kept("failed", failed), passed=kept("passed", not failed))

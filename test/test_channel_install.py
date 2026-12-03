@@ -191,8 +191,13 @@ class InstallUnderItsRoot(Home):
         r.save(dict(r.record(), failed=[rid], passed=[]))
         os.remove(self.r("releases", rid, ".healthy"))
         self.assertTrue(os.path.isfile(self.r("releases", rid, ".failed")), "the record's save marks the release failed")
-        with open(self.p(UNIT)) as f:
-            self.assertIn(f"ConditionPathExists=!{self.root}/current/.failed\n", f.read())
+        guard = self.p(UNIT + ".d", "failed-release.conf")
+        with open(self.p(UNIT)) as f:       # an older installer's rollback writes its own unit: the guard is a drop-in
+            plain = f.read().replace("ConditionPathExists", "x")
+        with open(self.p(UNIT), "w") as f:
+            f.write(plain)
+        with open(guard) as f:
+            self.assertEqual(f.read(), f"[Unit]\nConditionPathExists=!{self.root}/current/.failed\n")
         out = self.install(ok=False)
         self.assertNotEqual(out.returncode, 0)
         self.assertIn("failed on this channel", out.stdout + out.stderr)
@@ -551,8 +556,9 @@ class Recovery(Home):
         fake = os.path.join(self.home, "fakebin")
         os.makedirs(fake)
 
-        def stop(active, ls):
-            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; esac'), ("hc", f'[ "$1" = ls ] && {ls}')):
+        def stop(active, ls, load="loaded"):
+            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; *LoadState*) echo {load};; esac'),
+                               ("hc", f'[ "$1" = ls ] && {ls}')):
                 with open(os.path.join(fake, name), "w") as f:
                     f.write(f"#!/bin/sh\n{body}\nexit 0\n")
                 os.chmod(os.path.join(fake, name), 0o755)
@@ -566,6 +572,10 @@ class Recovery(Home):
         down, none = "echo inactive; exit 3", listed('{"name": "another", "state": "live"}')
         self.assertIsNone(stop(down, none), "inactive, and no scheduler listed: stopped")
         self.assertIsNone(stop("echo failed; exit 3", listed("")))
+        # a fresh root has no unit yet (the first install): systemd's own answer that it isn't loaded is a positive one
+        self.assertIsNone(stop("echo unknown; exit 4", none, load="not-found"), "no such unit: nothing runs")
+        self.assertEqual(stop("echo unknown; exit 4", none, load="loaded"), "its service can't be seen stopped")
+        self.assertEqual(stop("echo unknown; exit 4", none, load=""), "its service can't be seen stopped")
         for active, ls, said in (("echo unknown; exit 3", none, "its service can't be seen stopped"),
                                  ("exit 3", none, "its service can't be seen stopped"),
                                  ("echo inactive; exit 4", none, "its service can't be seen stopped"),
@@ -644,6 +654,25 @@ class Recovery(Home):
         self.assertFalse(self.R.healthy("b"))
         self.assertIn(mock.call(self.R, "restart"), svc.call_args_list, "both started again on the healthy one")
         self.assertTrue(any("back on a" in n for n in notes), notes)
+
+    def test_a_failed_activation_goes_back_only_after_a_confirmed_stop(self):
+        """Review of 46563a1, #846's must-keep 1 in the activation: the candidate was restarted, so it may be running.
+        current moves back to the way back only once both its service and its scheduler are seen stopped; one that can't
+        be seen stopped leaves current where it was, and says so."""
+        self.release("a", age=1)
+        self.release("b", healthy=False, age=2)
+        channel_install.point(self.R, "b")
+        order = []
+        stops = ["its service still runs", None]
+        with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
+                mock.patch.object(channel_install, "service", lambda r, act: order.append(act)), \
+                mock.patch.object(channel_install, "stopped", lambda r: order.append("stop") or stops.pop(0)):
+            ok, why = channel_install.activate(self.R, "b")
+            self.assertEqual((ok, self.R.current_id(), order), (False, "b", ["restart", "stop"]))
+            self.assertIn("its service still runs", why)
+            ok, why = channel_install.activate(self.R, "b")
+        self.assertEqual((ok, self.R.current_id()), (False, "a"))
+        self.assertEqual(order[2:], ["restart", "stop", "restart"], "stopped, then pointed, then started")
 
     def data_on(self, n):
         w = layout.Where(home=self.home, env={layout.ROOT_VAR: self.root})
