@@ -201,6 +201,87 @@ before a recovery snapshot is applied (a subscriber can hear working, then resti
 Codex's trust screen is asking in Python and starting in the Hub (the TypeScript cases skip screens); a usage-limit
 heading wrapped in a narrow pane loses its reset time; the guard misses single-quoted `.get('status')` reads.
 
+## Part 6c, as built
+
+### Claude Code's Auto mode screen (#925)
+
+Claude Code's Auto mode opt-in ("Make auto mode your default permission mode?" over "Yes, set auto mode as my default
+permission mode" and "No, keep <its mode>", unnumbered, no key line until a key is pressed) joins the one table of an
+agent's own menus (`agent_menu.py`, `core/screens.js`, `test/agent-menu-screens.json`). It is what every own menu is:
+under Needs you, its card names the prompt, the agent and the folder its terminal runs in; `hc send` and `hc keys`
+into it are refused by the guard, and the service's send refuses it; a worker held on it at turn 0 is Needs you at
+once ("Waits on Claude Code's Auto mode screen"). #925's must-keeps (#830's comment) are its tests, carried from its
+unmerged branch.
+
+The table now reads a narrow screen whole: a menu's heading is read with the lines it wrapped onto (so Claude Code's
+usage-limit heading keeps its reset time at 40 and 24 columns), and a menu may name its **own** words, matched on that
+heading made whole. The Auto mode screen's heading is its first choice ("Yes, set auto mode as my default …"), the
+line nearest its last choice, so:
+
+- a short pane whose title and body scrolled off is still it (#925's second blocker);
+- a reply that quotes the screen's own words above an ordinary draft ("Yes, set the color…" over "No, keep the
+  size") is not: the draft's own first line is the heading read, and it isn't the screen's (#925's first blocker).
+
+Both are fixtures, wide and at 20 columns, and the guard's test runs every draft fixture through `hc send` and `hc
+keys`.
+
+### The Hub's word, fixed
+
+- **A recovery snapshot first:** a stream back from silence applies what it brought (a missed event's snapshot, the
+  subscription's first, or the event that ended the silence) before any word is told, so no subscriber hears a lost
+  stream's stale word as known.
+- **Screen-only prompts:** `agentState(k, screen)` in TypeScript takes a screen as the engine's does (the twin of
+  `harness.shown()`, and of `agents.startup_reason()` for start screens), and the Hub reads its terminal's open screen
+  card (`service/watch.ts` sets `hub.screenOf` and calls `hub.retell()` when a card opens or closes). Codex's trust
+  screen is asking, trust, in both languages; the TypeScript table now runs the cases with screens too.
+
+### The guard, widened again
+
+`test_repo.OneAgentWord` counts single-quoted dict reads (`k.get('status', {}).get('state')`) too. None were found.
+
+### A turn's end, and the stall rule
+
+- **`turn_end.turn_end(rows) -> End(how, result, cause)`** (`shepherdr_task/turn_end.py`), over both CLIs' session
+  logs, its table `test/turn-end-cases.json`: **ended** (a finished turn's last message is its result, never its
+  progress prose, read across the rows Claude Code logs one message in, so a final message whose hook text is only a
+  thinking block is read whole from the session file); **could not work** (an error with or without a message, a
+  provider refusal, a model not supported, an ending with no words, or every command it ran failed while it still
+  answered: its words kept); **interrupted** (Codex's `turn_aborted`); **asks** (a question in Codex's own tool,
+  `request_user_input`, not answered yet); **not ended** (still running, or a log that stopped mid-turn). A user item
+  the CLI adds itself begins no turn (#712).
+- **`agent_word.stall(word, now, limit_ms, child, log_ms, waits) -> Stall(since, cause) | None`:** only an agent
+  working or starting stalls; a running child, its log growing or herdr-core's progress is a signal; its stated wait
+  is shown instead of a stall until its time runs out, and then the stall says so; a stall says since when and "cause
+  unknown: …" with what was seen (promise 1).
+
+**Nothing reads these yet,** as the Hub's word in 6b: the stall lines and the task page move onto them in layer 12,
+the sends and the reviewer's record in layer 9, each behind its own switch. Until then `review_log.first_answer`,
+`provider.provider_cut`, `automations`' stalled event and the reviewer timers keep their answers. Their TypeScript
+twins come with their first service reader (layer 12).
+
+### Must-adds: built, and left
+
+| #830's must-add | Now |
+|---|---|
+| The Auto mode opt-in screen (#925) | built, both readers, with #925's must-keep tests |
+| A limit menu with its reset time | built (6b), its wrapped heading kept (6c) |
+| A stall: no signal, no running child, no log growth, the stated wait shown | `agent_word.stall()`, its tests; read in layer 12 |
+| "Ended" told from "could not work", a provider refusal ends a turn | `turn_end()`, its table |
+| Codex's endings without a result: an error with no message, a log that stops mid-turn, an interrupted turn, `request_user_input` | `turn_end()`, its table |
+| Only a finished turn's last message is the result | `turn_end()`, its table |
+| A final message that is only a thinking block, read from the session file | `turn_end()`, its table |
+| Log matching skips CLI-injected first items (#712) | `turn_end()`: an injected item begins no turn |
+| A question in a Codex-specific tool | `turn_end()`: asks |
+| Codex's failed sub-agent start while its parent finishes | **left:** no log of one recorded; the parent's turn reads as it ended |
+| One "continue" for the limit menu; work going on by itself after a reset or an account switch | **left** to layer 11 (nothing acts around the menu), U7's proof day |
+| Weekly limit data on Codex token counts | **left:** a reader with no consumer yet (layer 12's limits line) |
+| Wait by terminal id across a handoff (#444) | **left:** `helper_wait`'s turn-0 workaround stays (6b's table) |
+| A dialog highlight told from typing | **left** to layer 9 (sends) |
+| A blocked role says why (#605) | **left** to layer 13 (starts), as rebuild.md places it |
+| The resume command through OSC 7577 against `carry_over.py` | **left:** needs a throwaway-core restart run; follow-up |
+| The four raw status reads moved behind the word | **left:** pinned in `OneAgentWord`, moved by their layers |
+| The TypeScript twins of `turn_end()` and `stall()` | **left** to their first service reader (layer 12) |
+
 ## The switch
 
 None in part 6: it changes no answer a person sees. 6b changes three things: a Claude Code trust screen reported by
@@ -209,6 +290,12 @@ usage-limit menu is one of its own menus, so a send into it is refused and its c
 less (a word can only become asking), and every screen read is kept. **Review round 1 held** that the card and the
 refused send change what the developer sees and how agents are reached, so rebuild.md's rule asks for a switch, off;
 it landed without one, and the switch (or the decision that none is needed) is 6c's first item.
+
+**Decided in 6c (the Assistant, 2026-12-03): no switch.** The own-menu additions (Claude Code's usage-limit menu, its
+Auto mode screen) only make a word more cautious: they add asking, and their off path is #925's bug (a send typing
+Enter into a prompt only the developer answers, promise 5). The ask kinds (trust for "permission", menu for "dialog
+open") change no answer anyone sees. 6c's new rules (`turn_end()`, `stall()`) are read by nothing until layers 9 and
+12, which bring their own switches.
 
 ## Numbers
 

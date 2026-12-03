@@ -1,0 +1,977 @@
+{
+ "_": "How an agent's last turn ended (shepherdr_task/turn_end.py turn_end(), docs/specs/layers/6-agent-state.md 'Part 6c, as built'): its log rows (Claude Code's transcript, Codex's rollout), then how, and result and cause where given. Made-up content, in each CLI's row shapes.",
+ "cases": [
+  {
+   "why": "Codex: a finished turn's last message is its result, never its progress prose",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "<environment_context>\n  <cwd>~/dev/shop</cwd>\n</environment_context>"
+       }
+      ]
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "# AGENTS.md instructions for ~/dev/shop\n\nBe brief."
+       }
+      ]
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review the diff."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Reading the diff now."
+       }
+      ]
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "function_call",
+      "name": "shell",
+      "call_id": "c1",
+      "arguments": "{}"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "function_call_output",
+      "call_id": "c1",
+      "output": "ok"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Findings: none.\nVerdict: nothing to fix"
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_complete",
+      "last_agent_message": "Findings: none.\nVerdict: nothing to fix"
+     }
+    }
+   ],
+   "how": "ended",
+   "result": "Findings: none.\nVerdict: nothing to fix"
+  },
+  {
+   "why": "Codex: task_complete without its last message: the turn's last message, not the first",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Looking at the tests first."
+       }
+      ]
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Verdict: must fix"
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_complete"
+     }
+    }
+   ],
+   "how": "ended",
+   "result": "Verdict: must fix"
+  },
+  {
+   "why": "Codex: an error with no message ends its turn: could not work, never silence",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_complete",
+      "error": {
+       "message": ""
+      }
+     }
+    }
+   ],
+   "how": "could not work",
+   "cause": "an error with no message"
+  },
+  {
+   "why": "Codex: a model not supported ends its turn with its error",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_complete",
+      "error": {
+       "message": "The model is not supported.",
+       "codex_error_info": "bad_request"
+      }
+     }
+    }
+   ],
+   "how": "could not work",
+   "cause": "The model is not supported."
+  },
+  {
+   "why": "Codex: a provider refusal as an error event with no end after it",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Starting."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "error",
+      "message": "Your request was refused."
+     }
+    }
+   ],
+   "how": "could not work",
+   "cause": "Your request was refused."
+  },
+  {
+   "why": "Codex: a log that stops mid-turn, no end event: not ended (the stall rule decides from its log's growth)",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Running the tests."
+       }
+      ]
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "function_call",
+      "name": "shell",
+      "call_id": "c1",
+      "arguments": "{}"
+     }
+    }
+   ],
+   "how": "not ended"
+  },
+  {
+   "why": "Codex: an interrupted turn",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Reading."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "turn_aborted",
+      "reason": "interrupted"
+     }
+    }
+   ],
+   "how": "interrupted",
+   "cause": "interrupted"
+  },
+  {
+   "why": "Codex: a question in its own tool (request_user_input) with no answer yet asks",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Plan it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "function_call",
+      "name": "request_user_input",
+      "call_id": "q1",
+      "arguments": "{}"
+     }
+    }
+   ],
+   "how": "asks",
+   "cause": "a question in its own tool"
+  },
+  {
+   "why": "Codex: its question answered, then its turn finished",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Plan it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "function_call",
+      "name": "request_user_input",
+      "call_id": "q1",
+      "arguments": "{}"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "function_call_output",
+      "call_id": "q1",
+      "output": "ok"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Done: the plan is in PLAN.md."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_complete",
+      "last_agent_message": "Done: the plan is in PLAN.md."
+     }
+    }
+   ],
+   "how": "ended",
+   "result": "Done: the plan is in PLAN.md."
+  },
+  {
+   "why": "Codex: a sub-agent's notice after its turn ended is the CLI's own item (#712), no new turn",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Verdict: nothing to fix"
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_complete",
+      "last_agent_message": "Verdict: nothing to fix"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "<subagent_notification>\nthe helper failed to start\n</subagent_notification>"
+       }
+      ]
+     }
+    }
+   ],
+   "how": "ended",
+   "result": "Verdict: nothing to fix"
+  },
+  {
+   "why": "Codex: someone typed after its turn ended: a new turn, not ended",
+   "rows": [
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "Review it."
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_started"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Verdict: nothing to fix"
+       }
+      ]
+     }
+    },
+    {
+     "type": "event_msg",
+     "payload": {
+      "type": "task_complete",
+      "last_agent_message": "Verdict: nothing to fix"
+     }
+    },
+    {
+     "type": "response_item",
+     "payload": {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "And the docs?"
+       }
+      ]
+     }
+    }
+   ],
+   "how": "not ended"
+  },
+  {
+   "why": "Claude Code: a final message logged as a thinking row then a text row: its text is the result, read from the session file",
+   "rows": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "Review it."
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m1",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Reading the diff."
+       }
+      ],
+      "stop_reason": "tool_use"
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m2",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "Nothing wrong."
+       }
+      ],
+      "stop_reason": "end_turn"
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m2",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Verdict: nothing to fix"
+       }
+      ],
+      "stop_reason": "end_turn"
+     }
+    }
+   ],
+   "how": "ended",
+   "result": "Verdict: nothing to fix"
+  },
+  {
+   "why": "Claude Code: a final message that is only thinking: no words, could not work (its progress prose is no result)",
+   "rows": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "Review it."
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m1",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Reading the diff."
+       }
+      ],
+      "stop_reason": "tool_use"
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m2",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "Hmm."
+       }
+      ],
+      "stop_reason": "end_turn"
+     }
+    }
+   ],
+   "how": "could not work",
+   "cause": "it ended with no words"
+  },
+  {
+   "why": "Claude Code: a provider refusal ends its turn as an API error",
+   "rows": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "Review it."
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m1",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "API Error: 400 This request was refused."
+       }
+      ],
+      "stop_reason": null
+     },
+     "isApiErrorMessage": true
+    }
+   ],
+   "how": "could not work",
+   "cause": "API Error: 400 This request was refused."
+  },
+  {
+   "why": "Claude Code: every command it ran failed, and it still gave a normal answer: could not work, its words kept",
+   "rows": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "Review it."
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m1",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "Bash",
+        "input": {
+         "command": "make test"
+        }
+       }
+      ],
+      "stop_reason": "tool_use"
+     }
+    },
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "is_error": true,
+        "content": "x"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m2",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t2",
+        "name": "Bash",
+        "input": {
+         "command": "make test"
+        }
+       }
+      ],
+      "stop_reason": "tool_use"
+     }
+    },
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t2",
+        "is_error": true,
+        "content": "x"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m3",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Verdict: nothing to fix"
+       }
+      ],
+      "stop_reason": "end_turn"
+     }
+    }
+   ],
+   "how": "could not work",
+   "result": "Verdict: nothing to fix",
+   "cause": "every command it ran failed (2)"
+  },
+  {
+   "why": "Claude Code: one command failed and one ran: it worked",
+   "rows": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "Review it."
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m1",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "Bash",
+        "input": {
+         "command": "make test"
+        }
+       }
+      ],
+      "stop_reason": "tool_use"
+     }
+    },
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "is_error": true,
+        "content": "x"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m2",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t2",
+        "name": "Bash",
+        "input": {
+         "command": "make test"
+        }
+       }
+      ],
+      "stop_reason": "tool_use"
+     }
+    },
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t2",
+        "is_error": false,
+        "content": "x"
+       }
+      ]
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m3",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Verdict: must fix"
+       }
+      ],
+      "stop_reason": "end_turn"
+     }
+    }
+   ],
+   "how": "ended",
+   "result": "Verdict: must fix"
+  },
+  {
+   "why": "Claude Code: still writing (its message not marked end_turn): not ended",
+   "rows": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "Review it."
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m1",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Reading."
+       }
+      ],
+      "stop_reason": "tool_use"
+     }
+    }
+   ],
+   "how": "not ended"
+  },
+  {
+   "why": "Claude Code: an API error it got past: the turn went on and ended",
+   "rows": [
+    {
+     "type": "user",
+     "message": {
+      "role": "user",
+      "content": "Review it."
+     }
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m1",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "API Error: 529 Overloaded"
+       }
+      ],
+      "stop_reason": null
+     },
+     "isApiErrorMessage": true
+    },
+    {
+     "type": "assistant",
+     "message": {
+      "id": "m2",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Verdict: must fix"
+       }
+      ],
+      "stop_reason": "end_turn"
+     }
+    }
+   ],
+   "how": "ended",
+   "result": "Verdict: must fix"
+  },
+  {
+   "why": "no log rows at all: not ended",
+   "rows": [],
+   "how": "not ended"
+  }
+ ]
+}

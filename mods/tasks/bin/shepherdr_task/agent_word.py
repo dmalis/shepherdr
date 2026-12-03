@@ -66,3 +66,29 @@ def rests_clean(k):
     resting word with a cause is an error, or a program that reports nothing)."""
     w = agent_state(k)
     return w.state is AgentState.RESTING and w.cause is None
+
+
+# The stall rule (layer 6c, docs/specs/layers/6-agent-state.md "Part 6c, as built"; #830: stall news was false 4 of 4
+# times): since when it stalled, and its cause ("cause unknown: …" says what was seen when nothing more is known).
+Stall = namedtuple("Stall", "since cause")
+NO_SIGNAL = "cause unknown: no signal, no running command and no log growth"
+NOT_STARTED = "cause unknown: it hasn't started, no signal and no log growth"
+
+
+def stall(word, now, limit_ms, child=False, log_ms=None, waits=None):
+    """A Stall when an agent whose turn is in progress (or still starting) shows no sign of work for longer than
+    limit_ms, else None. Signs of work: herdr-core's (its word's progress, or since), a running child (a long test, a
+    build: child=True), its log growing (log_ms, when it last grew), and its own stated wait (waits: (its words, when
+    it said them, until when or None)): while that lasts there is no stall, it is shown instead; once its time is
+    past, the stall says so. An asking agent is shown asking, a resting or gone one has no turn: none of them stalls."""
+    if word.state not in (WORKING, STARTING) or child:
+        return None
+    words, said, until = waits if waits else (None, None, None)
+    if until is not None:
+        if now <= until:
+            return None
+        return Stall(until, f"its stated wait ran out: {words}")
+    last = max((t for t in (word.progress, word.since, log_ms, said) if t is not None), default=None)
+    if last is None or now - last <= limit_ms:
+        return None
+    return Stall(last, NOT_STARTED if word.state is STARTING else NO_SIGNAL)
