@@ -72,12 +72,10 @@ def decide(args):
         return None
     if in_agent_terminal():
         # Feedback 88267144bd: an agent's --undo of its own tie was refused with no way back named
-        tied = getattr(args, "undo", False) and args.key and isinstance(
-            (problems_read().get(args.key) or {}).get("fixed_by"), dict)
-        raise Fail("Only the person decides this, on the Feedback page: an agent can't. "
-                   + (f"To take back a tie (--fixed-by) made by mistake: shepherdr-task feedback --key {args.key} "
-                      "--fixed-by none. Nothing was changed." if tied else
-                      "Report a problem with shepherdr-task feedback \"<one line>\" --details \"…\" and carry on."))
+        tied = getattr(args, "undo", False) and isinstance((problems_read().get(args.key or "") or {}).get("fixed_by"), dict)
+        raise Fail("Only the person decides this, on the Feedback page: an agent can't. " + (
+            f"To take back a tie made by mistake: shepherdr-task feedback --key {args.key} --fixed-by none." if tied else
+            "Report a problem with shepherdr-task feedback \"<one line>\" --details \"…\" and carry on."))
     later, undo, no = getattr(args, "later", None), getattr(args, "undo", False), getattr(args, "no", False)
     if not (later or undo or no):
         if not args.line or args.key or args.list or args.file:

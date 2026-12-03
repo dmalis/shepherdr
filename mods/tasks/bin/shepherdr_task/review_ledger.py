@@ -464,19 +464,15 @@ def cmd_reviewed(args):
     from .review_records import cmd_reviewed as from_reviewer
     if from_reviewer(args):
         return  # dmalis/shepherdr#4: Herdr starts the reviewer and records its own answer (review_records.py)
-    named = [name for flag, name in (("without", "--without"), ("pr_body", "--pr-body"), ("answer", "--answer"),
-                                     ("go_ahead", "--go-ahead")) if getattr(args, flag, None) is not None]
-    if named:
-        from .review_records import on
-        with open_store(args, write=False) as s:
-            herdr = on(s.find(args.id))
-        if herdr and getattr(args, "proof", None):
-            # Feedback 2105acf62d: the same rule that starts its reviewer (review_records.on); --proof sent it here
-            raise Fail(f"Leave out --proof: {named[0]} goes with the round Herdr starts on your commit, and --proof is "
-                       "for a task with no commit of its own, whose round reads its artifact (ready takes your proof as "
-                       "ready --proof <id>). Nothing was changed.")
-        raise Fail(f"{named[0]} is only for a task whose brief says Herdr starts its reviewer; this one records its "
-                   "rounds as its brief says.")
+    for flag, name in (("without", "--without"), ("pr_body", "--pr-body"), ("answer", "--answer"),
+                       ("go_ahead", "--go-ahead")):
+        if getattr(args, flag, None) is not None:
+            from .review_records import on   # Feedback 2105acf62d: the rule that starts its reviewer; --proof sent it here
+            with open_store(args, write=False) as s:
+                proof = getattr(args, "proof", None) and on(s.find(args.id))
+            raise Fail(f"Leave out --proof: {name} goes with the round Herdr starts on your commit (ready takes --proof)."
+                       if proof else f"{name} is only for a task whose brief says Herdr starts its reviewer; this one "
+                       "records its rounds as its brief says.")
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] not in ("running", "ready"):

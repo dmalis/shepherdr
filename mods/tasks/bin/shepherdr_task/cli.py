@@ -723,9 +723,8 @@ def main():
     g.add_argument("--broken", action="store_true", help="the person's Still broken, from the Feedback page (never an agent): back under Found, a comment on its issue as a draft")
     # dmalis/shepherdr#370: a row tied to the work that fixes it leaves Found
     g.add_argument("--fixed-by", dest="fixed_by", metavar="WORK", help="Assistant or task: the problem (--key) is fixed by this "
-                   "issue (#n, owner/name#n or its URL), task (its key) or the pull request a task here opened (#n or "
-                   "its URL: tied to that task): it leaves Found and shows under Filed with its state; none unties it "
-                   "(a tie made by mistake). Posts nothing")
+                   "issue, or a task's pull request (#n, owner/name#n or its URL), or task (its key): it leaves Found "
+                   "and shows under Filed with its state; none unties it. Posts nothing")
     g.add_argument("--installed", metavar="BUILD", help="an install's own: the build installed here (ignored unless it's the recorded one) carries --issues")
     c.add_argument("--issues", nargs="*", metavar="URL", help="--installed: every issue that build fixes (it replaces the last list: one left out loses On this machine)")
     c.add_argument("--try-it", nargs=2, action="append", metavar=("URL", "WORDS"), help="--installed: what the person does to try that issue's fix, and what they should see")

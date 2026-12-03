@@ -1200,10 +1200,9 @@ def next_words(s, t, head=None, at_ready=False, done=None):
         return None
     used = review_ledger.rounds_used(t)
     if used < rounds:
-        if at_ready or review_records.running(t):   # ready: ready_first says a round due, in ready's own words
+        # ready: ready_first says a round due, in ready's own words; mid-work (done): a round would review part of it
+        if at_ready or review_records.running(t) or (done is not None and done < WORK_DONE):
             return None   # its reviewer runs: reviewed's own wait says the rest
-        if done is not None and done < WORK_DONE:
-            return None   # mid-work: a round now would spend one on part of it
         if review_ledger.review_refusal(s, {**t, "head": head}, wt):
             return (f"Next: a review round for {head[:7]} ({rounds - used} of {rounds} left): run reviewed, not ready; "
                     "ready refuses it until then.")

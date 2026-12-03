@@ -106,22 +106,15 @@ def target(value, tasks=None, d=None):
         if not t:
             raise Fail(f"No task {v} on this machine: name a task by its key (shepherdr-task list shows them), or an issue as #n.")
         return {"task": {k: t[k] for k in ("key", "title", "folder")}}
-    m = PR_URL.fullmatch(v)
-    if m:   # a pull request's URL: only ever the task that opened it
-        repo, n = m.group(1), int(m.group(2))
-        t = opened(tasks_here() if tasks is None else tasks, repo, n)
-        if not t:
-            raise Fail(f"No task here opened pull request #{n} ({repo}): name its task by its key, or the issue it fixed as #n.")
-        return {"task": {k: t[k] for k in ("key", "title", "folder")}}
-    i = issue_of_ref(v, d)
+    m = PR_URL.fullmatch(v)   # a pull request's URL: only ever the task that opened it
+    i = {"repo": m.group(1), "number": int(m.group(2))} if m else issue_of_ref(v, d)
     if not i:
-        raise Fail("--fixed-by is an issue (#n, owner/name#n or its URL), a pull request a task here opened (#n or its "
-                   "URL), a task's key, or none.")
-    tasks = tasks_here() if tasks is None else tasks
-    t = opened(tasks, i["repo"], i["number"])
-    if t:   # #n is that task's pull request, so no issue: tied to the task, whose state says how far its fix is
-        return {"task": {k: t[k] for k in ("key", "title", "folder")}}
-    return {"issue": i}
+        raise Fail("--fixed-by is an issue or a pull request a task here opened (#n, owner/name#n or its URL), a task's key, or none.")
+    # #n a task here opened is that pull request, so no issue: tied to the task, whose state says how far its fix is
+    t = opened(tasks_here() if tasks is None else tasks, i["repo"], i["number"])
+    if m and not t:
+        raise Fail(f"No task here opened pull request #{i['number']} ({i['repo']}): name its task by its key, or the issue as #n.")
+    return {"task": {k: t[k] for k in ("key", "title", "folder")}} if t else {"issue": i}
 
 
 def same(a, b):
