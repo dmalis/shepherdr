@@ -41,17 +41,20 @@ class Picture(Base):
             t = time.time()
             shots = A.shoot(self.page())
             took = time.time() - t
-        self.assertLess(took, 4, "one deadline for both pictures, never a sandbox-less try after it (#393 waited 90 s)")
+        self.assertLess(took, 4, "one deadline for both pictures, never another try after it (#393 waited 90 s)")
         self.assertNotIn(A.THUMB, shots)
         self.assertIn("still busy after 1 s", shots["why"])
-        self.assertEqual(len(self.started()), 2, "light and dark once: a page still busy isn't tried again without the sandbox")
+        self.assertEqual(len(self.started()), 2, "light and dark once: a page still busy isn't tried again")
         self.assertFalse(any("--no-sandbox" in x for x in self.started()))
 
-    def test_a_chrome_that_ends_at_once_is_tried_without_the_sandbox_and_says_why(self):
+    def test_a_chrome_that_ends_at_once_keeps_its_sandbox_and_says_why(self):
+        """Layer 4b: the page's picture is never taken with Chrome's sandbox off, a page an agent wrote being what it
+        draws; a machine that refuses the sandbox gets no picture, and the reason."""
         with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome("exit 3")}):
             shots = A.shoot(self.page())
         self.assertEqual(shots["why"], "Chrome drew nothing (it ended with exit 3)")
-        self.assertEqual(sum("--no-sandbox" in x for x in self.started()), 2)
+        self.assertEqual(len(self.started()), 2, "light and dark, once each")
+        self.assertFalse(any("--no-sandbox" in x for x in self.started()))
 
     def test_no_browser_is_said_as_no_browser(self):
         self.assertEqual(A.shoot(self.page()), {"why": "no browser here"})

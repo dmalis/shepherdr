@@ -278,7 +278,7 @@ def link_commands(r):
 def unit_text(inst, r, bun):
     """The channel's user service: the stock unit's form, its own name, root, session and port."""
     main = os.path.join(r.current, "service", "main.ts")
-    tools = ["hc", "gh", "git", "node", "agent-browser", "claude", "codex", "python3", "pw-record", "pw-play", "jq"]
+    tools = ["hc", "gh", "git", "node", "agent-browser", "claude", "codex", "python3", "jq"]
     found = [inst.tool_dir(t, p) for t in tools for p in [shutil.which(t)] if p]
     path = ":".join(dict.fromkeys([r.bin, os.path.dirname(bun), *found, "/usr/local/bin", "/usr/bin", "/bin"]))
     env = {"PATH": path, layout.ROOT_VAR: r.root, "SHEPHERDR_SESSION": r.ch["session"], "HC_SESSION": r.ch["session"],

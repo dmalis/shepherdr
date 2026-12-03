@@ -1238,6 +1238,29 @@ class Install(unittest.TestCase):
             os.environ["PATH"] = old
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_no_service_looks_for_audio_programs_nothing_calls(self):
+        """Layer 4b: pw-record and pw-play (PipeWire) were looked up for each service's PATH, Stable's and a
+        channel's, after the code that ran them was gone."""
+        from unittest import mock
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from shepherdr_task import channel_install
+        sh = installer()
+        asked = []
+
+        def which(name, *a, **k):
+            asked.append(name)
+            return None
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sh.shutil, "which", which):
+            sh.unit_text(tmp, "/usr/bin/bun", None)
+            root = os.path.join(tmp, "channel")
+            os.makedirs(root)
+            with open(os.path.join(root, "channel.json"), "w") as f:
+                f.write('{"channel": "insiders"}')
+            channel_install.unit_text(sh, channel_install.Root(root, tmp), "/usr/bin/bun")
+        self.assertIn("gh", asked)
+        self.assertEqual([n for n in asked if n.startswith("pw-")], [])
+
     def test_update_comes_from_where_it_was_installed(self):
         """An update takes the source the record names, never the installed folder itself (a whole source too); one
         whose source is gone says so, and doctor says how to update."""
