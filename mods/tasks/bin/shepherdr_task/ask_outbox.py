@@ -17,7 +17,7 @@ import re
 import time
 
 from . import durable, outbox
-from .protocol_gen import HeldCause, Kind, Mark
+from .protocol_gen import AnswerOutcome, HeldCause, Kind, Mark
 
 
 def _ask_task(ask_id):
@@ -157,6 +157,20 @@ def conversation(ref, ask_id):
     """The ask's question as the store keeps it (messages_of's shape), else None."""
     got = outbox.messages_of(only=[message_id(ref, ask_id)])["conversations"]
     return got[0] if got else None
+
+
+def stored(ref, ask_id):
+    """The ask as the store closed it, in wait-for's words: {"state": answered | settled | closed, "answer"?,
+    "answered_at"?}, else None (open there, or not kept)."""
+    from .settle_shadow import state_of
+    c = conversation(ref, ask_id)
+    if not c or not c.get("closed"):
+        return None
+    won = next((m for m in c["messages"] if m["id"] == c["closed"]["with"]), {})
+    p = won.get("payload") or {}
+    said = p.get("outcome") == AnswerOutcome.ANSWERED
+    return {"state": state_of(c),
+            **({"answer": p.get("words") or p.get("pick"), "answered_at": c["closed"]["at"]} if said else {})}
 
 
 def arrived(ref, since):

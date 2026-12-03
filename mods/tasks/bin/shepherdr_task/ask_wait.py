@@ -211,21 +211,12 @@ def look(ask_id):
 
 
 def _stored(ref, ask_id):
-    """The ask as the store closed it: {"state", "answer"?, "answered_at"?}, else None (open there, or not kept)."""
-    from .ask_outbox import conversation
-    from .settle_shadow import state_of
+    """The ask as the store closed it (ask_outbox.stored), else None; an unreadable store leaves today's answer."""
+    from .ask_outbox import stored
     try:
-        c = conversation(ref, ask_id)
-    except Exception:  # noqa: BLE001 - the store is a shadow here: an unreadable one leaves today's answer
+        return stored(ref, ask_id)
+    except Exception:  # noqa: BLE001 - the store is a shadow here
         return None
-    if not c or not c.get("closed"):
-        return None
-    from .protocol_gen import AnswerOutcome
-    won = next((m for m in c["messages"] if m["id"] == c["closed"]["with"]), {})
-    p = won.get("payload") or {}
-    said = p.get("outcome") == AnswerOutcome.ANSWERED
-    return {"state": state_of(c),
-            **({"answer": p.get("words") or p.get("pick"), "answered_at": c["closed"]["at"]} if said else {})}
 
 
 def say(text):
