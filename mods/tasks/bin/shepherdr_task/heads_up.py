@@ -16,7 +16,7 @@ import re
 
 from .ask_closed import notice
 from .base import git, now
-from .github import collision, collision_words
+from .github import collision, collision_words, merges_cleanly
 from .ghnews import resting
 
 ERROR, HELD = "error", "held"   # _recorded's answers that keep the heads-up on its task (layer 10d part 4)
@@ -66,8 +66,8 @@ def heads_up(s, t, report):
     c = collision(s, t, fetch=True)  # the base fetched at each try, so it names the newest; the branch as it is now
     if not c or told(s, t, c):
         # clean (it rebased meanwhile), or already told: one still owed (held, or a paste that failed) is withdrawn
-        if not c and _withdrawn(s, t, report) == ERROR:
-            return   # kept: its record can't be read now, so the next pass withdraws it
+        if not c and _withdrawn(s, t, report, clean=lambda: merges_cleanly(s, t)) == ERROR:
+            return   # kept: its record can't be read now, or git couldn't confirm it clean: the next pass looks again
         t.pop("heads_up", None)
         s.dirty = True
         return
@@ -131,15 +131,19 @@ def _recorded(s, t, c, k, text, report):
     return (rec["id"], to) if to in got["owes"] else "told"
 
 
-def _withdrawn(s, t, report):
+def _withdrawn(s, t, report, clean=None):
     """10d part 5 (part 4's review): the heads-up its task no longer needs (its collision cleared, or it left Working)
     withdrawn where it is still owed, held by a hold or a paste that failed, so it is never typed after -> the ids
-    withdrawn, ERROR when the store can't be read (kept for the next pass), or None: switched off."""
+    withdrawn, ERROR when the store can't be read or, with one owed, clean() can't confirm its branch merges cleanly
+    (a git read that failed reads as no collision: the review's blocker), kept for the next pass; None: switched off."""
     from . import durable, fan_send, settlement
     if not settlement.on():
         return None
     try:
-        return fan_send.withdraw_open("heads-up", {"task": s.ref(t)})
+        owed = any(r["scope"] == {"task": s.ref(t)} for r in fan_send.open_of("heads-up"))
+        if owed and clean is not None and not clean():
+            return ERROR
+        return fan_send.withdraw_open("heads-up", {"task": s.ref(t)}) if owed else []
     except (Exception, durable.SaveError) as e:  # noqa: BLE001
         report.setdefault("heads_up_error", str(e)[:200])
         return ERROR

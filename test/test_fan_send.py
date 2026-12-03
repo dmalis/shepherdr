@@ -544,6 +544,22 @@ class HeadsUps(unittest.TestCase):
         self.hu.heads_up(self.store, self.b, {})
         self.assertEqual(self.sent, [])
 
+    def test_a_git_read_that_fails_never_withdraws_a_held_heads_up(self):
+        """The review's blocker: collision() reads a failed git check as no collision. Held, then a pass whose check
+        fails while the branch still conflicts: kept owed on its task; once git reads again and the hold ends, typed."""
+        self.hold()
+        self.pass_()
+        real = self.hu.collision
+        self.patch(self.hu, "collision", lambda s, t, fetch=False: None)   # merge-tree failed: no answer
+        self.hu.heads_up(self.store, self.b, {})
+        self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "pending"}, "never withdrawn on a failed read")
+        self.assertTrue(self.b.get("heads_up"), "kept on the task for the next pass")
+        self.patch(self.hu, "collision", real)
+        outbox.deliver("resume:SHEP-2:1", "resume", ["worker:SHEP-2"], re="task:SHEP-2", sender="shepherdr",
+                       payload={"hold": "hold:SHEP-2:1", "reason": "The other task merged"}, storage=self.store_c)
+        self.hu.heads_up(self.store, self.b, {})
+        self.assertEqual((len(self.sent), self.records()[0][2]), (1, {"worker:SHEP-2": "typed"}))
+
     def test_a_heads_up_owed_when_its_task_leaves_working_is_withdrawn(self):
         self.typing(lambda addr, text, claim: claim() and False)   # its paste failed: owed
         self.pass_()

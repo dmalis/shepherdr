@@ -1513,6 +1513,24 @@ def collision(s, task, fetch=False):
             "newest": git(main, "log", "-1", "--format=%h %s", ref)[1]}  # dmalis/shepherdr#533: the heads-up names it
 
 
+def merges_cleanly(s, task):
+    """Its branch's committed work confirmed to merge cleanly with its base's newest as fetched (no fetch here): True
+    only when git said so (its base already in its branch, or merge-tree's clean exit). Anything git couldn't tell (no
+    branch or base, a failed read, an old git): False, never taken as clean (10d part 5's review: collision()'s None
+    means clean or can't be told)."""
+    main, br = s.loc["folder"], task.get("branch")
+    ref = base_tip_ref(s, task, False) if br else None
+    if not ref:
+        return False
+    ok, tip, _ = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")
+    if not (ok and tip):
+        return False
+    if git(main, "merge-base", "--is-ancestor", ref, tip)[0]:
+        return True
+    r = run(["git", "-C", main, "merge-tree", "--write-tree", "--name-only", "--no-messages", ref, tip])
+    return r.returncode == 0
+
+
 def collision_words(c, s=None, task=None):
     """What its agent is told: the files and the base's commits there, and how to fix it; with its task, what the
     rebase does to its review round (dmalis/shepherdr#398, review_rebase.ask_words)."""

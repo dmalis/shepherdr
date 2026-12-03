@@ -838,6 +838,22 @@ held heads-up whose collision clears, one whose task left Working), `test_task_c
 new brief, then another space; typed only for its own launch and switched on), `test_protocol` and
 `bun test service/protocol` (the one-choice hand-up), `test_repo`.
 
+### The review's blocker (fixed after the one round, not reviewed again)
+
+- **A git read that failed withdrew a held heads-up.** `collision()` reads a failed check as no collision, so a held
+  heads-up was withdrawn while its branch still conflicted, and the worker heard nothing after. A heads-up still owed
+  is now withdrawn only when git confirms the branch merges cleanly (`github.merges_cleanly`); else it stays on its
+  task for the next pass (`HeadsUps.test_a_git_read_that_fails_never_withdraws_a_held_heads_up`).
+
+### Follow-ups from the review (below the blocker bar, also on #834)
+
+- A card's pick sent to the Assistant's chat takes the hand-up back with its questions open (by design here: the
+  Assistant answers them); the card's answer through settle on the hand-up itself is the answer path still to wire.
+- A covered question carried to another space (a moved task) is checked by its old id when deciding the hand-up has
+  nothing open: resolve a carried question to its newest inside settle's transaction.
+- A refused start retried in another space: its new record shows in the task's saved space's chat until the launch
+  saves the new space; stamp the record with the launch's destination space.
+
 ### Left for 10d, part 6 (also on #834)
 
 - **Stalls one per cause (8c), the stall display and the sweep's repair counts on screen, the tick's other rounds as
