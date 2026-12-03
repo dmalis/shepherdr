@@ -26,6 +26,7 @@ import tempfile
 import time
 
 from . import channel, gate, names, patches, release, state
+from .health import Check, Pending, Result, health as run_checks
 from .release import git, is_ancestor, rev, tree
 from .state import Refused
 
@@ -260,9 +261,9 @@ def installed_names(s):
     return names.task_entry(s.tasks_bin), names.package(s.tasks_bin)
 
 
-def probe(s, what, *args):
+def probe(s, what, *args, timeout=60):
     code, out, _ = run([sys.executable, "-c", PROBE, s.tasks_bin, what, installed_names(s)[1], *args],
-                       timeout=60)
+                       timeout=timeout)
     v = json_line(out) if code == 0 else None
     return v if isinstance(v, dict) else None
 
@@ -617,11 +618,11 @@ def hooks_would_change(s, repo, sha):
 ASSISTANT_KEY = "/"     # "<space>/<role>": a before-picture of Assistants; one without it is an older list of terminals
 
 
-def assistants(refresh=False):
+def assistants(refresh=False, timeout=120):
     """This machine's live Assistants, each as "<space>/<role>" (#738: an Assistant the update carried over to a new
     terminal is the same space's Assistant, so never its terminal), or None when they can't be read. Other machines'
     aren't touched by an install here, so a link that drops meanwhile doesn't fail it."""
-    code, out, _ = run([names.task(), "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=120)
+    code, out, _ = run([names.task(), "assistants", "--json"] + (["--refresh"] if refresh else []), timeout=timeout)
     rows = json_line(out) if code == 0 else None
     if not isinstance(rows, list):
         return None
@@ -706,36 +707,32 @@ WEB_INDEX = os.path.join("web", "dist", "index.html")
 NO_BUILD = "FORK_REHEARSE_NO_BUILD"                # the rehearsal installed without a build: no web app to read
 
 
-def web_served(s, timeout=5, sleep=time.sleep):
+def web_check(s):
+    return Check("web", lambda left: web_probe(s, left), health_wait_s, takes_left=True)
+
+
+def web_probe(s, left=None):
     """The installed web app: its built page is in Shepherdr's folder and (live) the running service serves it, not
-    its "isn't built" page. The service is asked on 127.0.0.1 with its own token, as the CLI asks it. The update has
-    just restarted it, so one that isn't up yet (NotUp) is asked again until health_wait_s() runs out, each request
-    cut to the time left; a wrong answer fails at once. None, or why not."""
+    its "isn't built" page. The service is asked on 127.0.0.1 with its own token, as the CLI asks it, each request cut
+    to the time left of the check's wait (`left`). One that isn't up yet is a Pending (the update has just restarted
+    it: health.health asks again until the wait runs out); a wrong answer fails at once. None, or why not."""
     if s.live or os.environ.get(NO_BUILD) != "1":
         if not os.path.isfile(os.path.join(s.share, WEB_INDEX)):
             return "the built web app isn't installed (web/dist/index.html)"
     if not s.live:
         return None
-    last, wait, start = [], health_wait_s(), clock()
-
-    def settled():
-        last.append(service_page(s, timeout, deadline=start + wait))
-        return not isinstance(last[-1], NotUp)
-    if until(settled, wait, sleep):
-        return last[-1]
-    return f"the service didn't come up in {clock() - start:.0f} s ({len(last)} tries; last: {last[-1]})"
-
-
-class NotUp(str):
-    """service_page's why when the service isn't up yet (still restarting): the web line asks again."""
+    got = service_page(s, 5, deadline=None if left is None else clock() + left)
+    return Pending(f"the service didn't come up (last: {got})") if isinstance(got, Pending) else got
 
 
 def service_page(s, timeout=5, deadline=None):
     """The running service serves the built page at / (live only), each request given at most `timeout` seconds and
-    none past `deadline` (on install's clock). None, or why not: a NotUp while it isn't up yet (no service.json,
+    none past `deadline` (on install's clock). None, or why not: a Pending while it isn't up yet (no service.json,
     which it removes when it stops and writes once it serves; a connection refused, reset or timed out), a plain why
     for a wrong answer."""
-    v = probe(s, "service", s.home, "live")
+    if deadline is not None and clock() >= deadline:
+        return Pending("no time left")       # no request, not even the discovery, starts past the check's deadline
+    v = probe(s, "service", s.home, "live", timeout=60 if deadline is None else max(0.1, deadline - clock()))
     if not v or not v.get("dir"):
         return "the installed shepherdr-task can't say where the service's files are"
     try:
@@ -746,7 +743,7 @@ def service_page(s, timeout=5, deadline=None):
             token = f.read().strip()
     except FileNotFoundError as e:
         if os.path.basename(e.filename or "") == "service.json":
-            return NotUp("no service.json yet")
+            return Pending("no service.json yet")
         return "the service's port or token can't be read"
     except (OSError, ValueError, KeyError, TypeError):
         return "the service's port or token can't be read"
@@ -756,8 +753,10 @@ def service_page(s, timeout=5, deadline=None):
     auth = {"Authorization": f"Bearer {token}"}
 
     def get(path):
+        left = timeout if deadline is None else min(timeout, deadline - clock())
+        if left <= 0:       # no request starts past the check's deadline
+            raise TimeoutError("no time left")
         req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=auth)
-        left = timeout if deadline is None else min(timeout, max(0.1, deadline - clock()))
         with urllib.request.urlopen(req, timeout=left) as res:
             return res.status, res.read(200_000)
     try:
@@ -770,7 +769,7 @@ def service_page(s, timeout=5, deadline=None):
             e.close()                   # an HTTPError holds its response open
         reason = e.reason if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError) else e
         if isinstance(reason, (ConnectionError, TimeoutError, socket.timeout)):   # socket.timeout: Python 3.9's
-            return NotUp(f"port {port}: {type(reason).__name__}")
+            return Pending(f"port {port}: {type(reason).__name__}")
         return f"the service doesn't serve the web app ({type(e).__name__})"
     if code != 200 or b"<html" not in page[:4000].lower():
         return "the service doesn't serve the built web app"
@@ -815,16 +814,6 @@ def step_words(name, why):
         which = next((short for start, short in SCHEDULER_STEPS if (why or "").startswith(start)), None)
         return f"scheduler: {which}" if which else name
     return name
-
-
-def until(check, wait, sleep=time.sleep):
-    """Calls check() until it is truthy or `wait` seconds passed. Returns its last value."""
-    deadline = clock() + wait
-    while True:
-        got = check()
-        if got or clock() >= deadline:
-            return got
-        sleep(min(2.0, max(0.0, wait / 15)))
 
 
 # --- asking for the update, and reading how it went ---
@@ -891,7 +880,7 @@ def ask_once(p, s, key, run_key, folder):
     a call that died in between is told apart from an ask the updater refused (never_sent). -> the ask."""
     # first, before the ask is recorded: the baseline's installer may be older than #848's fix, so current is moved
     # off a release that isn't healthy, or nothing is asked (held: a retry checks again)
-    why = channel.off_unhealthy(s) if s.channel else None
+    why = channel.off_unhealthy(s, run_key, folder) if s.channel else None
     if why:     # kept for finish (channel.unresolved): the phase is rolling-back
         raise Refused(channel.unresolved(p, channel.held_stopping(s, run_key, folder, why)), outcome="held",
                       kind="pipeline", gate=key)
@@ -1434,67 +1423,67 @@ def outcome(p, s, ask, now=time.time, sleep=time.sleep):
 
 # --- health ---
 
-def health_lines(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sleep):
-    """[(line, ok, why)] for each health line, doctor last; it stops at the first that fails (doctor never runs on
-    an install another line failed, nor on one whose update said it failed, so it can't let go of the sync hold).
-    On the candidate the hooks line comes first: a changed hook file is the person's to look at, whatever else
-    failed."""
-    if getattr(s, "channel", None):         # (a test's stand-in site has none)
-        return channel.health_lines(s, sha, update, candidate)
+def health_result(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sleep):
+    """Health on `sha`: the site's ordered list of named checks, run to the first that fails (health.health): Stable's
+    (`checks`) or a channel's (`channel.checks`). A Result: `ok`, `failed` (the check and its words), `record`."""
+    cs = (channel.checks(s, sha, update, candidate) if getattr(s, "channel", None) else      # (a test's stand-in site has none)
+          checks(s, repo_folder, sha, ins, update, candidate, sleep))
+    return run_checks(cs, sleep=sleep, clock=lambda: clock())
+
+
+def checks(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sleep):
+    """Stable's checks, in order, doctor last (it never runs on an install another check failed, nor on one whose update
+    said it failed, so it can't let go of the sync hold). On the candidate the hooks check comes first: a changed hook
+    file is the person's to look at, whatever else failed. The slow ones answer Pending until their wait (health_wait_s())
+    runs out; the scheduler's waits inside, on its own ceilings (scheduler_line)."""
+    started = (update or {}).get("at")
     out = []
-
-    def line(name, why):
-        out.append((name, why is None, why))
-        return why is None
-
     if candidate:
-        was = ins.get("before", {}).get("hooks") or {}
-        now_h = hook_shas(s)
-        changed = [f for f in HOOK_FILES if now_h.get(f) != was.get(f)]
-        if not line("hooks", ("changed: " + ", ".join(HOOK_NAMES[f] for f in changed)) if changed else None):
-            return out
-    rec = record(s) or {}
-    want = version_at(repo_folder, sha)
-    at, started = stamp_epoch(rec.get("at")), (update or {}).get("at")
-    why = None
-    if not rec:
-        why = "installed.json can't be read"
-    elif rec.get("version") != want:
-        why = f"installed version {rec.get('version')}, not {want}"
-    elif not same_path(rec.get("source"), s.folder):
-        why = "installed from another folder"
-    elif not isinstance(started, (int, float)) or at is None or at < int(started / 1000):
-        why = "installed.json isn't from this update"
-    elif rec.get("whole") is not True:
-        why = "the install isn't whole"
-    if not line("record", why):
-        return out
-    if not line("files", installed_files_differ(s, repo_folder, sha, rec)):
-        return out
-    # what the trial covered, read in seconds (our merges skip the trial): the web app built and served, shepherdr-task
-    if not line("web", web_served(s, sleep=sleep)):
-        return out
-    if not line("tasks", tasks_answer(s)):
-        return out
+        out.append(Check("hooks", lambda: hooks_changed(s, ins)))
+    out += [Check("record", lambda: record_problem(s, repo_folder, sha, started)),
+            Check("files", lambda: installed_files_differ(s, repo_folder, sha, record(s) or {})),
+            # what the trial covered, read in seconds (our merges skip the trial): the web app built and served, shepherdr-task
+            web_check(s),
+            Check("tasks", lambda left: Pending(why) if (why := tasks_answer(s, min(30, left))) else None, health_wait_s,
+                  takes_left=True)]
     if s.live:
         had = ins.get("before", {}).get("assistants") or []
-
-        def all_there():
-            return assistants_back(had, assistants(refresh=True))
-        if not line("assistants", None if until(all_there, health_wait_s(), sleep) else
-                    "an Assistant that ran before the update isn't listed"):
-            return out
         since = started / 1000 if isinstance(started, (int, float)) else None
-        if not line("scheduler", scheduler_line(s, since, sleep)):
-            return out
+        out += [Check("assistants", lambda left: None if assistants_back(had, assistants(refresh=True, timeout=min(120, left)))
+                      else Pending("an Assistant that ran before the update isn't listed"), health_wait_s, takes_left=True),
+                Check("scheduler", lambda: scheduler_line(s, since, sleep))]
     if candidate and not s.live and os.environ.get(FORCE_HEALTH_FAIL) == "1":
-        line("forced", "told to fail (the rehearsal's test flag)")
-        return out
-    if candidate and ins.get("failed"):
-        line("doctor", f"not run: {ins['failed']} failed")
-        return out
-    line("doctor", doctor(s))
+        out.append(Check("forced", lambda: "told to fail (the rehearsal's test flag)"))
+    elif candidate and ins.get("failed"):
+        out.append(Check("doctor", lambda: f"not run: {ins['failed']} failed"))
+    else:
+        out.append(Check("doctor", lambda: doctor(s)))
     return out
+
+
+def hooks_changed(s, ins):
+    was = ins.get("before", {}).get("hooks") or {}
+    now_h = hook_shas(s)
+    changed = [f for f in HOOK_FILES if now_h.get(f) != was.get(f)]
+    return ("changed: " + ", ".join(HOOK_NAMES[f] for f in changed)) if changed else None
+
+
+def record_problem(s, repo_folder, sha, started):
+    """installed.json is this update's: the candidate's version, from the install folder, written after the update
+    began, whole. None, or why not."""
+    rec = record(s) or {}
+    at = stamp_epoch(rec.get("at"))
+    if not rec:
+        return "installed.json can't be read"
+    if rec.get("version") != version_at(repo_folder, sha):
+        return f"installed version {rec.get('version')}, not {version_at(repo_folder, sha)}"
+    if not same_path(rec.get("source"), s.folder):
+        return "installed from another folder"
+    if not isinstance(started, (int, float)) or at is None or at < int(started / 1000):
+        return "installed.json isn't from this update"
+    if rec.get("whole") is not True:
+        return "the install isn't whole"
+    return None
 
 
 def installed_files_differ(s, repo_folder, sha, rec):
@@ -1552,9 +1541,8 @@ def health(p, run_key, folder, repo, sha, live=True, hostname=None, tag=None, sl
     if ins.get("passed"):
         # health passed and only its tag is pending: never the lines (or doctor) again
         return passed(p, s, run_key, folder, repo, sha, ins.get("health") or [], live if tag is None else tag)
-    lines = health_lines(s, s.folder, sha, ins, ins.get("update"), candidate=True, sleep=sleep)
-    failed = next(((n, w) for n, ok, w in lines if not ok), None)
-    words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
+    res = health_result(s, s.folder, sha, ins, ins.get("update"), candidate=True, sleep=sleep)
+    failed, words = res.failed, res.record
     if failed and failed[0] == "hooks":
         with state.locked(p) as st:
             st["install"] = dict(st.get("install") or {}, health=words, broken="hooks")
@@ -1741,7 +1729,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     crossed = s.live and not s.channel and crossed_rename(s.folder, base_sha, cand)
     # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
     labels = restore_labels(s) if crossed else None
-    lines = health_lines(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
+    res = health_result(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
     mcp, mcp_file = [], None
     if crossed:
         # the agents' MCP servers the move registered behind the new tool stay so: each named with its state, for the
@@ -1751,14 +1739,19 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         except ValueError:
             since = 0
         mcp, mcp_file = registrations_now(s, p, kept_registrations(s, since))
-        lines = list(lines) + [("labels", *labels), ("mcp", *registrations_line(mcp, mcp_file and p.show(mcp_file)))]
-    failed = next(((n, w) for n, ok, w in lines if not ok), None)
-    words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
+        res = Result(list(res.lines) + [("labels", *labels),
+                                       ("mcp", *registrations_line(mcp, mcp_file and p.show(mcp_file)))])
+    failed, words = res.failed, res.record
     if failed:
         broken(p, cand, base_sha, f"health on the baseline ({step_words(*failed)})", health=words)
-        raise Refused(f"health on the baseline failed at {failed[0]}: {failed[1]}", outcome="broken", lines=words)
-    # a channel's words name the merged tasks, never a commit (channel.rolled_back_words)
-    titles = {"from": channel.title(s, cand), "back": channel.title(s, base_sha)} if s.channel else None
+        said = f"health on the baseline failed at {failed[0]}: {failed[1]}"
+        if s.channel:       # the fallback it activated failed doctor too: stopped by the installing runner (#846)
+            said = channel.held_stopping(s, run_key, folder, said)
+        with state.locked(p) as st:     # the hand-in tells it (gate.finish): the reason, and the task by its title
+            st["rollback"] = dict(st.get("rollback") or {}, why=said, titles={"from": channel.title(s, cand)})
+        raise Refused(said, outcome="broken", lines=words)
+    # the words name the merged tasks, a channel's never a commit (channel.rolled_back_words)
+    titles = {"from": channel.title(s, cand), "back": channel.title(s, base_sha)}
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
         st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"titles": titles} if titles else {}),
@@ -1769,7 +1762,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
             **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}),
             "report": (channel.rolled_back_words(s.channel, titles, step) + " It is quarantined." if s.channel
-                       else report(ins, base, step))}
+                       else report(ins, base, step, titles))}
 
 
 def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):
@@ -1807,9 +1800,8 @@ def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):
                 return None
         except (TypeError, ValueError):
             return None
-    lines = health_lines(s, s.folder, base_sha, ins, {"at": rec_at * 1000}, candidate=False, sleep=sleep)
-    failed = next(((n, w) for n, ok, w in lines if not ok), None)
-    words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
+    res = health_result(s, s.folder, base_sha, ins, {"at": rec_at * 1000}, candidate=False, sleep=sleep)
+    failed, words = res.failed, res.record
     if failed:
         raise Refused(f"the install stopped before anything moved, but health on the baseline failed at {failed[0]}: "
                       f"{failed[1]}; nothing moved, the person looks", outcome="unknown", gate="untouched",
@@ -1989,9 +1981,8 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
         raise Refused(f"an agent's hook file changed during the recover (changed: {words}): nothing undoes it; the "
                       "person looks", outcome="broken", kind="hooks",
                       alert=f"changed: {words} during the Shepherdr recover")
-    lines = health_lines(s, s.folder, target, {"before": rb.get("before") or {}}, seen, candidate=False, sleep=sleep)
-    failed = next(((n, w) for n, ok, w in lines if not ok), None)
-    words = [{"line": n, "ok": ok, **({"why": w} if w else {})} for n, ok, w in lines]
+    res = health_result(s, s.folder, target, {"before": rb.get("before") or {}}, seen, candidate=False, sleep=sleep)
+    failed, words = res.failed, res.record
     if failed:
         recover_broken(p, left, target, f"health on the recovery point ({step_words(*failed)})", health=words)
         raise Refused(f"health on the recovery point failed at {failed[0]}: {failed[1]}", outcome="broken",
@@ -2085,9 +2076,12 @@ def recover_broken(p, left, target, step, health=None, why=None):
         state.set_phase(st, "broken")
 
 
-def report(ins, base, step):
-    """The pipeline issue's comment, in fixed words from the state (public-check still runs on it)."""
-    return (f"The install of {ins.get('version') or 'the candidate'} ({str(ins.get('sha'))[:12]}) failed at {step}. "
+def report(ins, base, step, titles=None):
+    """The pipeline issue's comment, in fixed words from the state (public-check still runs on it): the merged task
+    by its title when the checkout has a public one, with the version and the commit."""
+    task = (titles or {}).get("from")
+    return (f"The install of {f'“{task}”, ' if task else ''}{ins.get('version') or 'the candidate'} "
+            f"({str(ins.get('sha'))[:12]}) failed at {step}. "
             f"Rolled back to {ins.get('base_version') or base.get('version') or 'the baseline'} "
             f"({str(ins.get('baseline') or base.get('sha'))[:12]}), verified healthy. The failed commit is "
             "quarantined.")

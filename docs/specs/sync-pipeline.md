@@ -288,7 +288,16 @@ Exit codes say little: `--status` always exits 0, and the installer can print `N
 
 ### Health (Codex point 3)
 
-`health <sha>` passes only when every line holds:
+`health <sha>` passes only when every line holds. The lines are one ordered list of named checks (`tools/sync/health.py`;
+[layers/4-install-health.md](layers/4-install-health.md)): hooks, record, files, web, tasks, assistants, scheduler, then
+doctor (a channel's: update, release, doctor), run in that order to the first that fails. One place waits. A check answers
+"holds", "not yet" or "failed". A **not yet** (the service is still restarting, the task CLI or the Assistants aren't up)
+is asked again every 2 s until that check's own deadline, `FORK_SYNC_HEALTH_WAIT_S` (30 s), then fails saying how long and
+how often it asked ("…, after 30 s (15 tries)"). Each ask is given only the time left, except that the first always gets
+at least 5 s, however short the wait, since a program needs time to start. A **failure** (another app on the port, a changed hook file, a wrong
+hash) fails at once, so a real failure still rolls back quickly. Doctor is one try: readiness is the web line's. The
+scheduler line keeps its own 30 s / 5 minutes below. A check that can't be made fails in fixed words
+("it couldn't be checked (OSError)"), never with its own text.
 
 1. `installed.json`: `version` is the candidate's `VERSION`, `source` is the install folder, `at` is later than the
    update's start, `whole` is `true`.

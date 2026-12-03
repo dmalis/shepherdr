@@ -23,6 +23,7 @@ bin/shepherdr hands `install`, `update`, `uninstall` and `doctor` to this module
 Phase 1 is Linux only (Insiders runs on the Linux dev machine): on a Mac the install is refused in words.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -120,8 +121,13 @@ class Root:
 
 # ---- the steps ------------------------------------------------------------------------------------
 
-def point(r, rid):
-    """current -> releases/<rid>, in one step: a new link at a temporary name renamed over it."""
+def point(r, rid, timeout=None):
+    """current -> releases/<rid>, in one step: a new link at a temporary name renamed over it. Only once both the service
+    and the scheduler are stopped and seen stopped (the real home), whoever moves it: a recovery that started a release
+    included (#846's must-keep 1)."""
+    from . import channel_run
+    if r.real and (still := channel_run.stop_both(r.root, timeout=timeout, confirm=True)):
+        raise Refused(f"current stays on {r.current_id()}: {still}: nothing was installed")
     tmp = os.path.join(r.root, f".{CURRENT}.new-{os.getpid()}")
     if os.path.lexists(tmp):
         os.remove(tmp)
@@ -300,12 +306,13 @@ def service(r, action):
 def answers(r, wait=30):
     """(ok, why): the channel's service on 127.0.0.1:<port> says it is this channel, in its own session, connected to
     its own core (the service checks the core's id before it connects) with its jobs on (they keep the scheduler
-    going)."""
+    going). The wait is a deadline on the clock: each request is cut to what is left of it, and none starts past it."""
     url = f"http://127.0.0.1:{r.ch['port']}/api/channel"
     why = "no answer"
-    for _ in range(max(1, int(wait * 2))):
+    end = time.monotonic() + wait
+    while (left := end - time.monotonic()) > 0:
         try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            with urllib.request.urlopen(url, timeout=min(2, left)) as resp:
                 j = json.loads(resp.read().decode())
             if j.get("channel") == r.name and j.get("session") == r.ch["session"]:
                 if j.get("core") is True and j.get("jobs") is True:
@@ -315,7 +322,7 @@ def answers(r, wait=30):
                 why = f"port {r.ch['port']} answers as {j.get('channel') or 'another Shepherdr'} ({j.get('session')})"
         except Exception as e:  # noqa: BLE001 (not up yet, refused, another app)
             why = f"no answer on port {r.ch['port']} ({e.__class__.__name__})"
-        time.sleep(0.5)
+        time.sleep(min(0.5, max(0.0, end - time.monotonic())))
     return False, why
 
 
@@ -364,13 +371,14 @@ def recover(r):
     failed (the record's `failed`, its mark taken away: tools/sync/channel.unmark) is never finished, so never started
     again: current goes back from it as from an incomplete one, or stays on it when there is no way back
     (dmalis/shepherdr#848)."""
+    guard(r)        # first of all, before a build that can fail: the fallback's mark is enforced from the first run on
     notes = []
     cur = r.current_id()
     for rid in r.ids():
         if not r.complete(rid) and rid != cur:
             shutil.rmtree(r.release(rid), ignore_errors=True)
             notes.append(f"removed the incomplete release {rid}")
-    gone = cur in (r.record().get("failed") or [])     # a list of ids (#901 wrote one id, which `in` matches too)
+    gone = bool(cur) and cur in (r.record().get("failed") or [])     # a list of ids (#901 wrote one id, which `in` matches too)
     if cur and r.complete(cur) and not r.healthy(cur) and not gone:
         ok, why = activate(r, cur)
         notes.append(f"finished the release {cur}" if ok else f"the release {cur} didn't pass ({why})")
@@ -412,6 +420,14 @@ def layout_problem(r, src):
 
 # ---- the commands ---------------------------------------------------------------------------------
 
+def guard(r):
+    """The boot guard, a drop-in beside the unit (an older installer's rollback rewrites the unit, never this): the
+    service doesn't start at boot while `current` carries the pipeline's `.failed` mark. Written by the installing runner
+    before any installer runs (channel_run.cmd_child) and by the installer itself, as its first write."""
+    os.makedirs(r.unit + ".d", exist_ok=True)
+    open(os.path.join(r.unit + ".d", "failed-release.conf"), "w").write(f"[Unit]\nConditionPathExists=!{r.current}/.failed\n")
+
+
 def install(inst, a, home):
     """`shepherdr install|update --channel <name>`: a release of the source, current switched to it, activated."""
     if sys.platform == "darwin":
@@ -430,6 +446,8 @@ def install(inst, a, home):
     inst.build_web(run, src, r.real, a)
     files = files_of(inst, src)
     rid = release_id(inst, src, files)
+    if rid in (r.record().get("failed") or []):       # never started again, whatever asks (#846's must-keep 2)
+        raise Refused(f"release {rid} failed on this channel and is never started again: nothing was installed")
     new = template_files(r, src)
     no = templates_problem(r, new)
     if no:
@@ -474,7 +492,7 @@ def uninstall(inst, a, home):
     (config, data, state, cache) and marker stay, as Stable's uninstall keeps the person's data, and so does a template
     the person edited (its hash isn't the one the install wrote, as Stable's uninstall tells them apart)."""
     r = Root(layout.root(), home)
-    gone = [r.unit, r.current, r.bin, r.releases, r.record_path]
+    gone = [r.unit, os.path.join(r.unit + ".d", "failed-release.conf"), r.current, r.bin, r.releases, r.record_path]
     wrote = r.record().get("templates") or {}
     kept = []
     for n, digest in sorted(wrote.items()):
@@ -499,6 +517,8 @@ def uninstall(inst, a, home):
             os.remove(p)
         elif os.path.isdir(p):
             shutil.rmtree(p)
+    with contextlib.suppress(OSError):
+        os.rmdir(r.unit + ".d")     # only when ours was all it held: the person's own overrides stay
     if r.real:
         systemctl("daemon-reload")
     say(f"Shepherdr {r.name.capitalize()} uninstalled from {r.root}. Its data folders and your own changes stay.")

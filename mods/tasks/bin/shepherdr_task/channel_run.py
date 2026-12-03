@@ -272,20 +272,24 @@ def stop_both(root, timeout=None, confirm=False):
     # seen stopped only on a positive answer (the Assistant's check of 0786f21): systemd's not-running exit with
     # inactive or failed, and hc's list (live terminals only) with no scheduler; any other answer is not stopped
     r = subprocess.run(["systemctl", "--user", "is-active", ch["unit"]], capture_output=True, text=True, timeout=timeout)
-    still = [] if r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
+    # "no such unit" means nothing runs only on a first install: a channel with a `current` is never one
+    first = not os.path.lexists(os.path.join(root, "current"))
+    unloaded = first and r.returncode == 4 and "not-found" in subprocess.run(
+        ["systemctl", "--user", "show", "-p", "LoadState", ch["unit"]], capture_output=True, text=True, timeout=timeout).stdout
+    still = [] if unloaded or r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
         "its service still runs" if r.returncode == 0 else "its service can't be seen stopped"]
     if booted:
         r = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True, env=env, timeout=timeout)
         try:
             ks = json.loads(r.stdout).get("terminals") if r.returncode == 0 else None
-            rows = [k for k in ks if not isinstance(k, dict) or k.get("name") == SCHEDULER]
+            # a list of named rows, or no answer: anything else says nothing about the scheduler (#846's must-keep 1)
+            rows = [k for k in ks if k["name"] == SCHEDULER] if isinstance(ks, list) and all(
+                isinstance(k, dict) and isinstance(k.get("name"), str) for k in ks) else None
         except (ValueError, AttributeError, TypeError):
             rows = None
-        if rows:
-            still.append("its scheduler still runs" if any(isinstance(k, dict) and k.get("state") == "live" for k in rows)
+        if rows != []:      # None: no answer to read; rows: the scheduler is listed, live or not
+            still.append("its scheduler still runs" if rows and any(k.get("state") == "live" for k in rows)
                          else "its scheduler can't be seen stopped")
-        elif rows is None:
-            still.append("its scheduler can't be seen stopped")
     return "; ".join(still) or None
 
 
@@ -330,7 +334,7 @@ def start_safe(root, ok=False, **kw):
     stopped first and seen stopped (its activation may have started the failed release: Codex's second review), then
     current is started when the record lists it passed, else the installer's own way back, pointed at first. With
     neither the channel stays stopped, saying so: a release that failed is never started again (dmalis/shepherdr#848)."""
-    from .channel_install import Root, point
+    from .channel_install import Refused, Root, point
     r = Root(root, os.path.expanduser("~"))
     cur = r.current_id()
     if ok or not cur:
@@ -347,7 +351,10 @@ def start_safe(root, ok=False, **kw):
         return [f"nothing started: {cur} didn't pass and no release that passed doctor can be gone back to"
                 + (f" ({no})" if no else "")]
     if back:
-        point(r, back)
+        try:
+            point(r, back, timeout=channel_core.left(kw.get("deadline"), 30) or 0.1)
+        except (Refused, layout.RootRefused, subprocess.TimeoutExpired, OSError) as e:    # said: the caller goes on
+            return [f"{cur} wasn't started again, but {e}"]
     return start_both(root, **kw)
 
 
@@ -388,10 +395,12 @@ def cmd_child(args):
     code, tail = None, ""
     started = []
     try:
-        stop_both(root)
-        booted = boot(root)     # the first install: its activation needs the core up (the service connects only to it)
+        from .channel_install import Root, guard
+        guard(Root(root, os.path.expanduser("~")))      # before any installer runs, an older one included (#846)
+        still = stop_both(root, confirm=True)       # current moves only after a confirmed stop (#846)
+        booted = None if still else boot(root)      # the first install: its activation needs the core up
         started += [booted] if booted else []
-        code, tail = install(root, os.path.realpath(args.source), log)
+        code, tail = (1, f"{still}: nothing was installed") if still else install(root, os.path.realpath(args.source), log)
     finally:
         started += start_safe(root, ok=code == 0)
         u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)

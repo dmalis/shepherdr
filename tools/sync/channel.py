@@ -32,11 +32,13 @@ here, each piece called from the one place in install.py that does Stable's:
   it (first_words).
 - **The words:** the merged tasks' titles, never a commit ("Insiders still runs: <title>")."""
 import os
+import re
 import shutil
 import sys
 import tempfile
 
-from . import state
+from . import public, state
+from .health import Check
 from .state import Refused
 
 RUNNER = os.path.join("mods", "tasks", "bin", "shepherdr-task")
@@ -146,9 +148,10 @@ def healthy_now(s, cand):
 
 def title(s, sha):
     """A commit's merged task title (its subject without the pull request's number), for the person's words; None
-    when the channel's checkout doesn't have it."""
+    when the checkout doesn't have it, or when it isn't public (the words name the commit then, as they always did)."""
     from .merged import subject
-    return subject(s.folder, sha) if sha and os.path.isdir(s.folder) else None
+    said = subject(s.folder, sha) if sha and os.path.isdir(s.folder) else None
+    return None if said and public.problems(said) else said
 
 
 def failed_at(st, sha):
@@ -205,7 +208,10 @@ def note(p, rid, failed):
         return [was] if isinstance(was, str) else was
 
     def kept(key, add):
-        return [x for x in ids(key) if x != rid and os.path.isdir(r.release(x))] + ([rid] if add else [])
+        # `passed` keeps the releases still on disk; `failed` keeps every id, a short string: a pruned failed release
+        # is never installed again by its id (#846's must-keep 2)
+        return [x for x in ids(key) if x != rid and (key == "failed" or os.path.isdir(r.release(x)))] \
+            + ([rid] if add else [])
     if not failed and rid in ids("failed"):
         return
     new = dict(rec, failed=kept("failed", failed), passed=kept("passed", not failed))
@@ -213,6 +219,9 @@ def note(p, rid, failed):
         new.pop("healthy")
     if new != rec:
         r.save(new)
+    for bad in new["failed"]:       # a failed release is marked where the unit's boot condition reads it (#846)
+        if os.path.isdir(r.release(bad)):
+            open(os.path.join(r.release(bad), ".failed"), "w").close()
 
 
 def unmark(p, sha):
@@ -289,18 +298,29 @@ def failed_words(s, st, seen, have):
     return None
 
 
-def off_unhealthy(s):
+def off_unhealthy(s, task=None, folder=None):
     """Before a rollback's or recover's update: `current` moved off a release that isn't healthy (the failed
     candidate, whose mark unmark took) onto the installer's own way back (Root.way_back). The update runs the
     baseline's installer, which may be older than #848's fix: its recover, blind to the record's `failed`, would
     finish (start and mark) a release current names that isn't healthy (Codex's review). Only the link moves: the
     update itself stops and starts both. -> None, or why nothing may be asked: current names a release that isn't
-    healthy and there is no way back, so the older installer would still find it there (Codex's second review)."""
+    healthy and there is no way back, so the older installer would still find it there (Codex's second review).
+
+    `current` moves only after a confirmed stop (#846's must-keep 1): a release the record lists failed is stopped
+    first, by the installing runner's --status (stop_failed), never by its own, possibly older, runner (must-keep 5);
+    one that can't be seen stopped holds the rollback with the runner's words, current where it was."""
     from .install import tasks_module
     r = root(s.p)
     cur = r.current_id()
     if not cur or r.healthy(cur):
         return None
+    if task:
+        _, _, still = stop_failed(s, task, folder)
+        if still:
+            return still
+        cur = r.current_id()        # the runner may have moved it back already
+        if not cur or r.healthy(cur):
+            return None
     back, no = r.way_back(cur)
     if back:
         tasks_module("channel_install").point(r, back)
@@ -428,8 +448,10 @@ def stop_failed(s, task, folder):
     if current_id(s) != cur or (said and said[0].startswith("nothing started")):
         return current_id(s) == cur, u, None
     who = title(s, seen_release(s, cur, {}).get("sha")) or f"the release {cur}"
-    return False, u, f"{who} failed and may still run: " + ("; ".join(w.replace(cur, who) for w in said)
-                                                           or "its runner didn't say it stopped")
+    told = re.sub(r"(pins every session's socket) to [^:;]*", r"\1", "; ".join(w.replace(cur, who) for w in said))   # never its value
+    if told and (public.problems(told) or re.search(r"[/\\]|\.sock\b", told)):     # a path or socket of any kind: fixed words
+        told = "its runner's words can't be shown here"
+    return False, u, f"{who} failed and may still run: " + (told or "its runner didn't say it stopped")
 
 
 def unresolved(p, why):
@@ -444,33 +466,33 @@ def held_stopping(s, task, folder, why):
     """A hold's words once a failed release at current was asked to stop (stop_failed), even though nothing else
     moves: said stopped, or why it may still run (Codex's third review)."""
     stopped, _, still = stop_failed(s, task, folder)
+    if still and still in why:      # off_unhealthy already said it
+        return why
     return why + ("; it is stopped" if stopped else f"; {still}" if still else "")
 
 
-def health_lines(s, sha, update, candidate=True):
-    """[(line, ok, why)]: the runner's outcome (on the candidate), current naming the commit's release marked healthy
-    by its activation, then doctor; it stops at the first that fails."""
+def checks(s, sha, update, candidate=True):
+    """A channel's checks, in order (health.health runs them): the runner's outcome (on the candidate), current naming
+    the commit's release marked healthy by its activation (the runner waited for its service on the channel's port: its
+    own deadline, channel_install.answers), then doctor."""
     out = []
-
-    def line(name, why):
-        out.append((name, why is None, why))
-        return why is None
-
-    if candidate and not line("update", None if (update or {}).get("state") == "ok" else
-                              f"the runner said {(update or {}).get('state') or 'nothing'}"):
-        return out
-    rid, cur = release_of(sha), current_id(s)
-    why = None
-    if cur != rid:
-        why = f"current names {cur or 'no release'}, not {rid}"
-    elif not marked(s, rid, COMPLETE):
-        why = f"the release {rid} isn't whole"
-    elif not marked(s, rid, HEALTHY):
-        why = f"the release {rid} never passed its activation (its service on the channel's port)"
-    if not line("release", why):
-        return out
-    line("doctor", doctor(s))
+    if candidate:
+        out.append(Check("update", lambda: None if (update or {}).get("state") == "ok" else
+                         f"the runner said {(update or {}).get('state') or 'nothing'}"))
+    out += [Check("release", lambda: release_problem(s, sha)), Check("doctor", lambda: doctor(s))]
     return out
+
+
+def release_problem(s, sha):
+    """Why current doesn't name the commit's whole, activated release; None when it does."""
+    rid, cur = release_of(sha), current_id(s)
+    if cur != rid:
+        return f"current names {cur or 'no release'}, not {rid}"
+    if not marked(s, rid, COMPLETE):
+        return f"the release {rid} isn't whole"
+    if not marked(s, rid, HEALTHY):
+        return f"the release {rid} never passed its activation (its service on the channel's port)"
+    return None
 
 
 def doctor(s):

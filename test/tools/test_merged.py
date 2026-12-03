@@ -28,6 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import installworld  # noqa: E402
 import syncworld  # noqa: E402
 from sync import gate, install, merged, release, state  # noqa: E402
+from sync.health import health as run_checks  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 GREEN = syncworld.GREEN
@@ -805,7 +806,8 @@ class WebWaits(unittest.TestCase):
     def web(self, d):
         s = types.SimpleNamespace(live=True, home="/h", share=self.share)
         with mock.patch.object(install, "probe", return_value={"dir": d}):
-            return install.web_served(s, sleep=self.sleep)
+            got = run_checks([install.web_check(s)], sleep=self.sleep, clock=lambda: self.t)
+        return got.failed and got.failed[1]
 
     def test_refused_for_a_few_seconds_then_served_passes(self):
         """A service still starting refuses the first asks; the same check passes once it serves."""
@@ -833,8 +835,8 @@ class WebWaits(unittest.TestCase):
         port = a_closed_port()
         self.point(d, port)
         why = self.web(d)
-        self.assertTrue(why.startswith("the service didn't come up in 30 s ("), why)
-        self.assertIn(f"last: port {port}: ConnectionRefusedError)", why)
+        self.assertTrue(why.startswith("the service didn't come up (last: port"), why)
+        self.assertIn(f"port {port}: ConnectionRefusedError), after 30 s (", why)
         self.assertGreaterEqual(self.t, 30)
         self.assertLess(self.t, 33)
         self.assertEqual(install.step_words("web", why), "web")
@@ -855,7 +857,7 @@ class WebWaits(unittest.TestCase):
         self.assertLessEqual(self.t, 30.1)
         self.assertGreaterEqual(self.t, 30)
         self.assertLess(asked[-1], 5)
-        self.assertRegex(why, r"^the service didn't come up in 30 s \(\d+ tries; last: port \d+: TimeoutError\)$")
+        self.assertRegex(why, r"^the service didn't come up \(last: port \d+: TimeoutError\), after 30 s \(\d+ tries\)$")
 
     def test_a_late_answer_within_the_wait_passes(self):
         """Timed out for the first two asks (5 s each), then served: passes inside the wait."""
@@ -889,20 +891,25 @@ class WebWaits(unittest.TestCase):
         self.assertEqual(why, "the service doesn't serve the web app (HTTPError)")
         self.assertEqual(self.t, 0)
 
-    def test_health_lines_hands_the_web_line_its_sleep(self):
-        """health_lines' own sleep (the tests' fake one, the scheduler line's) reaches the web line's wait."""
+    def test_health_hands_the_web_check_its_sleep_and_clock(self):
+        """health_result's own sleep (the tests' fake one, the scheduler line's) reaches the web check's wait."""
         got = {}
+
+        def web(s, left=None):
+            got["left"] = left
+            return install.Pending("not yet")
         with mock.patch.object(install, "record", return_value={"version": "1", "source": "/f", "at": "x",
                                                                 "whole": True}), \
                 mock.patch.object(install, "version_at", return_value="1"), \
                 mock.patch.object(install, "same_path", return_value=True), \
                 mock.patch.object(install, "stamp_epoch", return_value=10), \
                 mock.patch.object(install, "installed_files_differ", return_value=None), \
-                mock.patch.object(install, "web_served", side_effect=lambda s, sleep: got.update(sleep=sleep) or "x"):
-            out = install.health_lines(types.SimpleNamespace(live=True, folder="/f"), "/r", "x", {}, {"at": 1000},
-                                       candidate=False, sleep=self.sleep)
-        self.assertEqual(out[-1], ("web", False, "x"))
-        self.assertEqual(got["sleep"], self.sleep)
+                mock.patch.object(install, "web_probe", web):
+            out = install.health_result(types.SimpleNamespace(live=True, folder="/f"), "/r", "x", {}, {"at": 1000},
+                                        candidate=False, sleep=self.sleep)
+        self.assertEqual(out.failed, ("web", "not yet, after 30 s (15 tries)"))
+        self.assertEqual(self.t, 30)
+        self.assertLessEqual(got["left"], 2)   # the last ask was cut to what was left
 
 
 if __name__ == "__main__":

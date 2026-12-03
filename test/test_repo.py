@@ -410,6 +410,35 @@ console.log(JSON.stringify(out));"""
                 bad.append(f"{f}: {name} merges a task here without landing.unbound_here (#923)")
         self.assertEqual(bad, [])
 
+    def test_every_install_health_check_goes_through_the_one_runner(self):
+        """Layer 4a (#846): the install step's health is one ordered list of named checks run by tools/sync/health.py,
+        the one place that waits (a not-yet is asked again until its deadline, a real failure fails at once). The four
+        callers (health, rollback, stand_down, recover) ask install.health_result and read its Result; none builds the
+        lists, runs a check or loops and sleeps on its own. A new check is one more Check in a list."""
+        sync = J("tools", "sync")
+        src = {f: open(os.path.join(sync, f), encoding="utf-8").read() for f in os.listdir(sync) if f.endswith(".py")}
+        bad = []
+        for f, text in src.items():
+            code = re.sub(r"\s*#[^\n]*|\"\"\"[^\"]*\"\"\"", "", text)
+            if f != "health.py" and re.search(r"\bhealth_lines\b|\bNotUp\b|\bdef until\b|\bweb_served\b", code):
+                bad.append(f"{f}: an older health helper (health.py's Check and Pending replace it)")
+            if f not in ("install.py", "health.py") and re.search(r"\brun_checks\s*\(|\bhealth\.health\s*\(", code):
+                bad.append(f"{f}: runs checks itself (install.health_result runs them)")
+        install = src["install.py"]
+        for name in ("health", "rollback", "stand_down", "recover"):
+            body = re.search(rf"^def {name}\(.*?(?=^def )", install, re.S | re.M)
+            if not body or "health_result(" not in body.group(0):
+                bad.append(f"install.{name} doesn't ask health_result")
+            elif re.search(r"\bchecks\(|run_checks\(|Check\(", body.group(0)):
+                bad.append(f"install.{name} builds or runs checks itself")
+            code = re.sub(r"\s*#[^\n]*|\"\"\"[^\"]*\"\"\"", "", body.group(0)) if body else ""
+            if re.search(r"\bwhile\b|\bfor\b[^\n]*\brange\(|\bclock\(\)|\bsleep\(", re.sub(r"\bsleep=|sleep\)|\bsleep,", "", code)):
+                bad.append(f"install.{name} loops, sleeps or reads the clock on its own (health.settle waits)")
+        # one place waits: sleeping and the clock's loops in the health code are health.settle's alone
+        if re.search(r"\bsleep\(", re.sub(r"\bsleep=|sleep\)|\bsleep,", "", src["channel.py"])):
+            bad.append("channel.py sleeps on its own")
+        self.assertEqual(bad, [])
+
     def test_service_spawns_in_its_session(self):
         """Every program the service starts lands in Shepherdr's own herdr-core session (SHEP-294): Bun.spawn and
         Bun.spawnSync only in service/spawn.ts (its helpers give each child an explicit env with HC_SESSION), and node's
@@ -1954,6 +1983,8 @@ FIXTURE_FILES = {
         "test/test_feedback_report.py": {"sam"},
         "test/test_triage.py": {"someone"},
         "test/tools/test_finish.py": {"someone"},
+        "test/tools/test_health.py": {"someone"},
+        "test/tools/test_install.py": {"someone"},
         "test/tools/test_merged.py": {"someone"},
         "test/tools/test_public.py": {"someone", "x"},
         "web/plugins/feedback/report.test.tsx": {"sam"},

@@ -579,6 +579,126 @@ class Outcomes(World):
         self.assertIn("failed at the update", fin["told"])
         self.assertIsNone(self.st()["lease"])
 
+    def restarting(self, up_at):
+        """Health on a fake clock and sleep, the service's page not there until `up_at` seconds (None: never) and then
+        served; a str `page` is a wrong answer. -> (the clock, the sleep that moves it, the calls the page saw)."""
+        t, seen, up = [0.0], [], [up_at]
+
+        def sleep(d):
+            t[0] += d
+
+        def page(site, timeout=5, **kw):
+            seen.append(t[0])
+            if isinstance(up[0], str):
+                return up[0]
+            return None if up[0] is not None and t[0] >= up[0] else install.Pending("the service didn't come up")
+        for patch in (mock.patch.object(install, "clock", lambda: t[0]), mock.patch.object(install, "service_page", page),
+                      mock.patch.dict(os.environ, {"FORK_SYNC_HEALTH_WAIT_S": "30"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.up = up
+        return t, sleep, seen
+
+    def test_a_slow_restart_passes_the_install(self):
+        """#774 gap 3 and #782: the service is still restarting for six seconds after the update; health asks again
+        and passes, with no rollback."""
+        self.set(plan=["ok"])
+        self.install()
+        t, sleep, seen = self.restarting(6)
+        out = self.health(sleep=sleep)
+        self.assertEqual(out["outcome"], "installed", out)
+        self.assertGreater(len(seen), 1)
+        self.assertLess(t[0], 10, "no longer than it had to")
+        self.assertEqual(self.st()["phase"], "healthy")
+
+    def test_the_web_checks_discovery_is_given_only_the_time_left(self):
+        """Review round 2: the installed shepherdr-task's discovery of the service (a subprocess, up to 60 s on its own)
+        is cut to what is left of the check's wait, as each request after it is."""
+        asked = []
+
+        def probe(site, what, *args, timeout=60):
+            asked.append(timeout)
+        real = self.page.temp_original      # the world fakes the page; this is the function itself
+        site = mock.Mock(home="scratch")
+        with mock.patch.object(install, "probe", probe):
+            real(site, deadline=install.clock() + 7)
+            real(site)
+        self.assertLessEqual(asked[0], 7)
+        self.assertEqual(asked[1], 60)
+        with mock.patch.object(install, "probe", side_effect=AssertionError("asked past the deadline")):
+            self.assertIsInstance(real(site, deadline=install.clock() - 1), install.Pending)
+
+    def test_a_service_that_never_comes_up_fails_at_its_deadline_and_rolls_back(self):
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting(None)
+        with self.assertRaises(Refused) as e:
+            self.health(sleep=sleep)
+        self.assertEqual(e.exception.fields["outcome"], "rollback")
+        self.assertRegex(e.exception.why, r"^health failed at web: the service didn't come up.*, after 30 s \(\d+ tries\)$")
+        self.assertGreaterEqual(t[0], 30)
+        self.assertLess(t[0], 33, "never past the deadline")
+        self.assertEqual(self.calls("doctor"), [], "doctor never runs on an install another line failed")
+        self.up[0] = 0      # the baseline's service is up again
+        self.assertEqual(self.rollback(sleep=sleep)["outcome"], "rolled-back")
+
+    def test_a_task_cli_that_answers_late_passes_and_doctor_is_asked_once(self):
+        """The tasks line is asked again until its deadline (it answered nothing in the first seconds); doctor is one
+        try (#846's design round): a doctor that fails fails the install at once, readiness is the web line's."""
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting(0)
+        late = lambda s, timeout=30: None if t[0] >= 4 else "the installed shepherdr-task didn't answer"
+        with mock.patch.object(install, "tasks_answer", late):
+            out = self.health(sleep=sleep)
+        self.assertEqual(out["outcome"], "installed", out)
+        self.assertGreaterEqual(t[0], 4)
+
+    def test_doctor_failing_is_one_try_and_fails_at_once(self):
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting(0)
+        asked = []
+        with mock.patch.object(install, "doctor", lambda s: asked.append(t[0]) or "shepherdr doctor didn't pass"):
+            with self.assertRaises(Refused) as e:
+                self.health(sleep=sleep)
+        self.assertEqual((e.exception.fields["outcome"], len(asked)), ("rollback", 1), e.exception.fields)
+        self.assertIn("health failed at doctor: shepherdr doctor didn't pass", e.exception.why)
+        self.assertEqual(t[0], 0, "nothing waited")
+
+    def test_a_real_failure_rolls_back_without_waiting(self):
+        """Another app on the port is no restart: the web line fails at once, nothing waits."""
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting("another app answers on port 1")
+        with self.assertRaises(Refused) as e:
+            self.health(sleep=sleep)
+        self.assertEqual((e.exception.fields["outcome"], t[0], len(seen)), ("rollback", 0, 1), e.exception.fields)
+        self.assertIn("another app answers on port 1", e.exception.why)
+
+    def test_a_rollback_names_the_task_on_stable_too(self):
+        """Layer 4a: the rollback records the merged tasks' titles for Stable as for a channel, and its words (the
+        report and the hand-in) name the tasks, not a commit; a title that isn't public falls back to the commit."""
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with self.assertRaises(Refused):
+            self.health()
+        out = self.rollback()
+        self.assertEqual(self.st()["rollback"]["titles"], {"from": "3.2.22", "back": "3.2.21"})
+        self.assertIn("“3.2.22”", out["report"])
+        fin = self.finish()
+        self.assertEqual(fin["told"], "Rolled back: the install of “3.2.22” failed at the update; back on “3.2.21”.")
+
+    def test_a_title_that_isnt_public_is_never_told(self):
+        """The title is a commit's subject: one that carries a home path is dropped, and the words name the commit."""
+        from sync import channel as channel_mod
+        s = install.site(self.p, False)
+        git(self.folder, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty",
+            "-m", "Fix /home/someone/private/x (#5)")
+        tip = git(self.folder, "rev-parse", "HEAD")
+        self.assertIsNone(channel_mod.title(s, tip))
+
     SECRET = "s3cret-api-key"
 
     def mcp_rollback(self, codex_list):
@@ -2173,7 +2293,8 @@ if "--status" in a:
         back = Root(root, os.path.expanduser("~")).last_healthy(but=cur)
         if back and not cfg.get("still_runs"):
             point(back)
-        u["started"] = ([f"{cur} wasn't started again, but its service still runs"] if cfg.get("still_runs") else
+        words = cfg["still_runs"] if isinstance(cfg.get("still_runs"), str) else f"{cur} wasn't started again, but its service still runs"
+        u["started"] = ([words] if cfg.get("still_runs") else
                         ["its service started"] if back else [f"nothing started: {cur} didn't pass"])
         save(out, u)
         with open(cfg["log"], "a") as f:
@@ -2652,6 +2773,103 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", None), back)
         told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
         self.assertIn("Insiders stays stopped until a merge installs and passes", told)
+
+    def test_current_never_moves_off_a_failed_release_that_may_still_run(self):
+        """#846's must-keep 1 and 5, in the rollback: the candidate passed its runner's activation and failed doctor, so
+        its service runs at `current`. The rollback asks the installing runner to stop it (never its own runner) before
+        current moves back to the baseline: one that can't be seen stopped holds the rollback, current stays, the
+        words say the release may still run; once it stops, the rollback goes back."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True, still_runs=True)
+        out = self.go(self.C, then=("health", "rollback"))
+        self.assertEqual(out[1][1].get("outcome"), "rollback", out)
+        self.assertEqual((out[2][1].get("outcome"), out[2][1].get("gate")), ("held", "rollback"), out)
+        self.assertIn("may still run: ", out[2][1]["refused"])
+        self.assertEqual(out[2][1]["refused"].count("may still run"), 1, out[2][1]["refused"])
+        self.assertNoHash(out[2][1]["refused"])
+        self.assertEqual(self.current(), self.C[:12], "current stays on the release that may still run")
+        self.assertIn(["stopped", self.C[:12]], self.calls(), "the installing runner was the one asked")
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg.update(still_runs=False, doctor_fails=False)
+        self.save()
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual(back.get("outcome"), "rolled-back", back)
+        self.assertEqual(self.current(), self.B[:12])
+
+    def test_a_fallback_that_fails_doctor_is_stopped_by_the_installing_runner(self):
+        """#846's must-keep 3: the rollback's baseline is activated, then fails doctor too. The rollback is broken, and
+        the release it left running is stopped all the same, by the installing runner's --status (never its own), the
+        words saying so; a stop that can't be seen carries the runner's words instead."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True)
+        out = self.go(self.C, then=("health", "rollback"))
+        self.assertEqual(out[2][1].get("outcome"), "broken", out)
+        self.assertIn("health on the baseline failed at doctor", out[2][1]["refused"])
+        self.assertIn(["stopped", self.B[:12]], self.calls(), "the failed fallback was stopped, by the pipeline's runner")
+        self.assertIn("it is stopped", out[2][1]["refused"])
+        self.assertNoHash(out[2][1]["refused"])
+        # the hand-in says it too, by the merged task's title: the reason is kept in the state, not only in the refusal
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("it is stopped", told)
+        self.assertIn("v3.2.32", told)
+        self.assertNoHash(told)
+
+    def test_a_holds_words_reach_the_hand_in_public(self):
+        """#846's must-keep 4: the hold's reason comes from the runner's own words, which may carry a path or a name.
+        What the hand-in tells is fixed words when the runner's carry a path of any kind (a home path, a pinned
+        runtime socket), and the hand-in still goes out (finish refuses --told words that aren't public)."""
+        from sync import public
+        for said in ("its service at /home/someone/.local/share/x still runs",
+                     "its service on /run/user/1000/herdr-core/shepherdr.sock still runs",
+                     "its service on hc-1234.sock still runs",
+                     "it can't be seen stopped: herdr-core's config.toml pins every session's socket to herdr: refused",
+                     "it can't be seen stopped (herdr-core's config.toml pins every session's socket: the channel's core "
+                     "would be Stable's: nothing was stopped)"):
+            with self.subTest(said=said):
+                self.setUp()
+                self.plan("ok", doctor_fails=True, still_runs=said)
+                install.baseline(self.p, self.RUN, self.space, live=False)
+                self.settled(self.B)
+                install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+                self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
+                back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+                self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
+                self.assertIn("may still run", back["refused"])
+                for text in (back["refused"], gate.finish(self.p, self.RUN, self.space, self.wt)["told"]):
+                    self.assertEqual(public.problems(text), [], text)
+                    self.assertNotIn(".sock", text)
+                    self.assertNotIn("/run/", text)
+                    self.assertNotIn("/home/", text)
+                    self.assertIn("may still run", text)
+                    if "pins" in said:      # the cause stays, the pinned value never (round 3)
+                        self.assertIn("pins every session's socket", text)
+                        self.assertNotIn("to herdr", text)
+
+    def test_a_failed_id_stays_in_the_record_after_its_release_is_pruned(self):
+        """Review of 46563a1 (#846's must-keep 2): the record's `failed` kept only releases still on disk, so a pruned
+        failed release could be installed again by its id. Failed ids are kept, whatever is on disk."""
+        self.plan("ok")
+        self.go(self.B)
+        root = channel.root(self.p)
+        root.save(dict(root.record(), failed=["pruned-long-ago"]))
+        channel.note(self.p, self.B[:12], failed=False)
+        channel.note(self.p, "another", failed=True)
+        self.assertEqual(root.record()["failed"], ["pruned-long-ago", "another"])
+        for n in range(60):     # no count evicts one: a failed id is a short string
+            channel.note(self.p, f"f{n}", failed=True)
+        self.assertIn("pruned-long-ago", root.record()["failed"])
+        self.assertEqual(len(root.record()["failed"]), 62)
+        self.assertIn(self.B[:12], root.record()["passed"])
+
+    def test_a_failed_release_is_marked_where_the_units_boot_condition_reads_it(self):
+        """The pipeline's unmark (a release that failed) leaves `.failed` in the release; the installer's unit has a
+        drop-in with the condition that keeps `current` from starting at boot while it carries that mark."""
+        self.plan("ok")
+        self.go(self.B)
+        channel.unmark(self.p, self.B)
+        self.assertTrue(os.path.isfile(os.path.join(self.croot, "releases", self.B[:12], ".failed")))
 
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
