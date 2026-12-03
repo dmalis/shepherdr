@@ -383,6 +383,15 @@ reader is as before** (`needs-readers.test.ts`, "switched off").
   talk comes after, and with the Assistant stopped, until their record goes (`needs-readers.test.ts`).
 - **The guard** (`test_repo.NeedsReadersGuard`): the readers above never call `attentionOf`, `yours` or
   `projectAttention`, nor read `.attention.actions`: whose an action is comes only through the door.
+- **From the review round (its blocker):** part 1's `settlement.need_of` read a landing decision request (its `review:
+  landing` mark, landing.ask_fields) as a review decision, so with Who decides at the developer `may_settle` refused its
+  own Assistant while the readers showed it as the Assistant's. A landing request is a wait, as part 1's note says
+  (Merge decides a landing): fixed in `need_of`, tested with Who decides changed while it is open
+  (`test_settlement.WhoMaySettle.test_a_landing_request_is_its_assistants_whatever_who_decides_says`). The demo's day
+  lists `settlement` as off, as the service does. Below the bar, for part 3 or Needs' step 2: a landing task that
+  leaves Needs you shows in the web app under Working still saying "Ready for review", and the glance feed drops it
+  (it shows only work and merging rows): it should say who it waits on and since when (#965); the shadows read
+  `needsYou`, not the chat's question tray (`openQuestions`), and not the glance feed's removals.
 - **Not moved here:** the Tasks panel's counts, groups and badge read the service's attention, so they follow the
   owners it sets; they are not yet drawn from `needsOf`'s records (one need per hold, a hand-up counted once:
   `compareWithToday`'s other fixes), which is Needs' step 2.

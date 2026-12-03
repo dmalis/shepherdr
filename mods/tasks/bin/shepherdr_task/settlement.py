@@ -56,7 +56,9 @@ def need_of(t, wait, space):
     a = t.get("ask") if isinstance(t.get("ask"), dict) and t["ask"].get("id") == wait else {}
     w = t.get("wait") if isinstance(t.get("wait"), dict) and t["wait"].get("id") == wait else {}
     up = {"up": "asked"} if isinstance(w.get("up"), dict) and not w["up"].get("settled") else {}
-    out = [{"source": "wait", **({"decision": True} if a.get("review") else {}), **up, "space": space}]
+    # a landing decision request carries `review` too (landing.ask_fields), with its head as `landing`: no decision
+    decision = bool(a.get("review")) and not a.get("landing")
+    out = [{"source": "wait", **({"decision": True} if decision else {}), **up, "space": space}]
     if a.get("person"):
         out.append({"source": "hold", "hold": "review-not-green", "space": space})
     return out

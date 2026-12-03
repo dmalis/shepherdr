@@ -812,7 +812,8 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
       'task:vm:GARDEN-3': { d: { of: 'vm', own: true }, active: true, driver: 'agent' },
       'machine:mac-mini': { d: { of: 'mac-mini', own: false, busy: 'Bigger checkout button on phones' } },
     },
-    off: [],
+    // the layer switches the service lists off by default (service/next.ts PLUGINS): settlement stays off, as there
+    off: ['settlement'],
   }
 }
 
