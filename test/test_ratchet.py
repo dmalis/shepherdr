@@ -333,14 +333,14 @@ class TheRebuildIsOpen(unittest.TestCase):
             data = ratchet.load()
             data["open"]["budget"] = {"code": code, "duplicated": duplicated}
             ratchet.save(data)
-        budget(3000, 150)
+        budget(6000, 250)
         self.commit("the budget before the raise")
-        for code, duplicated, passes in ((6000, 250, 0), (6001, 250, 1), (6000, 251, 1), (6000, 150, 1), (3001, 150, 1)):
+        for code, duplicated, passes in ((10000, 400, 0), (10001, 400, 1), (10000, 401, 1), (10000, 250, 1), (6001, 250, 1)):
             budget(code, duplicated)
             self.assertEqual(self.pull("task/x", "Layer 18: more room"), passes, (code, duplicated))
-        budget(6000, 250)
+        budget(10000, 400)
         self.commit("raised")
-        budget(9000, 350)                                         # and no step further
+        budget(13000, 550)                                       # and no step further
         self.assertEqual(self.pull("task/x", "Layer 18: more room"), 1)
 
     def test_only_layer_18s_pull_request_may_close_it(self):
