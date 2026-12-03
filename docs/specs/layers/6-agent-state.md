@@ -7,7 +7,7 @@ its signals", "G7" and "G9"; [deep-modules.md](../deep-modules.md), candidate 2.
 interface; the old predicates' answers pinned before they call it), **domain-modeling** (the five words are the
 contract's own, `AgentState`).
 
-## Three pull requests
+## Three pull requests (6, 6b, 6c)
 
 | Part | The plan's task | What it builds |
 |---|---|---|
@@ -191,16 +191,24 @@ last message is the result; a final message that is only a thinking block read f
 data on Codex token counts; wait by terminal id across a handoff; a question in a Codex-specific tool; a dialog
 highlight told from typing; a blocked role says why (#605); the resume command through OSC 7577 weighed against
 `carry_over.py`; work going on by itself after a limit resets; a provider hold never strands a saved start (3d's
-must-keep: unchanged here, `launch_gate`'s tests pass); the four raw reads above moved behind the word.
+must-keep: unchanged here, `launch_gate`'s tests pass); the four raw reads above moved behind the word; **#925's Claude
+Code Auto mode opt-in screen** (its detector never merged: on main and here, with no status at turn 0, neither menu
+reader sees it and a send can reach it; #925 moved it to this layer, to be read from the agent's events: Claude Code's
+dialogs are reported as "dialog open", above, but the opt-in itself wasn't recorded).
+
+Review round 1's other findings, left to 6c under the speed rule (#850): the Hub's recovery tells a word as known
+before a recovery snapshot is applied (a subscriber can hear working, then resting); the Hub's word has no screen, so
+Codex's trust screen is asking in Python and starting in the Hub (the TypeScript cases skip screens); a usage-limit
+heading wrapped in a narrow pane loses its reset time; the guard misses single-quoted `.get('status')` reads.
 
 ## The switch
 
-None, in parts 6 and 6b. Part 6 changes no answer a person sees. 6b changes three things, none of them how an agent is
-reached: a Claude Code trust screen reported by herdr-core is asked as trust (it was "permission"); its "dialog open"
-is asked as a menu (it had no kind); and its usage-limit menu is one of its own menus, so nothing is typed into it and
-its card names it. Each holds more, never less (a word can only become asking), and the screen reads are all kept, so
-there is no old path to switch back to. The deletions that would change how agents are reached wait for the table to
-prove them (above).
+None in part 6: it changes no answer a person sees. 6b changes three things: a Claude Code trust screen reported by
+herdr-core is asked as trust (it was "permission"); its "dialog open" is asked as a menu (it had no kind); and its
+usage-limit menu is one of its own menus, so a send into it is refused and its card names it. Each holds more, never
+less (a word can only become asking), and every screen read is kept. **Review round 1 held** that the card and the
+refused send change what the developer sees and how agents are reached, so rebuild.md's rule asks for a switch, off;
+it landed without one, and the switch (or the decision that none is needed) is 6c's first item.
 
 ## Numbers
 
