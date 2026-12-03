@@ -1602,6 +1602,55 @@ class ClosedSets(unittest.TestCase):
         self.assertEqual(now, allowed, "fewer raw compares now: write the file again (see ClosedSets)")
 
 
+class OneAgentWord(unittest.TestCase):
+    """Layer 6 (docs/specs/layers/6-agent-state.md): whether an agent is starting, working, asking, resting or gone is
+    worked out in one place, shepherdr_task/agent_word.py's agent_state() and its twin service/agent-state.ts's
+    agentState(), from herdr-core's record. Every other read of herdr-core's raw status word (status_word(), a
+    status's .state) is pinned here by file and count, and may only go down: a new reader, or one more in a pinned file,
+    fails this test until it asks the word instead (agent_word.MID_TURN, rests_clean(); midTurn() in the service)."""
+
+    RAW = re.compile(r"status_word\(|status_state\(|status\??\.state\b")
+    OWNERS = {"mods/tasks/bin/shepherdr_task/agent_word.py", "service/agent-state.ts"}
+    # file -> its raw reads now (layer 6b moves the rest behind the word)
+    PINNED = {
+        "mods/tasks/bin/shepherdr_task/agents.py": 15, "mods/tasks/bin/shepherdr_task/tick.py": 11,
+        "mods/tasks/bin/shepherdr_task/review_records.py": 6, "mods/tasks/bin/shepherdr_task/reviewers.py": 4,
+        "mods/tasks/bin/shepherdr_task/news.py": 4, "mods/tasks/bin/shepherdr_task/reviewer_start.py": 3,
+        "mods/tasks/bin/shepherdr_task/output.py": 2, "mods/tasks/bin/shepherdr_task/machines.py": 2,
+        "mods/tasks/bin/shepherdr_task/task_records.py": 1, "mods/tasks/bin/shepherdr_task/revive.py": 1,
+        "mods/tasks/bin/shepherdr_task/home.py": 1, "mods/tasks/bin/shepherdr_task/carry_over.py": 1,
+        "mods/tasks/bin/shepherdr_task/archive.py": 1,
+        "service/actions.ts": 8, "service/model.ts": 5, "service/agents.ts": 4, "service/main.ts": 2,
+        "service/compat.ts": 2, "service/watch.ts": 1, "service/recap.ts": 1, "service/jobs.ts": 1, "service/chats.ts": 1,
+        "service/agent-update.ts": 1, "core/screens.js": 1, "core/chat-view.js": 1, "core/chat-reader.js": 1,
+    }
+
+    def counts(self):
+        out = subprocess.run(["git", "-C", ROOT, "ls-files", "--cached", "--others", "--exclude-standard",
+                              "mods/tasks/bin/shepherdr_task", "service", "core"], capture_output=True, text=True).stdout
+        now = {}
+        for path in out.split():
+            if not re.search(r"\.(py|ts|js)$", path) or re.search(r"\.test\.|/test_", path) or path in self.OWNERS \
+                    or not os.path.exists(J(path)):
+                continue
+            n = len(self.RAW.findall(open(J(path), encoding="utf-8").read()))
+            if n:
+                now[path] = n
+        return now
+
+    def test_no_new_reader_of_the_raw_status_word(self):
+        over = {p: (n, self.PINNED.get(p, 0)) for p, n in self.counts().items() if n > self.PINNED.get(p, 0)}
+        self.assertEqual(over, {}, "file: (raw status reads now, pinned): ask agent_word.agent_state() / agentState() instead")
+
+    def test_the_pins_only_go_down(self):
+        now = self.counts()
+        fewer = {p: (now.get(p, 0), n) for p, n in self.PINNED.items() if now.get(p, 0) < n}
+        self.assertEqual(fewer, {}, "fewer raw status reads now: lower their pins in OneAgentWord.PINNED")
+
+    def test_it_catches_a_bypass(self):
+        self.assertEqual(len(self.RAW.findall('if status_word(k) == "working" or t.status?.state === "blocked":')), 2)
+
+
 class CommandSeam(unittest.TestCase):
     """Layer 3b: `test/cmdspace.py` stands in for the old commands.py in the tests that patched its names. It is
     transitional: no new test file imports it (a rebuilt module's tests take the ports or the arguments instead), and a

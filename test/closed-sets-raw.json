@@ -129,7 +129,6 @@
   "busy_again: task[\"state\"] != \"ready\"": 1,
   "carried_on: \"working\" in states": 1,
   "carried_on: status_word(k) in (\"working\", \"blocked\")": 2,
-  "mid_turn_agents: status_word(k) not in (\"working\", \"blocked\")": 1,
   "moved_on: d.get(\"type\") not in (\"assistant\", \"user\")": 1,
   "moved_on: d[\"type\"] == \"assistant\"": 1,
   "moved_on: p.get(\"role\", \"assistant\") == \"assistant\"": 1,
@@ -323,12 +322,10 @@
   "main_check: state == \"pending\"": 1,
   "main_check: verdict(runs, h)[0] == \"pass\"": 1,
   "pr_deliver: t[\"state\"] != \"ready\"": 1,
-  "pr_news: t[\"state\"] != \"ready\"": 1,
-  "resting: status_word(k) not in (\"working\", \"blocked\")": 1
+  "pr_news: t[\"state\"] != \"ready\"": 1
  },
  "mods/tasks/bin/shepherdr_task/github.py": {
   "base_moved: o[\"state\"] == \"ready\"": 1,
-  "mid_turn: status_word(k) in (\"idle\", \"done\")": 1,
   "queue_dropped_why: \"conflict\" in w": 1,
   "tidy_due: t.get(\"state\") == \"done\"": 1,
   "unpublished: o.get(\"state\") != \"done\"": 1,
@@ -437,8 +434,6 @@
  },
  "mods/tasks/bin/shepherdr_task/news.py": {
   "accept_failed: aa.get(\"state\") == \"failed\"": 1,
-  "busy: status_word(k) == \"working\"": 1,
-  "codex_busy: status_word(k) == \"working\"": 1,
   "held_pass: f != \"other\"": 1,
   "held_pass: f == \"gone\"": 1,
   "held_pass: f == \"other\"": 1,
@@ -466,8 +461,7 @@
   "send_or_hold: f == \"other\"": 1,
   "send_or_hold: got in (\"held\", \"kept\")": 1,
   "send_or_hold: how == \"news\"": 2,
-  "stall_of: v[\"status\"] != \"working\"": 1,
-  "waits_for_news: state in (\"working\", \"blocked\")": 1
+  "stall_of: v[\"status\"] != \"working\"": 1
  },
  "mods/tasks/bin/shepherdr_task/output.py": {
   "line: v[\"status\"] == \"working\"": 1,
@@ -552,7 +546,6 @@
   "last_words: p.get(\"role\") == \"assistant\"": 1
  },
  "mods/tasks/bin/shepherdr_task/review_records.py": {
-  "at_rest: status_state(k) in (\"idle\", \"done\")": 1,
   "cmd_review_retry: how == \"held\"": 1,
   "cmd_reviewed: t[\"state\"] not in (\"running\", \"ready\")": 1,
   "collect: row.get(\"state\") != \"failed\"": 1,
@@ -679,7 +672,6 @@
   "sweep: t.get(\"state\") == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/tick.py": {
-  "at_rest_reviewer: st in (\"idle\", \"done\")": 1,
   "back_pass: status_word(k) == \"working\"": 1,
   "back_pass: status_word(k) in (\"idle\", \"done\")": 1,
   "end_done: status_word(k) == \"working\"": 1,
@@ -689,9 +681,7 @@
   "facts: word == \"failed\"": 1,
   "folders_pass: t.get(\"state\") == \"done\"": 1,
   "folders_pass: t.get(\"state\") in (\"queued\", \"scheduled\", \"ready\")": 1,
-  "holds_open: status_word(k) == \"working\"": 1,
   "lost_log: t.get(\"state\") == \"done\"": 1,
-  "merge_held: status_word(k) == \"working\"": 1,
   "prefetch: t[\"state\"] == \"ready\"": 1,
   "prefetch: t[\"state\"] in (\"running\", \"ready\")": 1,
   "settle_back: status_word(k) not in (\"idle\", \"done\")": 1,
@@ -782,9 +772,7 @@
   "act: switch (b?.type) case \"accept\"": 1,
   "act: switch (b?.type) case \"close\"": 1,
   "act: switch (b?.type) case \"follow-up\"": 1,
-  "drain: st === \"working\"": 1,
-  "firstWhenIdle: path !== \"pending\"": 1,
-  "sendNow: st === \"working\"": 1
+  "firstWhenIdle: path !== \"pending\"": 1
  },
  "service/agent-update.ts": {
   "Updates.update: state === \"working\"": 1
@@ -813,10 +801,7 @@
   "nextHandUp: a.owner === \"shepherdr\"": 2
  },
  "service/chats.ts": {
-  "Chats.queued: t.status?.state === \"working\"": 1,
-  "Chats.screen: r?.how === \"screen\"": 1,
-  "Chats.tick: [\"working\", \"blocked\"].includes(t.status?.state)": 2,
-  "Chats.tick: current?.status?.state !== \"working\"": 1
+  "Chats.screen: r?.how === \"screen\"": 1
  },
  "service/compat.ts": {
   "Compat.chat.screens: c.state === \"open\"": 1,
@@ -825,7 +810,6 @@
   "Compat.chat: reader.state === \"pending\"": 1,
   "Compat.chat: st === \"done\"": 1,
   "Compat.chat: st === \"working\"": 2,
-  "Compat.chat: t?.status?.state === \"working\"": 1,
   "Compat.chat: x.closed === \"answered\"": 2,
   "Compat.chat: x.kind === \"ask\"": 3,
   "Compat.chat: x.kind === \"news\"": 1,

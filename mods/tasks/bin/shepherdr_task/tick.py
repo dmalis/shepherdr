@@ -35,6 +35,7 @@ from . import cutoff, issue_link, main_breaks, merge_guard, ready_again, wait_re
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .agent_state import back_to_work, workers
+from .agent_word import agent_state, rests_clean, WORKING
 from .start_gate import begin, Held
 from .merge_gate import merge_failed, merge_now, merge_waits, MERGE_FAILED, restack
 from .landing import CHECKS_WAIT
@@ -76,7 +77,7 @@ def holds_open(s, t):
     if live and t.get("review_out"):
         # #1554: its agent said ready, refused only for being out of review rounds (Needs you): its work was done, so
         # its merge finishes it, unless its agent is at work again
-        return any(status_word(k) == "working" for k in live)
+        return any(agent_state(k).state is WORKING for k in live)
     return bool(live)
 
 
@@ -91,7 +92,7 @@ def merge_held(s, t):
     if t.get("kept_open"):
         return at_work(s, t) or unsaved_files(t)
     if t.get("ready_at"):
-        return any(status_word(k) == "working" for k in mid_turn_agents(live_agents(s.key(t)), detail))
+        return any(agent_state(k).state is WORKING for k in mid_turn_agents(live_agents(s.key(t)), detail))
     return at_work(s, t) or holds_open(s, t)
 
 
@@ -742,8 +743,7 @@ GUARD_BACK_UNDER = 75          # memory (%) the guard's alert time is forgotten 
 def at_rest_reviewer(t, k):
     """dmalis/shepherdr#544: a reviewer Herdr started (k: its hc get) says it is at rest (idle or done), or ended in an
     error its refusal is recorded for (review round 3: the watchdog leaves it running, so nothing else would end it)."""
-    st = status_word(k)
-    return st in ("idle", "done") or (st == "error" and any(
+    return rests_clean(k) or (status_word(k) == "error" and any(
         r.get("refused") and r.get("address") == k.get("address") for r in t.get("review_launches") or []))
 
 

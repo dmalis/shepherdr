@@ -30,6 +30,7 @@ from . import queue_owed
 from . import queue_stall  # dmalis/shepherdr#745
 from . import person_ask  # dmalis/shepherdr#756: answers to the Assistant still to hand over
 from . import ask_closed
+from .agent_word import agent_state, NOT_YET, WORKING
 
 
 # ---- news -----------------------------------------------------------------------------------
@@ -655,15 +656,12 @@ def news_send(address, text, check=True, unheld=(), mark=None, for_task=None):
 
 def busy(k):
     """A live agent in the middle of a turn: Shepherdr's own news waits until it's idle."""
-    return bool(k) and status_word(k) == "working"
+    return agent_state(k).state is WORKING
 
 
 def waits_for_news(k):
-    """An agent turning, at a prompt, or before its first status report can't take news yet."""
-    if not k:
-        return False
-    state = status_word(k)
-    return state in ("working", "blocked") or (not state and k.get("turn") == 0)
+    """An agent turning, at a prompt, or before it took its first message can't take news yet."""
+    return agent_state(k).state in NOT_YET
 
 
 # ---- Codex mid-turn (#1227) -------------------------------------------------------------------
@@ -678,7 +676,7 @@ def is_codex(k):
 
 def codex_busy(k):
     """A live Codex in the middle of a turn: what's sent to it now waits."""
-    return bool(k) and is_codex(k) and status_word(k) == "working"
+    return is_codex(k) and agent_state(k).state is WORKING
 
 
 # ---- the person's message to a working agent (SHEP-329) ---------------------------------------

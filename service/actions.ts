@@ -28,6 +28,7 @@ import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
 import { FIND } from "../core/chat-log.js";
 import { spawn } from "./spawn.ts";
+import { midTurn } from "./agent-state.ts";
 import { askRecap } from "./recap.ts";
 import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { tipCopied } from "./trust-tip.ts";
@@ -104,7 +105,6 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   }));
   const body = [messageBody({ text, quote: typeof b.quote === "string" ? b.quote.slice(0, 2000) : null, tags: typeof b.tags === "string" ? b.tags : "", task: typeof b.quoteTask === "string" ? b.quoteTask : null, feedback: b.feedback ?? null }), ...files].filter(Boolean).join("\n\n");
   // held on purpose (Ctrl+Enter, a long press): it goes once the agent stops working
-  const st = (hub.terminals.get(a) as any)?.status?.state;
   const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
   // once it goes: the chat knows it again by its words (its id and files), so the page sees it went in
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
@@ -115,7 +115,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
   };
-  if (b.hold && (st === "working" || st === "blocked")) return forTurn();
+  if (b.hold && midTurn(hub.terminals.get(a))) return forTurn();
   // dmalis/shepherdr#59: its agent asks something (a card in its chat, or its own menu): nothing is typed and no key
   // closes it, so the message waits until it is answered and then goes by itself, never refused. One sent after
   // another that waits so goes after it, never before
@@ -239,7 +239,7 @@ function drain() {
         if (alive && behind.has(m.addr)) continue;
         // its question just went: one more look first, so the hook has read its answer before anything is typed
         if (alive && m.answer && !cleared.has(m.addr)) { cleared.add(m.addr); behind.add(m.addr); continue; }
-        if (alive && !m.answer && !m.now && (st === "working" || st === "blocked")) continue;
+        if (alive && !m.answer && !m.now && midTurn(m.hub.terminals.get(m.addr))) continue;
         const i = held.indexOf(m);
         if (i < 0) continue;
         // the ones ahead of it as it leaves: put back, it goes after those of its agent and before any sent since, wherever

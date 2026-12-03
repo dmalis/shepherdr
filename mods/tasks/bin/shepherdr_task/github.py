@@ -8,10 +8,11 @@ import shutil
 import time
 
 from .base import Fail, GH, git, hc_json, now, run, STORE
-from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents, status_word
+from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents
 from .after_accept import start as after_accept
 from . import issue_link, rebased_push
 from . import ghbudget
+from .agent_word import rests_clean
 
 
 # ---- GitHub ---------------------------------------------------------------------------------
@@ -1561,7 +1562,7 @@ def mid_turn(s, task):
         return False
     from .tick import at_rest_reviewer
     for k in helpers:
-        if status_word(k) in ("idle", "done"):
+        if rests_clean(k):
             continue
         d = detail(k)   # hc ls has no labels
         if (d.get("labels") or {}).get("shepherdr.review") and not at_rest_reviewer(task, d) and agent_running(d):

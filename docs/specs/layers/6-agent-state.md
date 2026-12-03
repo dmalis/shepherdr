@@ -1,0 +1,133 @@
+# Layer 6: agent state, then the harness adapters
+
+Core rebuild, layer 6. Part of #830 and #850. Plan: [rebuild.md](../rebuild.md), "Layer 6"; the design:
+[communication.md](../communication.md), "Events: what an agent or a machine is doing", "Each harness adapter declares
+its signals", "G7" and "G9"; [deep-modules.md](../deep-modules.md), candidate 2. Built with the repo's skills:
+**codebase-design** (one deep module, its seam), **tdd** (the table of records against words first, through the
+interface; the old predicates' answers pinned before they call it), **domain-modeling** (the five words are the
+contract's own, `AgentState`).
+
+## Two pull requests, as the plan's two tasks
+
+| Part | The plan's task | What it builds |
+|---|---|---|
+| **6** (this one) | B's state classifier, slice 2's table | Agent state: one word per agent from herdr-core's record, in both languages; one list of a task's agents; the predicates become one-word compares |
+| **6b** | B's rest, C, and slice 2's real-agent half | The one subscription's word per terminal (B's per-machine subscription and its observations: the Hub's, below); the harness port (start, type in, taken, prompts, wait limit, ended or could not work, limit menu); the prompts table filled from real Claude Code and Codex on throwaway cores; the screen reads, the reviewer timers and the turn-0 workaround deleted where that table proves herdr-core reports the prompt |
+
+Why the cut there: everything in part 6 is decided from herdr-core's record alone and is proven by tables; everything
+in 6b needs a real agent's signals recorded first (rebuild.md's proof: "on Claude Code, Codex, pi and opencode, each
+one's signals recorded"). Deleting a screen read before that table exists would lose a prompt herdr-core can't see.
+
+## The interface
+
+**Python** (`shepherdr_task/agent_word.py`), the engine's. A file of its own beside `agent_state.py` (a task's state,
+not an agent's): that one still compares a task's state raw until layer 5's enum, and a file that reads the generated
+enums may compare none raw (`test_repo.ClosedSets`).
+
+- `agent_state(k, screen=None) -> Word`: the one word for one agent. `k` is herdr-core's terminal record (`hc get`,
+  `hc ls`, a snapshot's or an event's, `None` for no terminal). `screen`, optional, is its screen's text, read only
+  for a prompt its program doesn't report (the start screen, its own menu): it can add `asking`, never take it away.
+- `Word(state, since, cause, asks, progress)`: `state` an `AgentState` (starting, working, asking, resting, gone);
+  `since` when herdr-core saw it change (`status_ms`, or `finished_ms` for gone), ms; `cause` why, in words, where
+  it is known (herdr-core's `reason` for gone, "launching", "a plain shell"); `asks` what an asking agent waits on: a
+  `Kind.QUESTION` or a `PromptKind` (trust, permission, sign-in, menu); `progress` the last sign of progress herdr-core
+  gives (its status's own change while working), else `None`.
+- `MID_TURN = {WORKING, ASKING}`: "its turn isn't over", the set the old predicates meant by "working or blocked";
+  `NOT_YET` adds `STARTING` (news waits).
+- `rests_clean(k)`: resting after a turn it ended itself, without an error: the only rest in which a reviewer's
+  terminal may be ended (an error rest, or a program that reports nothing, is not).
+- `agents.task_agents(key)` stays the one list of a task's agents (workers and helpers, reviewers among them, each in
+  full); every check that must see reviewers reads it.
+
+**TypeScript** (`service/agent-state.ts`), the service's twin: `agentState(k) -> Word` with the same rules and the
+same table (no screen: the service reads a screen through its cards until 6b), and `midTurn(k)`.
+
+**Part 6b**, the one subscription's word per terminal:
+
+- `Hub` is the one subscription per machine (`events.subscribe`: a snapshot, every change, a heartbeat every 15 s,
+  `missed` with a fresh snapshot). It now keeps `hub.word(address)`, recomputed from the record on every event and
+  on every snapshot, and `hub.known()`: false once no heartbeat or event came for `HEARTBEAT_LOST_MS` (45 s, three
+  heartbeats). While not known, `hub.word()` says so (`cause: "not known since <time>"`), never the last word as if
+  it were live (promise 1).
+- A listener (`hub.on`) hears `{type: "agent", terminal, data: Word}` whenever a terminal's word changes: the
+  `on_change` of the plan's `watch(scope, on_change)`.
+
+**One table, both languages.** The rules are the same short function in each language over one table, and one file
+of cases (`test/agent-state-cases.json`: a record, an optional screen, the word) that both languages' tests read, so
+the two can't drift:
+
+| herdr-core says | Word |
+|---|---|
+| no terminal, `state: finished`, or a plain shell in front (its agent exited) | gone, with herdr-core's reason or "its agent exited: a plain shell" |
+| `status.state: blocked`, `kind` permission, question or auth | asking: permission, question, sign-in |
+| its screen shows a start screen or its own menu (only when a screen is given) | asking: trust or sign-in, menu |
+| `status.state: working`, its message only background work ("1 shell still running") | resting |
+| `status.state: working` | working |
+| no status yet at turn 0, or idle or done at turn 0 with a first message not yet taken | starting, "launching" |
+| no status, and a record that doesn't give its turn | resting, "it reports no status" |
+| `status.state: error`, even at turn 0 with its first message not taken | resting, its error the cause |
+| `status.state: idle`, `done` or `error` | resting |
+
+A shell that runs its agent's command (fish keeps the agent its child, #780) is the agent, not a shell. Another
+program in front (an editor) is not gone: its agent is still there.
+
+## What it deletes, and what each old predicate becomes
+
+Each keeps its name where other code calls it (upstream's names, deep-modules.md), its body one compare on the word:
+
+| Predicate | Was | Now |
+|---|---|---|
+| `agents.mid_turn_agents` | status working or blocked, its agent still in front | `agent_state(k).state in MID_TURN` |
+| `tick.at_work`, `holds_open`, `merge_held` | own sets of `status_word` | `MID_TURN`, `WORKING` |
+| `tick.at_rest_reviewer` | idle or done, or error with its refusal recorded | `rests_clean`, or error with its refusal recorded |
+| `ghnews.resting` | not working nor blocked | `not in MID_TURN` |
+| `github.mid_turn` | the same, reviewers idle or done | `MID_TURN`, `rests_clean` |
+| `news.busy`, `codex_busy` | working | `WORKING` |
+| `news.waits_for_news` | working, blocked, or no status at turn 0 | `in MID_TURN` or `STARTING` |
+| `review_records.at_rest` | live, idle or done | `rests_clean` |
+| `service/actions.ts`'s held sends, `service/compat.ts`'s busy, `service/chats.ts`'s queue | working or blocked | `midTurn(k)` |
+
+`rename.at_work` is a task's state, not an agent's: it stays. `agents.task_status` (the task list's status) and the
+other raw reads stay as they are, each pinned by file in `test_repo.OneAgentWord`, which fails on a new one; 6b moves
+them behind the word. `core/send.js`'s `atRest` stays the background-work
+rule both tables use.
+
+## Must-add and must-keep, each to a test
+
+Part 6's (`test/test_agent_state.py`, `service/agent-state.test.ts`, both over `test/agent-state-cases.json`, and the
+guard `test_repo.OneAgentWord`):
+
+| From #830 | Test |
+|---|---|
+| A start screen is an observed prompt owned by the developer, not silence (#285, #736) | cases "Claude Code's trust screen, no status yet" and "Codex's sign-in screen": asking, trust and sign-in |
+| Idle at turn 0 is not finished (#444) | case "idle at turn 0, its first message not taken": starting |
+| "Stopped" before start, rests read as done (feedback ef59c9f004, a62a65ac49, a87aeed3be) | cases "no status yet, its agent in front": starting, never gone; "done" and "idle": both resting |
+| A shell-held worker (#715) | case "fish running its agent's command": not gone |
+| Gap 6's first half: a held permission prompt shows as an ask | case "blocked, kind permission": asking, permission |
+| An enum for an agent's state and its prompts | the module compares through `AgentState`, `PromptKind`, `Kind`; `test/closed-sets-raw.json` loses the predicates' raw compares |
+| One list of a task's agents | `test_task_merge_gate.DoneWorktreesGo`: a reviewer that outlived its worker, on its start screen with no status, keeps its folder (`github.mid_turn`); kept passing |
+| The predicates keep their answers | `test_agent_state.Predicates`: each old predicate's answers on the table's records, written down before it called the module |
+
+Part 6b's (each named here so 6b's design maps it; none is built in part 6): a lost event stream is itself a state
+(no heartbeat for 45 s: every word "not known since"), and a missed event recovered from the snapshot, a listener told
+of each word that changed (the Hub's word); a limit menu with its reset time and
+one "continue" (U7, never a menu choice made for the developer); a stall means no signal and no running child or log
+growth, the worker's stated wait shown; "ended" told from "could not work", a provider refusal ends a turn (and the
+Codex log's five endings without a result); only a finished turn's last message is the result; wait by terminal id
+across a handoff; log matching skips CLI-injected first items (#712); a question in a Codex-specific tool shows as a
+question; a dialog highlight told from typing; a blocked role says why (#605); a final message that is only a
+thinking block read from the session file; weekly limit data on Codex token counts read; the resume command through
+OSC 7577 weighed against `carry_over.py`; #925's Auto mode screen tests kept through the port (they pass unchanged
+in part 6: no screen read moves).
+
+## The switch
+
+None. Part 6 changes no answer a person sees: every predicate gives the same answer on the same record (pinned
+before the change), and the page reads no new word. 6b changes how agents are reached (the screen
+reads go where herdr-core reports the prompt), and lands behind its switch, off.
+
+## Numbers
+
+The cheap end-to-end run isn't changed by part 6 (nothing it runs changes). The ratchet: part 6 adds the word in two
+languages (about 80 code lines) and deletes only the predicates' own compares; 6b's deletions (the screen reads, the
+reviewer timers, the turn-0 workaround) pay it back.

@@ -40,6 +40,7 @@ import { answeredLine, holdForPrompts, markAnswered, whyHeld } from "./prompts.t
 import { sentPictures } from "./sent-images.ts";
 import { rowWho } from "../web/shared/kinds.ts";
 import * as AGc from "../core/agents.js";
+import { midTurn } from "./agent-state.ts";
 const { liveAgent } = AGc as any;
 
 const { ago } = T as any;
@@ -942,7 +943,7 @@ export class Compat {
     const addr = this.chats.get(key);
     // what was typed while it works, waiting in its CLI's queue until it takes it (at its next step): shown at once,
     // quietly; one a page sent comes back with its id and files
-    const busy = t?.status?.state === "working" || t?.status?.state === "blocked";
+    const busy = midTurn(t);
     for (const q of busy ? reader.conv?.queued?.() ?? [] : []) {
       // another agent's message waiting there: its quiet "Message from …" row at once, as the log will show it, never
       // the person's own bubble
