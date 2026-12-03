@@ -98,11 +98,13 @@ decides nothing"). Each mark reaches the page with what its sender sees of it, `
   the answer is `{"same": true}` and the snapshot doesn't change. Every 3 s, only while the switch is on and a page is
   open, as the stall view reads; another machine's through herdr-core's exec, as the Feedback page reads it (never
   `--on`). A machine out of reach keeps its last conversations; one no longer linked is dropped. Each conversation goes
-  to its space's chat (`p:<space>`, `p:<machine>:<space>`) and the task it is about (its opener's `task:<ref>`, else its
-  first task's party), each mark as the store gives it (state, `seen`, since, cause); one with a mark outside the
+  to its space's chat (`p:<space>`, `p:<machine>:<space>`) and the tasks it is about (its opener's `task:<ref>`, its
+  task-scoped parties, and for a hand-up every task whose question it covers: each of their chats shows it), each mark as the store gives it (state, `seen`, since, cause); one with a mark outside the
   contract is left out and counted, never shown as something it isn't. 12a's demo-side reader (`page-record.ts`) is
   gone: `messages_of` already adds `seen`, so the service only maps. The demo's `?case=marks` is made from the store's
-  shape through the same mapping.
+  shape through the same mapping. Past the read's limit (200) only settled history is left out: a conversation with a
+  mark not yet taken nor withdrawn always comes, so newer talk elsewhere never pushes one still waiting off the page
+  (the review's blocker).
   - **Turned down:** reading the SQLite file from the service (G1 keeps Python its one reader and writer until row 1's
     measurement says otherwise), and riding on the task lists' read (`core/tasklists.js`: it reads on a list's change,
     not the store's). The owner's change feed, when it comes, replaces the 3 s poll: the cursor stays.

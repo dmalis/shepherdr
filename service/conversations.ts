@@ -22,16 +22,21 @@ export type StoreRead = { seq: number; same?: true; conversations?: StoreConvers
 export const CONVERSATIONS_EVERY = 3000;
 
 const TASK_PARTY = /^(?:worker|reviewer|helper):([^#]+)/;
-/** the task a conversation is about: its opener's `task:<ref>`, else its first task-scoped party */
-function refOf(c: StoreConversation): string | null {
+/** the tasks a conversation is about, its own first: its opener's `task:<ref>`, every task-scoped party of its
+ *  messages, and the tasks of the questions a hand-up covers (byMessage: each message's own task, this machine's) */
+function refsOf(c: StoreConversation, byMessage: Map<string, string>): string[] {
+  const out = new Set<string>();
   const first = c.messages[0];
-  if (!first) return null;
-  if (first.re?.startsWith("task:")) return first.re.slice(5);
-  for (const a of [first.from, ...first.to]) {
-    const m = TASK_PARTY.exec(a);
-    if (m) return m[1]!;
+  if (first?.re?.startsWith("task:")) out.add(first.re.slice(5));
+  for (const m of c.messages) {
+    for (const a of [m.from, ...m.to]) {
+      const t = TASK_PARTY.exec(a);
+      if (t) out.add(t[1]!);
+    }
+    const covers = (m.payload as { covers?: unknown } | undefined)?.covers;
+    for (const q of Array.isArray(covers) ? covers : []) if (byMessage.has(String(q))) out.add(byMessage.get(String(q))!);
   }
-  return null;
+  return [...out];
 }
 
 const known = (m: StoreMark) => (MARK as readonly string[]).includes(m.state) && (SEEN as readonly string[]).includes(m.seen);
@@ -50,13 +55,18 @@ function pageMessage(m: StoreMessage): PageMessage {
  *  as something it isn't), and counted by ConversationReads */
 export function pageConversations(got: StoreConversation[], machine: string | null, tasks: { id: string; name: string }[]): PageConversation[] {
   const out: PageConversation[] = [];
+  const byMessage = new Map<string, string>();
+  for (const c of got) {
+    const ref = refsOf(c, new Map())[0];
+    if (ref) for (const m of c.messages) byMessage.set(m.id, ref);
+  }
   for (const c of got) {
     if (!c.messages.length || !c.space || c.messages.some((m) => !Object.values(m.marks).every(known))) continue;
-    const ref = refOf(c);
-    const task = ref ? tasks.find((t) => t.id === (machine ? `${machine}:${ref}` : ref)) : undefined;
+    const mine = refsOf(c, byMessage).flatMap((ref) => tasks.filter((t) => t.id === (machine ? `${machine}:${ref}` : ref)));
     out.push({
       id: c.id, space: `p:${machine ? `${machine}:` : ""}${c.space}`, state: (c.state ?? "open") as ConversationState,
-      ...(task ? { task: task.id, about: task.name } : {}), messages: c.messages.map(pageMessage),
+      ...(mine[0] ? { task: mine[0].id, about: mine[0].name } : {}), ...(mine.length > 1 ? { tasks: mine.map((t) => t.id) } : {}),
+      messages: c.messages.map(pageMessage),
     });
   }
   return out;

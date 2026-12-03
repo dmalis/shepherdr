@@ -312,6 +312,18 @@ class Table:
         self.assertEqual(again["conversations"][0]["messages"][0]["marks"][ASSISTANT]["seen"], "withdrawn")
         self.assertGreater(again["seq"], got["seq"])
 
+    def test_the_pages_read_keeps_what_still_waits_past_its_limit(self):
+        # the review's blocker: newer conversations elsewhere must never push one still waiting off the page
+        self.deliver("question:SHOP-7:1")
+        outbox.mark("question:SHOP-7:1", ASSISTANT, Mark.HELD, cause=HeldCause.WORKING, storage=self.storage)
+        for n in (2, 3, 4):
+            self.deliver(f"question:SHOP-7:{n}", f"Newer question {n}?")
+            outbox.mark(f"question:SHOP-7:{n}", ASSISTANT, Mark.WITHDRAWN, storage=self.storage)
+        got = outbox.page_read(0, limit=2, storage=self.storage)
+        self.assertEqual(sorted(c["id"] for c in got["conversations"]),
+                         ["question:SHOP-7:1", "question:SHOP-7:3", "question:SHOP-7:4"])
+        self.assertEqual(got["left_out"], 1, "only the settled one past the limit is left out, and counted")
+
     def test_the_log_is_bounded_and_messages_stay(self):
         with mock.patch.object(outbox, "LOG_KEEP_ROWS", 3):
             for i in range(5):

@@ -43,6 +43,8 @@ export interface PageConversation {
   about?: string
   /** that task's id: its own chat and page show the conversation too */
   task?: string
+  /** a hand-up's: every task whose question it covers (each of their chats shows it), its own first */
+  tasks?: string[]
   messages: PageMessage[]
 }
 

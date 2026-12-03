@@ -11,9 +11,10 @@ const Line = laterView(() => import('./views.tsx').then((m) => m.ConversationLin
 const Pins = laterView(() => import('./views.tsx').then((m) => m.AnsweredPins))
 const Edge = laterView(() => import('./views.tsx').then((m) => m.MessageMarks))
 
-/** the conversations a thread shows: a space's chat all of its space's, a task's own chat the ones about it */
+/** the conversations a thread shows: a space's chat all of its space's, a task's own chat the ones about it (a
+ *  hand-up's in each covered task's) */
 export const mineOf = (snap: Snapshot | null, thread: Pick<Thread, 'place' | 'task'>): PageConversation[] =>
-  (snap?.conversations ?? []).filter((c) => (thread.task ? c.task === thread.task.id : c.space === thread.place))
+  (snap?.conversations ?? []).filter((c) => (thread.task ? c.task === thread.task.id || !!c.tasks?.includes(thread.task.id) : c.space === thread.place))
 
 /** each conversation at its last move; its view draws its quiet line, or nothing when it is a card or pinned */
 export function conversationCards(snap: Snapshot, thread: Thread) {

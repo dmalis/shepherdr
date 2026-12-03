@@ -68,3 +68,18 @@ test("each machine is read from its cursor: nothing moved, nothing changes; a mo
   await r.read([null]);
   expect(r.page(tasks)).toEqual([]);
 });
+
+test("a hand-up that covers several tasks' questions shows in each of those tasks' chats (the review's blocker)", () => {
+  const handUp: StoreConversation = { id: "h1", kind: "hand-up", state: "closed", space: "shop", messages: [
+    { id: "h1", kind: "hand-up", from: "assistant:shop", to: ["developer"], at: T, payload: { need: "decision", title: "Rename the flag?", covers: ["q7", "q8"] },
+      marks: { developer: { state: "taken", since: T, seen: "delivered" } } },
+    { id: "a1", kind: "answer", from: "developer", to: ["worker:SHOP-7", "worker:SHOP-8"], re: "h1", at: T + 1, payload: { outcome: "answered", pick: "keep" },
+      marks: { "worker:SHOP-7": held("working"), "worker:SHOP-8": held("working") } },
+  ] };
+  const got = pageConversations([question("q7", "shop", "SHOP-7", { "assistant:shop": held("working") }), question("q8", "shop", "SHOP-8", { "assistant:shop": held("working") }), handUp],
+    null, [...tasks, { id: "SHOP-8", name: "Dark mode" }]);
+  expect(got.find((c) => c.id === "h1")).toMatchObject({ task: "SHOP-7", tasks: ["SHOP-7", "SHOP-8"] });
+  // its answer's recipients name the tasks too, when no question of theirs was read
+  const alone = pageConversations([handUp], null, [...tasks, { id: "SHOP-8", name: "Dark mode" }]);
+  expect(alone[0]).toMatchObject({ tasks: ["SHOP-7", "SHOP-8"] });
+});

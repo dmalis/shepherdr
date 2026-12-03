@@ -10,7 +10,7 @@ import { mockModule } from '@client/mock-module.ts'
 
 const snap: Snapshot = snapshot('marks')
 await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap, definePlugin: (p: unknown) => p }))
-const { conversationCards } = await import('./client.tsx')
+const { conversationCards, mineOf } = await import('./client.tsx')
 // the views come after the first screen (laterView): drawn here as they are once there
 const { AnsweredPins, ConversationLine, MessageMarks } = await import('./views.tsx')
 /** what each card of a thread draws: its quiet line, or nothing (a card or a pin draws elsewhere) */
@@ -64,4 +64,10 @@ test('your own messages: two checks once it reached its Assistant, one once sent
   // an agent's message, or one with no record, has none
   expect(renderToStaticMarkup(<MessageMarks msg={{ ...took!, who: 'agent' }} />)).toBe('')
   expect(renderToStaticMarkup(<MessageMarks msg={{ id: 'x', who: 'you', text: 'hi' }} />)).toBe('')
+})
+
+test("a hand-up's conversation shows in each covered task's own chat", () => {
+  const h = { ...snap.conversations![0]!, id: 'h', task: 'SHOP-21', tasks: ['SHOP-21', 'SHOP-25'] }
+  const task = snap.tasks.find((t) => t.id === 'SHOP-25')!
+  expect(mineOf({ ...snap, conversations: [h] }, { place: SHOP, task }).map((c) => c.id)).toEqual(['h'])
 })

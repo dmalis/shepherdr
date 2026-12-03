@@ -846,11 +846,23 @@ PAGE_LIMIT = 200   # the page's read: the newest conversations, and how many it 
 def page_read(after=0, limit=PAGE_LIMIT, storage=None):
     """The page's read of the store (layer 12b; the service runs `shepherdr-task messages --json --after <seq>` on each
     machine) -> {"seq": the change log's cursor now, "conversations", "left_out"} as messages_of gives them, or
-    {"seq", "same": True} when nothing moved since `after` (a cursor outside the kept log reads everything again)."""
+    {"seq", "same": True} when nothing moved since `after` (a cursor outside the kept log reads everything again).
+    Past the limit only settled history is left out: a conversation with a mark still waiting always comes."""
     moved = changes(after, storage)
     if after and not moved["rows"] and not moved["reset"]:
         return {"seq": moved["seq"], "same": True}
-    return {"seq": moved["seq"], **messages_of(None, limit=limit, storage=storage)}
+    got = messages_of(None, limit=limit, storage=storage)
+    if got["left_out"]:
+        # what still waits on someone (a mark not yet taken nor withdrawn) is never pushed out by newer ones: only
+        # settled history is left out past the limit
+        with (storage or DbFile()).reading() as db:
+            waiting = [r[0] for r in db.execute("select distinct message from marks where state not in (?, ?)",
+                                                (Mark.TAKEN.value, Mark.WITHDRAWN.value))] if db else []
+        shown = {c["id"] for c in got["conversations"]}
+        more = [c for c in messages_of(None, limit=len(waiting) + 1, only=waiting, storage=storage)["conversations"]
+                if c["id"] not in shown]
+        got = {"conversations": got["conversations"] + more, "left_out": max(0, got["left_out"] - len(more))}
+    return {"seq": moved["seq"], **got}
 
 
 def cmd_messages(args):
