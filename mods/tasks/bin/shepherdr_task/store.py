@@ -531,55 +531,113 @@ def fold_archive(path):
 
 
 def backup_files():
-    """[(name, bytes)] of every task list in STORE and its archive (backups.take): each list read whole first, its
-    archive after it, so the copy holds at least the archive's committed part the list names (what lies past it is
-    never read)."""
-    out = []
-    for p in list_paths():
-        try:
-            with open(p, "rb") as f:
-                raw = f.read()
-            d = json.loads(raw)
-        except (OSError, ValueError):
-            continue
-        if not is_task_list(d):
-            continue
-        out.append((os.path.basename(p), raw))
-        a = archive_file(p, d)
-        if a:
+    """[(name, bytes)] of every task list in STORE and its archive (backups.take), each list's archive right after it:
+    each list read whole first, its archive after it, so the copy holds the committed part the list names. Whole or
+    refused (Fail): a list or a named archive that can't be read fails the backup (never a copy missing a list, which
+    could push the last whole one out); a list moved meanwhile has the scan run again."""
+    for _ in range(3):
+        out, moved = [], False
+        for p in list_paths():
             try:
-                with open(a, "rb") as f:
-                    out.append((os.path.basename(a), f.read()))
+                with open(p, "rb") as f:
+                    raw = f.read()
             except FileNotFoundError:
-                pass
-    return out
+                moved = True
+                break
+            except OSError as e:
+                raise Fail(f"Can't back up {p} ({e.strerror or e}).")
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                raise Fail(f"Can't back up {p}: it isn't valid JSON.")
+            if not is_task_list(d):
+                continue
+            out.append((os.path.basename(p), raw))
+            a = archive_file(p, d)
+            if a:
+                try:
+                    with open(a, "rb") as f:
+                        kept = f.read()
+                except OSError as e:
+                    raise Fail(f"Can't back up {p}'s archive {a} ({e.strerror or e}).")
+                if len(kept) < archive_len(d):
+                    raise Fail(f"Can't back up {p}'s archive {a}: shorter than the list says it is.")
+                out.append((os.path.basename(a), kept))
+        if not moved:
+            return out
+    raise Fail("Can't back up the task store: its lists keep moving. Try again.")
 
 
-def restore_list(name, raw, archive=None):
-    """One task list put back from a backup (backups.restore), under its lock: the list first, with a revision past
-    the one it replaces (a revision never goes back), saved and confirmed; then its archive, (name, bytes). The
-    archive only grows past what a list names, so between the two a reader reads the archive's part the restored list
-    names, whole."""
-    d = json.loads(raw)
-    if not is_task_list(d):
-        raise Fail(f"{name} in the backup isn't a task list. Nothing was restored from it.")
-    path = os.path.join(STORE, name)
-    with durable.Lock(lock_path(path)):
-        now_d = read_list(path)
-        revs = [x.get("revision") for x in (d, now_d) if isinstance(x, dict)]
-        d["revision"] = max([r for r in revs if type(r) is int] or [0]) + 1
-        d["operation_id"] = uuid.uuid4().hex
-        try:
-            durable.replace(path, json.dumps(d, separators=(",", ":")) + "\n", sync_top(path))
-        except durable.Failed as e:
-            why = e.err.strerror or str(e.err)
-            if e.replaced:
-                raise durable.NotConfirmed(f"Restore not confirmed: the task list {name} was put back but couldn't be "
-                                           f"confirmed on disk ({why}).", d["revision"], d["operation_id"])
-            raise durable.NotSaved(f"Not restored: the task list {name} couldn't be written ({why}). It is as it was.")
-        if archive:
-            durable.write(os.path.join(STORE, archive[0]), archive[1].decode("utf-8"), sync=True)
-    return d
+def _same_list(a, b):
+    """Whether lists a and b are one folder's: by its repo's or plain folder's id when either names one, else by
+    folder."""
+    for k in ("project_id", "folder_id"):
+        if a.get(k) or b.get(k):
+            return a.get(k) == b.get(k)
+    return a.get("folder") == b.get("folder")
+
+
+def restore_lists(entries, before, wait=30):
+    """Task lists put back from a backup (backups.restore): entries [(name, list bytes, (archive name, bytes) or
+    None)]. All or nothing is refused before anything is written: a list whose path now holds another folder's list
+    (a folder renamed, another made at its old path), whose folder's list now lives elsewhere, or whose key another
+    list holds now. Then every list's lock is taken (each up to `wait`, else Busy, nothing written), before() runs
+    (the before-restore backup: nothing is saved between it and the restore), and each list is put back: its archive
+    under a new name first, synced, then the list naming it, with a revision past the one it replaces and its next
+    number never lower (a key is never given twice). The old archive file is left for readers of the old list."""
+    lists = [(name, json.loads(raw), arch) for name, raw, arch in entries]
+    now = {os.path.basename(p): read_list(p) for p in list_paths()}
+    now = {n: d for n, d in now.items() if is_task_list(d)}
+    for name, d, _ in lists:
+        if not is_task_list(d):
+            raise Fail(f"{name} in the backup isn't a task list. Nothing was restored.")
+        here = now.get(name)
+        if here is not None and not _same_list(d, here):
+            raise Fail(f"{name} now holds another folder's task list ({here['folder']}), not {d['folder']}'s. "
+                       "Nothing was restored.")
+        for other, o in now.items():
+            if other == name:
+                continue
+            if _same_list(d, o):
+                raise Fail(f"{d['folder']}'s task list is now {other}, not {name} (its folder moved?). Nothing was "
+                           "restored.")
+            if d.get("prefix") and o.get("prefix") == d["prefix"]:
+                raise Fail(f"Another task list ({o['folder']}) has the key {d['prefix']} now. Nothing was restored.")
+    with ExitStack() as held:
+        for name, _, _ in sorted(lists, key=lambda x: x[0]):
+            lk = held.enter_context(durable.Lock(lock_path(os.path.join(STORE, name)), wait=0, read_only=True))
+            if not lk.writable:
+                raise Fail(f"Can't restore: {STORE} is read-only. Nothing was restored.")
+            if not lk.held and not lk.take(wait):
+                raise Busy(f"Not restored: the task list {name} is busy (held for over {wait:g} s). Nothing was "
+                           "restored. Try again in a minute.")
+        kept = before()
+        for name, d, arch in lists:
+            path = os.path.join(STORE, name)
+            cur = read_list(path)
+            cur = cur if is_task_list(cur) else {}
+            revs = [x.get("revision") for x in (d, cur)]
+            d["revision"] = max([r for r in revs if type(r) is int] or [0]) + 1
+            d["operation_id"] = uuid.uuid4().hex
+            nexts = [x.get("next") for x in (d, cur)] + [t.get("id") + 1 for t in cur.get("tasks") or []
+                                                        if isinstance(t, dict) and type(t.get("id")) is int]
+            d["next"] = max([n for n in nexts if type(n) is int] or [1])
+            if arch:
+                fresh = f".archive-{uuid.uuid4().hex[:12]}.jsonl"
+                durable.write(os.path.join(STORE, fresh), arch[1].decode("utf-8"), sync=True)
+                d["archive"] = fresh
+            try:
+                durable.replace(path, json.dumps(d, separators=(",", ":")) + "\n", sync_top(path))
+            except durable.Failed as e:
+                why = e.err.strerror or str(e.err)
+                if e.replaced:
+                    raise durable.NotConfirmed(f"Restore not confirmed: the task list {name} was put back but couldn't "
+                                               f"be confirmed on disk ({why}). The lists as they were are backup {kept}.",
+                                               d["revision"], d["operation_id"])
+                raise durable.NotSaved(f"Not restored: the task list {name} couldn't be written ({why}); it is as it "
+                                       f"was. Lists put back before it stay so; the lists as they were are backup "
+                                       f"{kept}.")
+    return kept
 
 
 def sync_top(path):

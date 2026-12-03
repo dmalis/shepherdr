@@ -166,4 +166,5 @@ def archive(task_id, storage=None, by="you"):
         from . import owner
         if owner.client():
             return owner.write("/v1/archive", {"id": task_id, "by": by})["task"]
-    return change(task_id, lambda t: set_archived(t, by), storage)
+    from .task_changes import Change
+    return change(task_id, Change("archived", by=by), storage)

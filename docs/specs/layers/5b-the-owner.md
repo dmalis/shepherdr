@@ -96,12 +96,25 @@ them before the writes would make the owner a second writer beside the CLI's. Th
   listed. The 7 newest are kept.
 - **When:** the owner's round (`owner.keep`) takes one when the newest is a day old (`backups.daily`); one that
   fails is said in its terminal and the round goes on. Behind the switch.
-- **Restore** (`shepherdr-task restore <name>`, `shepherdr-task backups` lists them): every file checked against its
-  manifest first (a damaged backup restores nothing); the store as it is now kept as a backup of its own
-  (`before-restore`, so a restore is undone by restoring that one); each list put back under its lock with a
-  revision past the one it replaces, then its archive (`store.restore_list`). A list made after the backup stays as
-  it is; `.task-keys` is never put back (a prefix claimed since stays claimed). With the switch on it is the owner's
-  write (`task_store.restore`). Part 3 makes it a developer's command.
+- **Whole or refused:** a list or a named archive that can't be read fails the backup (said in the owner's
+  terminal), and nothing older is pruned: a copy missing a list never pushes the last whole one out.
+- **Restore** (`shepherdr-task restore <name>`, `shepherdr-task backups` lists them), all or nothing refused before
+  any write:
+  - every file checked against its manifest (a damaged backup restores nothing);
+  - each list against the store now (`store.restore_lists`): a path that holds another folder's list now (a folder
+    renamed, another made at its old path), a folder's list that moved, or a key another list holds, each refuse
+    the whole restore with words;
+  - then every list's lock is taken, the store as it is then kept as a backup of its own (`before-restore`, so a
+    restore is undone by restoring that one, and nothing is saved between the two), and each list put back: its
+    archive under a new name first, synced, then the list naming it, with a revision past the one it replaces and
+    its next number never lower (a key is never given twice). The old archive file stays for a reader of the list
+    before.
+  - A list made after the backup stays as it is; `.task-keys` is never put back (a prefix claimed since stays
+    claimed). With the switch on it is the owner's write (`task_store.restore`).
+  - **The person's only** (`backups.person_only`): refused from an agent's terminal by its process ancestry
+    (`caller.agent_caller`, fail closed), in the CLI and again in the owner by its caller's pid from the kernel.
+    Part 3's `caller()` replaces it (and with it the developer's own Herdr shell counts as theirs, #844's
+    must-keep; until then a restore is run from a terminal outside Herdr).
 
 ## Left for the wiring task
 

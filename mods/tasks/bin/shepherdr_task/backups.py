@@ -5,10 +5,15 @@
   SHA-256. Written as `<name>.partial` and renamed into place once whole and synced: a copy cut short is never listed.
   The KEEP newest are kept.
 - daily(): the owner's round takes one when the newest is a day old (behind the switch `task-owner`).
-- restore(name): each file checked against its manifest first (a damaged backup restores nothing), then the store as
-  it is now taken as a backup of its own ("before-restore", so a restore can be undone), then each list put back
-  under its lock (store.restore_list). A list made after the backup is left as it is. Run by the owner when its
-  switch is on (task_store.restore); the keys file (.task-keys) is never put back: a prefix claimed since stays claimed.
+- restore(name): each file checked against its manifest first (a damaged backup restores nothing), and each list
+  against the store now (store.restore_lists: a path that holds another folder's list now, a folder's list that
+  moved, a key another list holds, each refuse the whole restore); then every list's lock taken, the store as it is
+  then kept as a backup of its own ("before-restore", so a restore can be undone, with nothing saved in between),
+  and each list put back. A list made after the backup is left as it is; a task number is never given twice. Run by
+  the owner when its switch is on (task_store.restore); the keys file (.task-keys) is never put back: a prefix
+  claimed since stays claimed.
+- The person's only (person_only): refused from an agent's terminal, by its process ancestry (caller.agent_caller,
+  fail closed), in the CLI and again in the owner by its caller's pid. Part 3's caller() replaces it.
 """
 
 import hashlib
@@ -95,6 +100,17 @@ def daily(clock=time.time):
     return take("daily", clock) if due(clock) else None
 
 
+def person_only(pid=None):
+    """Why a restore is refused here (an agent's terminal, or a caller whose processes can't be read), or None for the
+    person's own: this process's ancestry, or the process pid's (the owner's caller, from the kernel)."""
+    from .caller import agent_caller, chain
+    if pid is None:
+        why = agent_caller()
+    else:
+        why = agent_caller(env={}, procs=chain(pid=pid))
+    return f"A restore is the person's own, and {why}. Nothing was restored." if why else None
+
+
 def restore(name):
     """The store put back as backup `name` was -> {"restored": [list names], "kept": the before-restore backup}."""
     folder = os.path.join(where(), os.path.basename(name or ""))
@@ -111,9 +127,7 @@ def restore(name):
             raise Fail(f"Backup {name} is missing {fname} ({e.strerror or e}). Nothing was restored.")
         if _sha(raws[fname]) != sha:
             raise Fail(f"Backup {name} is damaged: {fname} doesn't match its checksum. Nothing was restored.")
-    kept = take("before-restore")
-    done = []
-    for lname, aname in (m.get("lists") or {}).items():
-        store.restore_list(lname, raws[lname], (aname, raws[aname]) if aname else None)
-        done.append(lname)
-    return {"restored": done, "kept": kept}
+    entries = [(lname, raws[lname], (aname, raws[aname]) if aname else None)
+               for lname, aname in (m.get("lists") or {}).items()]
+    kept = store.restore_lists(entries, lambda: take("before-restore"))
+    return {"restored": [e[0] for e in entries], "kept": kept}

@@ -38,9 +38,9 @@ def learned(s, t, changes):
     if not owner.client():
         return
     for name, kw in changes:
-        try:
-            change(s.ref(t), Change(name, **kw))
-        except (Fail, durable.SaveError):
+        try:   # as the "try" read: never waits on a busy list; a save not confirmed is said
+            change(s.ref(t), Change(name, **kw), wait=0)
+        except (Fail, durable.NotSaved):
             return
 
 
@@ -345,7 +345,11 @@ def cmd_backups(args):
 def cmd_restore(args):
     """Every task list put back as a backup kept it (shepherdr-task backups lists them). The store as it is now is kept
     as a backup first, so a restore can be undone by restoring that one."""
+    from .backups import person_only
     from .task_store import restore
+    no = person_only()
+    if no:
+        raise Fail(no)
     got = restore(args.name)
     say(args, got, f"Restored {len(got['restored'])} task lists from {args.name}. The lists as they were just before "
                    f"are kept as backup {got['kept']} (shepherdr-task restore {got['kept']} puts them back).")

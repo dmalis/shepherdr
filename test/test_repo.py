@@ -2439,7 +2439,7 @@ class OwnerGuard(unittest.TestCase):
 
     def test_only_the_backups_put_the_store_back(self):
         bad = [f for f, text in self.files() if f not in ("backups.py", "store.py")
-               and re.search(r"\brestore_list\(|\bbackup_files\(", text)]
+               and re.search(r"\brestore_lists\(|\bbackup_files\(", text)]
         self.assertEqual(bad, [], "the store is backed up and put back only by backups.py")
 
 

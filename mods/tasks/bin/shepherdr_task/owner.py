@@ -158,7 +158,7 @@ REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 40
 BODY_MAX = 1 << 20      # bytes: a change's arguments (a status line, a session) are small
 
 
-def answer(srv, method, target, body=None):
+def answer(srv, method, target, body=None, who=None):
     """(status, body) for one request: the API's routes, read from memory; a write saved through the store (part 2).
     A refusal is 400 with its words; a busy list 409; a save that failed or wasn't confirmed 500 with "saved"."""
     from . import durable, task_store
@@ -182,6 +182,9 @@ def answer(srv, method, target, body=None):
                                                    wait=task_store.CHANGE_WAIT if wait is None else float(wait))}
         if method == "POST" and url.path == "/v1/restore":
             from . import backups
+            no = backups.person_only(who[0] if who else -1)
+            if no:
+                return 403, {"error": no}
             return 200, backups.restore(str(body.get("name") or ""))
         if method == "POST" and url.path == "/v1/archive":
             return 200, {"task": task_store.archive(str(body.get("id") or ""), storage=memory,
@@ -246,7 +249,7 @@ class Server:
             else:
                 body = json.loads(await asyncio.wait_for(reader.readexactly(size), 10)) if size else None
                 try:
-                    status, body = await self.loop.run_in_executor(None, answer, self, method, target, body)
+                    status, body = await self.loop.run_in_executor(None, answer, self, method, target, body, who)
                 except Exception as e:  # the owner goes on
                     status, body = 500, {"error": f"{type(e).__name__}: {e}"}
             self.served += 1
