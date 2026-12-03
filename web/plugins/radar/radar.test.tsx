@@ -67,7 +67,7 @@ test('off for every real user and not in their Settings › Plugins: only the de
   expect(withSettings({ plugins_on: ['radar'] }, () => offPlugins())).toContain('radar')
   // Settings › Plugins lists only the rest, and no switch can turn it on
   const next = readFileSync(join(root, 'service', 'next.ts'), 'utf8')
-  expect(next).toContain('plugins: PLUGINS.filter((p) => !p.demo).map(')
+  expect(next).toContain('plugins: PLUGINS.filter((p) => !p.demo && !p.hidden).map(')
   expect(() => withSettings({}, () => setConfig('all', 'plugin.radar', true))).toThrow('only the demo shows it')
   // the real service never sends a Radar day: no service file names it
   expect(readFileSync(join(root, 'service', 'main.ts'), 'utf8')).not.toContain('radar')

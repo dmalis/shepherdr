@@ -36,8 +36,11 @@ import { sourcesOf, type Read as EffectiveRead } from "./effective.ts";  // laye
 export const LAYER_12 = "conversations";
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
- *  (web/demo) shows it, a prototype: always off here, and not in Settings › Plugins, so it can't be switched on */
-export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault?: boolean; demo?: boolean; about?: string }[] = [
+ *  (web/demo) shows it, a prototype: always off here, and not in Settings › Plugins, so it can't be switched on.
+ *  hidden: a layer's switch its switch-on step turns on (everywhere.plugins_on), not listed in Settings › Plugins.
+ *  Every switch read from plugins_on is declared here, so the snapshot's `off` and a plugin toggle both know it
+ *  (test_repo.LayerSwitches): a toggle keeps in plugins_on only what this list declares */
+export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault?: boolean; demo?: boolean; hidden?: boolean; about?: string }[] = [
   { id: "tasks", name: "Tasks", always: true }, { id: "artifacts", name: "Artifacts", always: true }, { id: "terminal", name: "Terminal" },
   { id: "screens", name: "Screens" }, { id: "voice", name: "Voice" }, { id: "schedules", name: "Schedules" }, { id: "reactions", name: "Reactions" },
   { id: "recaps", name: "Recaps" }, { id: "mcp-apps", name: "MCP Apps" },
@@ -71,6 +74,14 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // core rebuild layer 11 (docs/specs/layers/11-guards-and-prompts.md): the guard's one decision, read by each agent's
   // guard folder at its next start (shepherdr_task/guard.py); off, the guard's own rules decide alone
   { id: "guard-intent", name: "Guard reads what a command means", offByDefault: true, about: "Agents' guard judges what a command does, not its exact words. It keeps agents from typing into a trust, permission or sign-in prompt, or an agent's own menu, on Shepherdr's own session (not yet the Herdr app's). It no longer takes an Assistant's word that you asked for hc, systemctl, launchctl, pkill or shepherdr commands that would stop, restart, update or reconfigure the live Shepherdr; a kill by process number or a copy over the live install still takes it, for now. Applies to agents started after you switch it. Off, the guard works as before." },
+  // core rebuild layer 10 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): who may settle a need, read from the
+  // switches at that moment. Its id is what authority.py, settings-safe.ts BOUNDARY and needs.ts SETTLEMENT read (Everywhere's
+  // plugins_on); listed here so the snapshot's `off` carries it to the readers (the tray, voice, Radar) and it can be switched
+  { id: "settlement", name: "Settlement", offByDefault: true, about: "Only who may decide a question can answer it, read from your switches at that moment, and Needs you, voice and the phone list only what is yours. Off, answers and Needs you work as before." },
+  // core rebuild layers 5 and 5b (docs/specs/layers/5-the-task-store.md, 5b-the-owner.md): read by shepherdr-task only
+  // (store.py ARCHIVE_SWITCH, owner.py SWITCH); declared so a Settings toggle no longer drops them from plugins_on
+  { id: "task-archive", name: "Task archive", offByDefault: true, hidden: true },
+  { id: "task-owner", name: "Task owner", offByDefault: true, hidden: true },
   { id: "outbox", name: "Messages kept as records", offByDefault: true, about: "Keeps each question a task asks its Assistant as a record with its delivery state, so its worker sees whether it reached the Assistant, or why not yet. Off, questions are told as before; ones kept while it was on still show their state." },
 ];
 
@@ -318,7 +329,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     all, spaces, repos,
     ...(eff ? { settingsRead: { ...(eff.loading ? { loading: true as const } : {}), ...(eff.stale ? { stale: eff.stale } : {}) } } : {}),
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
-    plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
+    plugins: PLUGINS.filter((p) => !p.demo && !p.hidden).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'
@@ -340,6 +351,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     const id = key.slice(7);
     if (!PLUGINS.some((p) => p.id === id && !p.always)) throw new Error("That plugin is always on.");
     if (PLUGINS.some((p) => p.id === id && p.demo)) throw new Error("That plugin is a prototype: only the demo shows it.");
+    if (PLUGINS.some((p) => p.id === id && p.hidden)) throw new Error("That switch is turned on by its layer's switch-on step, not here.");
     const e = (next.everywhere ??= {});
     const off = new Set<string>(Array.isArray(e.plugins_off) ? e.plugins_off : []), on = new Set<string>(Array.isArray(e.plugins_on) ? e.plugins_on : []);
     if (value) { off.delete(id); on.add(id); } else { off.add(id); on.delete(id); }

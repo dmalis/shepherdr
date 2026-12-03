@@ -222,3 +222,22 @@ test("the projection is pure and stable: the same facts give the same ids, oldes
   expect(a).toEqual([`review:SHOP-7:${NOW - 9 * min}`, "need:SHOP-8/worker:q8"]);
   expect(projectAttention(s as any, NOW + 5 * min).actions.map((x) => x.id)).toEqual(a);
 });
+
+// layer 10c part 2 (#834): with the switch settlement on, the owners are Needs', set once where the snapshot's
+// attention is built, so every surface counts what Needs gives the developer, and they still agree
+test("settlement on: a landing decision of its Assistant's leaves every surface at once; a card of the developer's stays", () => {
+  const landing = task("SHOP-3", "p:box:shop", { status: "ready", needsAt: NOW - 20 * min, branch: "task/shop-3",
+    waitsWhy: "Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base." });
+  const asking = task("SHOP-4", "p:box:shop");
+  const day = (off: string[]) => snapOf({ off, tasks: [landing, asking],
+    needs: [{ id: "q1", chat: "SHOP-4/worker", place: "p:box:shop", task: "SHOP-4", at: NOW - 3 * min, question: q("q1") }] });
+  // off: today, the landing decision is the developer's Ready card too
+  const off = surfaces(day(["settlement"]));
+  expect(off.count).toBe(2);
+  // on: only the card is theirs, on the count, the list, the badge, the glance feed, the rows and the pushes alike
+  const on = surfaces(day([]));
+  agree(on, 1);
+  expect(attentionOf(on.snap).actions.filter((a) => a.owner === "you").map((a) => a.id)).toEqual(["need:SHOP-4/worker:q1"]);
+  // the landing task's row reads its lead action as Shepherdr's
+  expect(on.snap.tasks.find((t: any) => t.id === "SHOP-3")?.action?.owner).toBe("shepherdr");
+});

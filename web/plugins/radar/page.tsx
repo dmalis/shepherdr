@@ -16,7 +16,7 @@ import { PaneFrame } from '@client/App.tsx'
 import { Btn, cx, Empty, Hd, I, IB } from '@client/ui.tsx'
 import { clearPress } from '@client/pending.ts'
 import { NeedsCount, openNeeds } from '@client/needs-count.tsx'
-import { attentionOf } from '@shared/attention.ts'
+import { attentionNow } from '@shared/needs.ts'
 import type { IconName } from '@client/icons.ts'
 import type { Snapshot } from '@shared/types.ts'
 import { liveOf, radarNeeds, radarOf, scopeHere, scopeName } from './row.tsx'
@@ -443,7 +443,7 @@ function Detail({ i, c, narrow }: { i: RadarItem; c: Ctx; narrow: boolean }) {
   const p = projectOf(c, i.project)
   const red = needsYou(i, c.live)
   // the card where it waits: the app's own link to it, as a tap in Needs you opens it
-  const need = red ? attentionOf(c.snap).actions.find((a) => a.card === i.needs!.card) : undefined
+  const need = red ? attentionNow(c.snap).actions.find((a) => a.card === i.needs!.card) : undefined
   const [all, setAll] = useState(false)
   const shown = (all ? i.sightings : i.sightings?.slice(0, 5)) ?? []
   const change = (patch: Partial<RadarItem>, words: string, undo = true) => {

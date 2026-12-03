@@ -122,6 +122,19 @@ class WhoMaySettle(Base):
         self.settings({"decides": "assistant", "review_not_green": "decides"})
         self.assertEqual(self.answer(t)["state"], "closed")
 
+    def test_a_landing_request_is_its_assistants_whatever_who_decides_says(self):
+        """10c part 2's review blocker: a landing decision request (landing.ask_fields: `review: landing`, `landing`
+        its head) is no review decision: Merge decides a landing (landing.py's gates), so its own Assistant settles it
+        with Who decides at the developer, and still when Who decides changes while it is open. Needs' readers show it
+        as the Assistant's (needs.ts: a wait), so the two never disagree."""
+        t = task()
+        t["ask"].update({"by": "herdr", "review": "landing", "landing": "4c1d2e8"})
+        self.settings({"decides": "person", "review_not_green": "decides"})
+        self.assertEqual(settlement.need_of(t, "w1", "shop"), [{"source": "wait", "space": "shop"}])
+        self.settings({"decides": "assistant", "review_not_green": "decides"})
+        self.settings({"decides": "person", "review_not_green": "decides"})
+        self.assertEqual(self.answer(t)["state"], "closed")
+
     def test_handed_up_it_is_still_the_assistants_to_settle(self):
         self.assertEqual(self.answer(task(up=True))["state"], "closed")
 

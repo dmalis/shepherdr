@@ -8,7 +8,7 @@
 import { getState, setUI, useUI } from '@client/kernel.ts'
 import { Cnt, Row } from '@client/ui.tsx'
 import { NeedsCount, openNeeds } from '@client/needs-count.tsx'
-import { attentionOf } from '@shared/attention.ts'
+import { attentionNow } from '@shared/needs.ts'
 import { needsItems } from '@shared/needs-open.ts'
 import { isEverything, placeOf, spaceName } from '@shared/view.ts'
 import type { Snapshot } from '@shared/types.ts'
@@ -21,7 +21,7 @@ export const radarOf = (snap: Snapshot | null | undefined) => (snap as (Snapshot
 
 /** the Triage cards that still ask the person (their data-card), and the answers the demo's service kept */
 export function liveOf(snap: Snapshot): Live {
-  const cards = new Set(attentionOf(snap).actions.filter((a) => a.kind === 'triage' && a.owner === 'you' && a.card).map((a) => a.card!))
+  const cards = new Set(attentionNow(snap).actions.filter((a) => a.kind === 'triage' && a.owner === 'you' && a.card).map((a) => a.card!))
   return { cards, answers: radarOf(snap)?.answers ?? {} }
 }
 

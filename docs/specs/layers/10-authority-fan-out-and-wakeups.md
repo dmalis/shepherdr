@@ -16,8 +16,8 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 |---|---|---|---|
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
 | **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
-| **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows, the switch-on proof | 9b, 10b | part 1: #979; part 2: beside 10d |
-| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: this pull request (the seam, setting news, reconciliation, 8i, the two-core proof); part 2 next |
+| **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows. Part 3: the readers' shadows and the pinned card, live | 9b, 10b | part 1: #979; part 2: this pull request; part 3 next |
+| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2 next |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
 and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
@@ -346,6 +346,65 @@ asker with the Assistant down: the closing is the store's, to the worker, pendin
   settle too; today it closes the task lists' records only, after each covered question was answered through settle.
   A wait Shepherdr clears (`overrides.settle_stale`, a hold gone) closes its stored question by reconciliation.
 
+## Part 10c, part 2: the readers through needsOf
+
+Cut with the Assistant (2026-12-03): this part moves the readers; #928's project-setting request runs as its own task;
+the live switch-on proof (every open wait migrated and answerable once on a populated copy, the readers' shadows clean,
+an answer reaching its asker with the Assistant down, with 10b's synced revocation and the Stable peer's fence on two
+throwaway cores) is part 3, after part 1 (#979) lands. Behind the layer's switch, `settlement` (off): **off, every
+reader is as before** (`needs-readers.test.ts`, "switched off").
+
+- **The switch reaches the readers in the snapshot.** `settlement` is now in `service/next.ts` `PLUGINS` (off by
+  default, Settings › Plugins), so the snapshot's `off` carries it as it carries every switch, and the service's own
+  readers read the same snapshot. Its rule is the one `authority.on` and `settings-safe.ts` `boundaryOn` read:
+  Everywhere's `plugins_on` has it and `plugins_off` doesn't. `needs.ts` `settlementOn(snap)`: no `off` list (a test, an
+  older service) reads as off.
+- **Needs' owners, set once: `needs.ts` `ownedByNeeds`.** Today's actions with each owner read from Needs: the
+  developer's exactly when a Level 2 need came from that action (`needsOf` keeps, inside, which action each need came
+  from). With the switch on, the service sets them where it builds the snapshot's attention (`service/attention.ts`
+  `attend`), so every count, the app badge, toasts, voice's tools, the glance feed and what may push read the same
+  owners and still agree (the Assistant's answer, 2026-12-03: the badge must never say 1 while the tray says 0). So
+  Needs you lists only what the rule gives the developer (#965's merged rule kept: a wait on an Assistant, another task
+  or a process is never theirs). Reading them again moves nothing (proven on every demo day).
+- **One door for the named readers: `attentionNow(snap, now)`.** Off: today's
+  attention, the same object. On: `ownedByNeeds`, so a reader is right on a snapshot the service didn't build too (the
+  page's own projection, a test).
+- **The readers:** the tray (`needs-you.ts` `needsYou` and `waitsOnPerson`, read by the glance feed and the chat's
+  wait-owner and news rows) reads the service's attention, which carries Needs' owners already: it is on the first
+  screen, and the door would bring the rule table there (6 kB over the first screen's budget; turned down). What
+  reaches a device and the glance feed's Ready rows (`service/push.ts` `alertsOf`), voice (`service/voice-hear.ts`
+  `needsNow`) and Radar (`radar/row.tsx` `liveOf`, `page.tsx`'s card link, a later part) read through the door.
+- **Chosen:** keep the readers on today's `Action` (its card, words, keys and links as the app draws them) and move
+  only whose it is. **Turned down:** drawing the readers from `NeedRecord`, which would change every key the push
+  ledger, phone tags and glance items hang on in the same step; and reading the switch on the service only, which
+  would leave Radar and the chat rows on today's answer.
+- **The shadow:** `needs-compare.ts` `compareOwners(snap)`: each action whose owner Needs reads differently, with its
+  named fix (`words-raise-nothing`, `landing-is-the-assistants`); one with no name fails its test. Every demo day: each
+  reader's items that differ belong to those actions, and each is named.
+- **The pinned card:** with the switch on, a question card and an Assistant's typed ask stay in the tray however much
+  talk comes after, and with the Assistant stopped, until their record goes (`needs-readers.test.ts`).
+- **The guard** (`test_repo.NeedsReadersGuard`): the readers above never call `attentionOf`, `yours` or
+  `projectAttention`, nor read `.attention.actions`: whose an action is comes only through the door.
+- **Every switch in one list** (the developer's ask, 2026-12-03): each switch read from `plugins_on` is declared in
+  `PLUGINS`, the list the service (`pluginOn`, a Settings toggle) and the page (`off`) both read; `task-archive` and
+  `task-owner` as `hidden` (not listed in Settings › Plugins, turned on by their switch-on step). Found doing it: a
+  Settings toggle of any plugin dropped from `plugins_on` every id `PLUGINS` didn't declare, so it switched those layers
+  off unseen (`task-archive`, `task-owner`, and `settlement` before this part). No page reader of `off` acted on a switch
+  that was really off: the page reads it only for its web plugins, all declared. The guard: `test_repo.LayerSwitches`,
+  with a test that a missing switch is seen.
+- **From the review round (its blocker):** part 1's `settlement.need_of` read a landing decision request (its `review:
+  landing` mark, landing.ask_fields) as a review decision, so with Who decides at the developer `may_settle` refused its
+  own Assistant while the readers showed it as the Assistant's. A landing request is a wait, as part 1's note says
+  (Merge decides a landing): fixed in `need_of`, tested with Who decides changed while it is open
+  (`test_settlement.WhoMaySettle.test_a_landing_request_is_its_assistants_whatever_who_decides_says`). The demo's day
+  lists `settlement` as off, as the service does. Below the bar, for part 3 or Needs' step 2: a landing task that
+  leaves Needs you shows in the web app under Working still saying "Ready for review", and the glance feed drops it
+  (it shows only work and merging rows): it should say who it waits on and since when (#965); the shadows read
+  `needsYou`, not the chat's question tray (`openQuestions`), and not the glance feed's removals.
+- **Not moved here:** the Tasks panel's counts, groups and badge read the service's attention, so they follow the
+  owners it sets; they are not yet drawn from `needsOf`'s records (one need per hold, a hand-up counted once:
+  `compareWithToday`'s other fixes), which is Needs' step 2.
+
 ## Part 10d, part 1: the first send through fan_out, reconciliation, 8i and the two-core proof
 
 Cut in two (the Assistant's answer, 2026-12-03): this part builds the live seam and its first send, keyed
@@ -474,10 +533,10 @@ the Assistant down on a real service (proven on the store in `test_settlement`).
 | Edge case 6: quiet tests and builds keep their protection in the stall table | 10d |
 | The developer's words on workers and the Assistant (#834, 2026-12-02): a worker's question goes to its Assistant first, a worker never addresses the developer, the developer may be brought to a worker by the Assistant | The contract's `staff-never-to-developer` (layer 2); `may_settle` refuses staff; being brought to a worker: 10c's answer paths |
 | Who decides covers what it covers; an Assistant may set a task's Review, rounds and proof, listed on the Start card and hand-in; #920's items | `may_settle` reads Who decides live; who may set Review, rounds and proof on one authority record, with #920's must-keeps: 10b part 2 (`authority.may_set`, `test/test_assistant_decides.py`); the reviewer-fallback items: layer 13 |
-| #928's project-setting request under Needs you | 10c part 2, with the readers (an `override` need, row 1: `developer-only` in the rule already) |
+| #928's project-setting request under Needs you | Its own task, beside 10c part 2 (an `override` need, row 1: `developer-only` in the rule already) |
 | #883's must-keeps (Needs you holds only what is the developer's; the hand-up group's take-back) | Unchanged: their tests pass as they are (the switch off); the landing answer goes through `settle` in 10c part 1, Needs you's reader in part 2, the take-back with the hand-up card's record in 10d |
 | Proof: the settle under a revocation, the synced revocation, the Stable peer's fence, the crash between save and copy, the keeper's stale whole file | 10b |
-| Proof: the cutover (every open wait migrated and answerable once, the readers' shadows clean, a card pinned until answered, an answer reaching its asker with the Assistant down) | 10c: the migration, answerable once, and the answer to its asker in part 1 (`test_settlement`); the readers' shadows and the pinned card in part 2 |
+| Proof: the cutover (every open wait migrated and answerable once, the readers' shadows clean, a card pinned until answered, an answer reaching its asker with the Assistant down) | 10c: the migration, answerable once, and the answer to its asker in part 1 (`test_settlement`); the readers' shadows and the pinned card in part 2 (`needs-readers.test.ts`); the whole cutover live on two throwaway cores in part 3 |
 | Proof: one answer wakes every eligible recipient, a dropped wake recovered by the sweep and counted, the budget table on a recorded day; numbers | 10d |
 
 ## Part 10c: a project setting's request (#928)

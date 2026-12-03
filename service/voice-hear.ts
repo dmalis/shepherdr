@@ -7,7 +7,7 @@ import type { Snapshot } from "../web/shared/types.ts";
 import { spaceLabel } from "../web/shared/view.ts";
 import * as V from "../core/voice.js";
 import { askWords, chatName, screenChat, type Where } from "./voice-tools.ts";
-import { attentionOf } from "../web/shared/attention.ts";
+import { attentionNow } from "../web/shared/needs.ts";
 
 const { replyLine, statusLine, needLine, batchLines } = V as any;
 
@@ -45,7 +45,8 @@ export function needsNow(snap: Snapshot): Map<string, { text: string; chat?: str
   // fork Needs you 5/6: only what is the person's (web/shared/attention.ts): a wait Shepherdr handles first (an inferred
   // wait, an error or limit stop) is not said until it is theirs. One kept from a machine that can't be read now is
   // listed (stale) but not said: it isn't new, and once the machine is back, one said before isn't said again
-  const mine = attentionOf(snap).actions.filter((a) => a.owner === "you");
+  // layer 10c part 2: through the readers' door (with settlement on, the owners Needs gives)
+  const mine = attentionNow(snap).actions.filter((a) => a.owner === "you");
   const tasks = new Map(snap.tasks.map((t) => [t.id, t]));
   const held = (a: { stale?: string }) => (a.stale ? { stale: true as const } : {});
   const stopped = new Set<string>();

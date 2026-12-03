@@ -11,6 +11,9 @@
 // rows, counts or badges here. Each leaves at the same moment everywhere: answered (its need goes), its alert over (its
 // agent ended, its task done, 15 minutes old while its task does not wait on you, or its machine's memory back).
 import { notifyOf } from './alerts.ts'
+// Layer 10c part 2: with the switch settlement on, the service's snapshot already carries Needs' owners (service/
+// attention.ts attend, web/shared/needs.ts ownedByNeeds), so the tray and the glance feed read them here through
+// today's attention. Turned down: Needs' door here (attentionNow), which put the rule table on the first screen (budget).
 import { ALERT_FRESH_MS, alertStands, alertWhat, attentionOf, holds, taskAlerts, yours, type Action, type Alert } from './attention.ts'
 import type { Need, Place, Snapshot } from './types.ts'
 

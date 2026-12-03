@@ -50,7 +50,7 @@ import { caseCookie, caseOf, keepCase } from './keep-case.ts'
 import { sandboxPage } from '../../service/mcp-apps.ts'
 import { cspOf } from '../../service/mcp/records.ts'
 import { loopbackLink, notRunning } from '../../service/local-pages.ts'
-import { VIEW_ID } from './data.ts'
+import { DEMO_OFF, VIEW_ID } from './data.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
 import { lostWords } from '../shared/hand-up-answer.ts'
@@ -703,7 +703,7 @@ const listening = Bun.serve<Sock['data'], never>({
       }
     }
     if (path.startsWith('/demo/local-page')) return new Response('<!doctype html><meta name="viewport" content="width=device-width"><title>Workbench</title><h1 style="font:600 20px system-ui;margin:24px">Workbench · Waiting for you</h1>', { headers: { 'content-type': 'text/html' } })
-    if (path === '/api/me') return Response.json({ login: 'sam', off: [] })
+    if (path === '/api/me') return Response.json({ login: 'sam', off: DEMO_OFF })
     // fork Needs you 4/6: a late tap on an alert says what came of it (here: each closed one was answered)
     if (path === '/api/outcome') return Response.json({ id: url.searchParams.get('action') ?? '', outcome: 'answered', at: Date.now(), what: 'Run the search migration now?', task: 'SHOP-12' })
     // the bell's list (fork #37): read on one page, read on all; and the devices that get alerts
