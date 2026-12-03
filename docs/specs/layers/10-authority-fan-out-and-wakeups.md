@@ -17,7 +17,7 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
 | **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
 | **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows. Part 3: the readers' shadows and the pinned card, live | 9b, 10b | part 1: #979; part 2: #982; part 3 next |
-| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2: #986 (part 1's review items); part 3: this pull request (the task's own conversation, heads-ups, a setting keyed by its own change); part 4 next (below) |
+| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2: #986 (part 1's review items); part 3: #988 (the task's own conversation, heads-ups, a setting keyed by its own change); part 4: #990 (part 3's review items, the hand-up card); part 5: this pull request (part 4's review items, the hand-up's covers); part 6 next: stalls and the sweep (below) |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
 and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
@@ -785,6 +785,71 @@ and `outbox.take_back` only in `settlement.py`; `outbox.holds` only in `heads_up
 - The token rules' filter, coalescing and references, the budget replay, and setting news riding on the next message
   (next-turn) with its proof; `changed_by` from layer 13.
 - From part 3's review: a start refused and then started in another space keeps the first record's sender and brief.
+
+## Part 10d, part 5: part 4's review items and the hand-up's covers
+
+Cut again (the Assistant's answer, 2026-12-03): part 4's and part 3's review items, then the hand-up's covers; stalls,
+the sweep and their screen are part 6 (below, and on #834). Behind `settlement` (off), as parts 1 to 4: off, nothing
+here runs (`HandUpRecord.test_switched_off_records_nothing`, `test_task_conversation`'s switched-off cases).
+
+### Part 4's and part 3's review items
+
+- **The hand-up record's options are the card's own** (`settlement.record_hand_up`): its choices cleaned as the card
+  shows them (`hand_up.choices_of`: one line each, no repeats, no blanks), so the record never has an option the card
+  lacks. **A card with one choice** records it: the contract's hand-up options now take one or more
+  (`ask.schema.json`, a step in `protocol/fixtures/hand-up.json`), since its card always takes words too. Turned down:
+  the card's own "Answer in chat" as a second option (it is the words path, not a pick).
+- **A held heads-up whose collision clears is withdrawn** (`heads_up._withdrawn`, `fan_send.withdraw_open`): clean
+  again, or its task left Working, every heads-up record still owed on that task (held by a hold, or a paste that
+  failed) has its untried marks withdrawn, so the resume after never types a collision that is gone. A try made stays.
+  A store that can't be read keeps the heads-up on its task for the next pass.
+- **A start refused, then started with another brief or from another space, takes that launch's record**
+  (`task_conversation.record`): a record never tried (its gate refused the launch) is replaced by `task:<task>.2`
+  (`.3`, …): the same Assistant's supersedes its own; another space's withdraws the first by its own sender (only a
+  request's sender takes it back, and nothing of it reached anyone). A record tried already, or the same sender and
+  brief, stands. `current(ref)` names the newest, which a heads-up's `re` and the hold read follow. **Its typed mark
+  follows the switch and the launch** (`typed(ref, terminal, space, brief)`): only while `settlement` is on, and only
+  on the record whose sender and brief are that launch's.
+- Still a follow-up: a hold saved between the scan and the claim (check it in the claim's transaction once a live hold
+  command exists); a worker's question still names `task:<task>` after its task's record moved to `.2`
+  (`ask_outbox.question_of`).
+
+### The hand-up's covers
+
+- **Recorded:** `alert --task` covers each handed-up task's wait as its question (`question:<task>:<wait>`, recorded
+  first by `record_wait` if it wasn't, a carried one by its newest id), with any still open that its newest record
+  covered; one already settled, or asked in parts, is left out (the contract refuses covering it).
+- **Closed with its answer:** the developer's answer on each task's wait (the card's choice Herdr does on each wait,
+  `task-decide`) settles that question through settle, and the last one leaves the hand-up nothing open, so it is
+  taken back in that same write (`outbox.settle`); the card's take-back after finds it closed.
+- **A take-back gives its questions back** (`outbox.take_back(id, words, by)`): today's `--settled` gives each wait
+  back to the Assistant to answer, so the record is withdrawn (the Assistant's own `withdrawal:<id>`, which the
+  contract lets only that conversation's Assistant make, or the card's `taken-back:<id>` on its sender's behalf) and
+  every question it covers stays open. Turned down: settle's withdrawn, which answers each covered question with the
+  take-back's words (communication.md, "A hand-up that covers several questions") and would then refuse the
+  Assistant's own answer to its worker. That one fits once the developer's words reach the workers as the hand-up's
+  own answer, not as words in the Assistant's chat.
+
+### Proof
+
+`test_hand_up.HandUpRecord` (cleaned options, one choice, covers, the developer's answer on each task closing the
+hand-up, both take-backs giving the questions back, a settled question never covered), `test_fan_send.HeadsUps` (a
+held heads-up whose collision clears, one whose task left Working), `test_task_conversation` (a refused start then a
+new brief, then another space; typed only for its own launch and switched on), `test_protocol` and
+`bun test service/protocol` (the one-choice hand-up), `test_repo`.
+
+### Left for 10d, part 6 (also on #834)
+
+- **Stalls one per cause (8c), the stall display and the sweep's repair counts on screen, the tick's other rounds as
+  the sweep, every clock that drops, sends or closes removed:** one piece, with its UI (docs/design.md, the UI skills,
+  shots at 390 px and desktop, light and dark). What entangles it: a stall line today rides in `news.py`'s pass and
+  outbox beside every other line to an Assistant (`stall_of`, `late_wait`), the app's stall list is `stalls.py` and
+  `stall_history.py`, the queue's own stalls are `queue_stall.py`, and the rounds that would become the sweep are
+  `tick.py`'s and `automations.py`'s (its `stalled` event's 30-minute clock).
+- Hold and resume to a scope (8b) once a live hold command exists, with a held mark's cause for a hold; usage-limit
+  notices (8e), `project-at-rest` news (#696), reactions and switch offers.
+- The token rules' filter, coalescing and references, the budget replay, and setting news riding on the next message
+  (next-turn) with its proof; `changed_by` from layer 13.
 
 ## Part 10c: a project setting's request (#928)
 
