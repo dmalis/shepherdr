@@ -530,8 +530,8 @@ def news_pass(report, folder=None):
         to = coordinator_in(space)
         if not to:
             try:  # layer 7's outbox: a typed ask here is held, "no live Assistant reachable", visible to its worker
-                from .ask_wait import unreachable
-                unreachable(batch, now())
+                from .ask_outbox import unreachable
+                unreachable(batch)
             except Exception:  # never stops the news
                 pass
         k = hc_json("get", to) if to else None

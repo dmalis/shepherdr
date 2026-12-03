@@ -92,16 +92,24 @@ def _statements(sql):
 def migrate(db):
     """Applies each step this store hasn't had, each in its own transaction with its user_version: a step cut half way
     leaves the step before, and runs again whole next time. A store a newer Shepherdr wrote is refused."""
+    def newer(have):
+        return NotSaved(f"Not saved: the message store here was written by a newer Shepherdr (version {have}), so "
+                        "nothing was written to it. Update Shepherdr on this machine.")
     have = db.execute("pragma user_version").fetchone()[0]
     if have > len(MIGRATIONS):
-        raise NotSaved(f"Not saved: the message store here was written by a newer Shepherdr (version {have}), so "
-                       "nothing was written to it. Update Shepherdr on this machine.")
-    for n, step in enumerate(MIGRATIONS[have:], start=have + 1):
+        raise newer(have)
+    while have < len(MIGRATIONS):
         db.execute("begin immediate")
         try:
-            for s in _statements(step):
-                db.execute(s)
-            db.execute(f"pragma user_version = {n}")
+            # read again under the write lock: another process may have applied this step since
+            have = db.execute("pragma user_version").fetchone()[0]
+            if have > len(MIGRATIONS):
+                raise newer(have)
+            if have < len(MIGRATIONS):
+                for s in _statements(MIGRATIONS[have]):
+                    db.execute(s)
+                have += 1
+                db.execute(f"pragma user_version = {have}")
             db.execute("commit")
         except BaseException:
             db.execute("rollback")

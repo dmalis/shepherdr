@@ -1,0 +1,140 @@
+"""A worker's typed ask in layer 7's outbox (docs/specs/layers/7-alerts-then-the-outbox.md, "Part 2: the outbox"): the
+one real flow that records its messages there, behind the `outbox` switch. ask_wait.py keeps the ask's old path (its
+.asks-told.json) and asks this module for the outbox's side:
+
+- record(ask_id): the ask as a `question` from its worker to its space's Assistant, under its natural key.
+- typed(ask_id), starting(ask_id, to, space), unreachable(batch): its Assistant's mark moved (switch on).
+- told_at(ref, ask_id), held(ref, ask_id), starting_asks(): what the marks say, read whatever the switch says.
+- held_words(look): a held ask said with its cause and since when, for wait-for."""
+
+import re
+import time
+
+from . import durable, outbox
+from .protocol_gen import HeldCause, Kind, Mark
+
+
+def _ask_task(ask_id):
+    """(its task's key, the task, the ask record) of the ask with this id, from the task store, else None. An answered
+    ask a newer one replaced keeps its record on the newer one's `prev`."""
+    from . import task_store
+    for t in task_store.tasks(archived=True):
+        a = t.get("ask")
+        if not isinstance(a, dict):
+            continue
+        if a.get("id") == ask_id:
+            return t["ref"], t, a
+        if isinstance(a.get("prev"), dict) and a["prev"].get("id") == ask_id:
+            return t["ref"], t, a["prev"]
+    return None
+
+
+def message_id(ref, ask_id):
+    """The ask's question in the outbox: its natural key (communication.md, "The record")."""
+    return f"question:{ref}:{ask_id}"
+
+
+def _slug(label, taken):
+    s = re.sub(r"[^a-z0-9]+", "-", str(label).lower()).strip("-")[:36] or "choice"
+    out, n = s, 2
+    while out in taken:
+        out, n = f"{s}-{n}", n + 1
+    taken.add(out)
+    return out
+
+
+def record(ask_id):
+    """The ask recorded as a `question` from its worker to its space's Assistant, under its natural key, before its line
+    is typed -> its record, or None (switched off, or no task has it). The same ask recorded again is the same message:
+    ask records it after its save, and the news pass again before it tells it, so a crash between the task's save and
+    the row's commit is recorded once, by the next pass."""
+    if not outbox.on():
+        return None
+    got = _ask_task(ask_id)
+    if not got:
+        return None
+    ref, t, a = got
+    from .launch import default_space
+    from .settings import bare
+    q = " ".join(str(a.get("q") or "").split()) or "(no words)"
+    payload = {"need": "decision", "title": q[:300]}
+    choices = [str(c) for c in a.get("choices") or [] if str(c).strip()]
+    if 2 <= len(choices) <= 8:
+        taken = set()
+        payload["options"] = [{"id": _slug(c, taken), "label": c[:40], "changes": "not said by the asker"} for c in choices]
+    space = bare(t.get("space")) if t.get("space") else default_space()
+    return outbox.deliver(message_id(ref, ask_id), Kind.QUESTION.value, [f"assistant:{space}"], q, re=f"task:{ref}",
+                          sender=f"worker:{ref}", payload=payload, made=outbox.iso(int(a.get("at") or 0)))
+
+
+def _mark(ask_id, state, cause=None, evidence=None):
+    """The ask's question recorded (record) and its Assistant's mark moved. A move the outbox refuses (it went further
+    already) changes nothing; a write that didn't commit is said, and the mark stays as it was (not yet confirmed)."""
+    try:
+        rec = record(ask_id)
+        if rec is None:
+            return
+        outbox.mark(rec["id"], rec["envelope"]["to"][0], state, cause=cause, evidence=evidence)
+    except outbox.Refused:
+        pass
+    except durable.NotSaved as e:
+        from .ask_wait import say
+        say(f"Your question {ask_id}: its delivery wasn't recorded ({e}); it shows as not yet confirmed.")
+
+
+def typed(ask_id):
+    """Its line went into its Assistant's terminal."""
+    _mark(ask_id, Mark.TYPED)
+
+
+def starting(ask_id, to=None, space=None):
+    """Its Assistant was started again with it as its first message: held until it takes it up (ask_wait.confirm)."""
+    _mark(ask_id, Mark.HELD, cause=HeldCause.STARTING, evidence={"to": to} if to else {"space": space})
+
+
+def unreachable(batch):
+    """The news pass found no live Assistant in these lines' space: each typed ask among them is held, cause no-agent,
+    "no live Assistant reachable", visible to its worker's wait-for with since when."""
+    from .news import ask_of
+    for x in batch:
+        i = ask_of(x)
+        if i:
+            _mark(i, Mark.HELD, cause=HeldCause.NO_AGENT)
+
+
+def _mark_of(ref, ask_id):
+    rec = outbox.state(message_id(ref, ask_id))
+    return next(iter(rec["marks"].values()), None) if rec and rec["marks"] else None
+
+
+def told_at(ref, ask_id):
+    """When its line reached its Assistant by the outbox's mark (typed or taken), else None."""
+    m = _mark_of(ref, ask_id)
+    return m["since"] if m and m["state"] in (Mark.TYPED.value, Mark.TAKEN.value) else None
+
+
+def held(ref, ask_id):
+    """(its held cause, since when) when the outbox holds it, else None."""
+    m = _mark_of(ref, ask_id)
+    return (m["cause"], m["since"]) if m and m["state"] == Mark.HELD.value and m.get("cause") else None
+
+
+def starting_asks():
+    """{ask id: {"to" | "space"}} of the questions held while their Assistant starts with them."""
+    out = {}
+    for mid, _to, m in outbox.held(HeldCause.STARTING, Kind.QUESTION):
+        ev = m.get("evidence") or {}
+        out[mid.rsplit(":", 1)[1]] = {**({"to": ev["to"]} if ev.get("to") else {}),
+                                      **({"space": ev["space"]} if ev.get("space") else {})}
+    return out
+
+
+def held_words(got):
+    """A queued ask the outbox holds (ask_wait.look's `held`), said with its cause and since when; None when it isn't."""
+    cause, since = got.get("held"), got.get("held_since")
+    if not cause:
+        return None
+    at = time.strftime("%H:%M", time.localtime(since / 1000)) if since else "a while"
+    why = ("no live Assistant reachable in its space" if cause == HeldCause.NO_AGENT.value
+           else "its Assistant is starting with it" if cause == HeldCause.STARTING.value else f"held ({cause})")
+    return f"queued: {why}, since {at}; it goes once it can"

@@ -15,7 +15,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import ask_wait, outbox  # noqa: E402
+from shepherdr_task import ask_outbox, ask_wait, outbox  # noqa: E402
 from shepherdr_task.protocol_gen import HeldCause, Mark, Refusal  # noqa: E402
 from memory_ports import MemoryConversations, MemoryLists  # noqa: E402
 
@@ -194,6 +194,13 @@ class Memory(Table, unittest.TestCase):
 
 
 def _mint(folder, machine, n, q):
+    try:
+        _mints(folder, machine, n, q)
+    except Exception as e:   # said at once, never a parent waiting a minute for a child that died
+        q.put([f"failed: {e!r}"])
+
+
+def _mints(folder, machine, n, q):
     with mock.patch.object(outbox, "machine", lambda: machine):
         q.put([outbox.deliver(None, "question", [ASSISTANT], f"{machine} {i}", sender=WORKER, made="2026-12-01T09:12:00Z",
                               payload={"need": "decision", "title": "x"}, storage=outbox.DbFile(folder),
@@ -389,7 +396,7 @@ class Flow(unittest.TestCase):
         return f"question:SHOP-7:{self.ASK}"
 
     def test_the_ask_is_recorded_as_a_question(self):
-        rec = ask_wait.record_ask(self.ASK)
+        rec = ask_outbox.record(self.ASK)
         self.assertEqual(rec["id"], self.mid())
         env = rec["envelope"]
         self.assertEqual((env["kind"], env["from"], env["to"], env["space"]), ("question", WORKER, [ASSISTANT], "shop"))
@@ -399,7 +406,7 @@ class Flow(unittest.TestCase):
 
     def test_switched_off_nothing_is_recorded(self):
         self.switch(False)
-        self.assertIsNone(ask_wait.record_ask(self.ASK))
+        self.assertIsNone(ask_outbox.record(self.ASK))
         ask_wait.told([{"ask": self.ASK}], True, 1_700_000_100_000)
         self.assertIsNone(outbox.state(self.mid()))
         self.assertEqual(ask_wait.told_at(self.ASK), 1_700_000_100_000, "off: the file, as today")
@@ -417,8 +424,8 @@ class Flow(unittest.TestCase):
         self.assertEqual(got["told_at"], rec["marks"][ASSISTANT]["since"])
 
     def test_no_live_assistant_is_held_and_said(self):
-        ask_wait.unreachable([{"ask": self.ASK}], 1_700_000_100_000)
-        ask_wait.unreachable([{"ask": self.ASK}], 1_700_000_300_000)
+        ask_outbox.unreachable([{"ask": self.ASK}])
+        ask_outbox.unreachable([{"ask": self.ASK}])
         m = outbox.state(self.mid())["marks"][ASSISTANT]
         self.assertEqual((m["state"], m["cause"]), ("held", "no-agent"))
         got = ask_wait.look(self.ASK)
