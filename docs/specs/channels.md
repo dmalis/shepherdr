@@ -426,6 +426,9 @@ It builds on phase 1's one root and changes none of it. Two parts:
 - **`promote` pins the tag's commit** (phase settled, path `promote`), refused in words with nothing written until:
   1. the tag is on the fork and its commit on main;
   2. Stable's quarantine doesn't list it, and Stable doesn't run it already (then: nothing);
+  2a. **up only:** the commit Stable runs is an ancestor of the tag's. A move down would install older code over a
+     newer task store without the fenced down steps that keep its records readable: that is a back, never a promote
+     (gate `promote-forward`). The same holds for Stable's install of main;
   3. **Insiders' healthy hours:** Insiders ran that exact commit healthily for at least `channels.promote_hours`
      (default 48): from its healthy install in Insiders' own record to the next install begun there (a newer merge
      starts the hours again, as rebuild.md says), or now while Insiders still runs it. A commit Insiders quarantined,
@@ -440,9 +443,9 @@ It builds on phase 1's one root and changes none of it. Two parts:
   and where it comes from ("of the 48 that Moving Stable up asks (channels.promote_hours, the default)"). A settings
   file that can't be trusted holds the promote: it never passes on defaults. The developer lowers them by asking their
   Assistant; Settings › About shows both, read only, on Stable while Insiders is installed beside it.
-- **Its record:** every promote is kept in Stable's sync state (`promotions`): the tag, its commit, the run, the yes,
-  what each gate found, the install it left (`from`: commit, version, tag) and its outcome. A back marks it, never
-  removes it.
+- **Its record:** each promote is kept in Stable's sync state (`promotions`, its last 50 as the state's other lists): the
+  tag, its commit, the run, the yes, what each gate found, the install it left (`from`: commit, version, tag) and its
+  outcome. A back marks it, never removes it.
 
 ### Part 1: back
 
@@ -462,7 +465,9 @@ It builds on phase 1's one root and changes none of it. Two parts:
   is written then. The Assistant never runs it and never words it as something it could.
 - It records one yes in Stable's sync state, naming the tag and its commit (`main`: main's tip as it is then), and
   replaces an earlier unused one. The run that pins its candidate takes it; that run may take it again on a resume, no
-  other run can.
+  other run can. **The install checks it again** right before it begins (`install.install`, under its lock, before
+  its checks and again before the folder moves): the yes is this run's own and names this commit. A run that took
+  over another's settled candidate (preflight) needs a fresh yes of its own; the old one is never reused.
 - A run without it is held (kind permission, gate `developer-yes`) with the exact command.
 - **Stable's settle of main's tip** (the install step without `--channel`), once Insiders is installed on this home
   (its root's marker), also takes the developer's yes, `allow-stable main`, and installs exactly the commit that yes

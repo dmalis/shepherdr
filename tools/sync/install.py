@@ -1266,6 +1266,9 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
         if ins.get("sha") != sha:
             raise Refused(f"the install under way is {str(ins.get('sha'))[:12]}, not {sha[:12]}", outcome="stop")
         if not ins.get("ask"):
+            from . import promote
+            with state.locked(p) as st:            # Stable: the developer's yes is this run's own, or nothing moves
+                promote.install_yes(p, st, run_key, sha)
             # a run died before its ask: whoever had the folder since, the checks that guard it run again
             why = resume_checks(s, ins, repo, run_key, folder, env)
             if why:
@@ -1290,6 +1293,9 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
                       outcome="stop")
     if cand != sha:
         raise Refused(f"this run's candidate is {str(cand)[:12]}, not {sha[:12]}", outcome="stop")
+    from . import promote
+    with state.locked(p) as st:      # Stable: the developer's yes for this run and commit before any check runs
+        promote.install_yes(p, st, run_key, sha)
     if how == "release":
         waiting = ensure_checks(p, repo, sha, now=now, sleep=sleep)
         if waiting:
@@ -1302,6 +1308,8 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
         state.owns_lease(st, run_key, folder)
         if st.get("phase") != phase or st.get("candidate") != sha:
             raise Refused("the state moved meanwhile", outcome="stop")
+        from . import promote
+        promote.install_yes(p, st, run_key, sha)   # Stable: the developer's yes for this run and commit, or held
         hold_sync(s)          # the run's own hold, before the phase says the folder may move: refused, nothing moved
         base = dict(st.get("baseline") or {})
         state.set_phase(st, "installing")

@@ -117,6 +117,34 @@ def no_yes(what, words):
                    "again", outcome="held", kind="permission", gate="developer-yes", allow=what)
 
 
+def install_yes(p, st, run, sha):
+    """Right before Stable's install begins (install.install, under its lock): the developer's yes for this exact
+    run and commit. A promote always needs it, an install of main once Insiders is here. A run that adopted another's
+    settled candidate takes a fresh yes of its own; the one its owner took is never reused. Refused held, nothing
+    moved (the lock discards the mark)."""
+    from . import install
+    if p.channel:
+        return
+    r = st.get("run") or {}
+    if r.get("path") == PATH:
+        what, name, words = "promote", r.get("tag") or sha[:12], f"Moving Stable up to {r.get('tag') or sha[:12]}"
+    elif r.get("path") == install.OURS and insiders_here(p):
+        what, name, words = "main", "main", f"Installing main ({sha[:12]}) on Stable"
+    else:
+        return
+    if not take_yes(st, what, sha, run):
+        raise no_yes(name, words)
+
+
+def forward(repo, base, sha, name):
+    """Stable moves up only: the commit it runs now is an ancestor of the target. A move down would skip the fenced
+    down steps that keep the task records readable by the older code: that is a back. Refused held, nothing written."""
+    if base and base != sha and not is_ancestor(repo, base, sha):
+        raise Refused(f"{name} isn't ahead of what Stable runs ({base[:12]}): installing it would go back without the "
+                      "steps that keep the task records; Stable goes back only by a back run (--back)", outcome="held",
+                      kind="gate", gate="promote-forward")
+
+
 # --- the gates ---
 
 def gate_settings(settings_path=None):
@@ -256,6 +284,7 @@ def promote(p, run, folder, repo, tag, e2e=None, settings_path=None, now=None):
     if bad:
         raise Refused(f"{tag} is quarantined on Stable (it failed at {bad.get('step')})", outcome="held",
                       kind="gate", gate="promote-quarantine")
+    forward(repo, base["sha"], sha, tag)
     found, holds = gates(p, repo, sha, e2e, settings_path, now)
     if holds:
         raise Refused(f"{tag} can't move Stable up yet: " + "; ".join(holds), outcome="held", kind="gate",
@@ -306,6 +335,7 @@ def main_yes(p, st, run, tip, repo):
     if not state.SHA.match(y.get("sha") or "") or not is_ancestor(repo, y["sha"], tip):
         raise Refused("the developer's yes names a commit that isn't on main", outcome="held", kind="permission",
                       gate="developer-yes", allow="main")
+    forward(repo, (st.get("baseline") or {}).get("sha"), y["sha"], f"main as the developer's yes named it ({y['sha'][:12]})")
     return y["sha"]
 
 

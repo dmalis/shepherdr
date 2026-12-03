@@ -181,6 +181,54 @@ class Promote(syncworld.World):
         e = self.held(self.promote)
         self.assertEqual(e.fields["gate"], "promote-quarantine")
 
+    def test_promote_never_moves_stable_down_and_keeps_its_yes(self):
+        """Review round 1: a tag behind what Stable runs would install the older code over the newer task store,
+        skipping the steps that keep its records: it is held, the yes unused (going back is a back)."""
+        newer = self.our_merge("a.txt", "one, ours, newer\n")
+        self.edit(baseline={"sha": newer, "tag": "ours-3.2.31-9"})
+        self.allow()
+        e = self.held(self.promote, e2e=self.e2e())
+        self.assertEqual(e.fields["gate"], "promote-forward")
+        self.assertIn("--back", e.why)
+        st = self.st()
+        self.assertEqual((st["phase"], st["stable_yes"]["used"]), (None, None))
+
+    def test_an_install_of_main_behind_stable_is_held(self):
+        newer = self.our_merge("a.txt", "one, ours, newer\n")
+        self.edit(baseline={"sha": newer})
+        with state.locked(self.p) as st:
+            st["stable_yes"] = {"what": "main", "tag": None, "sha": self.main0, "at": ago(0), "used": None}
+        e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt)
+        self.assertEqual(e.fields["gate"], "promote-forward")
+
+    def test_a_run_that_took_over_a_settled_promote_needs_a_yes_of_its_own_before_anything_installs(self):
+        """Review round 1: preflight can hand a settled candidate to a new run when its owner ended. The install
+        checks, right before it begins, that the developer's yes is this run's own: the old run's is never reused."""
+        self.allow()
+        self.promote(e2e=self.e2e())
+        with state.locked(self.p) as st:            # SYNC-2 adopts SYNC-1's settled promote, as preflight does
+            st["lease"] = None
+            state.take_lease(st, "SYNC-2", self.space, owner=lambda *a: "done")
+            st["run"]["key"] = "SYNC-2"
+        e = self.held(install.install, self.p, "SYNC-2", self.space, self.wt, self.main0, live=False, hostname="box-under-test")
+        self.assertEqual((e.fields["gate"], e.fields["allow"]), ("developer-yes", TAG))
+        st = self.st()
+        self.assertEqual((st["phase"], st["stable_yes"]["used"]["run"]), ("settled", self.RUN), "nothing moved")
+        # the same, when the install had begun but died before its update was asked for
+        with state.locked(self.p) as st:
+            state.set_phase(st, "installing")
+            st["install"] = {"sha": self.main0, "baseline": self.v21, "ask": None}
+        e = self.held(install.install, self.p, "SYNC-2", self.space, self.wt, self.main0, live=False, hostname="box-under-test")
+        self.assertEqual(e.fields["gate"], "developer-yes")
+
+    def test_an_install_of_main_needs_the_yes_its_own_run_took(self):
+        with state.locked(self.p) as st:            # settled before this change, never through main_yes
+            st["run"] = {"key": self.RUN, "folder": self.space, "path": install.OURS, "start": self.start}
+            state.set_phase(st, "settled")
+            st["candidate"] = self.main0
+        e = self.held(install.install, self.p, self.RUN, self.space, self.wt, self.main0, live=False, hostname="box-under-test")
+        self.assertEqual((e.fields["gate"], e.fields["allow"]), ("developer-yes", "main"))
+
     def test_promote_is_stables_only(self):
         e = self.held(promote.promote, self.pi, self.RUN, self.space, self.wt, TAG)
         self.assertIn("without --channel", e.why)
