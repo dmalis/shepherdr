@@ -379,7 +379,7 @@ class Walk(unittest.TestCase):
         cand = git(self.repo, "rev-parse", "HEAD")
         self.tasks = {432: {"summary": "It keeps its place now. See #7", "title": "Fix the dock on devbox.local"}}
         self.w = Scripted({"settle": [self.settled(cand)]}, "SD-9", "/space", self.repo, tasks=self.tasks,
-                          issue_titles={7: "Seen in /home/someone/notes"})
+                          issue_titles={7: "Seen on devbox.local"})
         self.w.go()
         self.assertEqual(self.finish_says(), "New on your Shepherdr: “The dock”: It keeps its place now. See #7.")
 
