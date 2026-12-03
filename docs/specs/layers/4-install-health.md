@@ -144,4 +144,13 @@ decision).
 
 ## Measured
 
-(Filled in when the restart flow is run, before ready.)
+- **Restart flow** (`python3 test/timing.py flows restart --runs 3`, a throwaway core and service, the install's own
+  check run through the new runner): the check passes at **2 020, 2 005 and 2 002 ms** after the restart. Layer 1's
+  numbers were 2 002 / 2 016 ms: unchanged, since the first ask is the same, a refusal, and the step is the same 2 s.
+  The page redraws at about 500 ms, `/api/state` answers at 86 to 218 ms.
+- **A slow restart passes, a real failure rolls back**: on the install step's own world (`test_install.Outcomes`), a
+  service refusing for 6 s on a fake clock passes with no rollback; one never up fails at 30 s (16 tries) and the
+  install rolls back; another app on the port fails at 0 s and rolls back.
+- **The cheap end-to-end run**: `test_channel_install` runs the real `shepherdr install --channel insiders` and
+  `doctor` into a scratch home with the real runner code, and `test_install.ChannelInstall` runs the pipeline's install,
+  health and rollback over that runner's calls: throwaway roots only, never the live install, Insiders or their units.
