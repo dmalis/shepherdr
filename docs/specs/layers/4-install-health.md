@@ -224,3 +224,40 @@ Guards: `test_repo.OneLogPerLanguage`.
 systemd says of the service; 4b pins it (`test_a_recorded_core_always_has_its_scheduler_seen_stopped`). **No launchd
 check** (the Assistant's decision): a channel's install is refused on macOS, so one would never run. It is needed the
 day channels install there. 4a's other follow-ups stay as its pull request lists them.
+
+# Layer 4c: the Feedback page's open problems
+
+The triage of 2026-12-03 ([feedback-triage-2026-12-03.md](../feedback-triage-2026-12-03.md), problems 38 to 40) left
+21 rows on this layer. Read again on main, most were already fixed by an earlier merge and are tied to it; 4c fixes
+what is left that the developer reads, test first through the interface. No switch: the install step's own words
+and one log line; its way back is the previous install tag, and no record changes shape.
+
+## 12. The install names each merged task in plain words (problem 38)
+
+- **A merge's name** is `merged.name(title)`: its title without the pull request's number and without a work label,
+  a few words with a number before the first colon ("Layer 7:", "Layer 10d part 3:", "UI 15:", "Channels phase 2:"),
+  which say where the work sits in a plan, not what it brings. "Main is red: …" and "Review: …" keep theirs. It is
+  the one place: the walk's words, the titles a rollback records (`channel.title`) and CI's words
+  (`merged.install_titles`) all use it.
+- **Every merge is told in full** while the words fit ready's limit: its name, then its task's own ready summary
+  ("“Install health”: The failing check was already fixed."). The name is the task's own title when the space's
+  list has it, else the merge's name; it is left out when the summary already says it (most of its words are there),
+  or carries code. A merge with no summary is told by its name as a sentence. What doesn't fit is told by name only
+  from the end ("Also: …"), then counted. Before: three in full, the rest by bare title, summaries with no name.
+- **A "#n" in a summary gets its issue's title** ("“Radar on a phone” (#663)"), read once a run from GitHub; one that
+  can't be read, or whose title carries code, stays a number.
+- Rollbacks already named the task (4a, #938); they now name it by `merged.name` too.
+
+## 13. The rest, by row
+
+| Rows | State | What |
+|---|---|---|
+| 87b2cf6065 (Assistants by terminal id) | fixed by #751 | health compares Assistants by space and role (`install.assistants`) |
+| b199005732, 29fd506491 ('already running' for any bind failure) | fixed by #514 | `service/lock.ts` says why the socket couldn't be made; only an answering copy is "already running" |
+| 06e31b523c, 6e920e140a, 04cad5499a (a hash in rollback words) | fixed by 4a (#938) | the words name the task and what still runs; 4c drops the work label too |
+| 4300aa5b32 (Insiders' stop and start safety) | fixed by 4a (#938) | section 4's must-keep tests 1 to 5 |
+| 5ac3294bc8 (the scheduler's stop on every platform) | 4b (#944), launchd open | section 11; launchd waits for the day channels install on macOS (#846's must-keep) |
+| e62aab738c (the switch-over runbook's edges) | fixed by #865 | the candidate's own executable in the skill, the scheduler record's start identity on both platforms, finish's `first` |
+| fb918bdd40, d6f7cad178 (the logs' leftovers) | redaction and 0600 in 4b; **4c** | a background reach check that fails logs why (`machines.cmd_reach`) |
+| 9082dca92e (store snapshot tests) | **4c** | taking a channel's lease and the 24-hour question each have a test that Stable's store is untouched |
+| 346d6dd01e (a first Insiders install with no core record), 6f64f09715 (a hold cleared in the same run) | open, on #846 | each needs a real throwaway-core repro of a race this layer couldn't reproduce from its record |

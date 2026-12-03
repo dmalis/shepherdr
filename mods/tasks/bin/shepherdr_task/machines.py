@@ -1102,7 +1102,12 @@ def route_text(route):
 
 
 def cmd_reach(args):
-    d = reach(refresh=args.refresh)
+    try:
+        d = reach(refresh=args.refresh)
+    except Fail as e:
+        if getattr(args, "quiet", False):   # the scheduler's detached run: nobody reads its output, so the log says why
+            logs.warn("reach map not refreshed", cause=str(e))
+        raise
     if getattr(args, "quiet", False):
         logs.info("reach map refreshed", machines=len(nodes(d["graph"])))
         return

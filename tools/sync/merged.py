@@ -353,13 +353,28 @@ def subject(repo, sha):
     return re.sub(r"\s*\(#\d+\)\s*$", "", out.strip()) if ok and out.strip() else None
 
 
+# A pull request title's work label before its colon ("Layer 7:", "Layer 10d part 3:", "UI 15:", "C0:", "Channels
+# phase 2:"): a few words with a number among them, which name where the work sits in a plan, not what it brings
+LABEL = re.compile(r"^(?=[^:]{0,40}\d)(?:[\w.-]+ ){0,4}[\w.-]+:\s+(?=\S)")
+
+
+def name(title):
+    """A merged task as the person knows it, from its title: no pull request number and no work label ("Layer 7: a
+    confirmed save syncs its own file (#976)" is "A confirmed save syncs its own file"). None stays None."""
+    if not title:
+        return title
+    t = re.sub(r"\s*\(#\d+\)\s*$", "", " ".join(str(title).split()))
+    bare = LABEL.sub("", t, count=1)
+    return bare[:1].upper() + bare[1:] if bare != t else t     # only a sentence its label began is capitalized
+
+
 def merge_of(repo, sha):
     """The merge a check failed on, as the person knows it: its title, its pull request's number and when it was
     committed to main (epoch seconds), each only when git has it."""
     ok, out, _ = git(repo, "log", "-1", "--format=%ct %s", sha)
     stamp, _, said = out.strip().partition(" ") if ok else ("", "", "")
     m = re.search(r"\s*\(#(\d+)\)\s*$", said)
-    return {"title": subject(repo, sha), **({"pr": int(m[1])} if m else {}),
+    return {"title": name(subject(repo, sha)), **({"pr": int(m[1])} if m else {}),
             **({"merged": int(stamp)} if stamp.isdigit() else {})}
 
 
@@ -372,7 +387,7 @@ def install_titles(repo, sha, since):
         titles = [subject(repo, c) for c in out.splitlines()] if ok else []
     if not titles:
         titles = [subject(repo, sha)]
-    return [t for t in titles if t][:TITLES_KEEP]
+    return [name(t) for t in titles if t][:TITLES_KEEP]
 
 
 def track(st, sha, version, tag, run, titles=None):

@@ -156,8 +156,9 @@ class Walk(unittest.TestCase):
                                         "found installed", "found sweep", "finish", "settle", "install", "health",
                                         "issues", "found installed", "found sweep", "finish"])
         self.assertEqual(out["outcome"], "done")
-        self.assertEqual(self.finish_says(), "New on your Shepherdr: The app's first screen is lighter. A reviewer "
-                                             "stopped by a usage limit asks you.")
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: “First-screen size headroom”: The app's first "
+                                             "screen is lighter. “No CLI switch after quota”: A reviewer stopped by a "
+                                             "usage limit asks you.")
         self.assertEqual(self.walk({}), out, "a call after the end gives the same line, never a second finish")
         self.assertEqual(self.steps(), [])
 
@@ -218,7 +219,7 @@ class Walk(unittest.TestCase):
         self.assertEqual(self.steps()[-1], "issues", "the issue step, the agent's part too, before the Feedback steps")
         self.walk({"finish": [{"ok": True, "outcome": "installed", "command": "ready --told u"}]})
         self.assertEqual(self.steps(), ["found installed", "found sweep", "finish"])
-        self.assertEqual(self.finish_says(), "New on your Shepherdr: A long chat no longer jumps.")
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: “Fix flaky long-chat scroll”: A long chat no longer jumps.")
 
     def test_a_hold_comes_back_to_finish(self):
         cand = self.merge("Hooks", 455)
@@ -334,19 +335,70 @@ class Walk(unittest.TestCase):
                 self.assertEqual(self.steps()[:2], ["preflight", first])
                 self.assertNotIn("baseline", self.steps())
 
-    def test_the_words_name_three_in_full_and_the_rest_by_title(self):
-        for n in range(5):
-            self.merge(f"Fix {n}", 500 + n)
+    def test_every_merge_is_told_by_its_name_then_its_summary(self):
+        """Feedback a60756cbfd, 7e15be8229, a8bf036837, d458e01496, faf572560b: every merged task is told in full while
+        it fits, never only "Also: <title>" after three; each starts with its name, its task's title when it has one,
+        else its pull request's title without its number or work label ("Layer 7: …"); a summary that already says
+        its name isn't given it twice; a task with no summary is told by its name as a sentence."""
+        self.merge("Layer 9: the developer's words never sit unsent", 978)
+        self.merge("Layer 4: install health", 938)
+        self.merge("Radar follows the space", 432)
+        self.merge("Layer 7: a confirmed save syncs its own file, not the whole disk", 976)
+        self.merge("Stall history", 940)
         cand = git(self.repo, "rev-parse", "HEAD")
-        self.tasks = {500: "One is fixed", 501: "Two is fixed", 503: "Four is fixed"}
+        self.tasks = {978: {"summary": "A message you send while the Assistant works is sent when it rests",
+                            "title": "Layer 9: the developer's words never sit unsent in an Assistant's box"},
+                      938: "The failing check was already fixed",
+                      432: "Radar follows the selected space"}
         self.walk({"settle": [self.settled(cand)]})
-        self.assertEqual(self.finish_says(), "New on your Shepherdr: One is fixed. Two is fixed. Fix 2. Also: “Fix 3”, "
-                                             "“Fix 4”.")
+        self.assertEqual(self.finish_says(),
+                         "New on your Shepherdr: “The developer's words never sit unsent in an Assistant's box”: A "
+                         "message you send while the Assistant works is sent when it rests. “Install health”: The "
+                         "failing check was already fixed. Radar follows the selected space. A confirmed save syncs "
+                         "its own file, not the whole disk. Stall history.")
 
+    def test_a_bare_issue_number_in_a_summary_gets_its_title(self):
+        """Feedback 0b1d5e6107: a summary ending "Follow-up in #663" names the issue by what it is; a title that can't
+        be read, or that carries code, leaves the number as it was."""
+        self.merge("Map view", 432)
+        self.merge("Sorting", 433)
+        cand = git(self.repo, "rev-parse", "HEAD")
+        self.tasks = {432: "Radar follows the space. Follow-up in #663", 433: "Notes keep their order (#12, #14)"}
+        self.w = Scripted({"settle": [self.settled(cand)]}, "SD-9", "/space", self.repo, tasks=self.tasks,
+                          issue_titles={663: "Radar on a phone", 12: "Run `make` first"})
+        self.w.go()
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: “Map view”: Radar follows the space. Follow-up "
+                                             "in “Radar on a phone” (#663). “Sorting”: Notes keep their order (#12, "
+                                             "#14).")
 
-    def test_a_summary_with_code_is_told_by_its_title(self):
+    def test_a_task_or_issue_title_that_mustnt_go_public_is_left_out(self):
+        """Review, round 1: a task's own title naming a private host made finish's public check refuse the words, and
+        the healthy install's hand-in never came. Such a title, and such an issue title, are left out: the merge's
+        own name and the issue's number stand in."""
+        self.merge("Layer 4: the dock", 432)
+        cand = git(self.repo, "rev-parse", "HEAD")
+        self.tasks = {432: {"summary": "It keeps its place now. See #7", "title": "Fix the dock on devbox.local"}}
+        self.w = Scripted({"settle": [self.settled(cand)]}, "SD-9", "/space", self.repo, tasks=self.tasks,
+                          issue_titles={7: "Seen on devbox.local"})
+        self.w.go()
+        self.assertEqual(self.finish_says(), "New on your Shepherdr: “The dock”: It keeps its place now. See #7.")
+
+    def test_a_merges_name_drops_its_number_and_its_work_label(self):
+        from sync import merged
+        for title, name in (("Layer 7: a confirmed save syncs its own file (#976)", "A confirmed save syncs its own file"),
+                            ("Layer 10d part 3: the rest of the sends", "The rest of the sends"),
+                            ("UI 15: the review card says what happens", "The review card says what happens"),
+                            ("Channels phase 2: Stable moves up by promote", "Stable moves up by promote"),
+                            ("C0: reviewer socket split (#514)", "Reviewer socket split"),
+                            ("Main is red: the machine card loads later", "Main is red: the machine card loads later"),
+                            ("Review: risk line, final check", "Review: risk line, final check"),
+                            ("Shepherdr 3.2.31", "Shepherdr 3.2.31"), ("v3.2.31", "v3.2.31"),
+                            ("fix the dock (#5)", "fix the dock"), (None, None)):
+            self.assertEqual(merged.name(title), name, title)
+
+    def test_a_summary_with_code_is_told_by_its_name(self):
         """Feedback 023607e147: the words copied a merged task's summary that named a command. A summary with code in
-        it is told by its title; one whose title has code too is plain words; a plain summary stays as it is."""
+        it is told by its name; one whose name has code too is plain words; a plain summary stays as it is."""
         self.merge("Typed asks", 601)
         self.merge("Fix shepherdr-task wait-for", 602)
         self.merge("Copy the order", 603)
@@ -359,7 +411,7 @@ class Walk(unittest.TestCase):
                       605: "Uses tools/sync/walk.py for its words"}
         self.walk({"settle": [self.settled(cand)]})
         self.assertEqual(self.finish_says(), "New on your Shepherdr: Typed asks. One more fix is in. Copy the order "
-                                             "ID from the card. Also: “Feedback page”, and 1 more.")
+                                             "ID from the card. One more fix is in. Feedback page.")
 
     def test_plain_words(self):
         for text in ("Copy the order ID from the card", "The lease is let go sooner", "Light/dark switch works",
@@ -436,7 +488,7 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
         self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
 
     def test_the_summaries_are_this_spaces_merged_tasks_only(self):
-        self.assertEqual(self.walk("insiders").summaries(), {432: "Radar follows the space."})
+        self.assertEqual(self.walk("insiders").summaries(), {432: {"summary": "Radar follows the space.", "title": None}})
 
     def test_a_channels_lease_lookups_read_stables_store_read_only(self):
         """The existing-lease paths too (precheck, the lease and the 24-hour question): the lease's owner is looked up
@@ -456,6 +508,40 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
             st["lease"] = {"run": "SD-1", "folder": self.space, "at": state.stamp()}
         code, lines = precheck.check(p, self.repo)
         self.assertIn("holds the install's lease", " ".join(lines))
+        self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
+
+    def test_taking_a_channels_lease_from_a_done_run_reads_stables_store_read_only(self):
+        """Feedback 9082dca92e: lease acquisition gets its own store snapshot. A channel's preflight finds another
+        run's lease, reads that run's state in Stable's list (done) and takes it over, as `tools/pipeline preflight`
+        calls it: Stable's store as it was."""
+        self.write(self.list_file, {"folder": self.space, "tasks": [{"id": 2, "state": "done"}]})
+        p = state.Paths(self.home, channel="insiders")
+        with state.locked(p) as st:
+            st["lease"] = {"run": "SD-2", "folder": self.space, "at": state.stamp()}
+        before = self.snapshot()
+        with state.locked(p) as st:
+            took = state.take_lease(st, "SD-9", self.space, owner=state.owner_for(p))
+        self.assertEqual(took, {"run": "SD-2", "was": "done"})
+        with state.locked(p) as st:
+            self.assertEqual(st["lease"]["run"], "SD-9")
+        self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
+
+    def test_the_24_hour_question_reads_stables_store_read_only(self):
+        """Feedback 9082dca92e: the 24-hour question gets its own store snapshot. `held` (is it due?) and `hold
+        --asked` (a run asks it once more after the asker ended), as `tools/pipeline` calls them, read the asking
+        run's state in Stable's list only."""
+        self.write(self.list_file, {"folder": self.space, "tasks": [{"id": 1, "state": "done"}]})
+        p = state.Paths(self.home, channel="insiders")
+        with state.locked(p) as st:
+            rec, _ = state.hold(st, "v3.2.31", "a" * 40, "gate", "health", line="held", now=0)
+            rec["question"] = {"asked_at": state.stamp(0), "run": "SD-1", "folder": self.space, "answer": None,
+                               "asks": 1}
+        before = self.snapshot()
+        with state.locked(p) as st:
+            due = state.question_due(state.held_record(st, "health"), owner=state.owner_for(p))
+            rec = state.ask(st, "health", "SD-9", self.space, owner=state.owner_for(p))
+        self.assertTrue(due, "the run that asked is done: once more")
+        self.assertEqual((rec["question"]["run"], rec["question"]["asks"]), ("SD-9", 2))
         self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
 
     def test_a_channel_has_no_watchdog_to_read_stables_run_with_show(self):
@@ -479,7 +565,7 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
         os.rename(os.path.join(self.store, self.list_file), os.path.join(moved, self.list_file))
         w = walk.Walk("SD-9", self.space, self.repo, root=self.home, env={"SHEPHERDR_TASK_STORE": moved},
                       channel="insiders")
-        self.assertEqual(w.summaries(), {432: "Radar follows the space."})
+        self.assertEqual(w.summaries(), {432: {"summary": "Radar follows the space.", "title": None}})
 
     def test_stables_own_lease_lookup_stays_as_it_was(self):
         self.assertIs(state.owner_for(state.Paths(self.home)), state.task_state)
