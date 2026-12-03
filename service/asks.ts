@@ -31,8 +31,8 @@ for n in "$@"; do [ -f "$d/end/$n" ] && printf 'end\\t%s\\t%s\\n' "$n" "$(head -
 // it), never when it stopped first: then the answer is taken back. Its how is for every other copy of the card, never
 // over the hook's own (noclobber), and taken back with the answer when this pick wrote it. Exit 3: it isn't waiting any
 // more; 4: it didn't take it in time (taken back, still waiting).
-export const ANSWER = `${THERE}; mkdir -p "$d/ans" "$d/end"; r="$d/req/$1.json" a="$d/ans/$1.json" e="$d/end/$1" h="$2" w=0; s="$a.sent"; [ -f "$r" ] || exit 3
-${CONFIRM_SH}t="$a.$$"; { cat > "$t" && synced "$t"; } || { rm -f "$t"; exit 1; }
+export const ANSWER = `${THERE}; ${CONFIRM_SH}made "$d/ans"; made "$d/end"; r="$d/req/$1.json" a="$d/ans/$1.json" e="$d/end/$1" h="$2" w=0; s="$a.sent"; [ -f "$r" ] || exit 3
+t="$a.$$"; { cat > "$t" && synced "$t"; } || { rm -f "$t"; exit 1; }
 if ! ln "$t" "$a" 2>/dev/null; then rm -f "$t"; [ -f "$r" ] || exit 3; exit 5; fi
 synced "$d/ans" || echo unconfirmed
 x=$(cat "$t"); rm -f "$t"

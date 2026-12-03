@@ -136,11 +136,14 @@ function confirm(path: string): boolean {
 }
 const shaOf = (b: string | Uint8Array) => createHash("sha256").update(b).digest("hex");
 
-/** Shell steps for a write on another machine: `synced` syncs each file or folder given (coreutils' or BusyBox's
- *  sync, else perl's fsync, as macOS has) and says whether it could: a temp file is synced before its rename, and one
- *  that can't be is not saved. `confirm`, after the rename, ends the script with exit 5 when it can't sync: the record
- *  is in place there but not confirmed. */
-export const CONFIRM_SH = `synced() { sync -- "$@" 2>/dev/null && return 0; command -v perl >/dev/null 2>&1 && perl -e 'use IO::Handle; for (@ARGV) { open(my $h, "<", $_) or exit 1; $h->sync or exit 1 } exit 0' -- "$@"; }; confirm() { synced "$@" || exit 5; }; `;
+/** Shell steps for a write on another machine: `synced` fsyncs each file or folder given, and those alone, and says
+ *  whether it could: a temp file is synced before its rename, and one that can't be is not saved. `confirm`, after the
+ *  rename, ends the script with exit 5 when it can't sync: the record is in place there but not confirmed.
+ *  `made` is a record's `mkdir -p`: each folder it makes has the one it is in synced, so a crash can't drop a first
+ *  save; one that can't be is removed again (the next try makes and syncs it) and `made` fails.
+ *  python3 (Shepherdr's floor on every machine), not `sync`: uutils' `sync <file>` (some Linux) and macOS's flush the
+ *  whole disk, seconds on a busy one, and its options differ between GNU, uutils, BusyBox and macOS. */
+export const CONFIRM_SH = `synced() { python3 -I -S -c 'import os, sys; [os.fsync(os.open(p, os.O_RDONLY)) for p in sys.argv[1:]]' "$@" 2>/dev/null; }; confirm() { synced "$@" || exit 5; }; made() { [ -d "$1" ] && return; made "$(dirname "$1")" || return 1; mkdir "$1" 2>/dev/null || [ -d "$1" ] || return 1; synced "$(dirname "$1")" || { rmdir "$1"; return 1; }; }; `;
 /** A script's step that writes stdin (or printf's words) to "$1"'s temp file, syncs it and renames it over "$1"; exit
  *  1 when it can't, its temp file gone. `src`: the command that writes the text to stdout. */
 export const putSh = (to: string, src = "cat", tmp = "save-tmp") =>
