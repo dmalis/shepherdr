@@ -92,6 +92,8 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
     idles it waited through, "still_startup" when it was still at one when the time ran out, "messages" (who
     messaged the caller meanwhile) and "still_working" when a message was the last thing before the time ran out."""
     end, seen, messages = clock() + timeout, 0, []
+    from .base import now
+    since = now()
 
     def out(res, **more):
         # never-stalls 4a: still live, it may wait on its own menu (Codex's rate-limit switch), the person's to answer.
@@ -103,6 +105,9 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         whom = [sender(m) if clock() < end + READ_S else {"from": m} for m in messages]
         got = {**res, "startup": seen, **({"messages": whom} if messages else {}),
                **({"menu": menu["id"]} if menu else {}), **more}
+        came = arrived(name, since)   # #833: what came in meanwhile, with sender and text, from the store
+        if came:
+            got["arrived"] = came
         got["why"] = why(got, menu)
         if got["why"] == "blocked" and text:
             got["screen"] = shown(text)   # what it waits on, for the caller to tell the person
@@ -135,6 +140,20 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
             sleep(min(PAUSE_S, end - clock()))
             if clock() >= end:
                 return out(res, **still)
+
+
+def arrived(name, since):
+    """What the conversation store recorded to the worker of the task whose reviewer or helper name is, since then
+    (ms): each message with its sender and text. [] when none, or the store can't be read."""
+    import re
+    m = re.match(r"^(.*?)-(?:review|helper)(?:-[\w.-]+)?$", name or "")
+    if not m:
+        return []
+    from .ask_outbox import arrived as stored
+    try:
+        return stored(m.group(1).upper(), since)
+    except Exception:  # noqa: BLE001 - never stops the wait
+        return []
 
 
 def gone(res):

@@ -387,6 +387,7 @@ export class Conversations {
         if (!q) return refused(Refusal.UNKNOWN_CONVERSATION);
         if (q.kind !== Kind.QUESTION) return refused(Refusal.WRONG_TARGET);
         if ("parts" in q.message.payload) return refused(Refusal.WRONG_TARGET); // one pick can't answer each part
+        if (!c.live.includes(q.state)) return refused(Refusal.CLOSED); // settled once, never handed up again
       }
       changes[mid] = moves.to;
     } else if (act === Act.INFORM) {

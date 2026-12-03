@@ -191,6 +191,14 @@ def look(ask_id):
         h = ask_outbox.held(ref, ask_id)
         if h:
             now.update(held=h[0], held_since=h[1])
+    # layer 9b: the store's settle needs no live recipient; until the cutover the task's own record stands, and a
+    # disagreement is logged (settle_shadow)
+    stored = _stored(ref, ask_id) if ref else None
+    if stored and not out:
+        return {**now, **stored}
+    if stored and stored["state"] != {"answered": "answered", "settled": "settled"}.get(out.get("how"), "closed"):
+        from .settle_shadow import differs
+        differs("wait-for", f"question:{ref}:{ask_id}", out.get("how"), stored["state"])
     if out.get("how") == "answered":
         at_ = out.get("at")
         return {**now, "state": "answered", "answer": answer_of(t, ask_id),
@@ -200,6 +208,24 @@ def look(ask_id):
     if out:
         return {**now, "state": "closed", "how": out.get("how")}
     return {**now, "state": "delivered" if at else "queued"}
+
+
+def _stored(ref, ask_id):
+    """The ask as the store closed it: {"state", "answer"?, "answered_at"?}, else None (open there, or not kept)."""
+    from .ask_outbox import conversation
+    from .settle_shadow import state_of
+    try:
+        c = conversation(ref, ask_id)
+    except Exception:  # noqa: BLE001 - the store is a shadow here: an unreadable one leaves today's answer
+        return None
+    if not c or not c.get("closed"):
+        return None
+    from .protocol_gen import AnswerOutcome
+    won = next((m for m in c["messages"] if m["id"] == c["closed"]["with"]), {})
+    p = won.get("payload") or {}
+    said = p.get("outcome") == AnswerOutcome.ANSWERED
+    return {"state": state_of(c),
+            **({"answer": p.get("words") or p.get("pick"), "answered_at": c["closed"]["at"]} if said else {})}
 
 
 def say(text):
@@ -223,8 +249,11 @@ def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
     """Polls the ask until it is answered or closed, or timeout seconds: its last look, with "why"."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
     end, last = clock() + timeout, None
+    from .base import now as wall
+    since, found = wall(), find(ask_id)
+    ref = found[3] if found else None
     while True:
-        got = look(ask_id)
+        got = _with_arrived(look(ask_id), ref, since)
         if got is None:
             return {"wait": ask_id, "state": "unknown", "why": "gone"}
         if mine is not None and got["task"] != mine:
@@ -241,6 +270,18 @@ def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
         if clock() >= end:
             return {**got, "why": "timeout"}
         sleep(min(PAUSE_S, max(0.1, end - clock())))
+
+
+def _with_arrived(got, ref, since):
+    """got with "arrived": what the store recorded to its worker while it waited (#833), when anything did."""
+    if got is None or not ref:
+        return got
+    from .ask_outbox import arrived
+    try:
+        came = arrived(ref, since)
+    except Exception:  # noqa: BLE001 - never stops the wait
+        came = []
+    return {**got, "arrived": came} if came else got
 
 
 def line(got, timeout):

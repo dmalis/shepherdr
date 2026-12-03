@@ -7,7 +7,11 @@ one real flow that records its messages there, behind the `outbox` switch. ask_w
   none goes to the six-hour held queue (it stays in the news outbox, sent again until it reaches an Assistant).
 - typed(ask_id), starting(ask_id, to, space), unreachable(batch): its Assistant's mark moved (switch on).
 - told_at(ref, ask_id), held(ref, ask_id), starting_asks(): what the marks say, read whatever the switch says.
-- held_words(look): a held ask said with its cause and since when, for wait-for."""
+- held_words(look): a held ask said with its cause and since when, for wait-for.
+- went(batch): the news pass's side again (layer 9b, 7b's follow-up): lines whose question went in already (typed or
+  taken, or its receipt kept in the old file): a pass that died after the receipt and before its news outbox's save
+  never types them again.
+- conversation(ref, ask_id), arrived(ref, since): the store's own reads for wait-for (messages_of)."""
 
 import re
 import time
@@ -134,6 +138,34 @@ def unreachable(batch):
         i = ask_of(x)
         if i:
             _mark(i, Mark.HELD, cause=HeldCause.NO_AGENT)
+
+
+def went(batch):
+    """batch's typed ask lines whose question went in already (read whatever the switch says): told, never again."""
+    from .ask_wait import find, told_at
+    from .news import ask_of
+    out = []
+    for x in batch:
+        i = ask_of(x)
+        got = find(i) if i else None
+        if got and got[3] and told_at(i, got[3]):
+            out.append(x)
+    return out
+
+
+def conversation(ref, ask_id):
+    """The ask's question as the store keeps it (messages_of's shape), else None."""
+    got = outbox.messages_of(only=[message_id(ref, ask_id)])["conversations"]
+    return got[0] if got else None
+
+
+def arrived(ref, since):
+    """What the store recorded to ref's worker since then (ms), oldest first: each message with its sender and text
+    (#833: a wait that returned on a message said neither)."""
+    me = f"worker:{ref}"
+    msgs = [m for c in outbox.messages_of(f"task:{ref}", since=since, limit=1000)["conversations"]
+            for m in c["messages"] if me in m["marks"] and m["at"] >= since]
+    return sorted(msgs, key=lambda m: m["at"])
 
 
 def _mark_of(ref, ask_id):

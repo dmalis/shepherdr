@@ -2234,6 +2234,37 @@ class OutboxGuard(unittest.TestCase):
         self.assertEqual(bad, [], "Bun never writes the conversation store (rebuild.md, the bridge rule)")
 
 
+class SettlementGuard(unittest.TestCase):
+    """Layer 9b (docs/specs/layers/9-safe-delivery-and-settlement.md, "Part 9b"): a conversation closes only through
+    outbox.settle, and its state is read only through outbox.messages_of: the contract's book is built over the store in
+    outbox.py alone, deliver refuses a closing act, and no other file of shepherdr_task builds a book of its own or
+    reads the shadow's log but its module."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+
+    def test_only_the_outbox_builds_a_book_of_the_store(self):
+        bad = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if not f.endswith(".py") or f in ("outbox.py", "protocol.py"):
+                continue
+            with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                text = fh.read()
+            if re.search(r"\.conversations\(|\bConversations\(", text) or ".settle-shadow.jsonl" in text and f != "settle_shadow.py":
+                bad.append(f)
+        self.assertEqual(bad, [], "settle and messages_of (outbox.py) are the one way to close and to read a conversation")
+
+    def test_deliver_refuses_a_closing_act(self):
+        import sys
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from shepherdr_task import outbox
+        sys.path.insert(0, J("test"))
+        from memory_ports import MemoryConversations
+        for kind, payload in (("answer", {"outcome": "answered", "words": "yes"}), ("withdrawal", {"reason": "no"})):
+            with self.assertRaises(outbox.Refused):
+                outbox.deliver(f"{kind}:question:SHOP-7:1", kind, ["worker:SHOP-7"], re="question:SHOP-7:1",
+                               sender="assistant:shop", payload=payload, storage=MemoryConversations())
+
+
 class MergeGateGuard(unittest.TestCase):
     """Layer 8b (docs/specs/layers/8-the-review-ledger.md, "The gate's foundations"): the holds a merge asks are one
     ordered list, merge_gate.HOLDS, asked through merge_gate.decide by the one merge call (merge_guard.pr_merge). No other

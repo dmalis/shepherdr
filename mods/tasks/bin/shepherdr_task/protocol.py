@@ -644,6 +644,8 @@ class Conversations:
                     return _refused(Refusal.WRONG_TARGET)
                 if "parts" in self.convs[cid]["message"]["payload"]:  # one pick can't answer each part
                     return _refused(Refusal.WRONG_TARGET)
+                if self.convs[cid]["state"] not in c.live:  # settled once, never handed up again (#833, from #883)
+                    return _refused(Refusal.CLOSED)
             changes[mid] = State(moves["to"])
         elif act == Act.INFORM:
             if re_id is not None and re_id not in self.messages:

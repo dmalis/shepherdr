@@ -42,7 +42,7 @@ class Base:
 
     def hand_up(self, mid="hand-up:shop:1", covers=(Q7, Q8), supersedes=None):
         return outbox.deliver(mid, "hand-up", [DEV], "Both tasks ask the same.", sender=ASSISTANT, storage=self.storage,
-                              payload={"need": "decision", "title": "Rename the flag or keep it?", "covers": list(covers),
+                              payload={"need": "decision", "title": "Rename the flag or keep it?", "covers": list(covers), "recommended": "keep",
                                        "options": OPTIONS}, supersedes=supersedes, made="2026-12-03T09:05:00Z",
                               tasks=tasks())
 
@@ -284,7 +284,7 @@ def _supersede(folder, q):
     try:
         outbox.deliver("hand-up:shop:9", "hand-up", [DEV], "", sender=ASSISTANT, storage=outbox.DbFile(folder),
                        supersedes="hand-up:shop:1", made="2026-12-03T09:06:00Z", tasks=tasks(),
-                       payload={"need": "decision", "title": "x", "covers": [Q7, Q8, "question:SHOP-8:2"], "options": OPTIONS})
+                       payload={"need": "decision", "title": "x", "covers": [Q7, Q8, "question:SHOP-8:2"], "recommended": "keep", "options": OPTIONS})
         q.put("added")
     except outbox.Refused:
         q.put("refused")
@@ -418,9 +418,10 @@ class Flow(unittest.TestCase):
                 os.remove(p)
 
     def switch(self, on):
-        p = mock.patch.object(outbox, "plugin_on", lambda name: on and name in ("outbox", "safe-delivery"))
-        p.start()
-        self.addCleanup(p.stop)
+        for module in (outbox, settle_shadow):
+            p = mock.patch.object(module, "plugin_on", lambda name: on and name in ("outbox", "safe-delivery"))
+            p.start()
+            self.addCleanup(p.stop)
 
     def mid(self):
         return f"question:SHOP-7:{self.ASK}"

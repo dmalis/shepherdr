@@ -139,6 +139,13 @@
       "message": {"v": 1, "id": "answer:question:SHOP-30:6", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:6", "made": "2026-12-03T09:42:00Z",
         "payload": {"outcome": "answered", "words": "sessions"}},
       "expect": "accepted", "state": {"question:SHOP-30:6": "closed"}
+    },
+    {
+      "note": "A question settled once is never handed up again (#833, the hand-up's must-keep 1).",
+      "message": {"v": 1, "id": "hand-up:shop:31", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:50:00Z",
+        "payload": {"need": "decision", "title": "Log the session ids?", "covers": ["question:SHOP-30:4"], "recommended": "no",
+          "options": [{"id": "yes", "label": "Log them", "changes": "Ids in the logs"}, {"id": "no", "label": "Don't", "changes": "Nothing logged"}]}},
+      "expect": {"refused": "closed"}, "state": {"question:SHOP-30:4": "closed"}
     }
   ]
 }
