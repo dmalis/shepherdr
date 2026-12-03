@@ -573,8 +573,9 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
 
 /* ---------- the picker's lists ---------- */
 
-export const BYPASS_ABOUT = "Never asks; its questions still come as cards. Claude Code's own check before a risky delete stays " +
-  "unless CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 is set where Shepherdr starts its agents.";
+export const BYPASS_ABOUT = "Never asks; its questions still come as cards. Claude Code still checks risky deletes, unless " +
+  "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 is set where Shepherdr starts its agents: then that check is off too, " +
+  "and Shepherdr's guard doesn't stop deletes. A guard against them (a hook of your own) is yours to add.";
 const PERM_ABOUT: Record<string, Record<string, string>> = {
   claude: { manual: "Asks before edits and commands", default: "Asks before edits and commands", acceptEdits: "Edits files without asking", plan: "Plans first and changes nothing", auto: "Decides by itself what is safe to run",
     // dmalis/shepherdr#847: what it means now that it starts without Shepherdr's permission hook (launch.py ask_hooks)

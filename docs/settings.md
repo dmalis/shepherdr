@@ -61,8 +61,10 @@ Claude Code's Bypass, Full access in Settings › Agents (dmalis/shepherdr#847),
 Shepherdr's permission hook: while any PermissionRequest hook is set, Claude Code ignores
 `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, its own documented off switch for the prompt it still shows in
 bypass mode before a removal it can't rule out ([permission modes](https://code.claude.com/docs/en/permission-modes)).
-Set that variable where Shepherdr starts its agents (Shepherdr's launch keeps it) and such commands run unasked; the
-agents' guard on PATH still stops real removals. Its questions still come as cards and under Needs you, through a
+Set that variable where Shepherdr starts its agents (Shepherdr's launch keeps it) and such commands run unasked:
+Claude Code's own removal check is then off too. Shepherdr's guard on PATH stands in for hc, kill, cp, mv, install and
+ln, never a delete command, so nothing of Shepherdr's stops a risky delete; a machine-level guard against one (a hook of
+your own, such as a PreToolUse hook that refuses deletes outside the work tree) is yours to add. Its questions still come as cards and under Needs you, through a
 PreToolUse hook on its question tool only. Every other mode keeps the permission hook, so its prompts come as cards.
 Each Claude agent Shepherdr starts carries its own hook in its launch settings; the person's `~/.claude/settings.json`
 holds none of Shepherdr's question hooks any more, and an update takes out the one an earlier install wrote.

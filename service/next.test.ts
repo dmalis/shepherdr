@@ -88,6 +88,8 @@ test("Claude's Full access row says what it means now: no prompts, questions as 
   const about = c.agents[0]!.perms.find((p) => p.id === "bypassPermissions")!.about;
   expect(about).toContain("questions still come as cards");
   expect(about).toContain("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1");
+  // Shepherdr's guard stands in for no delete command: the row says a guard against them is the developer's to add
+  expect(about).toContain("Shepherdr's guard doesn't stop deletes");
   expect(about).not.toBe("Never asks");
 });
 
