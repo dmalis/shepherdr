@@ -63,7 +63,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop', 'waitingon'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop', 'waitingon', 'unsent'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
@@ -153,6 +153,14 @@ const chatFor = (s: Sock, key: string): Chat => {
   // dmalis/shepherdr#592: ?case=pins: #shop's Shepherdr asked its own question, before anything said there since
   if ((s.data.mode === 'pins' || s.data.mode === 'pinstop') && key === PIN_PLACE)
     chat = { ...chat, messages: [...chat.messages.filter((m) => !m.id.startsWith('n')), pinOwn, ...chat.messages.filter((m) => m.id.startsWith('n'))] }
+  // #965: ?case=unsent: your last words in #notes are still in its Assistant's box (Not sent, Send again, Discard), and an
+  // earlier one you discarded
+  if (s.data.mode === 'unsent' && key === NOTES_CHAT) {
+    const at = Date.now()
+    chat = { ...chat, messages: [...chat.messages.filter((m) => !m.id.startsWith('n')),
+      { id: 'm-unsent-1', who: 'you' as const, at: at - 40 * 60_000, cid: 'demo-u1', text: 'Use the old prices for now', unsent: { since: at - 39 * 60_000, discarded: true } },
+      { id: 'm-unsent-2', who: 'you' as const, at: at - 18 * 60_000, cid: 'demo-u2', text: "whats the status?", unsent: { since: at - 17 * 60_000 } }] }
+  }
   if (s.data.mode === 'radar') chat = { ...chat, messages: chat.messages.map((m) => (m.question?.id === 'q-pay' && m.question.sent === undefined ? { ...m, question: { ...m.question, sent: 0, said: m.question.choices[0]?.label } } : m)) }
   return s.data.mode === 'down' ? { ...chat, messages: chat.messages.map(({ suggest, suggests, ...m }) => m) } : chat
 }
