@@ -1,18 +1,16 @@
 """tools/emoji/data.ts (layer 4b): the one way the emoji the picker offers are refreshed. emojibase-data is no
-dependency of the repo, so what is committed is what this command wrote."""
+dependency of the repo, so what is committed is what this command wrote. Here, not in test/tools: it runs the command
+with bun, which the fork check's job doesn't have."""
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "test"))
-import home_guard  # noqa: F401,E402  (every test on a throwaway home, never the real one)
-
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REACTIONS = os.path.join(ROOT, "web", "plugins", "reactions")
 
 
