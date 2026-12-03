@@ -131,6 +131,20 @@ def small(t):
         o = {k: v for k, v in o.items() if not isinstance(v, (dict, list))}
     return o
 out = sys.stdout.buffer
+def aside(a, live):
+    # a list's tasks set aside in its archive (shepherdr-task's store.py, "the archive"), each id's last line, but those
+    # the live list holds again; a torn line left out. Every change to an archive changes its list too (a task leaves
+    # it, or the archive is folded back), so the list's own stamp says when to read both again.
+    got = {}
+    with open(a, "rb") as f:
+        for line in f:
+            try:
+                t = json.loads(line).get("task")
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(t, dict) and type(t.get("id")) is int:
+                got[t["id"]] = t
+    return [t for i, t in got.items() if i not in live]
 for n in sorted(os.listdir(".")):
     if not n.endswith(".json"):
         continue
@@ -149,6 +163,9 @@ for n in sorted(os.listdir(".")):
             d = json.loads(raw.decode("utf-8"))
             if not (isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)):
                 continue
+            a = d.get("archive")
+            if isinstance(a, str) and a.startswith(".archive-") and a.endswith(".jsonl") and "/" not in a:
+                d["tasks"] = d["tasks"] + aside(a, {t.get("id") for t in d["tasks"] if isinstance(t, dict)})
             have = was[1] if was else set()
             tasks = []
             for t in d["tasks"]:

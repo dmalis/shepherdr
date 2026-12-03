@@ -314,21 +314,21 @@ def prefixes_in_use(skip=None):
 
 
 # ---- keys: picked under one lock across lists (layer 5) ---------------------------------------
-# A list's prefix (HAT, SHOP2) is picked once, under the store's one keys lock, and kept in STORE/.keys.json
+# A list's prefix (HAT, SHOP2) is picked once, under the store's one keys lock, and kept in STORE/.task-keys
 # ({prefix: folder}) before anyone is told a key with it, so two lists opened at once never get the same one (#933's
 # review: each held only its own list's lock while it picked, and two first saves both got AO-1). A list keeps its
-# prefix for good, in its own file; .keys.json only keeps a prefix from being picked again for another folder before
+# prefix for good, in its own file; .task-keys only keeps a prefix from being picked again for another folder before
 # that folder's list is saved. Turned down: holding the keys lock until the new list's first save (a lock held across a
 # whole command, and a second list's open inside it would wait on itself).
 
 def keys_path():
-    return os.path.join(STORE, ".keys.json")
+    return os.path.join(STORE, ".task-keys")   # JSON; no .json name, so no reader of the lists takes it for one
 
 
 def pick_prefix(folder, path, claim=False, want=None):
     """A prefix for the list at path (folder's): `want` when no other list has it, else the one kept for this folder,
     else the folder's own (auto_prefix) or the first free one after it (SHOP2). claim: picked under the keys lock and
-    kept for this folder (.keys.json) before it returns; else only a look (a list that may never be saved)."""
+    kept for this folder (.task-keys) before it returns; else only a look (a list that may never be saved)."""
     def pick():
         kept = read_list(keys_path())
         kept = kept if isinstance(kept, dict) else {}

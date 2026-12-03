@@ -121,6 +121,25 @@ test("the service's read: an unchanged list is one line, a changed one sends onl
   expect(third.lists[0].tasks.length).toBe(300);
 });
 
+// layer 5's archive (shepherdr-task's store.py, "the archive"): archived Done tasks set aside in a JSON Lines file beside
+// the list, which names it; the service reads each list back whole, so the Archived row shows them as before
+test("the service's read puts a list's archive back with it: the live list wins, a torn line is left out", async () => {
+  const { h, dir } = home();
+  const name = ".archive-0123456789ab.jsonl";
+  const live = { folder: "/x/shop", prefix: "SHOP", archive: name, tasks: [{ id: 3, title: "Open", state: "todo" },
+    { id: 2, title: "Brought back", state: "done", archived: 5 }] };
+  writeFileSync(join(dir, "shop.json"), JSON.stringify(live));
+  writeFileSync(join(dir, name), [{ task: { id: 1, title: "Old", state: "done", archived: 1 } },
+    { task: { id: 2, title: "Stale copy", state: "done", archived: 1 } },
+    { task: { id: 1, title: "Old, renamed", state: "done", archived: 1 } }].map((r) => JSON.stringify(r)).join("\n")
+    + '\n{"task":{"id":9,"tit');
+  const got = await readTaskLists(run(h));
+  expect(got.cut).toEqual([]);
+  expect(got.lists[0].tasks.map((t) => [t.id, t.title])).toEqual([[3, "Open"], [2, "Brought back"], [1, "Old, renamed"]]);
+  const same = readChanges(h, got.files);
+  expect(changedLists(same, got.files).lists).toEqual(got.lists);
+});
+
 test("the service's read: a hash it doesn't have says read again; without python3, every list whole", () => {
   const { h, dir } = home();
   writeFileSync(join(dir, "a.json"), JSON.stringify({ folder: "/a", tasks: [{ id: 1, title: "one" }, { id: 2, title: "two" }] }));
