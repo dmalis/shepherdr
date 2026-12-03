@@ -2,8 +2,8 @@
    The marks are small and quiet: muted ink, one fixed box whatever they say, so nothing moves as a check turns two.
    Amber only where a look is needed (not delivered, or one recipient not yet), never red. No motion of their own: a
    mark changes in place. */
-.mk{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;min-width:24px;height:20px;padding:0 2px;
-  margin-inline-start:4px;border-radius:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);vertical-align:middle}
+.mk{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex:none;min-width:24px;height:24px;padding:0 2px;
+  margin-block:-2px;margin-inline-start:4px;border-radius:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);vertical-align:middle}
 @media (hover:hover){.mk:hover{background:var(--control)}}
 .mk:focus-visible{outline:2px solid var(--link);outline-offset:1px}
 .mk.mk-look,.mk.mk-not-delivered{color:var(--amber)}
@@ -11,7 +11,7 @@
 /* a phone: the tap target grows to the touch size around the same small mark */
 .app.tap .mk{min-width:32px;height:32px;margin-block:-6px}
 
-.mk-list{display:grid;gap:6px;margin:0;padding:8px 12px;list-style:none;font-size:var(--ui);line-height:var(--uil);max-width:360px}
+.mk-list{display:grid;gap:8px;margin:0;padding:0;list-style:none;font-size:var(--ui);line-height:var(--uil)}
 .mk-list li{display:grid;grid-template-columns:16px 1fr;column-gap:8px;align-items:start;color:var(--fg)}
 .mk-list li.c-ask{color:var(--amber)}
 .mk-list .i{margin-top:calc((var(--uil) - 16px) / 2);color:var(--muted)}
@@ -21,7 +21,7 @@
 .mk-list .mk-t:empty{display:none}
 
 /* a conversation's quiet line: the chat's quiet row (ds.css .fold.quiet), its mark at the end */
-.cv-line .mk{margin-top:calc((var(--secl) - 20px) / 2)}
+.cv-line .mk{margin-top:calc((var(--secl) - 24px) / 2)}
 .cv-line.cv-look .ql{color:var(--amber)}
 
 /* the answered card, pinned above the message box until its asker has the answer */

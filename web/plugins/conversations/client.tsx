@@ -2,15 +2,15 @@
 // marks, off): what the page draws of Delivery's record, read through web/shared/marks.ts and never worked out here.
 // - The marks: one check sent, two once every recipient took it into its turn, a mark of its own with its cause when it
 //   couldn't be delivered. Small, quiet, the same size whatever they say, so nothing moves as they change. A tap lists
-//   each recipient's own (a popover on a desktop, a sheet on a phone). As WhatsApp's and iMessage's ticks (the
+//   each recipient's own (a small dialog on a desktop, a sheet on a phone: it is a list, not a menu of actions). As WhatsApp's and iMessage's ticks (the
 //   developer's direction on #837), with Slack's quiet inline status for the words.
 // - One quiet line per conversation between agents, in its space's chat where it last moved: no card, no buttons, as
 //   Linear's and GitHub's activity lines. Amber when it needs a look (not delivered, or one recipient not yet), never red.
 // - The developer's answered question stays pinned above the message box until its asker has it, "Answered: <pick> ·
 //   waiting for <asker>", then folds into its quiet line. An open question keeps its own card (open-asks, the tray).
 import { definePlugin, useSnap, type Thread } from '@client/kernel.ts'
-import { openMenu } from '@client/overlay.tsx'
-import { cx, I } from '@client/ui.tsx'
+import { openDialog } from '@client/overlay.tsx'
+import { Btn, cx, I } from '@client/ui.tsx'
 import { lineOf, markWords, recipientWords, SENT, ticksOf, type PageConversation, type Ticks } from '@shared/marks.ts'
 import { Position, Seen } from '@shared/protocol-gen.ts'
 import type { Message, Snapshot } from '@shared/types.ts'
@@ -50,7 +50,17 @@ export function Marks({ ticks, name, words = false }: { ticks: Ticks; name: (a: 
       aria-label={`${said}. Show each recipient`}
       aria-haspopup="dialog"
       data-marks={ticks.tick}
-      onClick={(e) => openMenu(e.currentTarget, () => <MarksList ticks={ticks} name={name} />, { label: 'Delivery', cap: said })}
+      onClick={() =>
+        openDialog((close) => (
+          <>
+            <h2>{said}</h2>
+            <MarksList ticks={ticks} name={name} />
+            <div className="acts">
+              <Btn onClick={close}>Close</Btn>
+            </div>
+          </>
+        ), { label: said })
+      }
     >
       <I n={ICON[ticks.tick]} c="s16" />
       {words && <span className="mk-w">{said}</span>}

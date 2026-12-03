@@ -71,8 +71,8 @@ through it now, and 12b calls it on the store's rows.
 - **`ticksOf(message)`, the marks** (the developer's direction on #837; WhatsApp's and iMessage's ticks): **one check**
   (`sent`) once it is saved and sent, **two** (`delivered`) once every recipient's mark reads delivered, **a mark of its
   own** (`not-delivered`, a warning sign in amber) with its cause, never a quiet single check; `withdrawn` for everyone
-  withdrawn. A tap lists each recipient's own, with its cause and since when (a popover on a desktop, a sheet on a
-  phone: `overlay.tsx`'s `openMenu`). The marks are one small fixed box, so nothing moves as a check turns two.
+  withdrawn. A tap lists each recipient's own, with its cause and since when (a small dialog on a desktop, a sheet on a
+  phone: `overlay.tsx`'s `openDialog`, as it is a list and not a menu of actions). The marks are one small fixed box, so nothing moves as a check turns two.
 - **`lineOf(conversation)`, the quiet line and the pinned card** (communication.md, "On screen"):
   - between agents: one quiet line, who asked whom what, the answer and how it stands, "Fix login asked Shepherdr:
     Which library? · answered: Keep the current one · delivered"; no card, no buttons but the mark;
