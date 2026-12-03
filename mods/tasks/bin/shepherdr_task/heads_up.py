@@ -16,7 +16,7 @@ import re
 
 from .ask_closed import notice
 from .base import git, now
-from .github import collision, collision_words
+from .github import collision, collision_words, merges_cleanly
 from .ghnews import resting
 
 ERROR, HELD = "error", "held"   # _recorded's answers that keep the heads-up on its task (layer 10d part 4)
@@ -56,15 +56,19 @@ def heads_up(s, t, report):
     if not t.get("heads_up"):
         return
     if t["state"] != "running" or t.get("mode") != "worktree":
-        t.pop("heads_up", None)
-        s.dirty = True
+        if _withdrawn(s, t, report) != ERROR:
+            t.pop("heads_up", None)
+            s.dirty = True
         return
     k = resting(s, t)
     if not k:
         return  # mid-turn or asking: kept for its turn end
     c = collision(s, t, fetch=True)  # the base fetched at each try, so it names the newest; the branch as it is now
     if not c or told(s, t, c):
-        t.pop("heads_up", None)  # clean (it rebased meanwhile), or already told
+        # clean (it rebased meanwhile), or already told: one still owed (held, or a paste that failed) is withdrawn
+        if not c and _withdrawn(s, t, report, clean=lambda: merges_cleanly(s, t)) == ERROR:
+            return   # kept: its record can't be read now, or git couldn't confirm it clean: the next pass looks again
+        t.pop("heads_up", None)
         s.dirty = True
         return
     from .news import news_send
@@ -108,14 +112,14 @@ def _recorded(s, t, c, k, text, report):
     try:
         task_conversation.ensure(ref, t, space)
         got = fan_send.send({"kind": "heads-up", "from": "shepherdr", "scope": {"task": ref},
-                             "re": task_conversation.id_of(ref), "body": text,
+                             "re": task_conversation.current(ref), "body": text,
                              "payload": {"fact": "base-moved", "base": (c["commits"][0][0] if c.get("commits") else c["sha"][:12]),
                                          "files": list(c["files"])}},
                             # the worker by its task's key, as its conversation names it (its terminal's label carries
                             # the task list's own key instead)
                             [{"address": to, "space": space, "task": ref, "terminal": k["address"]}],
                             id=f"heads-up:{ref}:base-moved:{hashlib.sha1(mark(c).encode()).hexdigest()[:12]}")
-        held = got["record"] is not None and to in got["owes"] and outbox.holds(task_conversation.id_of(ref))
+        held = got["record"] is not None and to in got["owes"] and outbox.holds(task_conversation.current(ref))
     except (Exception, durable.SaveError) as e:  # noqa: BLE001: kept, tried again next pass
         report.setdefault("heads_up_error", str(e)[:200])
         return ERROR
@@ -125,6 +129,24 @@ def _recorded(s, t, c, k, text, report):
     if held:
         return HELD
     return (rec["id"], to) if to in got["owes"] else "told"
+
+
+def _withdrawn(s, t, report, clean=None):
+    """10d part 5 (part 4's review): the heads-up its task no longer needs (its collision cleared, or it left Working)
+    withdrawn where it is still owed, held by a hold or a paste that failed, so it is never typed after -> the ids
+    withdrawn, ERROR when the store can't be read or, with one owed, clean() can't confirm its branch merges cleanly
+    (a git read that failed reads as no collision: the review's blocker), kept for the next pass; None: switched off."""
+    from . import durable, fan_send, settlement
+    if not settlement.on():
+        return None
+    try:
+        owed = any(r["scope"] == {"task": s.ref(t)} for r in fan_send.open_of("heads-up"))
+        if owed and clean is not None and not clean():
+            return ERROR
+        return fan_send.withdraw_open("heads-up", {"task": s.ref(t)}) if owed else []
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001
+        report.setdefault("heads_up_error", str(e)[:200])
+        return ERROR
 
 
 def _claim(mid, to, terminal, report, claimed):

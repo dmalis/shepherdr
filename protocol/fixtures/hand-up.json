@@ -41,6 +41,18 @@
       "expect": "accepted", "state": {"hand-up:a1b2c3": "closed"}, "reaches": {"assistant:shop": "wake"}
     },
     {
+      "note": "A card with one choice: the choice, or the developer's own words (10d part 5).",
+      "message": {"v": 1, "id": "hand-up:a1b2c5", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:15:00Z",
+        "payload": {"need": "decision", "title": "Move it tonight?", "options": [{"id": "choice-1", "label": "Move it tonight", "changes": "Sends this choice as your answer"}]}},
+      "expect": "accepted", "state": {"hand-up:a1b2c5": "open"}, "reaches": {"developer": "screen"}
+    },
+    {
+      "note": "Its one choice picked.",
+      "message": {"v": 1, "id": "answer:hand-up:a1b2c5", "act": "resolve", "kind": "answer", "from": "developer", "to": ["assistant:shop"], "re": "hand-up:a1b2c5", "made": "2026-12-03T09:16:00Z",
+        "payload": {"outcome": "answered", "pick": "choice-1"}},
+      "expect": "accepted", "state": {"hand-up:a1b2c5": "closed"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
       "note": "A second hand-up with no choices, taken back by its own Assistant: it got its answer elsewhere.",
       "message": {"v": 1, "id": "hand-up:d4e5f6", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:20:00Z",
         "payload": {"need": "decision", "title": "Keep the old host a week?"}},

@@ -760,11 +760,16 @@ def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, rea
     return got[0] if got else None
 
 
-def take_back(id, words, storage=None):
-    """Shepherdr's own close of a hand-up the developer answered on its card (their pick went to its Assistant's chat
-    as their words; layer 10d part 4): one withdrawal from the hand-up's own sender, `taken-back:<id>`, as settle takes
-    one back when every question it covers is settled. -> the conversation as messages_of shows it. Closed already:
-    as it is, nothing written. Anything but a hand-up: Refused."""
+def take_back(id, words, by=None, storage=None):
+    """A hand-up taken back with its questions given back (layer 10d parts 4 and 5): one withdrawal, and every question
+    it covers stays open for whoever may settle it, as today's `alert --settled` gives each wait back to the Assistant
+    to answer. by None: Shepherdr's own close of a hand-up the developer answered on its card (their pick went to its
+    Assistant's chat as their words), `taken-back:<id>` from its own sender, as settle takes one back when every
+    question it covers is settled; by its Assistant: its own `withdrawal:<id>`, which the contract lets only that
+    conversation's Assistant make. -> the conversation as messages_of shows it. Closed already: as it is, nothing
+    written. Anything but a hand-up, or a sender the contract refuses: Refused, nothing written. Turned down: settle's
+    withdrawn, which answers each covered question with the take-back's words and would then refuse the Assistant's
+    own answer to it."""
     def write(db):
         book, fam, _closer = _book(db, [id])
         conv = book.convs.get(id)
@@ -774,9 +779,10 @@ def take_back(id, words, storage=None):
         if conv["state"] not in contract().live:
             return []
         h = conv["message"]
-        back = _closing(book, dict(h, space=fam[id][1].get("space")), How.WITHDRAWN, str(words or ""), h["from"],
+        back = _closing(book, dict(h, space=fam[id][1].get("space")), How.WITHDRAWN, str(words or ""), by or h["from"],
                         None, None, iso(now()))[-1]
-        back["id"] = f"{_CLOSER[How.TAKEN_BACK]}:{id}"
+        if by is None:
+            back["id"] = f"{_CLOSER[How.TAKEN_BACK]}:{id}"
         ans = book.take(back, back["from"])
         if ans.refused or ans.expect != Expect.ACCEPTED:
             why = ans.refused or Refusal.INVALID

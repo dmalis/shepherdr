@@ -250,7 +250,7 @@ def _conversation(s, t, space, text, launched=None):
         if launched is None:
             task_conversation.record(s.ref(t), t, bare(space) if space else None, text)
         elif launched.get("address"):
-            task_conversation.typed(s.ref(t), launched["address"])
+            task_conversation.typed(s.ref(t), launched["address"], bare(space) if space else "none", text)
     except (Exception, durable.SaveError):  # noqa: BLE001: the start goes on as before
         pass
 
