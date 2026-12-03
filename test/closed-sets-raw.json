@@ -359,8 +359,6 @@
   "ban_held: d.get(\"answer\") == \"hold\"": 1,
   "checks_read: pr.get(\"checks\") in (\"passed\", \"failed\")": 2,
   "close_refused: t.get(\"state\") != \"ready\"": 1,
-  "current: not_green(s, t)[0] != \"merge\"": 1,
-  "current: result(s, t, head) not in (\"off\", \"passed\")": 1,
   "keep_decision: how == \"fix\"": 1,
   "live: merge_policy(s, t) == \"ask\"": 1,
   "next_words: mode == \"merge\"": 1,
