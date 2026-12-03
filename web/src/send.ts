@@ -135,7 +135,7 @@ export function detach(key: string, index: number) {
 const sendOf = (o: Outgoing) => ({ type: 'send', chat: o.chat, text: o.text, attachments: o.files.map((f) => f.path), cid: o.cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.how ? { how: o.how } : {}) })
 
 /** a send's answer: it went in (or waits its turn, or for an answer) */
-type Answer = { ok?: boolean; error?: string; waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number; dialogSince?: number }
+type Answer = { ok?: boolean; error?: string; waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number; dialogSince?: number; notSent?: boolean }
 /** dmalis/shepherdr#598: only an answer that plainly says yes (`ok: true`) is sent. A no in its body, an answer that
  *  can't be read and any HTTP error leave it not yet confirmed: the service may have sent it before it said so */
 function unsureWhy(r: Answer | undefined): string | null {
@@ -236,6 +236,13 @@ async function deliver(cid: string, pending: Promise<string>[]) {
   }
   // its own answer settles it, even after the clock called it not yet confirmed (outbox.ts expire)
   const mineNow = (x: Outgoing) => x.cid === cid && (x.state === 'sending' || x.state === 'unsure') && x.dispatch === 'maybe'
+  // layer 12c: Shepherdr refused it before anything was typed (its record was refused): not delivered, with Send again
+  // under the same id. Only this plain no: any other no, or an answer lost, stays not yet confirmed (#598)
+  if (r?.ok === false && r.notSent === true) {
+    setOutbox((all) => all.map((x) => (mineNow(x) ? { ...x, state: 'failed', dispatch: 'none', error: wordsOf(r!.error) || "Shepherdr didn't send it.", offline: undefined } : x)))
+    void act({ type: 'analytics', do: 'event', event: 'message.failed', fields: { chat: first.chat } }).catch(() => undefined)
+    return
+  }
   if (why !== null) {
     setOutbox((all) => all.map((x) => (mineNow(x) && x.state === 'sending' ? unsure(x, why!) : x)))
     void act({ type: 'analytics', do: 'event', event: 'message.failed', fields: { chat: first.chat } }).catch(() => undefined)

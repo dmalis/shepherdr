@@ -7,15 +7,16 @@ import type { Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
 import { marksMessages } from '../../demo/marks.ts'
 import { mockModule } from '@client/mock-module.ts'
+import { withDelivery } from '@shared/marks.ts'
 
 const snap: Snapshot = snapshot('marks')
 await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap, definePlugin: (p: unknown) => p }))
-const { conversationCards, mineOf } = await import('./client.tsx')
+const { conversationCards, leftOutWords, mineOf } = await import('./client.tsx')
 // the views come after the first screen (laterView): drawn here as they are once there
 const { AnsweredPins, ConversationLine, MessageMarks } = await import('./views.tsx')
 /** what each card of a thread draws: its quiet line, or nothing (a card or a pin draws elsewhere) */
 const drawn = (cards: ReturnType<typeof conversationCards>) =>
-  cards.map((c) => ({ key: c.key, html: renderToStaticMarkup(<ConversationLine {...(c.node as ReactElement<Parameters<typeof ConversationLine>[0]>).props} />) })).filter((c) => c.html)
+  cards.filter((c) => c.key !== 'cv:left-out').map((c) => ({ key: c.key, html: renderToStaticMarkup(<ConversationLine {...(c.node as ReactElement<Parameters<typeof ConversationLine>[0]>).props} />) })).filter((c) => c.html)
 
 const SHOP = 'p:mac-mini:shop'
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
@@ -53,11 +54,11 @@ test('your answered question stays pinned, saying whom it waits for, until its a
   expect(html).not.toContain('Share the review checklist')
 })
 
-test('your own messages: two checks once it reached its Assistant, one once sent, a clock and why while held', () => {
-  const [took, typed, held] = marksMessages()
+test("your own messages, found by their ids in the store's read: two checks once it reached its Assistant, one once typed (never Sent), a clock and why while held", () => {
+  const [took, typed, held] = withDelivery(marksMessages().map((msg) => ({ msg })), snap.conversations, SHOP, () => undefined).map((r) => r.msg)
   expect(text(renderToStaticMarkup(<MessageMarks msg={took!} />))).toBe('Delivered')
   expect(renderToStaticMarkup(<MessageMarks msg={took!} />)).toContain('data-marks="delivered"')
-  expect(text(renderToStaticMarkup(<MessageMarks msg={typed!} />))).toBe('Sent')
+  expect(text(renderToStaticMarkup(<MessageMarks msg={typed!} />))).toBe('Not yet confirmed')
   expect(renderToStaticMarkup(<MessageMarks msg={typed!} />)).toContain('data-marks="sent"')
   expect(text(renderToStaticMarkup(<MessageMarks msg={held!} />))).toBe('Waiting: it is working')
   expect(renderToStaticMarkup(<MessageMarks msg={held!} />)).toContain('data-marks="waiting"')
@@ -70,4 +71,18 @@ test("a hand-up's conversation shows in each covered task's own chat", () => {
   const h = { ...snap.conversations![0]!, id: 'h', task: 'SHOP-21', tasks: ['SHOP-21', 'SHOP-25'] }
   const task = snap.tasks.find((t) => t.id === 'SHOP-25')!
   expect(mineOf({ ...snap, conversations: [h] }, { place: SHOP, task }).map((c) => c.id)).toEqual(['h'])
+})
+
+test("12c: your own chat messages draw no quiet line of their own, and the space's chat says how many older ones the read left out (#634)", () => {
+  const cards = conversationCards(snap, thread)
+  expect(cards.map((c) => c.key).filter((k) => k.startsWith('cv:chat:'))).toEqual(['cv:chat:mk-1', 'cv:chat:mk-2', 'cv:chat:mk-3'])
+  expect(drawn(cards).map((c) => c.key).filter((k) => k.startsWith('cv:chat:'))).toEqual([])
+  const left = cards[0]!
+  expect(left.key).toBe('cv:left-out')
+  expect(text(renderToStaticMarkup(left.node as ReactElement))).toBe('3 older conversations not shown')
+  expect(left.at).toBeLessThan(Math.min(...cards.slice(1).map((c) => c.at)))
+  expect(leftOutWords(1)).toBe('1 older conversation not shown')
+  // a task's own chat: only its conversations, and no count of the machine's
+  const task = snap.tasks.find((t) => t.id === 'SHOP-21')!
+  expect(conversationCards(snap, { ...thread, chat: 'SHOP-21/worker', task }).map((c) => c.key)).toEqual(['cv:q-thumbs'])
 })

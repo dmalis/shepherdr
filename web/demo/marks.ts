@@ -3,7 +3,8 @@
 // into the page's through the service's own reader (service/conversations.ts). One quiet line between agents
 // delivered, one held while its Assistant works (a clock, why and for whom), an answer one recipient hasn't got (amber,
 // naming which and why), a note that couldn't be delivered (amber, its cause), your answer pinned until its asker has
-// it, your answer its asker has (folded into its line), and your own messages: sending, waiting, one check and two.
+// it, your answer its asker has (folded into its line), and your own messages (12c: each its `chat:<cid>` record, found
+// by the chat through the page's own join, marks.ts withDelivery): waiting, one check and two. Three older ones left out.
 import type { Message, Snapshot } from '../shared/types.ts'
 import type { PageConversation } from '../shared/marks.ts'
 import { Contract } from '../../service/protocol/contract.ts'
@@ -50,20 +51,19 @@ export function marksConversations(now: number, tasks: Snapshot['tasks']): PageC
       rec(now, 'q-checklist', 25, 'question', 'worker:SHOP-22', ['developer'], { developer: taken(24) }, { payload: q('Share the checklist with the whole team or reviewers only?', [['team', 'The whole team'], ['reviewers', 'Reviewers only']]) }),
       rec(now, 'a-checklist', 20, 'answer', 'developer', ['worker:SHOP-22'], { 'worker:SHOP-22': taken(19) }, { re: 'q-checklist', payload: { outcome: 'answered', pick: 'reviewers' } }),
     ]),
+    ...MINE.map(([cid, text, ago, m]) => ({ id: `chat:${cid}`, kind: 'chat', state: 'open', space: 'shop', messages: [rec(now, `chat:${cid}`, ago, 'chat', 'developer', [AS], { [AS]: m }, { body: text })] })),
   ], null, tasks).map((c) => ({ ...c, space: 'p:mac-mini:shop' }))   // the demo's #shop: the serving machine's own
 }
 
-export const marksDay = (s: Snapshot, now = Date.now()): Snapshot => ({ ...s, conversations: marksConversations(now, s.tasks) })
+export const marksDay = (s: Snapshot, now = Date.now()): Snapshot => ({ ...s, conversations: marksConversations(now, s.tasks), conversationsLeftOut: 3 })
 
-/** your messages to #shop's Assistant: one it took into its turn (two checks), one typed and not yet confirmed (one),
- *  one held while it works (a clock, why) */
-export function marksMessages(now = Date.now()): Message[] {
-  const to = [AS]
-  const one = (id: string, text: string, ago: number, m: M) =>
-    ({ id, who: 'you', at: now - ago * min, text, delivery: { to, marks: marksOf(now, { [AS]: m }) } }) as Message
-  return [
-    one('mk-1', 'Can you check the thumbnails on a slow phone too?', 5, taken(5)),
-    one('mk-2', 'And keep the old ones as a fallback.', 2, { state: 'typed', ago: 2 }),
-    one('mk-3', 'Then the checkout button.', 1, { state: 'held', ago: 1, cause: 'working' }),
-  ]
-}
+/** your messages to #shop's Assistant, by the id the page gave each: one it took into its turn (two checks), one typed
+ *  and not yet confirmed (one), one held while it works (a clock, why) */
+const MINE: [string, string, number, M][] = [
+  ['mk-1', 'Can you check the thumbnails on a slow phone too?', 5, taken(5)],
+  ['mk-2', 'And keep the old ones as a fallback.', 2, { state: 'typed', ago: 2 }],
+  ['mk-3', 'Then the checkout button.', 1, { state: 'held', ago: 1, cause: 'working' }],
+]
+/** those messages as #shop's chat has them from its Assistant's log: their words and ids, no marks of their own */
+export const marksMessages = (now = Date.now()): Message[] =>
+  MINE.map(([cid, text, ago]) => ({ id: cid, cid, who: 'you', at: now - ago * min, text }) as Message)

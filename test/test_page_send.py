@@ -1,0 +1,118 @@
+"""The developer's own chat messages in Delivery's record (layer 12c; docs/specs/layers/12-the-page.md, "12c"): what
+page_send.record and page_send.move leave in the conversation store, the marks the page draws from. Played on the
+in-memory store and through the command the service runs; the expected values are written by hand here."""
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+from shepherdr_task import outbox, page_send  # noqa: E402
+from memory_ports import MemoryConversations  # noqa: E402
+
+TO = "assistant:sp1"
+
+
+class Record(unittest.TestCase):
+    def setUp(self):
+        self.store = MemoryConversations()
+
+    def mark(self, cid="c1", to=TO):
+        return outbox.state(f"chat:{cid}", self.store)["marks"][to]
+
+    def test_recorded_before_its_first_try_as_the_developers_chat(self):
+        rec = page_send.record("c1", TO, "Fix the login page", storage=self.store)
+        self.assertEqual((rec["envelope"]["kind"], rec["envelope"]["to"], rec["envelope"]["body"]),
+                         ("chat", [TO], "Fix the login page"))
+        self.assertEqual(self.mark()["state"], "pending", "Sending: recorded, not tried yet")
+
+    def test_to_a_worker_too(self):
+        page_send.record("c2", "worker:SHOP-1", "Use the old API", storage=self.store)
+        self.assertEqual(self.mark("c2", "worker:SHOP-1")["state"], "pending")
+
+    def test_the_same_id_again_is_the_same_message_and_other_words_are_refused(self):
+        page_send.record("c1", TO, "Fix the login page", storage=self.store)
+        page_send.move("c1", TO, "typed", storage=self.store)
+        page_send.record("c1", TO, "Fix the login page", storage=self.store)
+        self.assertEqual(self.mark()["state"], "typed", "a reload or a second tab asking again changes nothing")
+        with self.assertRaises(outbox.Refused):
+            page_send.record("c1", TO, "Other words", storage=self.store)
+
+    def test_a_long_message_is_kept_whole(self):
+        words = "a long paste " * 2000
+        rec = page_send.record("c3", TO, words, storage=self.store)
+        self.assertEqual(rec["envelope"]["body"], words)
+
+
+class Moves(unittest.TestCase):
+    def setUp(self):
+        self.store = MemoryConversations()
+        page_send.record("c1", TO, "Fix the login page", storage=self.store)
+
+    def mark(self):
+        return outbox.state("chat:c1", self.store)["marks"][TO]
+
+    def test_held_with_its_cause_then_typed_then_taken_on_the_logs_receipt(self):
+        page_send.move("c1", TO, "held", cause="working", storage=self.store)
+        self.assertEqual((self.mark()["state"], self.mark()["cause"]), ("held", "working"))
+        page_send.move("c1", TO, "typed", storage=self.store)
+        self.assertEqual(self.mark()["state"], "typed", "a try is not a delivery")
+        page_send.move("c1", TO, "taken", storage=self.store)
+        self.assertEqual(self.mark()["state"], "taken")
+
+    def test_taken_from_herdr_cores_started_answer_too(self):
+        page_send.move("c1", TO, "typed", started=True, storage=self.store)
+        page_send.move("c1", TO, "taken", storage=self.store)
+        self.assertEqual(self.mark()["state"], "taken")
+
+    def test_failed_then_send_again_is_pending_again(self):
+        page_send.move("c1", TO, "failed", why="That agent isn't running.", storage=self.store)
+        self.assertEqual(self.mark()["state"], "failed")
+        page_send.record("c1", TO, "Fix the login page", storage=self.store)
+        self.assertEqual(self.mark()["state"], "pending", "Send again tries the same message afresh")
+
+    def test_a_late_word_never_moves_a_mark_back(self):
+        page_send.move("c1", TO, "typed", storage=self.store)
+        page_send.move("c1", TO, "taken", storage=self.store)
+        page_send.move("c1", TO, "held", cause="working", storage=self.store)
+        page_send.move("c1", TO, "failed", why="late", storage=self.store)
+        self.assertEqual(self.mark()["state"], "taken")
+
+
+class Command(unittest.TestCase):
+    """`shepherdr-task chat-mark`, as the service runs it, on a real store file."""
+
+    def run_cmd(self, *args, stdin=""):
+        env = {**os.environ, "SHEPHERDR_TASK_STORE": self.dir}
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task"), "chat-mark",
+                            *args], input=stdin, text=True, capture_output=True, env=env)
+        return r.returncode, json.loads(r.stdout or "{}")
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def test_record_then_moves_print_the_marks(self):
+        code, out = self.run_cmd("record", "c9", "--to", TO, stdin="Ship it")
+        self.assertEqual((code, out["marks"][TO]["state"]), (0, "pending"))
+        code, out = self.run_cmd("held", "c9", "--to", TO, "--cause", "starting")
+        self.assertEqual((code, out["marks"][TO]["state"], out["marks"][TO]["cause"]), (0, "held", "starting"))
+        code, out = self.run_cmd("typed", "c9", "--started")
+        self.assertEqual((code, out["marks"][TO]["state"]), (0, "typed"), "a move needs no recipient: its one")
+
+    def test_a_move_of_a_message_never_recorded_changes_nothing(self):
+        code, out = self.run_cmd("typed", "never")
+        self.assertEqual((code, out["refused"]), (1, "wrong-target"))
+
+    def test_a_refusal_says_why_and_exits_1(self):
+        self.run_cmd("record", "c9", "--to", TO, stdin="Ship it")
+        code, out = self.run_cmd("record", "c9", "--to", TO, stdin="Other words")
+        self.assertEqual((code, out["refused"]), (1, "same-id-other-print"))
+        self.assertIn("Not sent", out["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

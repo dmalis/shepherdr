@@ -10,10 +10,16 @@
 //   markWords(ticks)            the mark said in words, for its label and screen readers
 //   recipientWords(each, name)  one recipient's line in the list a tap opens
 //   lineOf(conversation, name)  the developer's open card (drawn by its own card), the answered card kept pinned until
-//                               its asker has the answer, or the conversation's one quiet line
+//                               its asker has the answer, the developer's own chat message (drawn as the message), or
+//                               the conversation's one quiet line
+//   recipientOf(chat)           the store's address of a chat's agent (12c: the service records a send to it)
+//   deliveryOf(conversations, cid, chat, sending)  your own message's record, by the id the page gave it; while it is
+//                               on its way and not recorded yet, the tap drawn at once (Sending)
+//   withDelivery(rows, conversations, chat, sending)  a chat's rows with each of your messages' record on its last part
 // Fed by the service's read of the conversation store (service/conversations.ts, messagesOf), and the demo's ?case=marks.
 import { AnswerOutcome, ConversationState, HeldCause, Kind, Mark as MarkState, Position, Seen } from './protocol-gen.ts'
 import type { Mark } from './protocol-gen.ts'
+import type { Message } from './types.ts'
 
 /** one recipient's mark as the page gets it: Delivery's state, what its sender sees of it, since when, and why */
 export interface PageMark {
@@ -50,8 +56,9 @@ export interface PageConversation {
 
 /** a message's mark: Delivery's own words for delivered, not delivered and withdrawn. Not yet confirmed is told apart
  *  by communication.md's "On screen" column (#837: one check once saved and sent): sending while only recorded,
- *  waiting while held with its cause (a clock: it hasn't gone out), sent once it went out (typed, or a try whose
- *  result was lost). `seen` decides first; the state only splits Not yet confirmed. */
+ *  waiting while held with its cause (a clock: it hasn't gone out), one check once it went out (typed, or a try whose
+ *  result was lost), said "Not yet confirmed" (12c: a try is no delivery, so it never says Sent). `seen` decides first;
+ *  the state only splits Not yet confirmed. */
 export const SENT = 'sent'
 export const SENDING = 'sending'
 export const WAITING = 'waiting'
@@ -135,8 +142,11 @@ export function markWords(t: Ticks): string {
   if (t.tick === Seen.NOT_DELIVERED) return t.cause ? `Not delivered: ${causeWords(t.cause)}` : 'Not delivered'
   if (t.tick === SENDING) return 'Sending'
   if (t.tick === WAITING) return t.cause ? `Waiting: ${causeWords(t.cause)}` : 'Waiting'
-  return 'Sent'
+  return GONE_OUT
 }
+/** 12c: one check's words. Gone out, its receipt not here yet: never "Sent", which reads as done */
+const GONE_OUT = 'Not yet confirmed'
+
 
 export function recipientWords(e: Each, name: (address: string) => string): string {
   const why = causeWords(e.cause)
@@ -179,6 +189,7 @@ function standing(t: Ticks, name: (a: string) => string, waitingWord: string): s
   if (t.tick === WAITING) return `waiting for ${forWhom(t, name)}`
   return t.tick === SENDING ? 'sending' : waitingWord
 }
+const goneOut = GONE_OUT.toLowerCase()
 
 export type Shown =
   /** an open question to the developer: theirs to answer, on its own card (pinned); nothing more is drawn */
@@ -187,15 +198,18 @@ export type Shown =
   | { show: 'pinned'; ask: PageMessage; answer: PageMessage; text: string; ticks: Ticks; amber: boolean; at: number }
   /** the conversation's one quiet line */
   | { show: 'line'; text: string; ticks: Ticks; amber: boolean; at: number }
+  /** 12c: the developer's own chat message: the chat draws it as the message, with its marks (deliveryOf) */
+  | { show: 'message' }
 
 export function lineOf(c: PageConversation, name: (address: string) => string): Shown {
   const first = c.messages[0]!
   const last = c.messages.at(-1)!
   const ask = c.messages.find((x) => ASKS.includes(x.kind))
+  if (!ask && first.kind === Kind.CHAT && first.from === DEVELOPER) return { show: 'message' }
   if (!ask) {
     const t = ticksOf(last)
     const what = firstLine(str((first.payload as Rec | undefined)?.title) || str(first.body))
-    return { show: 'line', text: `${name(first.from)} to ${list(first.to.map(name))}: ${what} · ${standing(t, name, 'sent')}`, ticks: t, amber: t.amber, at: last.at }
+    return { show: 'line', text: `${name(first.from)} to ${list(first.to.map(name))}: ${what} · ${standing(t, name, goneOut)}`, ticks: t, amber: t.amber, at: last.at }
   }
   const answer = c.messages.find((x) => x.kind === Kind.ANSWER && x.re === ask.id)
   const title = str((ask.payload as Rec | undefined)?.title) || firstLine(str(ask.body))
@@ -206,7 +220,7 @@ export function lineOf(c: PageConversation, name: (address: string) => string): 
     const t = ticksOf(ask)
     if (c.state === ConversationState.WITHDRAWN || c.state === ConversationState.SUPERSEDED)
       return { show: 'line', text: `${head} · ${c.state === ConversationState.WITHDRAWN ? 'withdrawn' : 'moved on'}`, ticks: t, amber: false, at: last.at }
-    return { show: 'line', text: `${head} · ${standing(t, name, `waiting for ${list(ask.to.map(name))} · sent`)}`, ticks: t, amber: t.amber, at: last.at }
+    return { show: 'line', text: `${head} · ${standing(t, name, `waiting for ${list(ask.to.map(name))} · ${goneOut}`)}`, ticks: t, amber: t.amber, at: last.at }
   }
   const t = ticksOf(answer)
   const pick = picked(ask, answer)
@@ -216,5 +230,56 @@ export function lineOf(c: PageConversation, name: (address: string) => string): 
     return { show: 'pinned', ask, answer, text: `Answered: ${pick} · ${standing(t, name, `waiting for ${list(t.waiting.map(name))}`)}`, ticks: t, amber: t.amber, at: answer.at }
   }
   const said = (answer.payload as Rec | undefined)?.outcome === AnswerOutcome.NO_ANSWER_NEEDED ? pick : `answered: ${pick}`
-  return { show: 'line', text: `${head} · ${said} · ${standing(t, name, 'sent')}`, ticks: t, amber: t.amber, at: answer.at }
+  return { show: 'line', text: `${head} · ${said} · ${standing(t, name, goneOut)}`, ticks: t, amber: t.amber, at: answer.at }
+}
+
+/** 12c: the store's address of a chat's agent: a space's Assistant (`p:<space>`), a task's worker (`<ref>/worker`);
+ *  another machine's chat: none (its store is that machine's) */
+export function recipientOf(chat: unknown): string | null {
+  if (typeof chat !== 'string') return null
+  const p = /^p:([\w.-]+)$/.exec(chat)
+  if (p) return `${Position.ASSISTANT}:${p[1]}`
+  const w = /^([A-Z][A-Z0-9]*-\d+)\/worker$/.exec(chat)
+  return w ? `worker:${w[1]}` : null
+}
+
+export type Delivery = { to: string[]; marks: Record<string, PageMark> }
+/** 12c: your own message's record, by the id the page gave it (`chat:<cid>`, service/sends.ts), from the store's read;
+ *  undefined when the store has none. sending: it is on its way and nothing came back yet: the tap drawn at once, a
+ *  clock that says Sending, until the record replaces it (or a refusal takes it back). */
+export function deliveryOf(conversations: PageConversation[] | undefined, cid: string | undefined, chat: string, sending?: number): Delivery | undefined {
+  if (!conversations || !cid) return undefined
+  for (const c of conversations) {
+    if (c.messages[0]?.kind !== Kind.CHAT) continue
+    const m = c.messages.find((x) => x.id === `chat:${cid}`)
+    if (m) return { to: m.to, marks: m.marks }
+  }
+  const to = sending === undefined ? null : recipientOf(chat)
+  return to ? { to: [to], marks: { [to]: { state: MarkState.PENDING, seen: Seen.NOT_YET_CONFIRMED, since: sending! } } } : undefined
+}
+
+/** 12c: a chat's rows with Delivery's record on each of your messages, on its last part only (its words, or its last
+ *  file), so its marks show once; the same message object while its record is the same, so a drawn bubble isn't drawn
+ *  again. Not on one that didn't go (its own line says so, with Send again) nor on words left in its agent's box (#965's
+ *  Not sent line says that). sending(cid): when it was tapped, while it is on its way. */
+const withRecord = new WeakMap<Message, { said: string; msg: Message }>()
+export function withDelivery<R extends { msg: Message; failed?: string; unsure?: string }>(rows: R[], conversations: PageConversation[] | undefined, chat: string, sending: (cid: string) => number | undefined): R[] {
+  if (!conversations) return rows
+  const done = new Set<string>()
+  const out = [...rows]
+  for (let i = out.length - 1; i >= 0; i--) {
+    const r = out[i]!
+    const cid = r.msg.cid ?? (r.msg.id.startsWith('out:') ? r.msg.id.slice(4).split(':')[0] : undefined)
+    if (r.msg.who !== 'you' || !cid || done.has(cid)) continue
+    done.add(cid)
+    if (r.failed !== undefined || r.unsure !== undefined || r.msg.unsent) continue
+    const d = deliveryOf(conversations, cid, chat, sending(cid))
+    if (!d) continue
+    const said = JSON.stringify(d)
+    const was = withRecord.get(r.msg)
+    const msg = was?.said === said ? was.msg : { ...r.msg, delivery: d }
+    withRecord.set(r.msg, { said, msg })
+    out[i] = { ...r, msg }
+  }
+  return out
 }

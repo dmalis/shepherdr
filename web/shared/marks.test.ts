@@ -4,7 +4,8 @@
 // recipient's own, and a message that couldn't be delivered gets a mark of its own with its cause.
 import { expect, test } from 'bun:test'
 import { HeldCause } from './protocol-gen.ts'
-import { causeWords, lineOf, markWords, recipientWords, ticksOf, whyWaits, type PageConversation, type PageMark, type PageMessage } from './marks.ts'
+import { causeWords, deliveryOf, lineOf, markWords, recipientOf, recipientWords, ticksOf, whyWaits, withDelivery, type PageConversation, type PageMark, type PageMessage } from './marks.ts'
+import type { Message } from './types.ts'
 
 const T = 1_796_290_000_000
 const m = (state: PageMark['state'], seen: PageMark['seen'], cause?: string, since = T): PageMark => ({ state, seen, since, ...(cause ? { cause } : {}) })
@@ -12,12 +13,12 @@ const msg = (o: Partial<PageMessage> & Pick<PageMessage, 'id' | 'kind' | 'from' 
 const names: Record<string, string> = { developer: 'You', 'assistant:shop': 'Shepherdr', 'worker:SHOP-2': 'Fix login', 'reviewer:SHOP-2': 'Reviewer', 'worker:SHOP-3': 'Dark mode' }
 const name = (a: string) => names[a] ?? a
 
-test('sent: one check once it went out (typed, or a try whose result is lost), never before', () => {
+test('one check once it went out (typed, or a try whose result is lost), never before, and it never says Sent (12c): a try is no delivery', () => {
   for (const [state, seen] of [['typed', 'not-yet-confirmed'], ['unknown', 'not-yet-confirmed']] as const) {
     const t = ticksOf(msg({ id: 'a', kind: 'chat', from: 'developer', to: ['worker:SHOP-2'], marks: { 'worker:SHOP-2': m(state, seen) } }))
     expect(t.tick).toBe('sent')
     expect(t.amber).toBe(false)
-    expect(markWords(t)).toBe('Sent')
+    expect(markWords(t)).toBe('Not yet confirmed')
   }
 })
 
@@ -127,7 +128,7 @@ test('between agents, still open: the line says it waits on whom, and is no card
   if (l.show !== 'line') return
   expect(l.text).toBe('Fix login asked Shepherdr: Which library should the login use? · waiting for Shepherdr, it is starting')
   const typed = lineOf(conv('open', [question(['assistant:shop'], { marks: { 'assistant:shop': m('typed', 'not-yet-confirmed') } })]), name)
-  expect(typed.show === 'line' && typed.text).toBe('Fix login asked Shepherdr: Which library should the login use? · waiting for Shepherdr · sent')
+  expect(typed.show === 'line' && typed.text).toBe('Fix login asked Shepherdr: Which library should the login use? · waiting for Shepherdr · not yet confirmed')
 })
 
 test("between agents, an answer one recipient hasn't got: amber, naming which", () => {
@@ -193,4 +194,54 @@ test('a message that asks nothing (a note) is one line with its first words and 
   const note = msg({ id: 'n1', kind: 'note', from: 'assistant:shop', to: ['worker:SHOP-2'], body: 'Main moved: rebase before ready.\nDetails follow.', marks: { 'worker:SHOP-2': m('held', 'not-yet-confirmed', 'working') } })
   const l = lineOf({ id: 'n1', space: 'shop', state: 'closed', messages: [note] }, name)
   expect(l.show === 'line' && l.text).toBe('Shepherdr to Fix login: Main moved: rebase before ready. · waiting for Fix login, it is working')
+})
+
+// ---- 12c: the developer's own chat messages, through Delivery's record ----------------------------------------------
+const chatOf = (cid: string, mk: PageMark, to = 'assistant:shop'): PageConversation =>
+  ({ id: `chat:${cid}`, space: 'p:shop', state: 'open', messages: [msg({ id: `chat:${cid}`, kind: 'chat', from: 'developer', to: [to], body: 'hi', marks: { [to]: mk } })] })
+
+test("your own chat message is drawn as the message itself, with its marks: no quiet line beside it", () => {
+  expect(lineOf(chatOf('c1', m('typed', 'not-yet-confirmed')), name)).toEqual({ show: 'message' })
+})
+
+test("the store's address of a chat's agent: a space's Assistant, a task's worker; another machine's chat has none yet", () => {
+  expect([recipientOf('p:shop'), recipientOf('SHOP-2/worker'), recipientOf('p:mini:shop'), recipientOf('mini:SHOP-2/worker'), recipientOf(3)])
+    .toEqual(['assistant:shop', 'worker:SHOP-2', null, null, null])
+})
+
+test('your message finds its record by the id the page gave it; the tap is drawn at once as Sending until the record comes', () => {
+  const store = [chatOf('c1', m('held', 'not-yet-confirmed', 'working'))]
+  expect(deliveryOf(store, 'c1', 'p:shop')).toEqual({ to: ['assistant:shop'], marks: { 'assistant:shop': m('held', 'not-yet-confirmed', 'working') } })
+  // tapped at T, nothing recorded yet: a clock that says Sending, for its own recipient
+  const now = deliveryOf(store, 'c2', 'p:shop', T)!
+  expect(markWords(ticksOf(now))).toBe('Sending')
+  expect(now.to).toEqual(['assistant:shop'])
+  // not on its way and not recorded (an older message, or the switch off): no marks, never a guess
+  expect(deliveryOf(store, 'c3', 'p:shop')).toBeUndefined()
+  expect(deliveryOf(undefined, 'c1', 'p:shop', T)).toBeUndefined()
+})
+
+const row = (id: string, o: Partial<Message> = {}, more: { failed?: string; unsure?: string } = {}) => ({ msg: { id, who: 'you', text: 'hi', ...o } as Message, ...more })
+
+test("a chat's rows: the marks go on your message's last part only, never on one that didn't go or whose words are still in its box", () => {
+  const store = [chatOf('c1', m('typed', 'not-yet-confirmed')), chatOf('c2', m('failed', 'not-delivered')), chatOf('c3', m('typed', 'not-yet-confirmed'))]
+  const rows = [
+    row('m1', { cid: 'c1' }), row('m1f', { cid: 'c1', file: { name: 'a.png', path: '/a.png' } }),
+    row('out:c2', {}, { failed: 'That agent is not running.' }),
+    row('m3', { cid: 'c3', unsent: { since: T } }),
+    row('m4', { who: 'agent' }),
+  ]
+  const got = withDelivery(rows, store, 'p:shop', () => undefined)
+  expect(got.map((r) => !!r.msg.delivery)).toEqual([false, true, false, false, false])
+  // the same record again: the same message object, so its bubble isn't drawn again
+  expect(withDelivery(rows, store, 'p:shop', () => undefined)[1]!.msg).toBe(got[1]!.msg)
+  // the switch off (no conversations in the snapshot): the rows as they were
+  expect(withDelivery(rows, undefined, 'p:shop', () => T)).toBe(rows)
+})
+
+test('a send refused takes its tap back: the row says Not delivered on its own line, and no clock stays', () => {
+  const on = withDelivery([row('out:c9')], [], 'p:shop', () => T)
+  expect(markWords(ticksOf(on[0]!.msg.delivery!))).toBe('Sending')
+  const refused = withDelivery([row('out:c9', {}, { failed: 'Not sent: a message chat:c9 with other words is recorded already.' })], [], 'p:shop', () => undefined)
+  expect(refused[0]!.msg.delivery).toBeUndefined()
 })
