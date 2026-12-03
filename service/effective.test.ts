@@ -85,6 +85,23 @@ test("Reset on an agent row keeps an older launch command it never showed", asyn
   for (const f of [`${file}.1`, `${file}.sum`]) rmSync(f, { force: true });
 });
 
+test("Reset on an older file's spaces keeps each space's own launch command", async () => {
+  const { setConfig } = await import("./next.ts");
+  const { readFileSync, rmSync } = await import("node:fs");
+  save({ spaces: {
+    a: { folder: "/r/shop", name: "a", worker: { argv: ["launcher-a"], model: "opus" }, tasks: { merge: "ask" } },
+    b: { folder: "/r/shop", name: "b", worker: { argv: ["launcher-b"], model: "opus" } },
+    c: { folder: "/r/shop", name: "c", worker: { model: "opus" } },
+  } });
+  setConfig("repo:/r/shop", "agents.Tasks", null);
+  const s = JSON.parse(readFileSync(file, "utf8")).spaces;
+  expect(s.a.worker).toEqual({ argv: ["launcher-a"] });
+  expect(s.b.worker).toEqual({ argv: ["launcher-b"] });
+  expect(s.c.worker).toBeUndefined();
+  expect(s.a.tasks).toEqual({ merge: "ask" });
+  for (const f of [`${file}.1`, `${file}.sum`]) rmSync(f, { force: true });
+});
+
 test("nothing secret reaches the page: commands, paths and flags only as set", () => {
   save({ everywhere: { tasks: { setup: "TOKEN=hunter2 make", accept_command: "deploy --key hunter2", worktree_root: "/srv/secret-place", claude_flags: ["--key", "hunter2"] },
     worker: { agent: "claude", argv: ["/opt/bin/claude", "--key", "hunter2"] } } });

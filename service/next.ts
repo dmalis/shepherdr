@@ -104,6 +104,9 @@ const pickOf = (v: any): AgentPick | null => (v && typeof v === "object" && type
   ...(compactOf(v.compact) ? { compact: compactOf(v.compact) } : {}) } : null);
 
 const PICK_FIELDS = ["agent", "model", "effort", "fast", "perm", "compact"];
+/** an agent entry's fields its row never shows (an older launch command, argv): a Reset keeps them (layer 3c) */
+const unshown = (p: unknown): Record<string, unknown> => (p && typeof p === "object" && !Array.isArray(p)
+  ? Object.fromEntries(Object.entries(p).filter(([f]) => !PICK_FIELDS.includes(f) && f !== "agents")) : {});
 
 /** What an unset role runs: the first installed agent's own defaults; reviews, the other agent where there is one. */
 export type Defaults = { Chats: AgentPick; Tasks: AgentPick; Reviews: AgentPick };
@@ -405,8 +408,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     const pick = p && (place === "all" || p.compact ? p : { ...p, compact: 0 });
     // layer 3c, review round 2: Reset clears only the fields the row shows; an older launch command (argv) the row
     // never shows stays, so a Reset can't delete saved work
-    const hidden = value === null && layer[role] && typeof layer[role] === "object"
-      ? Object.fromEntries(Object.entries(layer[role]).filter(([f]) => !PICK_FIELDS.includes(f) && f !== "agents")) : {};
+    const hidden = value === null ? unshown(layer[role]) : {};
     const kept = { ...hidden, ...several };
     if (pick) layer[role] = { ...pick, ...several }; else if (Object.keys(kept).length) layer[role] = kept; else delete layer[role];
   } else if (key === "reviewBoth") {
@@ -511,7 +513,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     delete next.repos[repoPlace!];
     if (!Object.keys(next.repos).length) delete next.repos;
     Object.assign(next.spaces[from!], before);
-    const wrote = spreadChange(next, there, before, after, REPO_SECTIONS);
+    const wrote = spreadChange(next, there, before, after, REPO_SECTIONS, unshown);
     return writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`) });
   }
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
