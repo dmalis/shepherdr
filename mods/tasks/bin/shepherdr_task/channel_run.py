@@ -276,9 +276,7 @@ def stop_both(root, timeout=None, confirm=False):
     # seen stopped only on a positive answer (the Assistant's check of 0786f21): systemd's not-running exit with
     # inactive or failed, and hc's list (live terminals only) with no scheduler; any other answer is not stopped
     r = subprocess.run(["systemctl", "--user", "is-active", ch["unit"]], capture_output=True, text=True, timeout=timeout)
-    unloaded = r.returncode == 4 and "not-found" in subprocess.run(     # a fresh root's first install: no unit, nothing runs
-        ["systemctl", "--user", "show", "-p", "LoadState", ch["unit"]], capture_output=True, text=True, timeout=timeout).stdout
-    still = [] if unloaded or r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
+    still = [] if r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
         "its service still runs" if r.returncode == 0 else "its service can't be seen stopped"]
     if booted:
         r = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True, env=env, timeout=timeout)
@@ -346,7 +344,7 @@ def start_safe(root, ok=False, **kw):
     try:
         still = stop_both(root, timeout=channel_core.left(kw.get("deadline"), 30) or 0.1, confirm=True)
     except (layout.RootRefused, subprocess.TimeoutExpired, OSError) as e:
-        still = f"it can't be seen stopped ({e})"
+        still = f"it can't be seen stopped ({type(e).__name__})"     # its words can carry a path or a pinned socket
     if still:
         return [f"{cur} wasn't started again, but {still}"]
     good = cur in (r.record().get("passed") or [])
@@ -396,7 +394,10 @@ def cmd_child(args):
     code, tail = None, ""
     started = []
     try:
-        still = stop_both(root, confirm=True)       # current moves only after a confirmed stop (#846)
+        from .channel_install import Root, guard
+        guard(r := Root(root, os.path.expanduser("~")))     # before any installer runs, an older one included (#846)
+        # current moves only after a confirmed stop (#846); a first install has no unit yet: nothing to be seen stopped
+        still = stop_both(root, confirm=os.path.exists(r.unit))
         booted = None if still else boot(root)      # the first install: its activation needs the core up
         started += [booted] if booted else []
         code, tail = (1, f"{still}: nothing was installed") if still else install(root, os.path.realpath(args.source), log)

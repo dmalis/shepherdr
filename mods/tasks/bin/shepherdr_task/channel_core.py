@@ -77,7 +77,7 @@ def env_problem(root, env=None, home=None):
     env = os.environ if env is None else env
     pin = pinned(env, home)
     if pin:
-        return f"herdr-core's config.toml pins every session's socket to {pin}: the channel's core would be Stable's"
+        return "herdr-core's config.toml pins every session's socket: the channel's core would be Stable's"      # not its value
     want = env.get("SHEPHERDR_SESSION") or session_of(root)
     run = xdg(env, home).get("XDG_RUNTIME_DIR")
     own = os.path.join(run, "herdr-core", want + ".sock") if run else None

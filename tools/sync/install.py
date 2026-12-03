@@ -261,9 +261,9 @@ def installed_names(s):
     return names.task_entry(s.tasks_bin), names.package(s.tasks_bin)
 
 
-def probe(s, what, *args):
+def probe(s, what, *args, timeout=60):
     code, out, _ = run([sys.executable, "-c", PROBE, s.tasks_bin, what, installed_names(s)[1], *args],
-                       timeout=60)
+                       timeout=timeout)
     v = json_line(out) if code == 0 else None
     return v if isinstance(v, dict) else None
 
@@ -730,7 +730,7 @@ def service_page(s, timeout=5, deadline=None):
     none past `deadline` (on install's clock). None, or why not: a Pending while it isn't up yet (no service.json,
     which it removes when it stops and writes once it serves; a connection refused, reset or timed out), a plain why
     for a wrong answer."""
-    v = probe(s, "service", s.home, "live")
+    v = probe(s, "service", s.home, "live", timeout=60 if deadline is None else max(0.1, deadline - clock()))
     if not v or not v.get("dir"):
         return "the installed shepherdr-task can't say where the service's files are"
     try:

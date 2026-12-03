@@ -430,6 +430,9 @@ console.log(JSON.stringify(out));"""
                 bad.append(f"install.{name} doesn't ask health_result")
             elif re.search(r"\bchecks\(|run_checks\(|Check\(", body.group(0)):
                 bad.append(f"install.{name} builds or runs checks itself")
+            code = re.sub(r"\s*#[^\n]*|\"\"\"[^\"]*\"\"\"", "", body.group(0)) if body else ""
+            if re.search(r"\bwhile\b|\bfor\b[^\n]*\brange\(|\bclock\(\)|\bsleep\(", re.sub(r"\bsleep=|sleep\)|\bsleep,", "", code)):
+                bad.append(f"install.{name} loops, sleeps or reads the clock on its own (health.settle waits)")
         # one place waits: sleeping and the clock's loops in the health code are health.settle's alone
         if re.search(r"\bsleep\(", re.sub(r"\bsleep=|sleep\)|\bsleep,", "", src["channel.py"])):
             bad.append("channel.py sleeps on its own")

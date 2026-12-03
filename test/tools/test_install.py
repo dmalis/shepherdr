@@ -611,6 +611,21 @@ class Outcomes(World):
         self.assertLess(t[0], 10, "no longer than it had to")
         self.assertEqual(self.st()["phase"], "healthy")
 
+    def test_the_web_checks_discovery_is_given_only_the_time_left(self):
+        """Review round 2: the installed shepherdr-task's discovery of the service (a subprocess, up to 60 s on its own)
+        is cut to what is left of the check's wait, as each request after it is."""
+        asked = []
+
+        def probe(site, what, *args, timeout=60):
+            asked.append(timeout)
+        real = self.page.temp_original      # the world fakes the page; this is the function itself
+        site = mock.Mock(home="scratch")
+        with mock.patch.object(install, "probe", probe):
+            real(site, deadline=install.clock() + 7)
+            real(site)
+        self.assertLessEqual(asked[0], 7)
+        self.assertEqual(asked[1], 60)
+
     def test_a_service_that_never_comes_up_fails_at_its_deadline_and_rolls_back(self):
         self.set(plan=["ok", "ok"])
         self.install()
@@ -2806,7 +2821,8 @@ class ChannelInstall(unittest.TestCase):
         from sync import public
         for said in ("its service at /home/someone/.local/share/x still runs",
                      "its service on /run/user/1000/herdr-core/shepherdr.sock still runs",
-                     "its service on hc-1234.sock still runs"):
+                     "its service on hc-1234.sock still runs",
+                     "it can't be seen stopped: herdr-core's config.toml pins every session's socket to herdr: refused"):
             with self.subTest(said=said):
                 self.setUp()
                 self.plan("ok", doctor_fails=True, still_runs=said)
@@ -2834,6 +2850,10 @@ class ChannelInstall(unittest.TestCase):
         channel.note(self.p, self.B[:12], failed=False)
         channel.note(self.p, "another", failed=True)
         self.assertEqual(root.record()["failed"], ["pruned-long-ago", "another"])
+        for n in range(60):     # no count evicts one: a failed id is a short string
+            channel.note(self.p, f"f{n}", failed=True)
+        self.assertIn("pruned-long-ago", root.record()["failed"])
+        self.assertEqual(len(root.record()["failed"]), 62)
         self.assertIn(self.B[:12], root.record()["passed"])
 
     def test_a_failed_release_is_marked_where_the_units_boot_condition_reads_it(self):

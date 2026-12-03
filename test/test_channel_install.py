@@ -226,6 +226,34 @@ class InstallUnderItsRoot(Home):
         self.assertLess(t[0], 31, "never past the deadline")
         self.assertLessEqual(max(asked), 2)
 
+    def test_no_request_starts_past_the_deadline(self):
+        """Review round 2: a try that ends near the deadline is not followed by another past it (the nap is cut to the
+        time left, and the deadline is looked at again after it)."""
+        self.install()
+        r = channel_install.Root(self.root, self.home)
+        t, asked = [0.0], []
+
+        def urlopen(url, timeout=None):
+            asked.append(t[0])
+            t[0] += 1.8
+            raise OSError("refused")
+        with mock.patch.object(channel_install.time, "monotonic", lambda: t[0]), \
+                mock.patch.object(channel_install.time, "sleep", lambda d: t.__setitem__(0, t[0] + d)), \
+                mock.patch.object(channel_install.urllib.request, "urlopen", urlopen):
+            ok, why = channel_install.answers(r, wait=2)
+        self.assertEqual((ok, asked), (False, [0.0]))
+        self.assertLessEqual(t[0], 2.0001)
+
+    def test_uninstall_keeps_the_persons_own_overrides_of_the_unit(self):
+        """Review round 2: only the guard's own drop-in goes with the unit, never the person's override.conf beside it."""
+        self.install()
+        mine = self.p(UNIT + ".d", "override.conf")
+        with open(mine, "w") as f:
+            f.write("[Service]\nEnvironment=X=1\n")
+        run(self.home, "uninstall", "--channel", "insiders")
+        self.assertFalse(os.path.exists(self.p(UNIT + ".d", "failed-release.conf")))
+        self.assertTrue(os.path.isfile(mine), "the person's override stays")
+
     def test_its_commands_run_as_insiders_with_no_variable(self):
         self.install()
         env = env_for(self.home)
@@ -556,8 +584,8 @@ class Recovery(Home):
         fake = os.path.join(self.home, "fakebin")
         os.makedirs(fake)
 
-        def stop(active, ls, load="loaded"):
-            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; *LoadState*) echo {load};; esac'),
+        def stop(active, ls):
+            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; esac'),
                                ("hc", f'[ "$1" = ls ] && {ls}')):
                 with open(os.path.join(fake, name), "w") as f:
                     f.write(f"#!/bin/sh\n{body}\nexit 0\n")
@@ -572,10 +600,7 @@ class Recovery(Home):
         down, none = "echo inactive; exit 3", listed('{"name": "another", "state": "live"}')
         self.assertIsNone(stop(down, none), "inactive, and no scheduler listed: stopped")
         self.assertIsNone(stop("echo failed; exit 3", listed("")))
-        # a fresh root has no unit yet (the first install): systemd's own answer that it isn't loaded is a positive one
-        self.assertIsNone(stop("echo unknown; exit 4", none, load="not-found"), "no such unit: nothing runs")
-        self.assertEqual(stop("echo unknown; exit 4", none, load="loaded"), "its service can't be seen stopped")
-        self.assertEqual(stop("echo unknown; exit 4", none, load=""), "its service can't be seen stopped")
+        self.assertEqual(stop("echo unknown; exit 4", none), "its service can't be seen stopped")
         for active, ls, said in (("echo unknown; exit 3", none, "its service can't be seen stopped"),
                                  ("exit 3", none, "its service can't be seen stopped"),
                                  ("echo inactive; exit 4", none, "its service can't be seen stopped"),
@@ -629,7 +654,9 @@ class Recovery(Home):
         channel_install.point(self.R, "a")
         channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
         asked = []
-        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
+        os.makedirs(os.path.dirname(self.R.unit), exist_ok=True)
+        open(self.R.unit, "w").close()      # an installed channel: its unit is there to stop
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root, "HOME": self.home}), \
                 mock.patch.object(channel_run, "stop_both",
                                   lambda r, **kw: asked.append(kw) or "its scheduler can't be seen stopped"), \
                 mock.patch.object(channel_run, "boot", side_effect=AssertionError("booted")), \
@@ -637,11 +664,30 @@ class Recovery(Home):
                 mock.patch.object(channel_run, "start_safe", lambda r, **kw: ["a stays as it is"]):
             channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
         self.assertTrue(asked[0].get("confirm"), asked)
+        with open(self.p(UNIT + ".d", "failed-release.conf")) as f:     # the boot guard is in before any installer runs
+            self.assertEqual(f.read(), f"[Unit]\nConditionPathExists=!{self.root}/current/.failed\n")
         u = json.loads(read(channel_run.outcome_path(self.root)))
         self.assertEqual(u["state"], "failed")
         self.assertIn("its scheduler can't be seen stopped", u["tail"])
         self.assertIn("nothing was installed", u["tail"])
         self.assertEqual(self.R.current_id(), "a")
+
+    def test_a_first_install_has_no_unit_to_stop_and_goes_on(self):
+        """A fresh root (no unit written yet) has nothing to be seen stopped: the stop is still done, never confirmed,
+        and the install goes on, after the boot guard is written."""
+        from shepherdr_task import channel_run
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
+        asked = []
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root, "HOME": self.home}), \
+                mock.patch.object(channel_run, "stop_both", lambda r, **kw: asked.append(kw.get("confirm")) or None), \
+                mock.patch.object(channel_run, "boot", lambda r: None), \
+                mock.patch.object(channel_run, "install", return_value=(0, "done")) as ran, \
+                mock.patch.object(channel_run, "start_safe", lambda r, **kw: []):
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+        ran.assert_called_once()
+        self.assertEqual(asked, [False])
+        self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["state"], "ok")
+        self.assertTrue(os.path.isfile(self.p(UNIT + ".d", "failed-release.conf")))
 
     def test_one_that_fails_its_health_goes_back_to_the_last_healthy(self):
         self.release("a", age=1)
@@ -668,12 +714,29 @@ class Recovery(Home):
         with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
                 mock.patch.object(channel_install, "service", lambda r, act: order.append(act)), \
                 mock.patch.object(channel_run, "stop_both", lambda root, **kw: order.append("stop") or stops.pop(0)):
-            ok, why = channel_install.activate(self.R, "b")
-            self.assertEqual((ok, self.R.current_id(), order), (False, "b", ["restart", "stop"]))
-            self.assertIn("its service still runs", why)
+            with self.assertRaises(channel_install.Refused) as e:       # it ends the run: nothing goes on after it
+                channel_install.activate(self.R, "b")
+            self.assertEqual((self.R.current_id(), order), ("b", ["restart", "stop"]))
+            self.assertIn("its service still runs", str(e.exception))
+            self.assertIn("nothing was installed", str(e.exception))
             ok, why = channel_install.activate(self.R, "b")
         self.assertEqual((ok, self.R.current_id()), (False, "a"))
         self.assertEqual(order[2:], ["restart", "stop", "restart"], "stopped, then pointed, then started")
+
+    def test_an_unconfirmed_stop_in_recovery_ends_the_install_before_current_moves(self):
+        """Review round 2: recover finishes a release current names, and its failed activation can't be seen stopped:
+        the install stops there (a Refused through recover), never going on to switch current to the new release."""
+        from shepherdr_task import channel_run
+        self.release("a", age=1)
+        self.release("b", healthy=False, age=2)
+        channel_install.point(self.R, "b")
+        self.R.real = True
+        with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
+                mock.patch.object(channel_install, "service"), \
+                mock.patch.object(channel_run, "stop_both", lambda root, **kw: "its service still runs"), \
+                self.assertRaises(channel_install.Refused):
+            channel_install.recover(self.R)
+        self.assertEqual(self.R.current_id(), "b")
 
     def data_on(self, n):
         w = layout.Where(home=self.home, env={layout.ROOT_VAR: self.root})
