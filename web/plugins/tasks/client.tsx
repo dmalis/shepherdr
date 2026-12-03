@@ -544,27 +544,18 @@ export function StoppedCard({ t }: { t: Task }) {
  *  command the guard held for the developer offers their two options, Copy command (to run it from their own
  *  terminal) and Leave it (its need cleared) */
 function AlertCard({ a }: { a: Alert }) {
-  const acts = useCardActs(`alert:${a.id}`, a.id)
-  if (a.prompt) return (
-    <div className="card" data-card={`alert:${a.id}`}>
-      <span className="t c-red">{alertWhat(a)}</span>
-      {a.body && <span>{a.body}</span>}
-      <div className="acts">
-        {a.command && <Btn onClick={(e) => void copyText(a.command!, e.currentTarget).then((ok) => ok && notice('Copied'))}>Copy command</Btn>}
-        <ActBtn acts={acts} id="leave" busy="Leaving it…" run={() => attempt({ type: 'need-clear', id: a.id })}>Leave it</ActBtn>
-      </div>
-      <ActError acts={acts} />
-    </div>
-  )
+  const acts = useCardActs(`alert:${a.id}`, a.id), copy = a.prompt ? a.command : a.body
   return (
     <div className="card" data-card={`alert:${a.id}`}>
-      <span className="t">{alertWhat(a)}</span>
+      <span className={a.prompt ? 't c-red' : 't'}>{alertWhat(a)}</span>
       {a.body && <span>{a.body}</span>}
-      {a.body && (
+      {(copy || a.prompt) && (
         <div className="acts">
-          <Btn onClick={(e) => void copyText(a.body, e.currentTarget).then((ok) => ok && notice('Copied'))}>Copy</Btn>
+          {copy && <Btn onClick={(e) => void copyText(copy, e.currentTarget).then((ok) => ok && notice('Copied'))}>{a.prompt ? 'Copy command' : 'Copy'}</Btn>}
+          {a.prompt && <ActBtn acts={acts} id="leave" busy="Leaving it…" run={() => attempt({ type: 'need-clear', id: a.id })}>Leave it</ActBtn>}
         </div>
       )}
+      {a.prompt && <ActError acts={acts} />}
     </div>
   )
 }
