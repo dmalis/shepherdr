@@ -15,6 +15,11 @@ export const MID_TURN: ReadonlySet<AgentState> = new Set([AgentState.WORKING, Ag
 const FROM_STATUS: Record<string, AgentState> = { working: AgentState.WORKING, blocked: AgentState.ASKING, idle: AgentState.RESTING, done: AgentState.RESTING, error: AgentState.RESTING };
 // what a blocked program waits on (herdr-core's kind) -> what it asks
 const ASKS: Record<string, Asks> = { permission: PromptKind.PERMISSION, question: Kind.QUESTION, auth: PromptKind.SIGN_IN };
+// what a harness's program reports, recorded live (shepherdr_task/harness.py's reports, the same): its status's app,
+// kind and msg -> what it asks. Claude Code 2.1.335 on herdr-core 0.1.23: its trust screen, its own dialogs.
+const REPORTED: Record<string, Asks> = { "claude-code|permission|trust this folder": PromptKind.TRUST, "claude-code||dialog open": PromptKind.MENU };
+const asksOf = (st: any): Asks | null =>
+  typeof st === "object" && st ? REPORTED[`${st.app ?? ""}|${st.kind ?? ""}|${st.msg ?? ""}`] ?? ASKS[st.kind] ?? null : null;
 const LAUNCHING = "launching";
 const QUIET = "it reports no status";
 
@@ -39,7 +44,7 @@ export function agentState(k: any): Word {
   // no report yet: starting at turn 0; a record that doesn't give its turn can't say
   if (!said) return k.turn === 0 ? word(AgentState.STARTING, since, LAUNCHING) : word(AgentState.RESTING, since, QUIET);
   const state = FROM_STATUS[said] ?? AgentState.RESTING;
-  if (state === AgentState.ASKING) return word(state, since, null, (typeof st === "object" && ASKS[st?.kind]) || null);
+  if (state === AgentState.ASKING) return word(state, since, null, asksOf(st));
   const first = k.first_message;
   if (said !== "error" && state === AgentState.RESTING && !k.turn && first && typeof first === "object" && !first.started) {
     return word(AgentState.STARTING, since, first.sent ? LAUNCHING : `its first message wasn't sent: ${first.reason || "no reason given"}`);

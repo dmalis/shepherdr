@@ -1660,17 +1660,21 @@ class OneAgentWord(unittest.TestCase):
     """Layer 6 (docs/specs/layers/6-agent-state.md): whether an agent is starting, working, asking, resting or gone is
     worked out in one place, shepherdr_task/agent_word.py's agent_state() and its twin service/agent-state.ts's
     agentState(), from herdr-core's record. Every other read of herdr-core's raw status word (status_word(), a
-    status's .state) is pinned here by file and count, and may only go down: a new reader, or one more in a pinned file,
-    fails this test until it asks the word instead (agent_word.MID_TURN, rests_clean(); midTurn() in the service)."""
+    status's .state, a record's .get("status").get("state") in any of its spellings) is pinned here by file and count,
+    and may only go down: a new reader, or one more in a pinned file, fails this test until it asks the word instead
+    (agent_word.MID_TURN, rests_clean(); midTurn() or the Hub's word() in the service)."""
 
-    RAW = re.compile(r"status_word\(|status_state\(|status\??\.state\b")
+    RAW = re.compile(r"status_word\(|status_state\(|status\??\.state\b"
+                     r"|get\(\"status\"[^)]*\)(?:\s*or\s*\{\}\))*\.get\(\"state\"\)")
     OWNERS = {"mods/tasks/bin/shepherdr_task/agent_word.py", "service/agent-state.ts"}
     # file -> its raw reads now (layer 6b moves the rest behind the word)
     PINNED = {
         "mods/tasks/bin/shepherdr_task/agents.py": 15, "mods/tasks/bin/shepherdr_task/tick.py": 11,
         "mods/tasks/bin/shepherdr_task/review_records.py": 6, "mods/tasks/bin/shepherdr_task/reviewers.py": 4,
         "mods/tasks/bin/shepherdr_task/news.py": 4, "mods/tasks/bin/shepherdr_task/reviewer_start.py": 3,
-        "mods/tasks/bin/shepherdr_task/output.py": 2, "mods/tasks/bin/shepherdr_task/machines.py": 2,
+        "mods/tasks/bin/shepherdr_task/output.py": 3, "mods/tasks/bin/shepherdr_task/machines.py": 2,
+        "mods/tasks/bin/shepherdr_task/ask_wait.py": 1, "mods/tasks/bin/shepherdr_task/rename.py": 1,
+        "mods/tasks/bin/shepherdr_task/start_gate.py": 1,
         "mods/tasks/bin/shepherdr_task/task_records.py": 1, "mods/tasks/bin/shepherdr_task/revive.py": 1,
         "mods/tasks/bin/shepherdr_task/home.py": 1, "mods/tasks/bin/shepherdr_task/carry_over.py": 1,
         "mods/tasks/bin/shepherdr_task/archive.py": 1,
@@ -1703,6 +1707,21 @@ class OneAgentWord(unittest.TestCase):
 
     def test_it_catches_a_bypass(self):
         self.assertEqual(len(self.RAW.findall('if status_word(k) == "working" or t.status?.state === "blocked":')), 2)
+        # part 1's follow-up: the record's own dict reads, whichever way they are spelled
+        for line in ('k.get("status", {}).get("state")', '(k.get("status") or {}).get("state")',
+                     '((old or {}).get("status") or {}).get("state")'):
+            with self.subTest(line):
+                self.assertEqual(len(self.RAW.findall(line)), 1)
+
+    def test_a_bypass_in_a_new_file_fails_through_the_repository_scan(self):
+        """The scan itself, not only the pattern: a new file with a dict read of the status word is counted."""
+        new = "mods/tasks/bin/shepherdr_task/_bypass_probe.py"
+        with open(J(new), "w", encoding="utf-8") as f:
+            f.write('def busy(k):\n    return (k.get("status") or {}).get("state") == "working"\n')
+        try:
+            self.assertEqual(self.counts().get(new), 1)
+        finally:
+            os.remove(J(new))
 
 
 class CommandSeam(unittest.TestCase):

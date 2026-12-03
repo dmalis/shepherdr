@@ -219,41 +219,54 @@ export const TRUST = {
 // An agent's own in-session menu that waits on the person (dmalis/shepherdr never-stalls 4a): read only from what its
 // screen shows, as the trust screen is. Shepherdr and its agents never answer one, press a key in it or read the plan
 // usage behind it (AGENTS.md "Nothing that risks a ban"): the card names who waits, on what, and opens the terminal.
-// One menu now: Codex's rate-limit model switch ("Approaching rate limits" / "Switch to <model> for lower credit
+// Two menus now: Codex's rate-limit model switch ("Approaching rate limits" / "Switch to <model> for lower credit
 // usage?" over "Switch to …", "Keep current model", "Keep current model (never show again)"), the words Codex draws
-// (0.172 seen live: footer "enter select · esc back"). Only while it is open: its heading line, then its numbered
-// choices with the selection cursor on one, then its footer among the screen's last lines with no input prompt after
-// the choices, so an agent's own words about the menu (quoted findings, an echoed prompt) or a menu already answered
-// are never it. Python's twin, for wait-for and news: mods/tasks/bin/shepherdr_task/agent_menu.py; both read
-// test/agent-menu-screens.json.
-const AGENT_MENUS = [
-  { id: "rate-limit", cli: "Codex", what: "its rate-limit menu",
-    head: /^\s*Approaching rate limits\s*$/, choice: /^\s*(?:[❯›▶►➤→>]\s*)?\d{1,2}[.)]\s+Keep current model\b/ },
-];
+// (0.172 seen live: footer "enter select · esc back"); and Claude Code's usage-limit menu ("You've hit your session
+// limit · resets 4pm" over "Stop and wait for limit to reset" and the rest, footer "Enter to confirm · Esc to cancel";
+// layer 6b, from Claude Code 2.1.335's own program text, not yet seen live), with when its limit resets. Only while it
+// is open: its heading line, then its choices with the selection cursor on one, then its footer among the screen's last
+// lines with no input prompt after the choices (Claude Code draws its input box under any answer, so its footer last is
+// enough), so an agent's own words about the menu (quoted findings, an echoed prompt) or a menu already answered are
+// never it. Python's twin, for wait-for and news: mods/tasks/bin/shepherdr_task/agent_menu.py (the same table); both
+// read test/agent-menu-screens.json.
 const MENU_FOOTER = /press enter to confirm|^\s*enter select\b/i;
 const CURSOR_CHOICE = /^\s*[❯›▶►➤→>]\s*\d{1,2}[.)]\s/;
 const PROMPT_LINE = /^\s*[❯›>](?!\s*\d{1,2}[.)]\s)/;
-// picked: the selection cursor is known to be there (a card whose picker readScreen found: its text drops the mark)
+const AGENT_MENUS = [
+  { id: "rate-limit", cli: "Codex", what: "its rate-limit menu",
+    head: /^\s*Approaching rate limits\s*$/, choice: /^\s*(?:[❯›▶►➤→>]\s*)?\d{1,2}[.)]\s+Keep current model\b/,
+    foot: MENU_FOOTER, cursor: CURSOR_CHOICE, prompt: PROMPT_LINE, reset: null },
+  { id: "usage-limit", cli: "Claude Code", what: "its usage-limit menu",
+    head: /^\s*(?:You've hit your .*\blimit\b|Usage limit reached\b)/, choice: /^\s*(?:❯\s*)?(?:\d{1,2}[.)]\s+)?Stop and wait for limit to reset\b/,
+    foot: /^\s*Enter to confirm\b/i, cursor: /^\s*❯\s*\S/, prompt: null, reset: /\bresets\s+(.+?)\s*$/ },
+];
+// Its heading line when the menu is open on these lines, else null. picked: the selection cursor is known to be there
+// (a card whose picker readScreen found: its text drops the mark)
 const menuOpen = (m, lines, picked = false) => {
   const filled = lines.flatMap((l, i) => (l.trim() ? [i] : []));
-  const f = filled.slice(-3).findLast((i) => MENU_FOOTER.test(lines[i]));
-  if (f === undefined) return false;
+  const f = filled.slice(-3).findLast((i) => m.foot.test(lines[i]));
+  if (f === undefined) return null;
   const c = lines.slice(0, f).findLastIndex((l) => m.choice.test(l));
-  if (c < 0 || lines.slice(c + 1).some((l) => PROMPT_LINE.test(l))) return false;
+  if (c < 0 || (m.prompt && lines.slice(c + 1).some((l) => m.prompt.test(l)))) return null;
   const h = lines.slice(0, c).findLastIndex((l) => m.head.test(l));
-  return h >= 0 && (picked || lines.slice(h + 1, f).some((l) => CURSOR_CHOICE.test(l)));
+  return h >= 0 && (picked || lines.slice(h + 1, f).some((l) => m.cursor.test(l))) ? lines[h] : null;
 };
-// The known menu an agent shows ({ id, cli, what }), else null. text: its visible screen (the menu open now), or a
-// screen card: a dialog card's `all` is the dialog alone (dialogScreen already found it open, footer and all, and
-// left the footer out); a start-screen card's (turn 0, before a status) is the whole screen, read as one, its picked
-// choices standing for the cursor its text drops (screenText).
+// The known menu an agent shows ({ id, cli, what }, and reset: when its limit resets, in its own words, where its
+// heading says), else null. text: its visible screen (the menu open now), or a screen card: a dialog card's `all` is the
+// dialog alone (dialogScreen already found it open, footer and all, and left the footer out); a start-screen card's
+// (turn 0, before a status) is the whole screen, read as one, its picked choices standing for the cursor its text drops
+// (screenText).
 export function agentMenuOf(text) {
   if (!text) return null;
   const card = typeof text === "string" ? null : text;
   const lines = cleaned(card ? card.all : text).slice(-40);
-  const m = AGENT_MENUS.find((x) => (card?.dialog ? lines.some((l) => x.head.test(l)) && lines.some((l) => x.choice.test(l))
-    : menuOpen(x, lines, !!card?.choices?.length)));
-  return m ? { id: m.id, cli: m.cli, what: m.what } : null;
+  for (const m of AGENT_MENUS) {
+    const head = card?.dialog ? (lines.some((l) => m.choice.test(l)) ? lines.find((l) => m.head.test(l)) : null)
+      : menuOpen(m, lines, !!card?.choices?.length);
+    const reset = head && m.reset ? m.reset.exec(head)?.[1] : null;
+    if (head) return { id: m.id, cli: m.cli, what: m.what, ...(reset ? { reset } : {}) };
+  }
+  return null;
 }
 // The menu card's words: plain, the same on the web card, the phone and the watch.
 export const MENU = {
@@ -269,7 +282,9 @@ export const MENU = {
   // on its task's own row, which already names the task
   rowFor: (who, menu) => (who?.task && who.role && who.role !== "worker" ? `A ${String(who.role).toLowerCase()} waits on ${MENU.name(menu)}`
     : `${menu.cli} waits on ${menu.what}`),
-  says: (menu) => (menu.id === "rate-limit" ? `${menu.cli} asks whether to switch to a cheaper model as it nears its rate limit.` : `${menu.cli} asks you something on its screen.`),
+  says: (menu) => (menu.id === "rate-limit" ? `${menu.cli} asks whether to switch to a cheaper model as it nears its rate limit.`
+    : menu.id === "usage-limit" ? `${menu.cli} stopped at its usage limit${menu.reset ? `, which resets ${menu.reset}` : ""}, and asks what to do.`
+    : `${menu.cli} asks you something on its screen.`),
   yours: "Only you answer it, in its terminal: Shepherdr and its agents never do.",
   where: (name) => (name ? `It waits in the terminal ${name}.` : ""),
 };

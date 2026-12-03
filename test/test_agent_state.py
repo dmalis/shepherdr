@@ -47,6 +47,35 @@ class Table(unittest.TestCase):
         self.assertEqual({str(s) for s in agent_word.MID_TURN}, {"working", "asking"})
 
 
+class Harnesses(unittest.TestCase):
+    """Layer 6b's harness port (docs/specs/layers/6-agent-state.md, "The harness port"): each coding agent's recorded
+    reports, and what only its screen shows; a harness not recorded yet is named and held."""
+
+    TRUST_WORDS = "Quick safety check: Is this a project you created or one you trust?\n\n ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to cancel"
+
+    def test_four_named_two_proven(self):
+        from shepherdr_task import harness
+        self.assertEqual(sorted(harness.HARNESSES), ["claude", "codex", "opencode", "pi"])
+        self.assertEqual(sorted(c for c, h in harness.HARNESSES.items() if h.proven), ["claude", "codex"])
+
+    def test_a_held_harness_is_read_by_its_status_alone(self):
+        """pi before its signals are recorded: a trust-like screen at turn 0 is no ask of its own, it is starting."""
+        k = rec(None, turn=0, fg="pi", labels={"shepherdr.agent": "pi"})
+        self.assertIs(agent_word.agent_state(k, self.TRUST_WORDS).state, AgentState.STARTING)
+        self.assertIs(agent_word.agent_state(dict(k, labels={"shepherdr.agent": "claude"}), self.TRUST_WORDS).state,
+                      AgentState.ASKING)
+        # herdr-core's own kinds still speak for it
+        w = agent_word.agent_state(rec({"state": "blocked", "kind": "permission"}, fg="pi", labels={"shepherdr.agent": "pi"}))
+        self.assertEqual((w.state, str(w.asks)), (AgentState.ASKING, "permission"))
+
+    def test_the_usage_limit_menu_says_when_it_resets(self):
+        from shepherdr_task.agent_menu import menu_of
+        with open(os.path.join(ROOT, "test", "agent-menu-screens.json"), encoding="utf-8") as f:
+            shot = next(s for s in json.load(f)["screens"] if s["menu"] == "usage-limit")
+        self.assertEqual(menu_of("\n".join(shot["text"])), {"id": "usage-limit", "cli": "Claude Code", "what": "its usage-limit menu",
+                                                            "reset": "4pm (Europe/Ljubljana)"})
+
+
 class Predicates(unittest.TestCase):
     """The old predicates' answers on the same records, written before each became a compare on agent_state(): the
     rebuild keeps every one (deep-modules.md, candidate 2: "the ten predicates become one-word comparisons")."""

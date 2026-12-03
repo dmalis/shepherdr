@@ -1,5 +1,5 @@
-import { expect, test } from "bun:test";
-import { Hub } from "./hub.ts";
+import { describe, expect, test } from "bun:test";
+import { Hub, newsOf } from "./hub.ts";
 import { refusal } from "../core/send.js";
 
 // The person's words go with no caller: hc send would name the service as the sender, and another machine's core
@@ -80,4 +80,83 @@ test("background work alone is no turn: every record the hub keeps says done, wi
   expect(hub.terminals.get("t3")?.status?.state).toBe("done");
   ev("labels", "t3", { record: { address: "t3", state: "live", labels: { a: "b" }, status: bg } });
   expect(hub.terminals.get("t3")?.status?.state).toBe("done");
+});
+
+// Layer 6b (docs/specs/layers/6-agent-state.md, "The Hub's word"): the one subscription keeps each terminal's word, and
+// tells its listeners of each word that changed, whatever brought the change: an event, or a missed one's snapshot.
+describe("the hub's word per terminal", () => {
+  const CC = { name: "claude", argv: ["claude"] };
+  const live = (address: string, status: any, turn = 1) => ({ address, state: "live", status, status_ms: 10, turn, foreground: CC });
+  function heard(at = { t: 1_000_000 }) {
+    const hub = new Hub("hc"), told: [string, any][] = [];
+    hub.clock = () => at.t;
+    hub.on((e: any) => { if (e.type === "agent") told.push([e.terminal, e.data]); });
+    const ev = (type: string, terminal: string, data: any) => (hub as any).event({ method: "event", params: { type, terminal, data } });
+    const snap = (terminals: any[]) => (hub as any).event({ method: "missed", params: { terminals } });
+    const beat = () => (hub as any).event({ method: "heartbeat", params: { seq: 1 } });
+    return { hub, told, ev, snap, beat, at };
+  }
+
+  test("an event that changes a terminal's word tells the listeners once, with the word", () => {
+    const { hub, told, ev, snap } = heard();
+    snap([live("t1", { state: "idle" })]);
+    told.length = 0;
+    ev("status", "t1", { status: { app: "claude-code", state: "working" }, status_ms: 20 });
+    expect(told).toEqual([["t1", expect.objectContaining({ state: "working", known: true })]]);
+    expect(hub.word("t1")).toMatchObject({ state: "working", since: 20, known: true });
+    // the same word again (a new status message, still working): nothing to tell
+    ev("status", "t1", { status: { app: "claude-code", state: "working", msg: "Running tests" }, status_ms: 30 });
+    expect(told.length).toBe(1);
+    // a title is no change of word
+    ev("title", "t1", { title: "⠋ claude" });
+    expect(told.length).toBe(1);
+    // herdr-core's recorded trust screen: asking for trust
+    ev("status", "t1", { status: { app: "claude-code", kind: "permission", msg: "trust this folder", state: "blocked" }, status_ms: 40 });
+    expect(told.at(-1)).toEqual(["t1", expect.objectContaining({ state: "asking", asks: "trust" })]);
+    ev("finished", "t1", { reason: "exited", finished_ms: 50 });
+    expect(told.at(-1)).toEqual(["t1", expect.objectContaining({ state: "gone", cause: "exited" })]);
+    ev("removed", "t1", {});
+    expect(told.at(-1)).toEqual(["t1", expect.objectContaining({ state: "gone", cause: "no terminal" })]);
+    expect(hub.word("t1").state).toBe("gone");
+  });
+
+  test("a missed event recovered from the snapshot: each word that changed is told, the rest are not", () => {
+    const { told, snap } = heard();
+    snap([live("t1", { state: "idle" }), live("t2", { state: "working" }), live("t3", { state: "done" })]);
+    expect(told.map(([t, w]) => [t, w.state])).toEqual([["t1", "resting"], ["t2", "working"], ["t3", "resting"]]);
+    told.length = 0;
+    // meanwhile t1 started working, t2's turn ended, t3 went away and t4 came: the events were missed
+    snap([live("t1", { state: "working" }), live("t2", { state: "done" }, 2), live("t4", null, 0)]);
+    expect(told.map(([t, w]) => [t, w.state]).sort()).toEqual([["t1", "working"], ["t2", "resting"], ["t3", "gone"], ["t4", "starting"]]);
+  });
+
+  test("a lost event stream is itself a state: no heartbeat for 45 s, every word says it isn't known since", () => {
+    const { hub, told, snap, beat, at } = heard();
+    snap([live("t1", { state: "working" })]);
+    told.length = 0;
+    at.t += 30_000;
+    beat();
+    at.t += 44_000;
+    hub.sweep();
+    expect(hub.known()).toBe(true);
+    expect(told).toEqual([]);
+    at.t += 2_000;
+    hub.sweep();
+    expect(hub.known()).toBe(false);
+    const since = new Date(1_030_000).toISOString();
+    expect(hub.word("t1")).toMatchObject({ state: "working", known: false, cause: `not known since ${since}` });
+    expect(told).toEqual([["t1", expect.objectContaining({ known: false, cause: `not known since ${since}` })]]);
+    // told once, not on every sweep
+    hub.sweep();
+    expect(told.length).toBe(1);
+    // the stream back: a heartbeat, and the word is live again and told so
+    beat();
+    expect(hub.known()).toBe(true);
+    expect(told.at(-1)).toEqual(["t1", expect.objectContaining({ state: "working", known: true, cause: null })]);
+  });
+
+  test("a word is news for nobody else: the task list's and the jobs' rebuilds don't run twice for it", () => {
+    expect(newsOf({ type: "agent", terminal: "t1" })).toBe(false);
+    expect(newsOf({ type: "status", terminal: "t1" })).toBe(true);
+  });
 });
