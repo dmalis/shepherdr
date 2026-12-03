@@ -30,6 +30,7 @@
     "web/src/card-group.test.tsx",
     "web/demo/pins.test.ts",
     "test/test_task_merge_gate.py",
+    "test/tools/test_after_merge.py",
     "web/demo/scroll-check.ts",
     "web/demo/fit-check.ts"
   ]

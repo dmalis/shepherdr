@@ -63,7 +63,8 @@ class Seams(unittest.TestCase):
         self.assertIn('case "follow-up":', read("service", "actions.ts"))
         self.assertIn("kind: 'pending'", read("web", "shared", "view.ts"))
         self.assertIn("r.kind === 'pending'", read("web", "plugins", "tasks", "icon.tsx"))
-        self.assertIn("<AfterMergeCard t={t} />", read("web", "plugins", "tasks", "client.tsx"))
+        # dmalis/shepherdr#898: the card is drawn in the task's record, one of its keyed cards
+        self.assertIn('offersAfterMerge(t) && <AfterMergeCard key="after" t={t} />', read("web", "plugins", "tasks", "client.tsx"))
 
 
 if __name__ == "__main__":
