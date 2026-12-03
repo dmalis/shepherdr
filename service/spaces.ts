@@ -14,7 +14,7 @@ import { AGENT_PATH, cleanCommand, wrappedCommand } from "../core/clean-env.js";
 import { TEMPLATES_SH } from "../core/paths.js";
 import { withVision } from "../core/vision-start.js";
 import { argvFor, NAMES, CHOICE_KEY, choiceOf, withChoice } from "../core/agents.js";
-import { spawn } from "./spawn.ts";
+import { capture } from "./spawn.ts";
 
 /** A space's id as the app names it: another machine's is "<machine>/<id>". */
 export const ownId = (x: { id: string; machine?: string | null }) => (x.machine ? `${x.machine}/${x.id}` : x.id);
@@ -36,12 +36,7 @@ export function withoutSpace(bar: any, id: string) {
   };
 }
 
-async function run(cmd: string[]) {
-  if (cmd[0] === "hc" && process.env.SHEPHERDR_HC) cmd = [process.env.SHEPHERDR_HC, ...cmd.slice(1)];
-  const p = spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code: await p.exited, out, err };
-}
+const run = (cmd: string[]) => capture(cmd[0] === "hc" && process.env.SHEPHERDR_HC ? [process.env.SHEPHERDR_HC, ...cmd.slice(1)] : cmd);
 
 // a folder's subfolders, repos marked: "name<TAB>repo(0|1)" lines; first line: the path, whether it is a folder, its repo
 const LIST = `p="$1"; case "$p" in "~"*) p="$HOME\${p#\\~}";; esac

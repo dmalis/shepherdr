@@ -9,7 +9,7 @@
 // Serve from (service/host.ts): one machine serves the web app and holds the shared data; on the others the service
 // reads and writes it there, keeps their settings in step (service/sync.ts) and doesn't share /shepherdr.
 import { useSession, SESSION } from "./session.ts";
-import { spawn } from "./spawn.ts";
+import { capture, spawn } from "./spawn.ts";
 import { busyCloses, closeDone, openClose, scheduleOp, scheduleTool } from "./schedule-tool.ts";
 useSession();
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, watchFile } from "node:fs";
@@ -390,11 +390,10 @@ async function moveSecrets(machine: string | null) {
   model.rebuild();
   const cli = command("shepherdr", [join(HOME, ".local", "bin", "shepherdr"), join(ROOT, "bin", "shepherdr")]);
   try {
-    const p = spawn([cli, "secrets", "move-to", machine ?? "here", "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+    const { code, out, err } = await capture([cli, "secrets", "move-to", machine ?? "here", "--json"]);
     let r: any = null;
     try { r = JSON.parse(out.trim().split("\n").pop() ?? ""); } catch {}
-    if ((await p.exited) !== 0 || r?.ok === false) throw new Error(r?.error || err.trim().split("\n").pop()?.replace(/^shepherdr: /, "") || "The move didn't finish.");
+    if (code !== 0 || r?.ok === false) throw new Error(r?.error || err.trim().split("\n").pop()?.replace(/^shepherdr: /, "") || "The move didn't finish.");
     secretsMoving = null;
   } catch (err) {
     secretsMoving = { to: target, at: Date.now(), error: (err as Error).message };
@@ -795,9 +794,8 @@ async function serveFrom(machine: string | null) {
   void tailnet();
   const cli = command("shepherdr", [join(HOME, ".local", "bin", "shepherdr"), join(ROOT, "bin", "shepherdr")]);
   try {
-    const p = spawn([cli, "web", "serve-from", machine ?? "here", "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-    const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-    if ((await p.exited) !== 0) throw new Error(err.trim().split("\n").pop()?.replace(/^shepherdr: /, "") || "The move didn't finish.");
+    const { code, out, err } = await capture([cli, "web", "serve-from", machine ?? "here", "--json"]);
+    if (code !== 0) throw new Error(err.trim().split("\n").pop()?.replace(/^shepherdr: /, "") || "The move didn't finish.");
     moving = null;
     void out;
   } catch (err) {

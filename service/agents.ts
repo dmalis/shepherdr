@@ -14,7 +14,7 @@ import { kindOf } from "../core/chat-reader.js";
 import { inFront } from "../core/send.js";
 import { settle } from "../core/pending.js";
 import * as SC from "../core/settings.js";
-import { spawn } from "./spawn.ts";
+import { capture, spawn } from "./spawn.ts";
 import { readSettings } from "./settings.ts";
 import { log } from "./logs.ts";
 
@@ -27,11 +27,7 @@ const fastOf = (f: unknown) => (f === "ultrafast" ? "ultrafast" : !!f);
 /** the speeds a CLI's models offer: normal, then fast and ultrafast where one has them (SHEP-258) */
 const speedsOf = (models: any[]) => ["normal", ...(models.some((x) => x.fast) ? ["fast"] : []), ...(models.some((x) => x.ultrafast) ? ["ultrafast"] : [])];
 
-async function run(cmd: string[]) {
-  const p = spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code: await p.exited, out, err };
-}
+const run = (cmd: string[]) => capture(cmd);
 
 /** compact (fork #219): a size, null for the CLI's own, undefined to keep what it runs with */
 type SettingsPick = { kind: string; model?: string; effort?: string; speed?: string; perm?: string; compact?: number | null };

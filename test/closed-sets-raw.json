@@ -37,7 +37,6 @@
   "sentTo: x?.how !== \"assistant\"": 1,
   "sentTo: x?.how === \"fix\"": 1,
   "sentTo: x?.how === \"reply\"": 1,
-  "sharedStatus: j.status === \"working\"": 1,
   "subagentStatus: st === \"working\"": 1
  },
  "core/checks-wait.js": {
@@ -99,9 +98,7 @@
   "dictateKeyError: k.why === \"none\"": 1,
   "readUsage: k.why === \"none\"": 1,
   "statusLine: status === \"done\"": 1,
-  "statusLine: status === \"working\"": 1,
-  "toolWords: name === \"open\"": 1,
-  "toolWords: name === \"screen\"": 1
+  "statusLine: status === \"working\"": 1
  },
  "herdr/window-notice/notice.js": {
   "oldLayout: shared(\"layout\") === \"shepherdr\"": 1

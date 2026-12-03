@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { clean, EVENTS } from "../core/analytics.js";
 import { ownCommand, where } from "./paths.ts";
 import { readSettings } from "./settings.ts";
-import { spawn } from "./spawn.ts";
+import { capture } from "./spawn.ts";
 
 const DAY_MAX = 4 * 1024 * 1024;
 
@@ -58,9 +58,7 @@ export const howOf = (v: unknown) => (v === "dictated" || v === "bubble" || v ==
 const PAGE_EVENTS = new Set(["app.opened", "app.link_lost", "message.failed"]);
 
 async function shepherdrTask(args: string[]): Promise<any> {
-  const p = spawn([ownCommand("shepherdr-task"), "analytics", ...args, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  await p.exited;
+  const { out, err } = await capture([ownCommand("shepherdr-task"), "analytics", ...args, "--json"]);
   try { return JSON.parse(out.trim().split("\n").pop() || ""); }
   catch { throw new Error(err.trim().split("\n").pop()?.replace(/^shepherdr-task: /, "") || "The analytics couldn't be read."); }
 }
