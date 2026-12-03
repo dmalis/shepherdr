@@ -10,6 +10,8 @@ answer to the conversation store (outbox.deliver), so a send path types only wha
   or nobody in scope: nothing recorded. -> {record, same, supersedes, refused, owes}: owes, the recipients whose mark
   still waits for a try (pending, held or failed), so a pass that died before typing types it next time and one that
   typed it never types it again.
+- trying(id, recipient, terminal): right before the paste, the try claimed on its mark (unknown), so a pass that dies
+  after the paste never types it again (10d part 2); untried(id, recipient): the paste didn't go after it (failed, owed).
 - typed(id, recipient): one try kept on its mark (outbox.typed: Not yet confirmed until evidence).
 - terminals(sent, agents): the terminal each owed recipient is typed into.
 
@@ -110,6 +112,23 @@ def withdraw(id, storage=None):
     for to, m in rec.get("marks", {}).items():
         if m["state"] in OWED:
             outbox.mark(id, to, Mark.WITHDRAWN, storage=storage)
+
+
+def trying(id, recipient, terminal, storage=None):
+    """Right before the paste: the try claimed on its mark, `unknown` (a try made whose result isn't known yet), with
+    where and when. A pass that dies between the paste and its typed mark leaves it so: never owed, so never typed
+    again on its own, and read as Not yet confirmed (communication.md G3: Send again is someone's deliberate act). A
+    mark that failed before goes back to pending first (Send again), as the marks only move forward."""
+    rec = outbox.state(id, storage) or {}
+    if (rec.get("marks", {}).get(recipient) or {}).get("state") == Mark.FAILED.value:
+        outbox.mark(id, recipient, Mark.PENDING, storage=storage)
+    return outbox.mark(id, recipient, Mark.UNKNOWN, evidence={"trying": {"at": outbox.now(), "to": terminal}},
+                       storage=storage)
+
+
+def untried(id, recipient, storage=None):
+    """The paste didn't go after its claim (hc send failed, or the agent wasn't free after all): failed, owed again."""
+    return outbox.mark(id, recipient, Mark.FAILED, storage=storage)
 
 
 def typed(id, recipient, storage=None, **kw):

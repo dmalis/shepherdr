@@ -446,6 +446,31 @@ def _typed(recorded, report):
             report.setdefault("settings_error", str(e)[:200])
 
 
+def _claim(recorded, addr, report, claimed):
+    """Right before the paste (news_send's claim): each recorded line's try kept as unknown (fan_send.trying), so a pass
+    that dies after the paste never types it again. One that can't be kept: nothing is pasted (False), the ones kept
+    so far go back to owed (claimed, for _untried), and the next pass tries again."""
+    from . import durable, fan_send
+    for mid, to in recorded:
+        try:
+            fan_send.trying(mid, to, addr)
+        except (Exception, durable.SaveError) as e:  # noqa: BLE001: a save the store refused: no paste without its claim
+            report.setdefault("settings_error", str(e)[:200])
+            return False
+        claimed.append((mid, to))
+    return True
+
+
+def _untried(claimed, report):
+    """A paste that didn't go after its claim: each claimed line failed, owed again (the next pass types it)."""
+    from . import durable, fan_send
+    for mid, to in claimed:
+        try:
+            fan_send.untried(mid, to)
+        except (Exception, durable.SaveError) as e:  # noqa: BLE001: left unknown, Not yet confirmed: never typed twice
+            report.setdefault("settings_error", str(e)[:200])
+
+
 def settings_pass(report, quiet):
     """Tells each live Assistant here what changed in its settings since it was last told (its
     LABEL), in one message. One without the label (started before this) gets the whole block once
@@ -503,9 +528,13 @@ def settings_pass(report, quiet):
                 continue  # busy with the person: next time
         else:
             # 10d: a recorded line stays owed in Delivery until it really went: never into the held queue (which can
-            # drop it while its record says typed); held or not sent, its record and the label wait for the next pass
-            got = news_send(addr, text, unheld=text.split("\n"))
+            # drop it while its record says typed); held or not sent, its record and the label wait for the next pass.
+            # Each line's try is claimed right before the paste: a pass that dies after it never types it again.
+            claimed = []
+            got = news_send(addr, text, unheld=text.split("\n"),
+                            claim=lambda recorded=recorded, addr=addr, claimed=claimed: _claim(recorded, addr, report, claimed))
             if got not in (True, "restarted"):
+                _untried(claimed, report)
                 continue
             _typed(recorded, report)
         run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])

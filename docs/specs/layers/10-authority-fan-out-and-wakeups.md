@@ -16,8 +16,8 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 |---|---|---|---|
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
 | **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
-| **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows. Part 3: the readers' shadows and the pinned card, live | 9b, 10b | part 1: #979; part 2: this pull request; part 3 next |
-| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2 next |
+| **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows. Part 3: the readers' shadows and the pinned card, live | 9b, 10b | part 1: #979; part 2: #982; part 3 next |
+| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2: this pull request (part 1's review items); part 3 next (below) |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
 and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
@@ -416,8 +416,8 @@ below, also on #834). Behind the layer's switch, `settlement` (off): **off, ever
 
 - **Owed:** a recipient whose mark still waits for a try (pending, held or failed). A send types only what a record
   owes, so a pass that died before typing types it next time, and one whose typed mark was saved never types it
-  again. **Not yet closed:** a pass that dies between the paste and its typed mark types it once more next time (part
-  2: the try's own evidence, Delivery's `unknown` mark).
+  again. A pass that dies between the paste and its typed mark never types it again either (part 2: its try claimed
+  as `unknown` before the paste).
 - **Carried:** a stored question re-addressed to the Assistant of the space its task moved to, superseding the old one.
 - **Repair:** what the sweep had to fix because an event missed it; counted per module (communication.md, "The safety
   sweep": a count above zero is a missed wake to find).
@@ -503,7 +503,7 @@ link (`hc exec --on vmb`) with b's own store and settings file, `settlement` on:
 **Not proven here:** the readers' shadows and the pinned card live (10c part 2's), an answer reaching its asker with
 the Assistant down on a real service (proven on the store in `test_settlement`).
 
-### Left for 10d, part 2 (also on #834)
+### Left for 10d, part 2 (also on #834; part 2 closed the review items, the rest is part 3, below)
 
 - The other sends through `fan_send`: hold and resume to a scope (8b; no live hold command yet), usage-limit notices
   (8e), stalls one per cause (8c), heads-ups (8j), `project-at-rest` news (#696), reactions and switch offers; the
@@ -538,6 +538,74 @@ the Assistant down on a real service (proven on the store in `test_settlement`).
 | Proof: the settle under a revocation, the synced revocation, the Stable peer's fence, the crash between save and copy, the keeper's stale whole file | 10b |
 | Proof: the cutover (every open wait migrated and answerable once, the readers' shadows clean, a card pinned until answered, an answer reaching its asker with the Assistant down) | 10c: the migration, answerable once, and the answer to its asker in part 1 (`test_settlement`); the readers' shadows and the pinned card in part 2 (`needs-readers.test.ts`); the whole cutover live on two throwaway cores in part 3 |
 | Proof: one answer wakes every eligible recipient, a dropped wake recovered by the sweep and counted, the budget table on a recorded day; numbers | 10d |
+
+## Part 10d, part 2: a try claimed before the paste, and the proof through the pass
+
+Cut again (the brief: what one review round holds): this part closes part 1's two review items; part 3 (below, and on
+#834) moves the other sends. Behind `settlement` (off), as part 1: off, nothing here runs.
+
+### A try claimed before the paste (`fan_send.trying`, `untried`)
+
+- **The gap:** part 1 marked a setting notice typed only after `hc send` returned, so a pass that died between the
+  paste and that mark left it pending, and the next pass typed it again.
+- **The claim:** `news_send(…, claim=)` asks the caller right before `hc send`, once every check passed (in front,
+  nobody typing, at rest, no prompt): `settings_pass` claims each recorded line there with `fan_send.trying(id, to,
+  terminal)`, which moves its mark to `unknown` (communication.md, "The marks": a try made whose result is lost), with
+  where and when. Then the paste; went, `typed` (unknown -> typed); not sent, `untried` (unknown -> failed: owed, the
+  next pass types it). A mark that failed before goes back to pending first (Send again), as marks only move forward.
+- **Died after the claim:** the mark stays `unknown`. It is not owed, so no pass types it again on its own, and the
+  sender reads it as Not yet confirmed (the contract's `seen`). Chosen: never typed twice over never lost unseen
+  being proven by evidence now, as communication.md G3 says: with no id in its text and no log read, nothing proves the
+  Assistant never had it, so Send again is someone's deliberate act. Turned down: typing an `unknown` setting again
+  because a second read changes nothing (G3's applied-once leave): a setting is no command, and "typed once" is the
+  promise part 1 made. Its limit showing it stalled is the stall display's (part 3).
+- **A claim the store refused** (a save error): nothing is pasted, the claims kept so far go back to owed, and the
+  pass says `settings_error`; the next pass tries again.
+- **Only a try that may have reached it stays `unknown`** (the review's two blockers, fixed after the round, not
+  reviewed again): a claimed paste whose `hc` never started (an `OSError` at launch) is not sent, so its claim goes
+  back to owed; and an exited Assistant started again with the notice as its first message is claimed before that
+  handoff, so a pass that dies after it never hands the same notice over twice.
+- **The guard** (`FanOutGuard.test_only_the_fan_out_send_claims_a_try`): a mark moves to `unknown` only in
+  `fan_send.py`.
+
+### The two-core proof through the pass itself (`test_two_cores`, opt-in `SHEPHERDR_REAL_CORE=1`)
+
+On b, two Assistants are stand-in agents (`test/timing_agent.py`: named claude, reporting their status as Claude Code
+does), sp1 and sp2 on one folder, each told its settings at its start (`session_note`). A save of sp1's own setting
+through b's boundary moves the revision; then `settings_pass` itself runs on b:
+- while sp1's Assistant works, nothing is typed and its record stays owed (it is never typed into a turn);
+- once it rests, the next pass types it once (through the claim: pending, unknown, typed), and a pass after that
+  nothing;
+- sp2's Assistant hears nothing.
+
+What it proves is today's idle-only send: the notice is pasted on its own once the Assistant rests, which starts a
+turn there. The contract's next-turn rule (communication.md: it rides on the next message typed or the next command's
+output, never a turn of its own) is part 3's, with the token rules.
+
+### Proof
+
+`test_fan_send.SettingNews` (a pass that dies after the paste never types it again and reads Not yet confirmed; a
+paste that failed after its claim goes next time; a claim the store refused pastes nothing), `test_dialog_hold`
+(`news_send` asks its claim only right before the paste, and pastes nothing without it), `test_two_cores` (above),
+`test_repo.FanOutGuard`.
+
+### Left for 10d, part 3 (also on #834)
+
+- **First, the task's own conversation recorded at its start.** A heads-up (`re` required: `request.schema.json`) and a
+  hold, resume or amend (a direct's `re`: its task) name the task's conversation, and no live path records a task's
+  brief as one yet: the contract refuses them (`unknown-conversation`). Then heads-ups (8j: one per collision, the
+  newer superseding what was never typed) and hold and resume to a scope (8b) go through `fan_send`.
+- **Stalls one per cause (8c), the stall display and the sweep's repair counts on screen, the tick's other rounds as
+  the sweep, every clock that drops, sends or closes removed:** one piece, since a stall line today rides in the news
+  pass's queue beside every other line to an Assistant (`news.py`'s outbox), and moving it out is the sweep's work.
+- Usage-limit notices (8e) and `project-at-rest` news (#696: its news isn't built yet), reactions and switch offers.
+- The hand-up card recorded with the sends, so `alert --settled` withdraws it through settle.
+- The token rules' filter, coalescing and references, and the budget replay on a recorded day.
+- `changed_by` from Settings' change record (layer 13) instead of `developer`.
+- From part 2's review: a setting's record is keyed by the whole file's revision, so an unrelated save (another space's
+  setting) after a claim makes a new record and the same words can go again: key it by the setting's own change. Ride
+  setting news on the next message (next-turn) and prove it. A mark shows on the page only with the Conversations and
+  marks switch (`service/main.ts`).
 
 ## Part 10c: a project setting's request (#928)
 

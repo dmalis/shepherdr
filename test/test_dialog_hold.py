@@ -88,6 +88,43 @@ class SendsWaitOnItsOwnDialog(unittest.TestCase):
         self.assertTrue(news.news_send("t3", "news line"))
         self.assertEqual(self.sent, ["news line"])
 
+    def test_its_claim_is_asked_only_right_before_the_paste(self):
+        """Layer 10d: a recorded try is claimed (unknown) only once every check passed, and never pasted without it."""
+        asked = []
+        self.assertFalse(news.news_send("t3", "news line", claim=lambda: asked.append(1) or True))
+        self.assertEqual((asked, self.sent), ([], []), "a dialog open: no try, so nothing claimed")
+        self.close_it()
+        self.assertFalse(news.news_send("t3", "news line", claim=lambda: asked.append(1) or False))
+        self.assertEqual((asked, self.sent), ([1], []), "a claim that couldn't be kept: nothing pasted")
+        self.assertTrue(news.news_send("t3", "news line", claim=lambda: asked.append(2) or True))
+        self.assertEqual((asked, self.sent), ([1, 2], ["news line"]))
+
+    def test_a_claimed_try_whose_hc_never_started_is_not_sent(self):
+        """The review's first blocker: hc couldn't be launched after the claim: nothing reached the agent, so it is
+        said not sent (the caller moves the claim back to owed), never left as a try that may have gone."""
+        self.close_it()
+
+        def no_hc(argv, **kw):
+            raise BlockingIOError("can't fork")
+        with mock.patch.object(news, "subprocess", types.SimpleNamespace(run=no_hc, PIPE=None)):
+            self.assertFalse(news.news_send("t3", "news line", claim=lambda: True))
+            with self.assertRaises(OSError, msg="unclaimed sends fail as before"):
+                news.news_send("t3", "news line")
+
+    def test_an_exited_agents_restart_with_it_is_claimed_first(self):
+        """The review's second blocker: its agent exited (a shell in front), and the notice would start it again as
+        its first message: the try is claimed before that handoff, so a pass that dies after it never hands it again,
+        and a claim that can't be kept hands nothing over."""
+        self.close_it()
+        order = []
+        shell = dict(self.k, foreground={"name": "bash"})
+        with mock.patch.object(news, "hc_json", lambda *a: shell), \
+                mock.patch.object(news, "not_typed", lambda *a, **k: order.append("handed") or "restarted:t9"):
+            self.assertEqual(news.news_send("t3", "news line", claim=lambda: order.append("claim") or True), "restarted")
+            self.assertEqual(order, ["claim", "handed"])
+            self.assertFalse(news.news_send("t3", "news line", claim=lambda: order.append("refused") and False))
+            self.assertEqual(order, ["claim", "handed", "refused"], "no claim kept: nothing handed over")
+
     def test_the_persons_reply_is_held_not_delivered_then_goes_once(self):
         self.assertEqual(news.person_send("t3", "and the next step"), "held")
         self.assertEqual(self.sent, [])
