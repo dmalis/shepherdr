@@ -21,29 +21,20 @@ Turned down: a "launching" state (one more reader of every running task) and sav
 launch (a crash there stranded a queued task's plan, the review found). With the owner on (task-owner, off), the
 claim's save moves into its named start."""
 
-import copy
 import uuid
 
+from . import durable
 from .base import Fail, hc_json, now
+from .queue_stall import START_FIELDS
 
 LABEL = "shepherdr.launch"
-# what a start recorded on the task beyond queue_stall.START_FIELDS that a launch that started nothing keeps: the
-# worktree it made (its setup owed)
+# what a start recorded beyond START_FIELDS that a launch that started nothing keeps: the worktree it made
 WORKTREE = ("worktree", "branch", "base", "start", "worktree_made")
 
 
-def snapshot(t):
-    """The task before this start (begin()'s first line), for undo()."""
-    return copy.deepcopy(t)
-
-
 def _put(t, fields):
-    from .queue_stall import START_FIELDS
     for k in START_FIELDS:
-        if k in fields:
-            t[k] = fields[k]
-        else:
-            t.pop(k, None)
+        t.update({k: fields[k]}) if k in fields else t.pop(k, None)
 
 
 def claim(s, t, before, space):
@@ -51,12 +42,9 @@ def claim(s, t, before, space):
     had before this start (`before`: queue_stall.before_start). A list this open can't write saves nothing."""
     if not getattr(s, "write", False):
         return None
-    from .queue_stall import START_FIELDS
     now_fields = {k: t[k] for k in START_FIELDS if k in t}
-    t["launching"] = {"id": uuid.uuid4().hex[:12], "at": now()}
-    t["space"] = space
+    t["launching"], t["space"], s.dirty = {"id": uuid.uuid4().hex[:12], "at": now()}, space, True
     _put(t, before)
-    s.dirty = True
     try:
         s.save()
     finally:
@@ -75,19 +63,15 @@ def done(t):
 
 
 def undo(s, t, was):
-    """Nothing launched after the claim was saved: the task as it was before this start (`was`: snapshot()), with the
-    worktree this start made and its setup owed, saved now (the failure that got here is still raised by the caller;
-    a save that fails here leaves the claim, which the next start reconciles)."""
-    from . import durable
+    """Nothing launched after the claim was saved: the task as it was before this start (`was`, a deep copy), with the
+    worktree this start made and its setup owed (as queue_stall.put_back says), saved now (the failure that got here
+    is still raised by the caller; a save that fails here leaves the claim, which the next start reconciles)."""
     if "launching" not in t:
         return
     kept = {k: t[k] for k in WORKTREE if k in t}
-    made = kept.get("worktree") and kept.get("worktree") != was.get("worktree")
     t.clear()
-    t.update(was)
-    t.update(kept)
-    if made:
-        # its setup (Before the agent starts) never ran: the next start runs it (as queue_stall.put_back says)
+    t.update(was, **kept)
+    if kept.get("worktree") and kept["worktree"] != was.get("worktree"):
         t["setup_failed"] = {"why": "its start was refused before its setup ran", "at": now()}
     s.dirty = True
     try:
@@ -99,9 +83,7 @@ def undo(s, t, was):
 def terminals(claim_id):
     """herdr-core's live terminals labelled with this claim -> [records], or None when herdr-core didn't answer."""
     d = hc_json("ls", "--label", f"{LABEL}={claim_id}")
-    if not isinstance(d, dict):
-        return None
-    return [k for k in d.get("terminals") or [] if k.get("state") == "live"]
+    return [k for k in d.get("terminals") or [] if k.get("state") == "live"] if isinstance(d, dict) else None
 
 
 def reconcile(t, name="It"):
@@ -109,24 +91,21 @@ def reconcile(t, name="It"):
     record), or None (no claim, or its worker isn't live: the claim stays, marked looked at). Raises Fail, the claim
     kept, when herdr-core can't say."""
     c = t.get("launching") or {}
-    if not c.get("id"):
-        return None
-    live = terminals(c["id"])
+    live = terminals(c["id"]) if c.get("id") else []
     if live is None:
         raise Fail(f"{name} has a launch whose record wasn't saved, and herdr-core didn't answer whether its worker "
                    "is running: nothing was started. Try again in a moment.")
     if not live:
-        c["looked"] = now()
+        if c:
+            c["looked"] = now()
         return None
-    k = live[0]
+    k, at = live[0], c.get("at") or now()
+    _put(t, {"state": "running", "started": at, "review_gate": True})
     t.pop("launching", None)
-    t["state"], t["started"], t["review_gate"] = "running", c.get("at") or now(), True
-    for f in ("queue", "queued_at", "attention", "attention_at", "held", "scheduled_for"):
-        t.pop(f, None)
     agents = t.setdefault("agents", [])
     a = next((x for x in agents if x.get("address") == k.get("address")), None)
     if a is None:
-        a = {"address": k.get("address"), "agent": (k.get("labels") or {}).get("shepherdr.agent"), "at": c.get("at") or now()}
+        a = {"address": k.get("address"), "agent": (k.get("labels") or {}).get("shepherdr.agent"), "at": at}
         agents.append(a)
     return a
 

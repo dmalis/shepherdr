@@ -1,5 +1,6 @@
 """The Start gate: add, edit, start, resume and switch, and the one way an agent is begun again (start_again)."""
 
+import copy
 import os
 import re
 
@@ -280,7 +281,7 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
     if adopted:
         s.dirty = True
         return adopted
-    had_claim, was = bool(t.get("launching")), launch_claim.snapshot(t)
+    had_claim, was = bool(t.get("launching")), copy.deepcopy(t)
     from .queue_stall import before_start, put_back
     before, plan = before_start(t), ({"argv": argv, "space": space, "parent": parent} if t.get("state") == "queued" or hold else None)
     reviewer_pick(s, t, space)
