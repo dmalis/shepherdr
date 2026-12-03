@@ -171,6 +171,34 @@ them. Each through the module that owns it; a test of what the caller sees for e
 - **Rounds told as counted:** a worker's question about its review carries "Review rounds as Shepherdr counts them: n of
   m used" to its Assistant (`asks.rounds_words`).
 
+## The task tools' frictions (2026-12-03, night)
+
+Nine Feedback rows workers met in one night's run. Main was checked first; four were already fixed and are only tied
+to the work that fixed them: ready's bare push refusal tried again (fdd9bea6f8, above), wait-for's first turn said as
+working (d1cef44901, layer 6), ask's refusal naming the question's length (6e473d1569, layer 9) and ask waiting for a
+busy list (5e44aba211, its own task, which keeps asks.py's lock code). The other five, each a test of what the caller
+gets:
+
+- **A merged pull request names its task** (`feedback_tie.target`, 70f62a5fba): `--fixed-by #n`, `owner/name#n` or a
+  pull request's URL ties the row to the task here that opened it (its `pr`). GitHub numbers issues and pull requests
+  from one count, so a `#n` some task opened is that pull request, never issue #n; a `#n` none opened stays an issue,
+  as before. A pull request URL no task here opened is refused. Read from the task lists only, never GitHub.
+- **A tie taken back** (88267144bd): `--fixed-by none` already unties; an agent's `--undo` on a tied row (the person's
+  flag) now names it. Turned down: limiting the untie to the task that tied it, which the record can't tell for an
+  issue tie and nothing asked for.
+- **Status says the only round once the work is done** (`landing.next_words(done=)`, a73edcb2bc): a status below
+  `WORK_DONE` (90%) ends with no review-round Next line, since a round then spends one on part of the work. A status
+  with no percent, and ready, say it as before. Turned down: new words, which would change the line ready's pinned
+  test reads for no gain.
+- **reviewed names the step after a must-fix in the last round** (`review_records.NO_ROUNDS_LEFT`, e5066f7a42): fix,
+  commit, ready with `--details` saying the last fix wasn't reviewed again; for a task on the landing policy, what When
+  review isn't fully green does then (`landing.WORKER_LEFT`, the worker's own words beside the Assistant's
+  `MODE_LEFT`). Not with Final check on, whose own words say the next step.
+- **`--pr-body` refused for what is wrong** (`review_ledger.cmd_reviewed`, 2105acf62d): `reviewed --proof <id>
+  --pr-body …` on a task whose reviewer Herdr starts left the reviewer path on `--proof` and was refused as if Herdr
+  didn't start it. The refusal now asks `review_records.on`, the same rule that starts the reviewer, and says to leave
+  out `--proof`.
+
 ## The guard
 
 `test/test_repo.py`'s `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns
