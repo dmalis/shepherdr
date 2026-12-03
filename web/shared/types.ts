@@ -503,6 +503,8 @@ export interface Task {
   /** what its agent said when it was ready (shepherdr-task ready --summary, --details) */
   summary?: string
   details?: string
+  /** what its hand-in left unproven, as Shepherdr worked it out (shepherdr_task/unproven.py) */
+  unproven?: string[]
   /** when a Done task finished (ms): the Done group shows newest first */
   doneAt?: number
   /** its latest news (ms): started, ready or done, as Jump orders tasks */
