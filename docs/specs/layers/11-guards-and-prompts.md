@@ -10,8 +10,8 @@ pinned as cases before the new path decides them). No separate design round: the
 
 | Part | What | State |
 |---|---|---|
-| **11, the decision** (this one) | `guard_intent.guard(command, caller) -> run | refuse(words) | hold(need)` with its rule table read by `shlex`; the PATH stand-in asks it behind the switch `guard-intent`, off; every prompt only the developer answers (trust, permission, sign-in, an agent's own menu) is held on any terminal, not only a reviewer's keys or an own menu; the Assistant guarded like a task (#349): its yes word no longer lets a command through | building |
-| 11b, the held command's ask | A hold raises a durable need (row 1, the developer's: `may_settle` from layer 10) with the developer's options (run it yourself, or leave it), #600's relay with a recommendation, a prompt in a runner's or end-to-end run stops that run under Needs you; the numbers (the prompt flow) | after 5b's `caller()` and 10's `may_settle` merge |
+| **11, the decision** (this one) | `guard_intent.guard(command, caller) -> run | refuse(words) | hold(need)` with its rule table read by `shlex`; the PATH stand-in asks it behind the switch `guard-intent`, off; every prompt only the developer answers (trust, permission, sign-in, an agent's own menu) is held on any terminal, not only a reviewer's keys or an own menu; the Assistant guarded like a task (#349): its yes word no longer lets a command through | merged (#958) |
+| 11b, the held command's ask | A hold raises a durable need (row 1, the developer's: `may_settle` from layer 10) with the developer's options (run it yourself, or leave it), #600's relay with a recommendation, a prompt in a runner's or end-to-end run stops that run under Needs you; the numbers (the prompt flow) | building (below) |
 | 11, contract | The stand-in's own sh rules deleted (the one-exact-line rules), the switch gone | once Insiders proved the switch on |
 
 ## The interface
@@ -54,10 +54,8 @@ on stderr. Any other answer (a run, an older shepherdr-task, a crash) goes on to
 in full, the menu read among them: a run may only mean the decision couldn't read the terminal (review round 1).
 Off, nothing changes. The switch reaches an agent's guard folder at the next agent start on that machine.
 
-**What part 1 leaves to the sh rules** (review round 1's follow-ups, for 11b and the contract part): a kill by
-number and a copy over the live install still honour the Assistant's yes word; the prompt rule reads only Shepherdr's
-own sessions, as the stand-in's menu check does; Settings shows the switch as saved, not whether each machine's
-guard folder has taken it.
+**What part 1 left to the sh rules** (review round 1's follow-ups): 11b takes them (below), except reading the
+Herdr app's `default` session's terminals, which waits for the contract part.
 
 ## 11b: the held command's ask
 
@@ -118,4 +116,13 @@ Still behind `guard-intent`, off. Built on layer 7's durable Needs rows (`need_r
 | The Assistant's terminal guarded like a task's (#349) | `test_guard_intent.Assistant`: the yes word holds with the switch on, passes off (today) |
 | The adapter: off changes nothing, on asks the decision, a broken answer falls back to the sh rules | `test_guard.IntentSwitch` |
 | One decision | `test_repo.OneGuardDecision`: only `guard_intent.py` holds the rule table; the stand-in's prefilter words come from it |
+| 11b: a held command is the developer's durable need, raised once per command, never changing the verdict | `test_guard_intent.HeldAsk`; end to end through the real `_guard`: `test_guard.IntentSwitch.test_on_a_copy_over_the_live_install_is_held_as_the_developers_ask` |
+| 11b: only the developer clears it (`may_settle`) | `test_need_rows.Writers.test_a_held_commands_need_is_cleared_only_by_the_developer` |
+| 11b: it shows under Needs you as a row-1 prompt, in its task or its Assistant's space, standing until cleared | `service/alert-rows.test.ts` ("a held command's row …") |
+| 11b: kill by number and a copy over the live install in the table | `test_guard_intent.KillAndCopy` |
+| 11b: the prompt check reads the send's real destination | `test_guard_intent.Destination` |
+| 11b: the switch's effective state per machine, a failed marker said | `test_guard.IntentState`, `service/next.test.ts` (guard-intent's row) |
+| 11b: caller() after the marks | `test_guard_intent.CallerOf` |
+| 11b: a second decision is caught | `test_repo.OneGuardDecision.test_no_second_decision_writes_a_refusal_or_raises_a_held_command` |
+| 11b: a held command in an end-to-end run stops it | `test/tools/test_e2e.HeldCommand` |
 | #844's must-keep: the developer's own Herdr terminal is theirs | 5b's (`caller()`); the guard is never on the developer's PATH, and `caller_of` reads no herdr-core label |

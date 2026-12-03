@@ -313,6 +313,30 @@ class Cards(unittest.TestCase):
         self.assertFalse(hasattr(run.Person, "answer"))
 
 
+class HeldCommand(unittest.TestCase):
+    """Layer 11b: a command the guard held for the developer from one of the setup's agents stops the run as a prompt
+    (an open source prompt row in the throwaway store's .need-rows.json); another's, or one cleared, doesn't."""
+    def look(self, rows):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "data", "chat-asks", "req"))
+        with open(os.path.join(d, ".need-rows.json"), "w") as f:
+            json.dump({"v": 1, "needs": rows}, f)
+        r = run.Run.__new__(run.Run)
+        r.svc, r.assistant_ids, r.held_since, r.unread = type("S", (), {"app": d, "store": d})(), {"t1"}, {}, {}
+        r.own_terminals = lambda: [{"address": "t2", "id": "w2", "cwd": "/clone"}]
+        return r.open_card(observe.Observed(setups.BY_NAME["mvp"]))
+
+    def test_a_held_command_of_ours_stops_the_run(self):
+        row = {"id": "prompt:t2:aa", "source": "prompt", "why": "Run `hc server restart` yourself?", "terminal": "t2",
+               "command": "hc server restart"}
+        got = self.look([row])
+        self.assertEqual((got["address"], got["cwd"]), ("t2", "/clone"))
+        self.assertIn("held running `hc server restart`", got["where"])
+        self.assertIsNone(self.look([{**row, "terminal": "t7"}]), "another setup's agent")
+        self.assertIsNone(self.look([{**row, "outcome": {"how": "cleared", "at": 1}}]), "left by the developer")
+        self.assertIsNone(self.look([{**row, "source": "alert"}]), "an agent's own alert is no prompt")
+
+
 class Reading(unittest.TestCase):
     def test_codexs_hooks_review_is_seen_by_its_heading_or_its_choices(self):
         for s in ("  Hooks need review\n  1 hook is new or changed.\n", "› 1. Review hooks\n  2. Trust all and continue\n"):

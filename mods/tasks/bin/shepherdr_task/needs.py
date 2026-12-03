@@ -195,7 +195,8 @@ def clear_alert(args):
     if not rid:
         raise Fail("Name the alert to clear by its id: shepherdr-task alert --clear <id> (alert --json says its id).")
     was = next((r for r in need_rows.open_needs() if r["id"] == rid), None)
-    if was and was.get("source") == "prompt":
+    from .protocol_gen import Need
+    if was and was.get("source") == Need.PROMPT:
         # layer 11b: a command the guard held is the developer's alone to settle (Needs' may_settle, row 1)
         from .feedback_page import in_agent_terminal
         from .needs_rule import may_settle, refusal_words

@@ -125,6 +125,8 @@ export function alertStands(a: Alert | undefined | null, snap: Pick<AttentionSna
   if (!a?.notify || a.ended) return false
   // fork "Needs you 6b": a hand-up of waits is said by the waits themselves (their record keeps it), never twice
   if (a.waits?.length) return false
+  // layer 11b: a command the guard held for the developer stands until they run it or leave it (its row's clear)
+  if (a.prompt) return true
   const at = Number(a.at) || 0
   const task = taskOfAlert(snap, a)
   if (task && (task.archived || task.status === 'done')) return false
@@ -150,6 +152,10 @@ export function taskAlerts(snap: Pick<AttentionSnap, 'tasks' | 'alerts' | 'machi
   }
   return out
 }
+
+/** layer 11b: the commands the guard held for the developer from an Assistant, each in its space (none is a task's) */
+export const placePrompts = (snap: Pick<AttentionSnap, 'tasks' | 'alerts'>, place?: string) =>
+  (snap.alerts ?? []).filter((a) => a.prompt && a.place && (!place || a.place === place) && !taskOfAlert(snap, a))
 
 /** an alert's own words, without the "<task> · " its toast title starts with */
 export const alertWhat = (a: Pick<Alert, 'title' | 'what'>) => a.what || a.title
@@ -292,6 +298,9 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     add({ id: `alert:${a.id}`, owner: 'you', kind: 'alert', what: alertWhat(a), since: Number(a.at) || 0, place: t.place, task: t.id, ...(a.chat ? { chat: a.chat } : {}), card: `alert:${a.id}`, alert: a, ...(stale ? { stale } : {}) })
     theirs.add(t.id)
   }
+  // layer 11b: a command the guard held for the developer from an Assistant (no task): its space's
+  for (const a of placePrompts(snap))
+    add({ id: `alert:${a.id}`, owner: 'you', kind: 'alert', what: alertWhat(a), since: Number(a.at) || 0, place: a.place!, ...(a.chat ? { chat: a.chat } : {}), card: `alert:${a.id}`, alert: a })
   // a task under Needs you by its status with nothing of the person's holding it. Paused (stopped by the person) is no
   // one's. A wait Shepherdr handles first (shepherdr-task says so: needs kinds attention, reply, stopped; or its agent
   // stopped on an error or a limit) is Shepherdr's; with no Shepherdr running in its space, it is the person's at once.

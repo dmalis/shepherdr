@@ -3,6 +3,7 @@
 Pure helpers (no service, no GitHub) live here so test/tools/test_e2e.py can check them: trust-prompt reading, a
 question's fingerprint, the transitions between two task reads, and the hand-in's unproven lines."""
 import ast
+import json
 import os
 import re
 import sys
@@ -162,6 +163,21 @@ def prompt_on(screen):
     for name, pattern in SCREEN_PROMPTS:
         if re.search(pattern, screen or "", re.I | re.M):
             return name
+    return None
+
+
+def held_command(path, ours):
+    """Layer 11b: the first open row of a command the guard held for the developer (need_rows' source prompt, in the
+    store's .need-rows.json) raised from one of `ours` (terminal addresses and ids): {terminal, command, why}, else
+    None. A file that can't be read holds none."""
+    try:
+        with open(path) as f:
+            rows = json.load(f).get("needs") or []
+    except (OSError, ValueError, AttributeError):
+        return None
+    for r in rows:
+        if isinstance(r, dict) and r.get("source") == "prompt" and not r.get("outcome") and r.get("terminal") in ours:
+            return {"terminal": r["terminal"], "command": str(r.get("command") or ""), "why": str(r.get("why") or "")}
     return None
 
 

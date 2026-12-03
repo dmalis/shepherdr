@@ -501,7 +501,7 @@ function Plugins({ snap }: { snap: Snapshot }) {
     <>
       <p className="hint">Every feature is a plugin. Turn off what you don't use.</p>
       {(snap.config?.plugins ?? []).map((p) => (
-        <SRow key={p.id} label={p.about ? <>{p.name}<small>{p.about}</small></> : p.name}>{p.always ? <span className="val">Always on</span> : <Tgl label={p.name} on={p.on} onChange={(v) => void set('all', `plugin.${p.id}`, v)} />}</SRow>
+        <SRow key={p.id} label={p.about ? <>{p.name}<small>{p.about}{p.taken && <> <b>{p.taken}</b></>}</small></> : p.name}>{p.always ? <span className="val">Always on</span> : <Tgl label={p.name} on={p.on} onChange={(v) => void set('all', `plugin.${p.id}`, v)} />}</SRow>
       ))}
     </>
   )

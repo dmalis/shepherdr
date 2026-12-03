@@ -1171,6 +1171,15 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       return out ?? { ok: true };
     }
     case "person-ask": return answerAsk(b, task);
+    case "need-clear": {
+      // layer 11b: Leave it on a command the guard held for the developer, its row cleared where it was raised
+      // ("<machine>/<id>" for another machine's); only such a row, and only from here, the developer's own side
+      const m = /^(?:([^/]+)\/)?(prompt:[^/]{1,200})$/.exec(typeof b.id === "string" ? b.id : "");
+      if (!m) throw new Error("That isn't a held command.");
+      const r = await run([ownCommand("shepherdr-task"), ...(m[1] ? ["--on", m[1]] : []), "alert", "--clear", m[2], "--json"]);
+      if (r.code !== 0) throw new Error(r.stderr.trim().split("\n").pop() || "It wasn't cleared.");
+      return { ok: true };
+    }
     case "task-resume": {
       // an ended task's Resume: shepherdr-task starts its agent again on its session
       const { ref, folder, machine } = taskOf(b);

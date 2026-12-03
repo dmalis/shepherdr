@@ -86,3 +86,25 @@ test("a restart notice kept as a row restarts its Assistants, as its label did",
   } finally { readRowsFrom(() => []); }
   expect(revived).toEqual(["vmb/a1"]);
 });
+
+// Layer 11b (docs/specs/layers/11-guards-and-prompts.md): a command the guard held for the developer (a source prompt
+// row) reaches the page as theirs: its command for Copy command, and Needs you's rule reads it as a prompt (row 1),
+// in its task, or in its space when an Assistant was held; it stands until its row is cleared.
+test("a held command's row is the developer's prompt, with its command, in its task or its Assistant's space", async () => {
+  const { attentionOf } = await import("../web/shared/attention.ts");
+  const { needsOf: needRecords } = await import("../web/shared/needs.ts");
+  const assistant = { address: "t9", name: "assistant", state: "live", labels: { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1" } };
+  const held: MachineRows[] = [{ machine: null, needs: [
+    { id: "prompt:t1:aa", source: "prompt", why: "Run `hc server restart` yourself?", body: "Recommended: …", at: 5, terminal: "t1", role: "worker", command: "hc server restart" },
+    { id: "prompt:t9:bb", source: "prompt", why: "Run `shepherdr update` yourself?", body: "Recommended: …", at: 6, terminal: "t9", command: "shepherdr update" },
+  ] }];
+  const s: any = { ...snap, tasks: [{ id: "SHOP-1", name: "Fix login", place: "sp1", status: "work" }] };
+  const out = agentAlerts(terms([worker, assistant], held), s, (a) => (a === "t1" ? "SHOP-1/worker" : a === "t9" ? "sp1" : null), "/nonexistent");
+  expect(out.find((a) => a.id === "prompt:t1:aa")).toMatchObject({ prompt: true, command: "hc server restart", task: "SHOP-1", notify: true });
+  expect(out.find((a) => a.id === "prompt:t9:bb")).toMatchObject({ prompt: true, command: "shepherdr update", place: "sp1", notify: true });
+  const later = 10 * 60 * 60 * 1000;   // hours after: still standing, unlike an agent's 15-minute alert
+  const acts = attentionOf({ ...s, alerts: out } as any, later).actions.filter((a) => a.kind === "alert");
+  expect(acts.map((a) => [a.id, a.owner, a.task ?? null, a.place])).toEqual([["alert:prompt:t1:aa", "you", "SHOP-1", "sp1"], ["alert:prompt:t9:bb", "you", null, "sp1"]]);
+  const records = needRecords({ ...s, alerts: out } as any, {}, later).filter((n: any) => n.id.startsWith("alert:prompt:"));
+  expect(records.map((n: any) => [n.source, n.row, n.owner])).toEqual([["prompt", 1, "person"], ["prompt", 1, "person"]]);
+});

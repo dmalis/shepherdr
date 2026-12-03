@@ -567,7 +567,8 @@ const withNext = (snap: Snapshot, b: Parameters<NonNullable<typeof model.onBuild
   const repos = reposOf(b.spaces, snap.tasks ?? [], me?.host ?? null);
   const spaceIds = b.spaces.map((x: any) => x.id);
   const config = configOf({ defaults: { Chats: d, Tasks: d, Reviews: review }, spaces: spaceIds, secrets: secretNames, plans: plansOf(snap),
-    addMachine: "hc machine add <its name on your tailnet>", desktops: desktopsOf(), repos, effective: effectiveNow(repos, spaceIds) });
+    addMachine: "hc machine add <its name on your tailnet>", desktops: desktopsOf(), repos, effective: effectiveNow(repos, spaceIds),
+    guards: (snap.machines ?? []).map((m: any) => ({ name: m.here ? "this computer" : m.name, ...(m.stats?.guard ? { guard: m.stats.guard } : {}) })) });
   const asked = (chat: string) => {
     const a = compat.addrOf(chat);
     if (a) for (const x of compat.asks?.open.values() ?? []) if ((x as any).terminal === a) return (x as any).words?.kind === "permission" ? "permission" as const : "question" as const;

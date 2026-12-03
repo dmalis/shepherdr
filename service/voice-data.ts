@@ -83,6 +83,8 @@ export const WRITES = [
   "person-ask",
   // #928: a setting request's Set (the setting through Settings' own write, then the answer) or Keep
   "setting-ask",
+  // layer 11b: Leave it, on a command the guard held for the developer
+  "need-clear",
   // schedules: Run now, Pause, Resume, Edit
   "automation",
   // Triage (fork #235): a yes card's Yes or No, Make its schedule

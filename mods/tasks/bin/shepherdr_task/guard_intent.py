@@ -22,6 +22,7 @@ import shlex
 import sys
 from collections import namedtuple
 
+from . import layout
 from .protocol_gen import AgentState, Position, PromptKind
 
 RUN, REFUSE, HOLD = "run", "refuse", "hold"
@@ -52,12 +53,14 @@ COPY_WORDS = "*shepherdr*|*herdr*|hc|*/hc|*.local*"
 LIVE_NAMES = ("hc", "herdr-core", "herdr", "shepherdr-task", "shepherdr-artifact", "shepherdr-secret",
               "shepherdr-browser", "shepherdr-desktop", "shepherdr")
 LIVE_PARTS = ("bin", "core", "herdr", "hooks", "mods", "service", "web", "templates", "install.sh", "package.json")
-COPY_PWD = "|".join(["*/.local/bin", "*/.local/bin/*", "*/.local/share/shepherdr"]
-                    + [f"*/.local/share/shepherdr/{p}" + ("" if "." in p else "*") for p in LIVE_PARTS])
+# where they live under any home (layout.py's places, Stable's; a channel's root, Insiders')
+_STABLE = layout.places(home="/~", env={})
+INSTALL, COMMANDS = _STABLE["install"][2:], _STABLE["commands"][2:]
+COPY_PWD = "|".join([f"*{COMMANDS}", f"*{COMMANDS}/*", f"*{INSTALL}"] + [f"*{INSTALL}/{p}" + ("" if "." in p else "*") for p in LIVE_PARTS])
 # kill by number: the processes it would end (by ps), as the sh rule reads them
 KILL_PROGRAMS = ("herdr-core", "hc")
-KILL_LINES = ("*shepherdr-task scheduler*", "*/.local/share/shepherdr/service/main.ts*",
-              "*/.local/share/shepherdr-insiders/*service/main.ts*")
+KILL_LINES = ("*shepherdr-task scheduler*", f"*{INSTALL}/service/main.ts*",
+              *(f"*/{c['root']}/*service/main.ts*" for c in layout.CHANNELS.values()))
 
 OPS = {";", "&&", "||", "|", "|&", "&", "(", ")", ";;"}
 # wrappers: their options that take a value, then the command
@@ -308,12 +311,12 @@ def _live(path, env):
         return False
     rd, home = os.path.realpath(d), env.get("HOME") or os.environ.get("HOME") or "~"
     if b in LIVE_NAMES:
-        if rd == os.path.realpath(os.path.join(home, ".local", "bin")):
+        if rd == os.path.realpath(home + COMMANDS):
             return True
         if any(e and os.path.isfile(os.path.join(e, b)) and not os.path.isfile(os.path.join(e, "guard.sh"))
                and os.path.realpath(e) == rd for e in (env.get("PATH") or "").split(":")):
             return True
-    share = os.path.join(home, ".local", "share", "shepherdr")
+    share = home + INSTALL
     rel = os.path.relpath(os.path.join(rd, b), os.path.realpath(share)) if os.path.isdir(share) else ".."
     return rel.split(os.sep)[0] in LIVE_PARTS
 

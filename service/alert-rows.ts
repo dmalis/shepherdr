@@ -9,11 +9,15 @@
 // and the bell, push, the toasts, the glance and a task's row show it unchanged. A row's id names its machine
 // ("<machine>/<id>") when it is another's. The service never writes a row: only that machine's shepherdr-task does.
 
+import { Need } from "../web/shared/protocol-gen.ts";
+
 /** a row as need_rows.py keeps it */
 export type NeedRow = {
   id: string; source: string; why: string; body?: string; since?: number; at?: number; count?: number;
   task?: string; tasks?: string[]; terminal?: string; role?: string; about?: boolean; waits?: string[]; restart?: string[];
   ops?: boolean; memory?: boolean; outcome?: { how: string; at: number; note?: string };
+  /** layer 11b: a source prompt row's command, held by the guard for the developer */
+  command?: string;
 };
 export type Overflow = { count: number; since?: number; why?: string };
 export type MachineRows = { machine: string | null; needs: NeedRow[]; overflow?: Overflow | null };
@@ -36,6 +40,8 @@ export function rowAlert(machine: string | null, r: NeedRow) {
     // every row stands until its source clears it (as shepherdr.machine-alerts' do; layer 7 part 2: an agent's too, so
     // the bell never drops one still open by its 7 days): the bell says Resolved then
     ...(ops ? { ops: true } : {}), stands: true,
+    // layer 11b: a command the guard held for the developer (source prompt): row 1, theirs alone, with its command
+    ...(r.source === Need.PROMPT ? { prompt: true, ...(r.command ? { command: String(r.command).slice(0, 2000) } : {}) } : {}),
   };
 }
 

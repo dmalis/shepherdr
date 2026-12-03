@@ -258,7 +258,7 @@ function machineWho(snap: any, address: unknown, said: unknown) {
  * task's agent or an alert about a task always; an Assistant's by its space's Notify). chatOf: a terminal's chat key.
  */
 export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (address: string) => string | null, home: string) {
-  const out: { id: string; at: number; title: string; what?: string; body: string; chat?: string; task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; restart?: true; ops?: true; stands?: true; waits?: string[] }[] = [];
+  const out: { id: string; at: number; title: string; what?: string; body: string; chat?: string; task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; restart?: true; ops?: true; stands?: true; waits?: string[]; prompt?: true; command?: string }[] = [];
   const all = [...terminals];
   for (const k of all) for (const a of labelledAlerts(k)) {
     const chat = chatOf(k.address) ?? undefined;
@@ -281,7 +281,9 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     // fork Needs you 6b: an Assistant's own alert about no task stays in the bell (only a hand-up, --task, pings for
     // it); a task's agent's, one about a task, and any other helper's (a sign-in only the person can do) still reach them
     const assistant = k.labels?.["shepherdr.role"] === "coordinator" || !!coord;
-    const notify = Boolean(a.about || task || k.labels?.["shepherdr.task"] || !assistant);
+    // layer 11b: a command the guard held is the developer's own, whoever was held
+    const prompt = a.prompt === true;
+    const notify = Boolean(prompt || a.about || task || k.labels?.["shepherdr.task"] || !assistant);
     // SHEP-246: what the glance feed needs to keep only what is still true: its terminal finished, its machine, and a
     // memory guard's alert (shepherdr-task tick memory_guard: a machine's state, over once memory is back under)
     const ended = k.state !== undefined && k.state !== "live";
@@ -292,7 +294,8 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     out.push({ id: String(a.id), at: Number(a.at) || 0, title: T.clip(fitWho(who, String(a.title ?? ""), 60), 60), what: T.clip(String(a.title ?? ""), 120), body: T.clip(String(a.body ?? ""), 300), ...(chat ? { chat } : {}), ...(of ? { task: of.id } : {}), ...(place ? { place } : {}), notify, ...(waits.length ? { waits } : {}),
       ...(ended ? { ended: true as const } : {}), ...(machine ? { machine } : {}), ...(memory ? { memory: true as const } : {}), ...(restart ? { restart: true as const } : {}),
       // fork Needs you 3/6: a machine's warning (memory, a restart), the bell only
-      ...(memory || restart || own ? { ops: true as const } : {}), ...(a.stands === true ? { stands: true as const } : {}) });
+      ...(memory || restart || own ? { ops: true as const } : {}), ...(a.stands === true ? { stands: true as const } : {}),
+      ...(prompt ? { prompt: true as const, ...(a.command ? { command: String(a.command).slice(0, 2000) } : {}) } : {}) });
   }
   // Assistants here that their model's provider kept cutting off (shepherdr-task tick's .retries.json), once per cut, as
   // the window's (lib/inbox.js readRetries): "<who> · <why>", "Write to it to carry on, or restart it."

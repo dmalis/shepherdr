@@ -287,7 +287,16 @@ export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: str
 
 /** effective: layer 3c's Python read (service/effective.ts), given only while Everywhere's rebuild.effective_settings is
  *  on: each level's sources (from), Reset (own) and older rows come from it instead of levelOf. */
-export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead }): Config {
+/** layer 11b: what each machine's guard did with the switch guard-intent at its last agent start, in words for its
+ *  Settings row: where it failed and why, then which haven't taken it yet; none when every machine has */
+export function guardTaken(on: boolean, machines: { name: string; guard?: { want?: boolean; on?: boolean; failed?: string } }[]): string | undefined {
+  const failed = machines.filter((m) => m.guard?.failed).map((m) => `${m.name} (${m.guard!.failed})`);
+  const behind = machines.filter((m) => !m.guard?.failed && (m.guard ? !!m.guard.on !== on : on)).map((m) => m.name);
+  return [...(failed.length ? [`Couldn't apply on ${failed.join(", ")}.`] : []),
+    ...(behind.length ? [`Not taken yet on ${behind.join(", ")}: it applies at the next agent start there.`] : [])].join(" ") || undefined;
+}
+
+export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead; guards?: Parameters<typeof guardTaken>[1] }): Config {
   const f = file();
   const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "decides", proof: true, rounds: 0, mustFix: "major" };
   const all = levelOf(f.everywhere, start).lv;
@@ -329,7 +338,8 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     all, spaces, repos,
     ...(eff ? { settingsRead: { ...(eff.loading ? { loading: true as const } : {}), ...(eff.stale ? { stale: eff.stale } : {}) } } : {}),
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
-    plugins: PLUGINS.filter((p) => !p.demo && !p.hidden).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
+    plugins: PLUGINS.filter((p) => !p.demo && !p.hidden).map((p) => ((taken) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}), ...(taken ? { taken } : {}) }))(
+      p.id === "guard-intent" && input.guards ? guardTaken(!off.includes(p.id), input.guards) : undefined)),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'
