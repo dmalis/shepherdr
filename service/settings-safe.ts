@@ -13,6 +13,8 @@
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { refused, saveOrThrow, write } from "./saves.ts";
+import { taskCommand } from "./paths.ts";
+import { spawnSync } from "./spawn.ts";
 
 export const BACKUPS = 5;
 export class SettingsEmptied extends Error {}
@@ -20,7 +22,8 @@ export class SettingsEmptied extends Error {}
 const isObj = (o: unknown): o is Record<string, unknown> => !!o && typeof o === "object" && !Array.isArray(o);
 const filled = (v: unknown): boolean => (isObj(v) ? Object.values(v).some(filled) : Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null);
 // what only says which copy a file is, never a setting
-const MARKS = new Set(["version", "pushed_from", "here"]);
+// (revision: the authority boundary's counter, below)
+const MARKS = new Set(["version", "pushed_from", "here", "revision"]);
 
 /** Whether a settings file holds any setting at all (Everywhere's, a machine's, a space's or a repo's). */
 export function holds(file: unknown): boolean {
@@ -75,12 +78,43 @@ export function backUp(path: string) {
   copyFileSync(path, `${path}.1`);
 }
 
+// ---- the authority keys' boundary (layer 10, part 10b; mods/tasks/bin/shepherdr_task/authority.py) -----------------
+/** Its switch: Everywhere's plugins_on, read from the settings file being written (off when it can't be read). */
+export const BOUNDARY = "settlement";
+export function boundaryOn(path: string): boolean {
+  try {
+    const e = JSON.parse(readFileSync(path, "utf8"))?.everywhere ?? {};
+    return Array.isArray(e.plugins_on) && e.plugins_on.includes(BOUNDARY) && !(Array.isArray(e.plugins_off) && e.plugins_off.includes(BOUNDARY));
+  } catch { return false; }
+}
+/** Who saves (the boundary's temp name and words) and the copy the writer started from: the authority keys where
+ *  `next` differs from `base` are its own edits; the rest are kept as the file holds them under the boundary's lock.
+ *  No base: no authority key moves (the settings keeper). */
+export type Through = { base?: unknown; writer?: string };
+
+/** The save through the boundary: `shepherdr-task _settings-save`, the one writer of the file's authority keys and of
+ *  their copy in the conversation store. Throws SettingsEmptied with its words when refused (nothing written). */
+function throughBoundary(path: string, next: unknown, o: { reset: boolean; allow: string[]; trusted: boolean; base: unknown; writer: string }) {
+  const r = spawnSync([taskCommand(), "_settings-save"], { stdin: Buffer.from(JSON.stringify({ path, next, ...o })), stdout: "pipe", stderr: "pipe" });
+  let out: any = null;
+  try { out = JSON.parse(r.stdout.toString().trim().split("\n").pop() || ""); } catch {}
+  if (out?.ok) return;
+  const why = out?.error ?? (r.stderr.toString().trim().split("\n").pop() || `exit ${r.exitCode}`);
+  // saved, its copy for settles not committed: settles wait until it is caught up (authority.ready)
+  if (out?.saved) { console.error(`settings: ${why}`); return; }
+  // a refusal (a wipe, an unreadable file) wrote nothing; anything else is a save that failed: flagged (#599)
+  if (!out?.refused) refused("settings", "Settings", path, new Error(why));
+  throw new SettingsEmptied(`Not written: ${why.replace(/^Not written: /, "")} (${path}). Nothing was changed.`);
+}
+
 /** Writes a settings file whole (a temporary file renamed onto it), the one before kept as .1, its checksum beside it.
  *  Refuses (SettingsEmptied) to wipe it (wiped(), `allow` as there), or to write over it while it can't be read,
  *  unless `reset`: the person's own action asked for it. `trusted`: the removals come from a copy a write here left
- *  (the settings sync), so only an unreadable file refuses. */
-export function writeSettingsFile(path: string, next: unknown, { reset = false, allow = [], trusted = false, tmp = "web-tmp", mode }:
-  { reset?: boolean; allow?: string[]; trusted?: boolean; tmp?: string; mode?: number } = {}) {
+ *  (the settings sync), so only an unreadable file refuses. With the boundary's switch on, the save is the boundary's
+ *  (`base`, `writer`: Through). */
+export function writeSettingsFile(path: string, next: unknown, { reset = false, allow = [], trusted = false, tmp = "web-tmp", mode, base = null, writer = "page" }:
+  { reset?: boolean; allow?: string[]; trusted?: boolean; tmp?: string; mode?: number } & Through = {}) {
+  if (boundaryOn(path)) return throughBoundary(path, next, { reset, allow, trusted, base, writer });
   if (!reset && existsSync(path)) {
     let before: unknown;
     try { before = JSON.parse(readFileSync(path, "utf8")); }

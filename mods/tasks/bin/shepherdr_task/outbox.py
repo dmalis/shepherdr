@@ -693,6 +693,49 @@ def changes(after=0, storage=None):
         return {"rows": rows, "seq": last or top, "reset": reset}
 
 
+# ---- the authority copy (layer 10, part 10b; authority.py is its one caller) ----------------------------------------
+# The authority keys as the settings file held them at its revision: one row, written in the same transaction as a
+# settle would read it, so a revocation and a settle share the store's write lock (communication.md, "An authority
+# switch and a settle share one boundary"). Made by its first write, not a numbered migration: a store an older
+# Shepherdr opens keeps its user_version and stays writable there after a rollback (it never reads this table).
+# Turned down: migration 2, which an older Shepherdr refuses as "written by a newer Shepherdr".
+AUTHORITY_TABLE = ("create table if not exists authority (id integer primary key check (id = 1), "
+                   "revision integer not null, keys text not null, at integer not null)")
+
+
+def _authority_row(db):
+    if db is None or not db.execute("select 1 from sqlite_master where name = 'authority'").fetchone():
+        return None
+    row = db.execute("select revision, keys from authority where id = 1").fetchone()
+    return {"revision": row[0], "settings": json.loads(row[1])} if row else None
+
+
+def authority_copy(storage=None, db=None):
+    """The copy as committed -> {"revision", "settings"} or None (none written yet). db: inside a caller's own write
+    transaction (a settle's, 10c), read on that connection."""
+    if db is not None:
+        return _authority_row(db)
+    with (storage or DbFile()).reading() as rd:
+        return _authority_row(rd)
+
+
+def authority_write(fn, storage=None):
+    """fn(copy) under the store's write lock -> (revision, settings) to keep as the copy, or None to keep it as it is;
+    committed in one transaction with its change row. -> what fn returned. NotSaved when the commit failed."""
+    def write(db):
+        db.execute(AUTHORITY_TABLE)
+        out = fn(_authority_row(db))
+        if out is not None:
+            revision, settings = out
+            at = now()
+            db.execute("insert into authority (id, revision, keys, at) values (1, ?, ?, ?) on conflict (id) do update "
+                       "set revision = excluded.revision, keys = excluded.keys, at = excluded.at",
+                       (revision, json.dumps(settings, separators=(",", ":")), at))   # its order kept: settings_for reads it
+            _log(db, "authority", "settings", revision, at)
+        return out
+    return (storage or DbFile()).transaction(write)
+
+
 def backup(dest, storage=None):
     """A copy of the store at dest, whole (SQLite's online backup), taken while writers carry on."""
     (storage or DbFile()).backup_to(dest)

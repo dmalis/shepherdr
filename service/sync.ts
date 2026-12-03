@@ -9,7 +9,7 @@ import { join, dirname, resolve } from "node:path";
 import type { Hub } from "./hub.ts";
 import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, where, writableSettings } from "./paths.ts";
-import { BACKUP_SH, entries, holds, lost, sum, sumHolds, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
+import { BACKUP_SH, boundaryOn, entries, holds, lost, sum, sumHolds, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
 import { putBack, SYNC_TMP } from "./settings-keeper.ts";
 import { CONFIRM_SH, putSh, ranThere, saveOrThrow } from "./saves.ts";
 import * as HC from "../core/host.js";
@@ -55,8 +55,13 @@ function writeAtomic(path: string, text: string, instructions = false) {
   writeFileSync(`${path}.host-tmp`, text, { mode: 0o600 });
   renameSync(`${path}.host-tmp`, path);
 }
-// a settings file as it reads here, without what only a pushed copy has
-const own = (f: any) => { const { pushed_from: _p, here: _h, ...rest } = f ?? {}; return rest; };
+// a settings file as it reads here, without what only a pushed copy has, and its revision (each machine's own count:
+// authority.py, never synced)
+const own = (f: any) => { const { pushed_from: _p, here: _h, revision: _r, ...rest } = f ?? {}; return rest; };
+/** Layer 10b: a synced copy saved on the host through its own authority boundary, never a whole-file write: only the
+ *  keys this round changed against the host's copy it read (`base`) move there; an authority key saved there since is
+ *  kept. Exit 0 saved; 1 refused (its words); anything else: that Shepherdr can't (too old). */
+const SAVE_THERE = 'PATH="$HOME/.local/bin:$PATH"; exec shepherdr-task _settings-save';
 
 export class Sync {
   private busy = false;
@@ -103,6 +108,18 @@ export class Sync {
     if (r.code !== 0 && r.code !== 5) throw new Error(`couldn't write ${rel} there`);
   }
 
+  /** The settings file saved on the host through its boundary (SAVE_THERE). The removals were checked here (wiped). */
+  private async saveThere(on: string, next: unknown, base: unknown) {
+    if (underTest() || throwaway()) throw new Error("A test may not write another machine's files.");
+    const r = await this.hub.call<{ code: number; stdout: string }>("machine.exec", { on, argv: ["sh", "-c", SAVE_THERE],
+      input: Buffer.from(JSON.stringify({ next, base, trusted: true, writer: "sync" })).toString("base64"), timeout: 30 }, 35_000);
+    let out: any = null;
+    try { out = JSON.parse(Buffer.from(r.stdout ?? "", "base64").toString("utf8").trim().split("\n").pop() || ""); } catch {}
+    ranThere("settings", "Settings", on, REL, r.code === 0 || out?.saved ? 0 : 1);
+    if (r.code === 0 || out?.saved) return;
+    throw new Error(out?.error ? `Not synced: ${on} refused it: ${out.error}` : `Not synced: ${on}'s Shepherdr is too old to keep settings in step with.`);
+  }
+
   async round() {
     if (this.busy || this.host.serving() || !this.host.reachable()) return;
     const on = this.host.hubName();
@@ -110,6 +127,10 @@ export class Sync {
     // #539: a host too old to have the settings guard is no one to keep settings in step with (the warnings line says
     // to update it, settings-keeper.ts)
     if (!this.host.hostNode.settingsGuard) { this.last = { at: Date.now(), error: `Not synced: ${on}'s Shepherdr is too old to keep settings in step with.` }; return; }
+    // layer 10b: through the host's boundary when it takes settings no other way, or when this machine's is on (a raw
+    // write there would pass its lock); a host that can't is too old, never written around
+    const viaBoundary = !!this.host.hostNode.settingsFenced || boundaryOn(settingsFile());
+    if (viaBoundary && !this.host.hostNode.settingsBoundary) { this.last = { at: Date.now(), error: `Not synced: ${on}'s Shepherdr is too old to keep settings in step with.` }; return; }
     // both machines' names, once, before anything is read (#539: 3.2.20 named them part-way through its round; a link
     // that came back meanwhile named no machine, and every repo, space and machine entry read as removed). What either
     // side can't name goes as "@<id>" (core/host.js renamer), never dropped
@@ -126,7 +147,8 @@ export class Sync {
       try { theirsRaw = text === null ? {} : JSON.parse(text); } catch { theirsRaw = undefined; }
       // either side half-written or broken: wait for the next round, never merge over it
       if (mine !== undefined && theirsRaw !== undefined) {
-        let theirs = relocateSettings(theirsRaw, back);
+        // the host's revision is its own count (authority.py): never merged here
+        let theirs = relocateSettings((({ revision: _r, ...t }) => t)(theirsRaw), back);
         // what the host holds that it can't name itself (a machine it no longer links): kept there as it is
         const unnamed = lost(own(theirsRaw), relocateSettings(theirs, there));
         let here = own(mine ?? {});
@@ -145,14 +167,16 @@ export class Sync {
         const merged = merge3(was, here, theirs);
         const now = own(mine ?? {});
         if (!trustThere && wiped(now, merged)) throw new Error("Not synced: that would have wiped this machine's settings file.");
-        if (!same(merged, now)) writeSettingsFile(writableSettings(), { ...merged, version: 1 }, { trusted: trustThere, tmp: SYNC_TMP, mode: 0o600 });
+        // base: this machine's file as the round read it, so through the boundary only what came from the host moves
+        if (!same(merged, now)) writeSettingsFile(writableSettings(), { ...merged, version: 1 }, { trusted: trustThere, tmp: SYNC_TMP, mode: 0o600, base: now, writer: "sync" });
         let out = relocateSettings(merged, there);
         const have = new Set(entries(out));
         if (unnamed.some((e) => !have.has(e))) out = putBack(out, own(theirsRaw), unnamed.filter((e) => !have.has(e)));
         // nothing set on either side yet: nothing to send. The person's removal of the last setting there still goes
         if ((!same(out, own(theirsRaw)) || "pushed_from" in theirsRaw) && (holds(out) || holds(own(theirsRaw)))) {
           if (!trustHere && wiped(own(theirsRaw), out)) throw new Error(`Not synced: that would have wiped ${on}'s settings file.`);
-          await this.write(on, REL, JSON.stringify({ ...out, version: 1 }, null, 2) + "\n");
+          if (viaBoundary) await this.saveThere(on, { ...out, version: 1 }, own(theirsRaw));
+          else await this.write(on, REL, JSON.stringify({ ...out, version: 1 }, null, 2) + "\n");
         }
         // only once both sides have it (a write that failed threw): the next round merges from here
         base.settings = merged;

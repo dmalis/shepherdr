@@ -18,7 +18,7 @@ import shutil
 from . import durable
 
 BACKUPS = 5
-MARKS = {"version", "pushed_from", "here"}
+MARKS = {"version", "pushed_from", "here", "revision"}   # revision: authority.py's counter
 
 
 class SettingsEmptied(Exception):
@@ -133,24 +133,42 @@ def read_strict(path):
     return d
 
 
-def back_up(path):
-    """Keeps `path` as path.1, the older ones moved down to .5 (the oldest goes)."""
+def back_up(path, to=None):
+    """Keeps `path` as <to>.1 (to: path itself by default), the older ones moved down to .5 (the oldest goes)."""
     if not os.path.exists(path):
         return
+    to = to or path
     try:
-        os.remove(f"{path}.{BACKUPS}")
+        os.remove(f"{to}.{BACKUPS}")
     except FileNotFoundError:
         pass
     for i in range(BACKUPS - 1, 0, -1):
-        if os.path.exists(f"{path}.{i}"):
-            durable.move(f"{path}.{i}", f"{path}.{i + 1}")
-    shutil.copy2(path, f"{path}.1")
+        if os.path.exists(f"{to}.{i}"):
+            durable.move(f"{to}.{i}", f"{to}.{i + 1}")
+    shutil.copy2(path, f"{to}.1")
 
 
-def write(path, d, reset=False, allow=(), tmp="triage-tmp"):
+def write(path, d, reset=False, allow=(), tmp="triage-tmp", storage=None):
     """Writes the settings file whole and atomically, as the service does, the one before kept as .1, its checksum
     beside it. Refuses the real file from a throwaway shepherdr-task, a write over a file that can't be read now, and a wiped
-    file (`allow` as wiped's), unless `reset` (the person's own action)."""
+    file (`allow` as wiped's), unless `reset` (the person's own action). With the authority boundary's switch on, it is
+    the boundary's save with no base (authority.py, layer 10b): no authority key moves, and the revision is raised.
+    storage: the conversation store's (tests)."""
+    from . import authority
+    if authority.on(path):
+        authority.save(d, None, path=path, reset=reset, allow=allow, writer=tmp, storage=storage)
+        return
+    write_whole(path, d, reset=reset, allow=allow, tmp=tmp)
+
+
+def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp", trusted=False, confirmed=False):
+    """write()'s own save, the file whole: called by write() with the switch off, and by authority.save under its locks
+    (test_repo.AuthorityGuard: by nothing else). trusted: its removals come from a copy a checked write left (the
+    settings sync, the keeper: service/settings-safe.ts's), so only an unreadable file refuses. confirmed (the
+    boundary's): as service/settings-safe.ts writes it (dmalis/shepherdr#599): the checksum first holds the file's sum
+    as it is and the new one, then the file, synced, private, through a temp name of its own (never a fenced one),
+    then the new sum alone; and a second history, <file>.kept.1 to .5, which no older Shepherdr's write rotates (its
+    script rotates .1 to .5 even when the fence then refuses it)."""
     if throwaway() and os.path.realpath(path) in real_files():
         raise SettingsEmptied("a throwaway shepherdr-task may not write the real settings file")
     if not reset and os.path.exists(path):
@@ -159,13 +177,32 @@ def write(path, d, reset=False, allow=(), tmp="triage-tmp"):
                 before = json.load(f)
         except (OSError, ValueError):
             raise SettingsEmptied("the settings file can't be read now; nothing was changed") from None
-        if wiped(before, d, allow):
+        if not trusted and wiped(before, d, allow):
             gone = [e for e in lost(before, d) if e not in allow]
             raise SettingsEmptied(f"that would drop {', '.join(gone) if gone else 'every setting'} from the settings file; "
                                   "a reset is the person's own action")
     d["version"] = 1
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     back_up(path)
+    if confirmed:
+        back_up(path, f"{path}.kept")
+        text = json.dumps(d, indent=2) + "\n"
+        was = ""
+        try:
+            with open(path) as f:
+                now = f.read()
+            with open(f"{path}.sum") as f:
+                if checksum(now) in [x.strip() for x in f.read().splitlines()]:
+                    was = checksum(now)
+        except OSError:
+            pass
+        durable.write(f"{path}.sum", "".join(x + "\n" for x in (was, checksum(text)) if x), sync=True, private=True)
+        durable.write(path, text, sync=True, private=True)
+        try:
+            durable.write(f"{path}.sum", checksum(text) + "\n", sync=True, private=True)
+        except OSError:
+            pass   # the checksum keeps the sum before too: the file is still vouched for
+        return
     t = f"{path}.{tmp}"
     text = json.dumps(d, indent=2) + "\n"
     with open(t, "w") as f:
