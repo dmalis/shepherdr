@@ -75,6 +75,18 @@
       "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
     },
     {
+      "note": "A part with no choices takes words, never a pick: no pick is invented for it (9a's follow-up).",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1:f", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:15:00Z",
+        "payload": {"outcome": "answered", "parts": [{"part": "store", "pick": "db"}, {"part": "expiry", "pick": "thirty-days"}, {"part": "cookie", "pick": "keep"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
+      "note": "Words of blanks alone are no words: a part with no choices is refused them.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1:g", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:15:00Z",
+        "payload": {"outcome": "answered", "parts": [{"part": "store", "pick": "db"}, {"part": "expiry", "words": "   "}, {"part": "cookie", "pick": "keep"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
       "note": "Every part once, by its id: accepted, the question closes and its asker is woken with the whole answer.",
       "message": {"v": 1, "id": "answer:question:SHOP-30:1", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:16:00Z",
         "payload": {"outcome": "answered", "words": "Go with the recommended ones.", "parts": [{"part": "cookie", "pick": "keep"}, {"part": "store", "pick": "db", "words": "Postgres is already there"}, {"part": "expiry", "words": "Thirty days, renewed on use"}]}},
@@ -115,6 +127,37 @@
       "message": {"v": 1, "id": "answer:question:SHOP-30:5", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:5", "made": "2026-12-03T09:32:00Z",
         "payload": {"outcome": "no-answer-needed", "words": "Both are in the brief already: leave them"}},
       "expect": "accepted", "state": {"question:SHOP-30:5": "closed"}, "reaches": {"worker:SHOP-30": "wake"}
+    },
+    {
+      "note": "A question asked in words alone, with no choices.",
+      "message": {"v": 1, "id": "question:SHOP-30:6", "act": "ask", "kind": "question", "from": "worker:SHOP-30", "to": ["assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-03T09:40:00Z",
+        "payload": {"need": "decision", "title": "What should the table be called?"}},
+      "expect": "accepted", "state": {"question:SHOP-30:6": "open"}
+    },
+    {
+      "note": "It takes words, never a pick, as a part with no choices does: one shape for both.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:6:a", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:6", "made": "2026-12-03T09:41:00Z",
+        "payload": {"outcome": "answered", "pick": "sessions"}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:6": "open"}
+    },
+    {
+      "note": "Blanks alone are no words.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:6:b", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:6", "made": "2026-12-03T09:41:30Z",
+        "payload": {"outcome": "answered", "words": "  "}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:6": "open"}
+    },
+    {
+      "note": "Its answer in words is taken.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:6", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:6", "made": "2026-12-03T09:42:00Z",
+        "payload": {"outcome": "answered", "words": "sessions"}},
+      "expect": "accepted", "state": {"question:SHOP-30:6": "closed"}
+    },
+    {
+      "note": "A question settled once is never handed up again (#833, the hand-up's must-keep 1).",
+      "message": {"v": 1, "id": "hand-up:shop:31", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:50:00Z",
+        "payload": {"need": "decision", "title": "Log the session ids?", "covers": ["question:SHOP-30:4"], "recommended": "no",
+          "options": [{"id": "yes", "label": "Log them", "changes": "Ids in the logs"}, {"id": "no", "label": "Don't", "changes": "Nothing logged"}]}},
+      "expect": {"refused": "closed"}, "state": {"question:SHOP-30:4": "closed"}
     }
   ]
 }

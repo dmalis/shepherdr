@@ -644,6 +644,8 @@ class Conversations:
                     return _refused(Refusal.WRONG_TARGET)
                 if "parts" in self.convs[cid]["message"]["payload"]:  # one pick can't answer each part
                     return _refused(Refusal.WRONG_TARGET)
+                if self.convs[cid]["state"] not in c.live:  # settled once, never handed up again (#833, from #883)
+                    return _refused(Refusal.CLOSED)
             changes[mid] = State(moves["to"])
         elif act == Act.INFORM:
             if re_id is not None and re_id not in self.messages:
@@ -677,6 +679,8 @@ class Conversations:
                 if kind not in ok["resolved_with"] or p.get("outcome") not in ok["outcomes"]:
                     return _refused(Refusal.WRONG_TARGET)
                 if "pick" in p and "options" in op and p["pick"] not in [o["id"] for o in op["options"]]:
+                    return _refused(Refusal.WRONG_TARGET)
+                if conv["kind"] == Kind.QUESTION and not _fits(op, p):  # words, never an invented pick
                     return _refused(Refusal.WRONG_TARGET)
                 if not _answers_its_parts(op.get("parts"), p):
                     return _refused(Refusal.WRONG_TARGET)
@@ -782,7 +786,7 @@ def _parts_apart(parts):
 
 def _answers_its_parts(parts, p):
     """One shape for a many-part question's answer (#833): answered, it names every part once by its id, each pick
-    one of that part's own choices, and no pick for the whole; no answer needed carries no parts; a question with no
+    one of that part's own choices, a part with none answered in words, and no pick for the whole; no answer needed carries no parts; a question with no
     parts takes none."""
     if parts is None or p.get("outcome") != AnswerOutcome.ANSWERED:
         return "parts" not in p
@@ -792,8 +796,22 @@ def _answers_its_parts(parts, p):
     named = [a["part"] for a in p["parts"]]
     if sorted(named) != sorted(asked):
         return False
-    return all("pick" not in a or "options" not in asked[a["part"]]
-               or a["pick"] in [o["id"] for o in asked[a["part"]]["options"]] for a in p["parts"])
+    # a part with choices takes one of them; a part with none takes words, never an invented pick (#946's follow-up)
+    return all(_words(a) and "pick" not in a if "options" not in asked[a["part"]]
+               else "pick" not in a or a["pick"] in [o["id"] for o in asked[a["part"]]["options"]] for a in p["parts"])
+
+
+def _words(a):
+    return bool(str(a.get("words") or "").strip())
+
+
+def _fits(q, p):
+    """An answer fits a question with no choices and no parts only in words, never a pick (or blank words) invented
+    for it. A question with choices or parts is checked by its own rules; a hand-up's card answers the questions it
+    covers with its own choices (researcher.json)."""
+    if p.get("outcome") != AnswerOutcome.ANSWERED or "options" in q or "parts" in q:
+        return True
+    return "pick" not in p and _words(p)
 
 
 _KIND = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")

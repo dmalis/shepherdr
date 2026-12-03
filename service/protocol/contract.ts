@@ -43,7 +43,7 @@ function partsApart(parts: Rec[] | undefined): boolean {
 }
 
 /** One shape for a many-part question's answer (#833): answered, it names every part once by its id, each pick one of
- *  that part's own choices, and no pick for the whole; no answer needed carries no parts; a question with no parts
+ *  that part's own choices, a part with none answered in words, and no pick for the whole; no answer needed carries no parts; a question with no parts
  *  takes none. protocol.py's _answers_its_parts. */
 function answersItsParts(parts: Rec[] | undefined, p: Rec): boolean {
   if (parts === undefined || p.outcome !== AnswerOutcome.ANSWERED) return !("parts" in p);
@@ -54,8 +54,21 @@ function answersItsParts(parts: Rec[] | undefined, p: Rec): boolean {
   if (named.length !== want.length || named.some((n, i) => n !== want[i])) return false;
   return (p.parts as Rec[]).every((a) => {
     const part = asked.get(a.part)!;
-    return !("pick" in a) || !("options" in part) || (part.options as Rec[]).some((o) => o.id === a.pick);
+    // a part with choices takes one of them; a part with none takes words, never an invented pick
+    if (!("options" in part)) return said(a) && !("pick" in a);
+    return !("pick" in a) || (part.options as Rec[]).some((o) => o.id === a.pick);
   });
+}
+
+function said(a: Rec): boolean {
+  return String(a.words ?? "").trim() !== "";
+}
+
+/** A question with no choices and no parts is answered only in words, never a pick or blank words invented for it.
+ *  protocol.py's _fits. */
+function fits(q: Rec, p: Rec): boolean {
+  if (p.outcome !== AnswerOutcome.ANSWERED || "options" in q || "parts" in q) return true;
+  return !("pick" in p) && said(p);
 }
 
 const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
@@ -385,6 +398,7 @@ export class Conversations {
         if (!q) return refused(Refusal.UNKNOWN_CONVERSATION);
         if (q.kind !== Kind.QUESTION) return refused(Refusal.WRONG_TARGET);
         if ("parts" in q.message.payload) return refused(Refusal.WRONG_TARGET); // one pick can't answer each part
+        if (!c.live.includes(q.state)) return refused(Refusal.CLOSED); // settled once, never handed up again
       }
       changes[mid] = moves.to;
     } else if (act === Act.INFORM) {
@@ -416,6 +430,8 @@ export class Conversations {
         if ("pick" in p && "options" in op && !(op.options as Rec[]).map((o) => o.id).includes(p.pick)) {
           return refused(Refusal.WRONG_TARGET);
         }
+        // a question with no choices takes words, never an invented pick (protocol.py's take)
+        if (conv.kind === Kind.QUESTION && !fits(op, p)) return refused(Refusal.WRONG_TARGET);
         if (!answersItsParts(op.parts, p)) return refused(Refusal.WRONG_TARGET);
       }
       if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);

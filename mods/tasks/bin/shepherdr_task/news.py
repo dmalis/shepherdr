@@ -539,6 +539,11 @@ def news_pass(report, folder=None):
         batch = [x for x in batch if ask_closed.can_send(x, k)]  # dmalis/shepherdr#639: never into the held queue
         # dmalis/shepherdr#653: one its Assistant's session already carries (a restart took it, the save after failed)
         done = ask_closed.already_told(batch, k)
+        try:  # layer 9b (7b's follow-up): a typed ask whose question went in already, its pass ended before the save
+            from .ask_outbox import went
+            done += [x for x in went(batch) if x not in done]
+        except Exception:  # never stops the news
+            pass
         if done:
             ask_closed.sent(state, done, True, now())
             outbox[:] = [x for x in outbox if x not in done]

@@ -309,10 +309,14 @@ def cmd_answer(args):
                 kept = not to
             s.dirty = True
             worker = None if crashed or line else worker_of(s, t)
+            by = f"assistant:{t.get('space') or ''}" if me.get("shepherdr.role") == "coordinator" else "developer"
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
     from .answer_first import read_back
     read_back(lambda: open_store(args, wait=LOCK_WAIT), args.id, want)
+    # layer 9b: settle computes beside this path (safe-delivery on), every difference logged; the cutover is layer 10's
+    from .settle_shadow import answered as shadow
+    shadow(ref, args.wait, how, None if settled else text, by)
     if not line:
         if worker:  # dmalis/shepherdr#580: what waited for this wait (review-more's notice) goes now
             from .news import held_pass
