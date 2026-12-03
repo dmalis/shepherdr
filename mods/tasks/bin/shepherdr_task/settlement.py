@@ -64,6 +64,13 @@ def need_of(t, wait, space):
     return out
 
 
+def clear_refused(need, agent):
+    """Layer 11b: may an agent (else the developer) clear a held command's need (Needs rows' source prompt, row 1)?
+    -> may_settle's refusal words, else None."""
+    from .protocol_gen import Position
+    return needs_rule.refusal_words(needs_rule.may_settle(need, {"position": Position.STAFF if agent else Position.DEVELOPER}, {}))
+
+
 def _judged(needs, caller, authority_now):
     """may_settle for each need -> the first refusal, else the last answer (they all let the caller)."""
     answers = [needs_rule.may_settle(n, caller, authority_now) for n in needs]

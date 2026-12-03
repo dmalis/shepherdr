@@ -172,6 +172,8 @@ export interface MachineStats {
   limits?: Record<string, { state: string; at: number; windows?: { name: string; used: number; resets_at?: number; resets?: string }[]; plan?: string; account?: string; why?: string; failed?: string }>
   /** the agent CLIs installed there (one without a usage source says "No usage info.") */
   agents?: { key: string; name: string }[]
+  /** layer 11b: whether its guard took the switch guard-intent at its last agent start (shepherdr_task/guard.py intent_state) */
+  guard?: { want?: boolean; on?: boolean; at?: number; failed?: string }
 }
 
 /** one window of a plan, as its CLI reports it: `used` is a share of it, 0-100 */
@@ -1554,7 +1556,7 @@ export interface Snapshot {
   read?: Record<string, number>
   /** the agents' own alerts (shepherdr-task alert), one per agent, as the window's toasts say them (service/push.ts
    *  agentAlerts): "HERD-4 · <title>" over its body, its chat, and whether it reaches the person (its space's Notify) */
-  alerts?: { id: string; at: number; title: string; /** its own words, without who sent it (#1561) */ what?: string; body: string; chat?: string; /** the task it is about (SHEP-255): its row shows it; none: no task's, not in Tasks */ task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; /** #1545: Restart all (the restart-all action) */ restart?: true; /** fork Needs you 3/6: a machine's warning (memory, a restart, a provider cutting off): opt-in on a device */ ops?: true; /** fork Needs you 6b: a hand-up of these waits (shepherdr-task alert --task): the waits' own action says it, so the alert itself stays out of the lists and the bell */ waits?: string[] }[]
+  alerts?: { id: string; at: number; title: string; /** its own words, without who sent it (#1561) */ what?: string; body: string; chat?: string; /** the task it is about (SHEP-255): its row shows it; none: no task's, not in Tasks */ task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; /** #1545: Restart all (the restart-all action) */ restart?: true; /** fork Needs you 3/6: a machine's warning (memory, a restart, a provider cutting off): opt-in on a device */ ops?: true; /** fork Needs you 6b: a hand-up of these waits (shepherdr-task alert --task): the waits' own action says it, so the alert itself stays out of the lists and the bell */ waits?: string[]; /** layer 11b: a command the guard held for the developer (Needs' source prompt): Copy command, Leave it */ prompt?: true; command?: string }[]
   /** the alerts list (the bell, web/plugins/inbox, fork #37): every push alert of the last 7 days, newest first */
   inbox?: InboxItem[]
   /** dmalis/shepherdr#731: each hand-up's one answer, as the service claimed it (service/hand-up-answer.ts): its card shows
@@ -1818,6 +1820,8 @@ export type Action =
   | { type: 'plugin'; plugin: string; method: string; input?: unknown; cid: string }
   /** dmalis/shepherdr#756: the answer to an Assistant's own question card: its words, bound to the card's revision */
   | { type: 'person-ask'; ask: string; rev?: number; text: string }
+  /** layer 11b: Leave it, on a command the guard held for the developer: its need cleared (shepherdr-task alert --clear) */
+  | { type: 'need-clear'; id: string }
   /** read every machine's plan limits again, unless they were read a moment ago */
   | { type: 'limits-check' }
   | { type: 'voice-check' }
@@ -2220,7 +2224,8 @@ export interface Config {
   secrets: { name: string; scope: string; at?: number }[]
   /** every feature is a plugin: the optional ones and whether each is on */
   /** about: a plugin's line under its name (fork #581) */
-  plugins: { id: string; name: string; on: boolean; always?: boolean; about?: string }[]
+  /** taken (layer 11b, guard-intent): where the switch hasn't reached each machine's guard yet, or failed to */
+  plugins: { id: string; name: string; on: boolean; always?: boolean; about?: string; taken?: string }[]
   /** each agent subscription's use for its current windows */
   plans: { name: string; windows: { name: string; used: number; resets?: string }[] }[]
   /** the one command to run on a new machine to link it */

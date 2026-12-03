@@ -73,7 +73,7 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: LAYER_12, name: "Conversations and marks", offByDefault: true, about: "A page that lost its link catches up from where it was instead of loading everything again. It also shows each conversation kept in the message store as one quiet line with its delivery marks (a clock until it goes out, with why and for whom; one check once sent; two once its recipient has it; its own mark when it couldn’t be delivered), and your answered question pinned until its asker has it. Marks on your own chat messages come once those are sent through the store, in a later update. Off, a page loads everything again after a drop, and none of these show." },
   // core rebuild layer 11 (docs/specs/layers/11-guards-and-prompts.md): the guard's one decision, read by each agent's
   // guard folder at its next start (shepherdr_task/guard.py); off, the guard's own rules decide alone
-  { id: "guard-intent", name: "Guard reads what a command means", offByDefault: true, about: "Agents' guard judges what a command does, not its exact words. It keeps agents from typing into a trust, permission or sign-in prompt, or an agent's own menu, on Shepherdr's own session (not yet the Herdr app's). It no longer takes an Assistant's word that you asked for hc, systemctl, launchctl, pkill or shepherdr commands that would stop, restart, update or reconfigure the live Shepherdr; a kill by process number or a copy over the live install still takes it, for now. Applies to agents started after you switch it. Off, the guard works as before." },
+  { id: "guard-intent", name: "Guard reads what a command means", offByDefault: true, about: "Agents' guard judges what a command does, not its exact words. It keeps agents from typing into a trust, permission or sign-in prompt, or an agent's own menu, on Shepherdr's own session (not yet the Herdr app's). It no longer takes an Assistant's word that you asked for a command that would stop, restart, update or reconfigure the live Shepherdr (a kill by process number and a copy over the live install included): the command waits under Needs you, for you to run yourself or leave. Applies to agents started after you switch it. Off, the guard works as before." },
   // core rebuild layer 10 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): who may settle a need, read from the
   // switches at that moment. Its id is what authority.py, settings-safe.ts BOUNDARY and needs.ts SETTLEMENT read (Everywhere's
   // plugins_on); listed here so the snapshot's `off` carries it to the readers (the tray, voice, Radar) and it can be switched
@@ -287,7 +287,16 @@ export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: str
 
 /** effective: layer 3c's Python read (service/effective.ts), given only while Everywhere's rebuild.effective_settings is
  *  on: each level's sources (from), Reset (own) and older rows come from it instead of levelOf. */
-export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead }): Config {
+/** layer 11b: what each machine's guard did with the switch guard-intent at its last agent start, in words for its
+ *  Settings row: where it failed and why, then which haven't taken it yet; none when every machine has */
+export function guardTaken(on: boolean, machines: { name: string; guard?: { want?: boolean; on?: boolean; failed?: string } }[]): string | undefined {
+  const failed = machines.filter((m) => m.guard?.failed).map((m) => `${m.name} (${m.guard!.failed})`);
+  const behind = machines.filter((m) => !m.guard?.failed && (m.guard ? !!m.guard.on !== on : on)).map((m) => m.name);
+  return [...(failed.length ? [`Couldn't apply on ${failed.join(", ")}.`] : []),
+    ...(behind.length ? [`Not taken yet on ${behind.join(", ")}: it applies at the next agent start there.`] : [])].join(" ") || undefined;
+}
+
+export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead; guards?: Parameters<typeof guardTaken>[1] }): Config {
   const f = file();
   const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "decides", proof: true, rounds: 0, mustFix: "major" };
   const all = levelOf(f.everywhere, start).lv;
@@ -329,7 +338,8 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     all, spaces, repos,
     ...(eff ? { settingsRead: { ...(eff.loading ? { loading: true as const } : {}), ...(eff.stale ? { stale: eff.stale } : {}) } } : {}),
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
-    plugins: PLUGINS.filter((p) => !p.demo && !p.hidden).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
+    plugins: PLUGINS.filter((p) => !p.demo && !p.hidden).map((p) => ((taken) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}), ...(taken ? { taken } : {}) }))(
+      p.id === "guard-intent" && input.guards ? guardTaken(!off.includes(p.id), input.guards) : undefined)),
     plans: input.plans,
     shortcuts: shortcutsOf(f),
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'

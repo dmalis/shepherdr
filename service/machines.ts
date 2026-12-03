@@ -92,6 +92,8 @@ export class Machines {
           out.health = d.health;
           // SHEP-565: memory per task, the kept ones and the last stops (shepherdr-task's leftover pass)
           if (d.tasks) out.tasks = d.tasks; else delete out.tasks;
+          // layer 11b: whether its guard took the switch guard-intent (Settings › Plugins says it per machine)
+          if (d.guard && typeof d.guard === "object") out.guard = d.guard; else delete out.guard;
           delete out.error;
           out.seenAt = Date.now(); // dmalis/shepherdr#107: last seen, once it can't be reached
           if (d.limits) { out.limits = Object.fromEntries(Object.entries(d.limits).map(([k, v]) => [k, nextRead(was.limits?.[k], v)])); out.limitsAt = Date.now(); }

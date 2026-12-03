@@ -524,6 +524,7 @@ class StoreFixtures(unittest.TestCase):
         self.addCleanup(home.close)
         home.make(30, 150_000)
         got = timing_tasks.transfer(home)
+        self.assertNotIn("no sample", got, got.get("why"))                 # the reader's own words when it failed
         self.assertGreater(got["first read"]["response"], 100_000)        # the whole list, once
         self.assertLess(got["nothing changed"]["response"], 1000)          # a marker
         self.assertLess(got["one task changed"]["response"], 20_000)       # the changed task, the rest by their hashes

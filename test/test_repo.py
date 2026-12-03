@@ -1717,6 +1717,17 @@ class OneGuardDecision(unittest.TestCase):
         fewer = {p: (now.get(p, 0), n) for p, n in self.YES_WORD.items() if now.get(p, 0) < n}
         self.assertEqual(fewer, {}, "fewer now: lower their pins in OneGuardDecision.YES_WORD")
 
+    # 11b: a second decision is caught by its words and its need: only these write a refusal or a hold, and only the
+    # decision raises the developer's need for a held command (a prompt row); counts only go down
+    WORDS = {"mods/tasks/bin/shepherdr_task/guard.py": 3, "bin/shepherdr": 1}
+    PROMPT_ROWS = {}
+
+    def test_no_second_decision_writes_a_refusal_or_raises_a_held_command(self):
+        for pins, pattern in ((self.WORDS, r"Shepherdr (?:refused|held)"), (self.PROMPT_ROWS, r"""["']source["']: *["']prompt["']""")):
+            now = {p: n for p in self.files() if (n := len(re.findall(pattern, self.text(p))))}
+            self.assertEqual({p: (n, pins.get(p, 0)) for p, n in now.items() if n != pins.get(p, 0)}, {},
+                             f"file: (now, pinned) for {pattern}: decide in guard_intent.guard(), raise there (ask_developer)")
+
     def test_the_stand_in_asks_on_the_tables_words(self):
         import sys
         sys.path.insert(0, J("mods", "tasks", "bin"))

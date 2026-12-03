@@ -6,15 +6,19 @@ stand-in asks this decision. Then what's new: intent rather than one line, a pro
 any terminal, and the Assistant's yes word no longer taken as the developer's (#349)."""
 import home_guard  # noqa: F401
 
+import io
 import json
 import os
+import shutil
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from shepherdr_task import guard_intent as g  # noqa: E402
+from shepherdr_task import base, guard_intent as g, need_rows, needs_rule  # noqa: E402
 from shepherdr_task.protocol_gen import Position  # noqa: E402
 
 TASK = {"HC_SESSION": "shepherdr", "SHEPHERDR_GUARD_SESSION": "shepherdr"}
@@ -74,7 +78,7 @@ class Pinned(unittest.TestCase):
     def test_212_no_keys_in_a_reviewers_or_helpers_screen(self):
         labels = {"sd-4-review": {"shepherdr.role": "reviewer"}, "t6": {"shepherdr.role": "helper"},
                   "t9": {"shepherdr.task": "x#4"}}
-        look = lambda t: ({"address": t, "labels": labels[t]}, None) if t in labels else (None, None)  # noqa: E731
+        look = lambda t, _s: ({"address": t, "labels": labels[t]}, None) if t in labels else (None, None)  # noqa: E731
         for line in ("hc keys sd-4-review down enter", "hc keys t6 --text y"):
             with self.subTest(line):
                 v = verdict(line, look=look)
@@ -142,7 +146,7 @@ class Prompts(unittest.TestCase):
     terminal: no agent types into it, whichever terminal it is on (promise 5; #600, #285)."""
 
     def look(self, shown):
-        return lambda t: shown.get(t, (None, None))
+        return lambda t, _s: shown.get(t, (None, None))
 
     def test_every_prompt_kind_is_held_for_a_send_or_keys(self):
         for asks in ("trust", "permission", "sign-in", "menu"):
@@ -171,7 +175,7 @@ class Prompts(unittest.TestCase):
 
     def test_another_session_or_machine_is_not_read(self):
         seen = []
-        look = lambda t: seen.append(t) or _record("trust")  # noqa: E731
+        look = lambda t, _s: seen.append(t) or _record("trust")  # noqa: E731
         for line in ("HC_SESSION=try4a hc send t5 hi", "hc send t5 --on vm hi"):
             with self.subTest(line):
                 self.assertEqual(verdict(line, look=look).kind, g.RUN)
@@ -211,7 +215,8 @@ class Assistant(unittest.TestCase):
 
 
 class CallerOf(unittest.TestCase):
-    """The current caller check, until 5b's caller(): the guard's own marks, set at launch."""
+    """The guard's own marks, set at launch, then 5b's caller() (11b): an Assistant's terminal is the Assistant, the
+    developer's own shell the developer, anything else staff."""
 
     def test_marks(self):
         self.assertEqual(g.caller_of({"SHEPHERDR_GUARD_SESSION": "shepherdr"}), Position.STAFF)
@@ -219,6 +224,163 @@ class CallerOf(unittest.TestCase):
         self.assertEqual(g.caller_of({"HC_TERMINAL_ID": "t3"}, procs=[]), Position.STAFF)
         self.assertEqual(g.caller_of({}, procs=[(10, "zsh", {})]), Position.DEVELOPER)
         self.assertEqual(g.caller_of({}, procs=[(10, "zsh", {}), (5, "herdr-core", None)]), Position.STAFF)
+
+    def test_unmarked_it_asks_caller(self):
+        """An Assistant started with no guard mark (an older launch) is still known by its terminal's record."""
+        procs = [(10, "zsh", {"HC_TERMINAL_ID": "t1"}), (9, "claude", {"HC_TERMINAL_ID": "t1"}), (5, "herdr-core", None)]
+        for labels, want in (({"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1"}, Position.ASSISTANT),
+                             ({"shepherdr.role": "worker", "shepherdr.task": "x#1"}, Position.STAFF), ({}, Position.STAFF)):
+            with self.subTest(labels), mock.patch("shepherdr_task.caller._terminal", lambda t, lb=labels: {"pid": 9, "labels": lb}):
+                self.assertEqual(g.caller_of({}, procs=procs), want)
+
+
+def _guard(words, env, look=None, storage=None, caller=None, who=""):
+    """`shepherdr-task _guard <words…>` in-process: (exit code, stderr). who: 5b's caller() for the row."""
+    err = io.StringIO()
+    with mock.patch("sys.stderr", err):
+        code = g.cmd_guard(words, env=dict(env, HOME=os.environ["HOME"]), look=look, storage=storage, caller=caller,
+                           who=who)
+    return code, err.getvalue()
+
+
+class HeldAsk(unittest.TestCase):
+    """11b: a command only the developer may run, held, is a durable need (layer 7's rows) the developer alone may
+    settle (source prompt: the Needs rule's row 1, may_settle), saying which agent asks, why, and a recommendation."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.storage = need_rows.NeedsFile(self.tmp)
+        self.env = dict(ASSISTANT, SHEPHERDR_GUARD_ASKED="1", HC_TERMINAL_ID="t-asst")
+
+    def rows(self):
+        return need_rows.open_needs(self.storage)
+
+    def test_a_held_command_is_the_developers_need(self):
+        code, err = _guard(["hc", "server", "restart"], self.env, storage=self.storage)
+        self.assertEqual(code, 77)
+        self.assertIn("Shepherdr held:", err)
+        [row] = self.rows()
+        self.assertEqual((row["source"], row["terminal"], row["command"]), ("prompt", "t-asst", "hc server restart"))
+        self.assertTrue(row["id"].startswith("prompt:t-asst:"), row["id"])
+        self.assertIn("hc server restart", row["why"])
+        self.assertIn("Recommended: run it only if you asked for exactly this", row["body"])
+        need = {"source": row["source"], "space": "sp1"}
+        self.assertEqual(needs_rule.may_settle(need, {"position": Position.ASSISTANT, "space": "sp1"}, {})["because"], "developer-only")
+        self.assertTrue(needs_rule.may_settle(need, {"position": Position.DEVELOPER}, {})["may"])
+
+    def test_held_again_is_the_same_need_counted(self):
+        for _ in range(2):
+            self.assertEqual(_guard(["hc", "server", "restart"], self.env, storage=self.storage)[0], 77)
+        [row] = self.rows()
+        self.assertEqual(row["count"], 2)
+        self.assertEqual(_guard(["shepherdr", "update"], self.env, storage=self.storage)[0], 77)
+        self.assertEqual(len(self.rows()), 2, "another command is another need")
+
+    def test_the_row_keeps_whose_it_is_after_its_terminal_goes(self):
+        """Review round 1: an Assistant's ask keeps its space, a task agent's its task, so the card stays when the
+        terminal and its chat are gone (an Assistant restarted)."""
+        self.assertEqual(_guard(["hc", "server", "restart"], self.env, storage=self.storage, who="assistant:sp1")[0], 77)
+        self.assertEqual(_guard(["shepherdr", "update"], dict(self.env, HC_TERMINAL_ID="t-w"), storage=self.storage,
+                                who="worker:SD-9")[0], 77)
+        got = {r["terminal"]: (r.get("space"), r.get("task"), r.get("role")) for r in self.rows()}
+        self.assertEqual(got, {"t-asst": ("sp1", None, "coordinator"), "t-w": (None, "SD-9", None)})
+
+    def test_a_row_that_couldnt_be_saved_is_said_to_the_agent(self):
+        """Review round 1: still held, and the agent is told the developer wasn't, so it relays the ask itself."""
+        broken = mock.Mock(edit=mock.Mock(side_effect=OSError(30, "Read-only file system")))
+        code, err = _guard(["hc", "server", "restart"], self.env, storage=broken)
+        self.assertEqual(code, 77)
+        self.assertIn("Shepherdr held:", err)
+        self.assertIn("couldn't put it under Needs you (Read-only file system)", err)
+        self.assertIn("tell the developer yourself", err)
+        code, err = _guard(["hc", "server", "restart"], self.env, storage=self.storage)
+        self.assertIn("It waits under Needs you", err)
+
+    def test_a_prompt_on_screen_a_refusal_or_a_run_raise_nothing(self):
+        shown = {"t5": _record("trust")}
+        self.assertEqual(_guard(["hc", "send", "t5", "go"], self.env, look=lambda t, _s: shown.get(t, (None, None)),
+                                storage=self.storage)[0], 77)
+        self.assertEqual(_guard(["hc", "server", "restart"], TASK, storage=self.storage)[0], 77)
+        self.assertEqual(_guard(["hc", "ls"], self.env, storage=self.storage)[0], 0)
+        self.assertEqual(self.rows(), [], "a prompt on screen is its own need; a refusal and a run ask nothing")
+
+
+class KillAndCopy(unittest.TestCase):
+    """11b: a kill by number and a copy over the live install are the table's too, so with the switch on the
+    Assistant's yes word no longer lets them through (review round 1 of layer 11)."""
+
+    PS = {101: ("herdr-core", "herdr-core server --session shepherdr"), 102: ("bun", "bun /h/.local/share/shepherdr/service/main.ts"),
+          103: ("python3", "python3 /h/.local/bin/shepherdr-task scheduler"), 104: ("sleep", "sleep 9"),
+          105: ("bun", "bun /tmp/try/service/main.ts")}
+
+    def setUp(self):
+        p = mock.patch.object(g, "ps", lambda pid: self.PS.get(pid, (None, None)), create=True)
+        p.start()
+        self.addCleanup(p.stop)
+        # a home of its own: the run's shared HOME must not get a stand-in `hc` on its PATH (a later test would run it)
+        h = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, h, True)
+        home = mock.patch.dict(os.environ, {"HOME": h})
+        home.start()
+        self.addCleanup(home.stop)
+        self.bin, self.share = os.path.join(h, ".local", "bin"), os.path.join(h, ".local", "share", "shepherdr")
+        os.makedirs(self.bin, exist_ok=True)
+        for part in ("service", "web"):
+            os.makedirs(os.path.join(self.share, part), exist_ok=True)
+        open(os.path.join(self.bin, "hc"), "a").close()
+
+    def kinds(self, kind, lines, env=None, caller=Position.STAFF):
+        for line in lines:
+            with self.subTest(line):
+                self.assertEqual(verdict(line, env, caller).kind, kind, line)
+
+    def test_a_kill_by_number(self):
+        self.kinds(g.REFUSE, ("kill 101", "kill -9 102", "kill -TERM 103", "env kill 101", "kill -s KILL 101"))
+        self.kinds(g.RUN, ("kill 104", "kill 105", "kill -0 101", "kill -s 0 102", "kill 99999", "kill %1"))
+        self.assertIn("would end the live herdr-core (process 101)", verdict("kill 101").words)
+
+    def test_a_copy_over_the_live_commands_or_install(self):
+        b, s = self.bin, self.share
+        self.kinds(g.REFUSE, (f"cp /tmp/hc {b}/hc", f"cp hc {b}/", f"install -m755 /tmp/hc {b}", f"mv {b}/hc /tmp/hc",
+                              f"ln -sf /tmp/hc {b}/hc", f"cp a.ts {s}/service/main.ts", f"cp -t {s}/service main.ts",
+                              f"cp --target-directory={s}/service main.ts", f"install -d {s}/web/x"))
+        self.kinds(g.RUN, ("cp a /tmp/b", f"cp {b}/hc /tmp/hc-copy", f"cp x {b}/mytool", f"cp a.ts {s}/notes.md",
+                           "cp -r /tmp/a /tmp/b"))
+
+    def test_the_assistants_yes_word_is_held_for_both(self):
+        env = dict(ASSISTANT, SHEPHERDR_GUARD_ASKED="1")
+        for line in ("kill 101", f"cp /tmp/hc {self.bin}/hc"):
+            with self.subTest(line):
+                v = verdict(line, env, Position.ASSISTANT)
+                self.assertEqual((v.kind, v.need and v.need["command"]), (g.HOLD, line))
+
+    def test_the_stand_in_asks_on_them(self):
+        sh = g.risky_sh()
+        for word in ("kill)", "cp|mv|install|ln)"):
+            self.assertIn(word, sh)
+
+
+class Destination(unittest.TestCase):
+    """11b: the prompt check reads the terminal the send really goes to. shepherdr-task sets its own HC_SESSION at
+    import (base.py), so `_guard` judges with the caller's, and a terminal is read only on the session its hc reaches."""
+
+    def test_the_callers_session_is_judged(self):
+        seen = []
+        look = lambda t, s: seen.append((t, s)) or (None, None)  # noqa: E731
+        for given, want in (("default", "default"), (None, "default"), ("shepherdr", "shepherdr")):
+            seen.clear()
+            with self.subTest(given), mock.patch.object(base, "CALLER_SESSION", given), \
+                    mock.patch.dict(os.environ, {"HC_SESSION": "shepherdr", "SHEPHERDR_GUARD_SESSION": "shepherdr"}):
+                self.assertEqual(g.cmd_guard(["hc", "send", "t5", "hi"], look=look, storage=need_rows.NeedsFile(tempfile.mkdtemp())), 0)
+                # each word that may be the terminal (part 1 reads two: #495) is looked up on the send's own session
+                self.assertEqual(seen[0], ("t5", want))
+                self.assertEqual({s for _, s in seen}, {want})
+
+    def test_another_sessions_terminal_is_never_read_as_ours(self):
+        with mock.patch.object(base, "hc_json", side_effect=AssertionError("read")):
+            self.assertEqual(g.live_look("t5", "default"), (None, None))
+            self.assertEqual(g.live_look("t5", "shepherdr-insiders"), (None, None))
 
 
 if __name__ == "__main__":

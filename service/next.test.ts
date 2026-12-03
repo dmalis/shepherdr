@@ -186,3 +186,14 @@ test("a browser sign-in request takes over the task's inferred wait until it is 
   hands.settled = "done";
   expect(enrich(snap, f).needs).toEqual([inferred]);
 });
+
+// layer 11b: Settings › Plugins says where the switch guard-intent hasn't reached a machine's guard, or failed to
+test("guard-intent's row names the machines that haven't taken it, and where it couldn't apply", async () => {
+  const { guardTaken } = await import("./next.ts");
+  const here = { name: "this computer", guard: { want: true, on: true } };
+  expect(guardTaken(true, [here, { name: "vm-a", guard: { want: true, on: true } }])).toBeUndefined();
+  expect(guardTaken(true, [here, { name: "vm-a", guard: { want: false, on: false } }, { name: "vm-b" }]))
+    .toBe("Not taken yet on vm-a, vm-b: it applies at the next agent start there.");
+  expect(guardTaken(false, [here, { name: "vm-b", guard: { want: true, on: false, failed: "Read-only file system" } }]))
+    .toBe("Couldn't apply on vm-b (Read-only file system). Not taken yet on this computer: it applies at the next agent start there.");
+});

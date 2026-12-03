@@ -16,6 +16,7 @@ import { copyText } from '@client/copy.ts'
 import { appliesMenuRow } from '@client/applies-open.tsx'
 import { SwitchNotice } from './switch-notice.tsx'
 import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
+import { placePrompts } from '@shared/attention.ts'
 import { askInChat, focusBox, focusChat, focusTask } from '@client/commands.ts'
 import { SpaceIcon } from '@client/space-icon.tsx'
 import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
@@ -539,17 +540,22 @@ export function StoppedCard({ t }: { t: Task }) {
   )
 }
 
-/** its agent's alert while it stands (#1561): its words, say a guard's one-time approval code, and Copy */
+/** its agent's alert while it stands (#1561): its words, say a guard's one-time approval code, and Copy. Layer 11b: a
+ *  command the guard held for the developer offers their two options, Copy command (to run it from their own
+ *  terminal) and Leave it (its need cleared) */
 function AlertCard({ a }: { a: Alert }) {
+  const acts = useCardActs(`alert:${a.id}`, a.id), copy = a.prompt ? a.command : a.body
   return (
     <div className="card" data-card={`alert:${a.id}`}>
-      <span className="t">{alertWhat(a)}</span>
+      <span className={a.prompt ? 't c-red' : 't'}>{alertWhat(a)}</span>
       {a.body && <span>{a.body}</span>}
-      {a.body && (
+      {(copy || a.prompt) && (
         <div className="acts">
-          <Btn onClick={(e) => void copyText(a.body, e.currentTarget).then((ok) => ok && notice('Copied'))}>Copy</Btn>
+          {copy && <Btn onClick={(e) => void copyText(copy, e.currentTarget).then((ok) => ok && notice('Copied'))}>{a.prompt ? 'Copy command' : 'Copy'}</Btn>}
+          {a.prompt && <ActBtn acts={acts} id="leave" busy="Leaving it…" run={() => attempt({ type: 'need-clear', id: a.id })}>Leave it</ActBtn>}
         </div>
       )}
+      {a.prompt && <ActError acts={acts} />}
     </div>
   )
 }
@@ -576,7 +582,8 @@ function taskCards(snap: Snapshot, thread: Thread): { key: string; at?: number; 
     past: l.kind === 'done',
     node: <TaskLine t={t} l={l} own={own} />,
   })))
-  if (!thread.task) return lines
+  // layer 11b: an Assistant's held command, in its space's chat with its options
+  if (!thread.task) return [...lines, ...placePrompts(snap, thread.place).map((a) => ({ key: `alert:${a.id}`, at: a.at, after: () => true, node: <AlertCard a={a} /> }))]
   const t = thread.task
   const alert = taskAlerts(snap).get(t.id)
   return [...lines, ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...handUpCards(snap, t), ...overrideCards(t)]

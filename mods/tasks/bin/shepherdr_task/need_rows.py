@@ -23,13 +23,13 @@ from . import durable
 from .base import Fail, now, plugin_on, STORE
 
 FILE = ".need-rows.json"
-SOURCES = ("alert", "machine", "triage")
+SOURCES = ("alert", "machine", "triage", "prompt")   # prompt: a command the guard held for the developer (layer 11b)
 HOWS = ("answered", "settled", "moved-on", "gone", "cleared")
 OPEN_MAX = 100      # open rows on one machine; past it the oldest one-off is set aside, counted (overflow)
 CLOSED_KEEP = 200   # closed rows kept, newest first: by count, never by age
 SWITCH = "alert-rows"
 # a need's own fields beside its words: what the reader needs to show it as today's label alert showed it
-EXTRA = ("task", "tasks", "terminal", "role", "about", "waits", "restart", "ops", "memory")
+EXTRA = ("task", "tasks", "terminal", "role", "about", "waits", "restart", "ops", "memory", "command", "space")
 
 
 def on():

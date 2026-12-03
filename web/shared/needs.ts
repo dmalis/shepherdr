@@ -190,7 +190,8 @@ function factsOf(a: Action & { kind: Exclude<Action['kind'], 'review'> }, t: Tas
       return { source: a.id.startsWith('override:') ? 'override' : 'prompt' }
     case 'alert':
       // an agent's own alert about a task reaches the person at once (shepherdr-task alert): a hand-up, kept from today
-      return { source: 'alert', up: 'asked' }
+      // layer 11b: a command the guard held for the developer is a prompt: row 1, theirs alone (may_settle)
+      return a.alert?.prompt ? { source: 'prompt' } : { source: 'alert', up: 'asked' }
     case 'wait':
       return { source: a.handUp ? 'hand-up' : 'wait', ...(a.up ? { up: a.up } : a.owner === 'you' ? { up: 'unclaimed' as const } : {}) }
     case 'chat':

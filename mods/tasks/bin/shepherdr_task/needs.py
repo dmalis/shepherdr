@@ -186,6 +186,15 @@ def cmd_alert(args):
             "Kept in the bell (an alert about no task never buzzes: name its task with --task to hand it up).")
 
 
+def clear_refusal(rest):
+    """An agent's `alert --clear <id>` of a held command's row (prompt:…, a machine's prefix allowed): may_settle's
+    words, else None. Read from the id alone, for a clear that goes where the row can't be read first."""
+    from .protocol_gen import Need
+    from .settlement import clear_refused
+    ids = [rest[i + 1] for i, a in enumerate(rest[:-1]) if a == "--clear"] + [a[8:] for a in rest if a.startswith("--clear=")]
+    return clear_refused({"source": Need.PROMPT}, True) if any(i.rpartition("/")[2].startswith(f"{Need.PROMPT}:") for i in ids) else None
+
+
 def clear_alert(args):
     """--clear <id>: the alert with that id is over. Its row closed (kept, with how), and, from the agent's terminal
     that set it as a label (the switch off), that label taken off: a row written while the switch was on still
@@ -194,6 +203,15 @@ def clear_alert(args):
     rid = str(args.clear or "").strip()
     if not rid:
         raise Fail("Name the alert to clear by its id: shepherdr-task alert --clear <id> (alert --json says its id).")
+    was = next((r for r in need_rows.open_needs() if r["id"] == rid), None)
+    from .protocol_gen import Need
+    if was and was.get("source") == Need.PROMPT:
+        # layer 11b: a command the guard held is the developer's alone to settle (Needs' may_settle, row 1)
+        from .feedback_page import in_agent_terminal
+        from .settlement import clear_refused
+        no = clear_refused(was, in_agent_terminal())
+        if no:
+            raise Fail(f"{no} Nothing was cleared.")
     row = need_rows.clear_need(rid, "cleared")
     me, label = os.environ.get("HC_TERMINAL_ID"), False
     if me:

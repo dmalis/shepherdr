@@ -40,6 +40,7 @@ template (an Assistant revived or restarted from the stock one), and writing a f
 (docs/guard.md).
 """
 import os
+import time
 
 from . import durable
 from .base import SESSION, plugin_on
@@ -537,11 +538,26 @@ def guard_dir(store=None):
     return d
 
 
+def intent_state():
+    """Where each start says whether this machine's guard took the switch (11b): beside the leftover pass's state,
+    which machine.py sends with the machine's health for Settings › Plugins."""
+    from .base import WHERE
+    return os.path.join(WHERE.roots["state"], "guard-intent.json")
+
+
 def _intent(flag):
     """The switch guard-intent (Settings › Plugins, off) as the stand-in reads it: its `intent` file here, written or
-    removed at each agent's start on this machine. One that can't be changed leaves the folder as it was."""
+    removed at each agent's start on this machine. One that can't be changed leaves the folder as it was, and says
+    why in intent_state(), so Settings shows it rather than the switch as saved."""
+    want, failed = plugin_on(INTENT), None
     try:
-        open(flag, "a").close() if plugin_on(INTENT) else os.remove(flag) if os.path.exists(flag) else None
+        open(flag, "a").close() if want else os.remove(flag) if os.path.exists(flag) else None
+    except OSError as e:
+        failed = e.strerror or str(e)
+    try:
+        os.makedirs(os.path.dirname(intent_state()), exist_ok=True)
+        durable.write_json(intent_state(), {"want": want, "on": os.path.isfile(flag), "at": int(time.time()),
+                                            **({"failed": failed} if failed else {})})
     except OSError:
         pass
 

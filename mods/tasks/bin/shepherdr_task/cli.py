@@ -274,6 +274,13 @@ def main():
             print("shepherdr-task: a refused reviewer's go-ahead is the person's own command, in their own terminal: "
                   "nothing sent.", file=sys.stderr)
             return 1
+    if verb == "alert" and lead and in_agent_terminal():
+        # layer 11b (review round 1): a held command's row (prompt:…) is the developer's alone (may_settle): there no
+        # terminal can be read, so an agent's clear would count as theirs: refused here, before it goes anywhere
+        from .needs import clear_refusal
+        no = clear_refusal(rest)
+        if no:
+            return _refused(argparse.Namespace(json="--json" in argv), f"{no} Nothing was sent.")
     if verb == "review-retry" and in_agent_terminal():
         # dmalis/shepherdr#775: only the person tries a held reviewer again: refused here, before it goes to another
         # machine or runs as a job, where the terminal that asked can't be read any more

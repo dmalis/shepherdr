@@ -641,6 +641,12 @@ class Run:
             term = next((x for x in own if who in (x.get("address"), x.get("id"))), {})
             return {"where": f"a card of {who}: {text[:160]}", "address": term.get("address") or who, "cwd": term.get("cwd"),
                     "text": text}
+        # layer 11b: a command the guard held for the developer from one of this setup's agents is a prompt like any other
+        held = observe.held_command(os.path.join(self.svc.store, ".need-rows.json"), ours) if getattr(self.svc, "store", None) else None
+        if held:
+            term = next((x for x in own if held["terminal"] in (x.get("address"), x.get("id"))), {})
+            return {"where": f"{held['terminal']} was held running `{held['command'][:160]}`, for the developer to run or leave",
+                    "address": term.get("address") or held["terminal"], "cwd": term.get("cwd"), "text": held["why"]}
         return None
 
     def task_id(self, ref):

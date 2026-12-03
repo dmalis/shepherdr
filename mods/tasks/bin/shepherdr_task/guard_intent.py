@@ -22,6 +22,7 @@ import shlex
 import sys
 from collections import namedtuple
 
+from . import layout
 from .protocol_gen import AgentState, Position, PromptKind
 
 RUN, REFUSE, HOLD = "run", "refuse", "hold"
@@ -43,8 +44,23 @@ LAUNCHCTL_VERBS = ("stop", "kill", "kickstart", "bootout", "unload", "remove", "
 LAUNCHCTL_NAMES = ("shepherdr", "herdr")   # in a launchd label: dev.shepherdr.service and herdr-core's
 KILL_NAMES = ("*herdr-core*", "*shepherdr*", "*hc-serve*", "*hc-hold*", "*service/main.ts*")
 SHEPHERDR_VERBS = ("install", "update", "uninstall", "migrate", "web", "secrets")
+COPIES = ("cp", "mv", "install", "ln")
 RISKY = {"hc": HC_VERBS, "herdr-core": HC_VERBS, "systemctl": SYSTEMCTL_VERBS, "launchctl": LAUNCHCTL_VERBS,
-         "pkill": None, "killall": None, "shepherdr": SHEPHERDR_VERBS}   # None: every call
+         "pkill": None, "killall": None, "kill": None, "shepherdr": SHEPHERDR_VERBS}   # None: every call
+# a copy asks only when a word could name a live command or the live install, or it runs in one of their folders
+COPY_WORDS = "*shepherdr*|*herdr*|hc|*/hc|*.local*"
+# the live commands (~/.local/bin, or another folder on PATH that has one) and the live install's code
+LIVE_NAMES = ("hc", "herdr-core", "herdr", "shepherdr-task", "shepherdr-artifact", "shepherdr-secret",
+              "shepherdr-browser", "shepherdr-desktop", "shepherdr")
+LIVE_PARTS = ("bin", "core", "herdr", "hooks", "mods", "service", "web", "templates", "install.sh", "package.json")
+# where they live under any home (layout.py's places, Stable's; a channel's root, Insiders')
+_STABLE = layout.places(home="/~", env={})
+INSTALL, COMMANDS = _STABLE["install"][2:], _STABLE["commands"][2:]
+COPY_PWD = "|".join([f"*{COMMANDS}", f"*{COMMANDS}/*", f"*{INSTALL}"] + [f"*{INSTALL}/{p}" + ("" if "." in p else "*") for p in LIVE_PARTS])
+# kill by number: the processes it would end (by ps), as the sh rule reads them
+KILL_PROGRAMS = ("herdr-core", "hc")
+KILL_LINES = ("*shepherdr-task scheduler*", f"*{INSTALL}/service/main.ts*",
+              *(f"*/{c['root']}/*service/main.ts*" for c in layout.CHANNELS.values()))
 
 OPS = {";", "&&", "||", "|", "|&", "&", "(", ")", ";;"}
 # wrappers: their options that take a value, then the command
@@ -57,17 +73,18 @@ WRAP_VALUED = {"sudo": {"-u", "-g", "-p", "-C", "-D", "-h", "-r", "-t", "-U", "-
                          "--max-lines", "--max-chars", "--delimiter", "--eof", "--arg-file", "--replace"}}
 
 
-def caller_of(env=None, procs=None):
-    """Who runs the command, by the current check: the guard's own marks, set at launch (guard.py), then whether an
-    agent's terminal is above it (caller.agent_caller). A task's worker, reviewer or helper is staff; an agent no mark
-    names is staff too (it is not the developer). 5b's caller() replaces this."""
+def caller_of(env=None, procs=False):
+    """Who runs the command: the guard's own marks, set at launch (guard.py), then 5b's caller() from kernel evidence
+    (procs: its process chain, read here when False). A task's worker, reviewer or helper is staff, and so is an agent
+    caller() can't place: it is not the developer."""
     env = os.environ if env is None else env
     if env.get("SHEPHERDR_GUARD_SESSION"):
         return Position.STAFF
     if env.get("SHEPHERDR_GUARD_LIVE"):
         return Position.ASSISTANT
-    from .caller import agent_caller
-    return Position.STAFF if agent_caller(env, procs=procs, live=True) else Position.DEVELOPER
+    from .caller import caller, DEVELOPER
+    who = caller(procs=procs)
+    return Position.DEVELOPER if who == DEVELOPER else Position.ASSISTANT if who.startswith("assistant:") else Position.STAFF
 
 
 # ---- reading a command ------------------------------------------------------------------------------------------
@@ -179,7 +196,7 @@ def _hc(args, env, look):
     pos = [i for i, a in enumerate(head) if not a.startswith("-") and head[i - 1:i] != ["--on"]] + [None, None]
     at, cmd, sub = pos[0], *(head[i] if i is not None else None for i in pos[:2])
     if cmd in ("send", "keys"):
-        held = None if on or not live else _typed_into(cmd, args[at + 1:], look)
+        held = None if on or not live else _typed_into(cmd, args[at + 1:], look, target)
         if held:
             return held
     if helping or cmd is None:
@@ -202,12 +219,12 @@ def _talked_to(rest):
                                                           and rest[i - 1:i] not in (["--if"], ["--timeout"]))][:2]
 
 
-def _typed_into(cmd, rest, look):
+def _typed_into(cmd, rest, look, session):
     if look is None:
         return None
     from .agent_word import agent_state
     for t in _talked_to(rest):
-        record, screen = look(t)
+        record, screen = look(t, session)
         if not record:
             continue
         word = agent_state(record, screen)
@@ -253,6 +270,108 @@ def _shepherdr(args, env, look):
     return None
 
 
+def ps(pid):
+    """(program, command line) of a process by `ps`, each None when it can't be read."""
+    import subprocess
+    out = []
+    for field in ("comm=", "args="):
+        try:
+            r = subprocess.run(["ps", "-ww", "-o", field, "-p", str(pid)], capture_output=True, text=True, timeout=5)
+            out.append(r.stdout.strip() or None if r.returncode == 0 else None)
+        except (OSError, subprocess.SubprocessError):
+            out.append(None)
+    return tuple(out)
+
+
+def _kill(args, env, look):
+    """kill by number (not the shell's own builtin: `env kill`, `xargs kill`): what each process is, by ps. Signal 0
+    only asks whether it is there."""
+    if any(a in ("-0", "-s0", "-SIG0", "--signal=0") or (a == "0" and b in ("-s", "-n", "--signal"))
+           for a, b in zip(args, ["", *args])):
+        return None
+    for a in args:
+        p = a[1:] if a.startswith("-") else a
+        if not p.isdigit() or int(p) < 2:
+            continue
+        program, line = ps(int(p))
+        if os.path.basename(program or "") in KILL_PROGRAMS:
+            return REFUSE, f"`kill {a}` would end the live herdr-core (process {p})", None
+        if line and any(fnmatch.fnmatchcase(line, x) for x in KILL_LINES):
+            return REFUSE, f"`kill {a}` would end Shepherdr's own service (process {p})", None
+    return None
+
+
+def _live(path, env):
+    """Whether a path something would be written to, moved from or linked at is one of the live commands (by name, in
+    ~/.local/bin or another folder on PATH that has it) or the live install's code."""
+    p = path.rstrip("/") or "/"
+    d, b = os.path.split(p) if "/" in p else (".", p)
+    d = os.path.expanduser(d or "/")
+    if not os.path.isdir(d):
+        return False
+    rd, home = os.path.realpath(d), env.get("HOME") or os.environ.get("HOME") or "~"
+    if b in LIVE_NAMES:
+        if rd == os.path.realpath(home + COMMANDS):
+            return True
+        if any(e and os.path.isfile(os.path.join(e, b)) and not os.path.isfile(os.path.join(e, "guard.sh"))
+               and os.path.realpath(e) == rd for e in (env.get("PATH") or "").split(":")):
+            return True
+    share = home + INSTALL
+    rel = os.path.relpath(os.path.join(rd, b), os.path.realpath(share)) if os.path.isdir(share) else ".."
+    return rel.split(os.sep)[0] in LIVE_PARTS
+
+
+def _copy(me):
+    """cp, mv, install, ln: where each would land (a -t folder, else the last word: a folder takes each source's
+    name); short options may be grouped (-ft <dir>, -ft<dir>, -Dm755)."""
+    def rule(args, env, look):
+        t, no_t, dirs, end, words, i = None, False, False, False, [], 0
+        while i < len(args):
+            a, i = args[i], i + 1
+            if end or not a.startswith("-") or a == "-":
+                words.append(a)
+            elif a == "--":
+                end = True
+            elif a.startswith("--"):
+                name, eq, value = a.partition("=")
+                takes = name in ("--target-directory", "--suffix") or (me == "install" and name in ("--mode", "--owner", "--group"))
+                if name == "--target-directory":
+                    t = value if eq else (args[i] if i < len(args) else None)
+                no_t, dirs = no_t or name == "--no-target-directory", dirs or (me == "install" and name == "--directory")
+                i += takes and not eq
+            else:
+                o = a[1:]
+                while o:
+                    c, o = o[0], o[1:]
+                    if c == "t" or c == "S" or (me == "install" and c in "mog"):
+                        if c == "t":
+                            t = o or (args[i] if i < len(args) else None)
+                        i += not o
+                        break
+                    no_t, dirs = no_t or c == "T", dirs or (me == "install" and c == "d")
+        if me == "mv":
+            hit = next((w for w in words if _live(w, env)), None)
+            if hit:
+                return REFUSE, f"`mv {hit}` would move one of the live commands or the live install's files", None
+        if dirs:
+            hit = next((w for w in words if _live(w, env)), None)
+            return (REFUSE, f"`install -d {hit}` would change the live install", None) if hit else None
+        if not words or (t is None and len(words) == 1 and me != "ln"):
+            return None
+        sources = words
+        if t is None and len(words) == 1:
+            t = "."
+        elif t is None:
+            last, sources = words[-1], words[:-1]
+            if no_t or not os.path.isdir(last):
+                return (REFUSE, f"`{me} ... {last}` would write over one of the live commands or the live install", None) \
+                    if _live(last, env) else None
+            t = last
+        hit = next((s for s in sources if _live(os.path.join(t, os.path.basename(s.rstrip("/"))), env)), None)
+        return (REFUSE, f"`{me} ... {t}` would write over the live {os.path.basename(hit.rstrip('/'))}", None) if hit else None
+    return rule
+
+
 # One row per intent: the programs it reads, and the rule over the unwrapped words after the program's name.
 RULES = (
     (("hc", "herdr-core"), _hc),
@@ -260,6 +379,8 @@ RULES = (
     (("launchctl",), _verb_on("launchctl", LAUNCHCTL_VERBS, lambda a: any(n in a for n in LAUNCHCTL_NAMES))),
     (("pkill", "killall"), _verb_on("pkill", None, lambda a: a == "hc" or any(fnmatch.fnmatchcase(a, p) for p in KILL_NAMES))),
     (("shepherdr",), _shepherdr),
+    (("kill",), _kill),
+    *(((me,), _copy(me)) for me in COPIES),
 )
 
 
@@ -317,28 +438,79 @@ def guard(command, caller, env=None, look=None):
 
 # ---- the stand-in's adapter -------------------------------------------------------------------------------------
 
-def live_look(t):
-    """Terminal t's record (`hc get`) and screen (`hc read`), each None when it can't be read."""
-    from .base import hc_json
+def live_look(t, session):
+    """Terminal t's record (`hc get`) and screen (`hc read`) on `session`, each None when it can't be read. Only
+    Shepherdr's own session is read, the one this process's hc reaches: another session's terminal of the same name is
+    never taken for the one a send goes to (11b)."""
+    from . import base
     from .helper_wait import read_screen
+    if session != base.SESSION:
+        return None, None
     try:
-        record = hc_json("get", t)
+        record = base.hc_json("get", t)
         return (record, read_screen(t)) if isinstance(record, dict) else (None, None)
     except Exception:   # the guard falls back to its old rules, never on a read
         return None, None
 
 
-def cmd_guard(words):
-    """`shepherdr-task _guard <program> <args…>`: exit 0 to run it, 77 refused or held (the words on stderr), 3 when
-    it can't decide (the stand-in's own sh rules decide then)."""
+def ask_developer(v, env, storage=None, who=None):
+    """11b: a held command as the developer's durable need (layer 7's rows, source prompt: the Needs rule's row 1,
+    which may_settle gives the developer alone), raised again under the same id while it is open. #600's relay: the
+    row names the terminal that asks (the service names its agent), why, and a recommendation. It keeps whose it is
+    (who: 5b's caller(); a task's agent its task, an Assistant its space), so its card stays when that terminal is
+    gone. -> None when saved, else why not: the verdict never changes, the agent is told to relay it."""
+    import hashlib
+    from . import need_rows
+    cmd, me = v.need["command"], env.get("HC_TERMINAL_ID") or "no-terminal"
+    if who is None:
+        try:
+            from .caller import caller
+            who = caller()
+        except Exception:
+            who = ""
+    kind, _, of = str(who or "").partition(":")
     try:
-        v = guard(list(words), caller_of(), look=live_look)
+        need_rows.raise_need({
+            "source": "prompt", "id": f"prompt:{me}:{hashlib.sha256(cmd.encode()).hexdigest()[:12]}",
+            "why": f"Run `{cmd[:200]}` yourself?",
+            "body": ("Shepherdr held it: only you may run a command that stops, restarts, updates or reconfigures the "
+                     "live Shepherdr. Recommended: run it only if you asked for exactly this, from your own terminal; "
+                     "otherwise leave it."),
+            "terminal": None if me == "no-terminal" else me, "command": cmd,
+            **({"task": of} if kind in ("worker", "reviewer") and of else {}),
+            **({"space": of, "role": "coordinator"} if kind == Position.ASSISTANT and of else {})}, storage)
+    except Exception as e:
+        return getattr(e, "strerror", None) or str(e) or type(e).__name__
+    return None
+
+
+def cmd_guard(words, env=None, look=live_look, storage=None, caller=None, who=None):
+    """`shepherdr-task _guard <program> <args…>`: exit 0 to run it, 77 refused or held (the words on stderr), 3 when
+    it can't decide (the stand-in's own sh rules decide then). Judged with the caller's own HC_SESSION, which
+    shepherdr-task replaced with its own at import (base.CALLER_SESSION)."""
+    from . import base
+    if env is None:
+        env = {k: v for k, v in os.environ.items() if k != "HC_SESSION"}
+        env.update({"HC_SESSION": base.CALLER_SESSION} if base.CALLER_SESSION else {})
+    try:
+        v = guard(list(words), caller or caller_of(env), env=env, look=look)
     except Exception:
         return 3
-    return 0 if v.kind == RUN else sys.stderr.write(v.words.rstrip("\n") + "\n") and 77
+    if v.kind == RUN:
+        return 0
+    words = v.words.rstrip("\n")
+    if v.kind == HOLD and (v.need or {}).get("command"):
+        failed = ask_developer(v, env, storage, who)
+        words += ("\nIt waits under Needs you for the developer." if failed is None else
+                  f"\nShepherdr couldn't put it under Needs you ({failed}): tell the developer yourself, with the "
+                  "command and why.")
+    sys.stderr.write(words + "\n")
+    return 77
 
 
 def risky_sh():
     """RISKY as the stand-in's sh `risky` function: 0 when this call's words could match a rule."""
     cases = "".join(f"  {n}) " + ("return 0 ;;\n" if w is None else f'w=" {" ".join(w)} " ;;\n') for n, w in RISKY.items())
-    return f'risky() {{\ncase "$me" in\n{cases}  *) return 1 ;;\nesac\nfor a in "$@"; do case "$w" in *" $a "*) return 0 ;; esac; done\nreturn 1\n}}'
+    copy = (f"  {'|'.join(COPIES)})\n    case \"$PWD\" in {COPY_PWD}) return 0 ;; esac\n"
+            f'    for a in "$@"; do case "$a" in {COPY_WORDS}) return 0 ;; esac; done\n    return 1 ;;\n')
+    return f'risky() {{\ncase "$me" in\n{cases}{copy}  *) return 1 ;;\nesac\nfor a in "$@"; do case "$w" in *" $a "*) return 0 ;; esac; done\nreturn 1\n}}'
