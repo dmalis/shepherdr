@@ -7,10 +7,10 @@ import re
 
 from . import cutoff, ghbudget, main_red_merges
 from .base import now
-from .agents import status_word
 from .github import _ASK, answer, BAD, collision, collision_words, gh
 from .launch import coordinator_in
 from .agent_state import workers
+from .agent_word import agent_state, MID_TURN
 from .news import news_send
 
 
@@ -104,7 +104,7 @@ def resting(s, t):
         return None
     live = workers(s, t)
     k = live[-1] if live else None
-    return k if k and status_word(k) not in ("working", "blocked") else None
+    return k if k and agent_state(k).state not in MID_TURN else None
 
 
 def unchanged(t, v):

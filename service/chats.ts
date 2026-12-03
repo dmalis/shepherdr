@@ -8,6 +8,7 @@ import { sh } from "./model.ts";
 import { ChatReader, kindOf } from "../core/chat-reader.js";
 import { reportMsg, subagentsOf } from "../core/chat-view.js";
 import { spawn } from "./spawn.ts";
+import { midTurn } from "./agent-state.ts";
 import { CodexQueue, type QueuedQuestion } from "./codex-queue.ts";
 
 /** A page following a chat: told the reader (and the terminal now) each time the conversation changes. */
@@ -89,7 +90,7 @@ export class Chats {
 
   queued(addr: string) {
     const t = this.hub.terminals.get(addr);
-    return t?.state === "live" && (t.status?.state === "working" || t.status?.state === "blocked") ? this.followed.get(addr)?.questions ?? [] : [];
+    return midTurn(t) ? this.followed.get(addr)?.questions ?? [] : [];
   }
 
   async screen(addr: string) {
@@ -166,7 +167,7 @@ export class Chats {
     if (!f.pages.size && f.stream) { f.stream.close(); f.stream = undefined; }
     else void this.stream(addr, f);
     const current = this.hub.terminals.get(addr);
-    if (tracked && !f.pages.size && !f.questions?.length && current?.status?.state !== "working" && current?.status?.state !== "blocked") return;
+    if (tracked && !f.pages.size && !f.questions?.length && !midTurn(current)) return;
     f.busy = true;
     f.again = false;
     f.last = Date.now();
@@ -179,13 +180,13 @@ export class Chats {
       if (t?.state === "live" && f.reader.kind === "codex") {
         const queue = f.codex ??= new CodexQueue();
         questions = queue.pending(f.reader);
-        if (questions.length && ["working", "blocked"].includes(t.status?.state)) {
+        if (questions.length && midTurn(t)) {
           const screen = await this.screen(addr);
           if (screen) queue.observe(questions, screen);
           questions = queue.pending(f.reader);
         } else {
           queue.forgetScreen();
-          if (!["working", "blocked"].includes(t.status?.state)) questions = [];
+          if (!midTurn(t)) questions = [];
         }
       }
       const questionChange = questions.length !== (f.questions?.length ?? 0) || questions.some((q, i) => q.id !== f.questions?.[i]?.id);

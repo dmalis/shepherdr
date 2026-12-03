@@ -149,15 +149,9 @@ def mid_turn_agents(records, look=None):
     the status it last reported ("working" for good, its ls even naming the dead agent), holding its
     task in Working. So a record that says mid-turn is read in full (look: hc get) for what is in
     front: a plain shell is no agent; fish running its agent (#780) still is."""
-    out = []
-    for k in records:
-        if status_word(k) not in ("working", "blocked"):
-            continue
-        full = k if (k.get("foreground") or {}).get("name") else (look or detail)(k)
-        if (full.get("foreground") or {}).get("name") and not agent_running(full):
-            continue
-        out.append(full)
-    return out
+    from .agent_word import agent_state, MID_TURN
+    full = lambda k: k if (k.get("foreground") or {}).get("name") else (look or detail)(k)  # noqa: E731
+    return [k for k in (full(k) for k in records if agent_state(k).state in MID_TURN) if agent_state(k).state in MID_TURN]
 
 
 def status_of(task, live):

@@ -577,7 +577,8 @@ def status_state(k):
 
 def at_rest(k):
     """A live reviewer between turns (its answer given, nothing typed to it since): safe to end."""
-    return bool(k) and k.get("state") == "live" and status_state(k) in ("idle", "done")
+    from .agent_word import rests_clean
+    return rests_clean(k)
 
 
 def end(row, k):
