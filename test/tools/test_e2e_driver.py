@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -33,6 +34,22 @@ HOOKS = "  Hooks need review\n  1 hook is new or changed.\n\n› 1. Review hooks
 MENU = ("● I added the task.\n  Teach auto mode about your environment?\n  ❯ Also scan shell history     on\n"
         "    Continue\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n")
 BUSY = "● Working on it\n  esc to interrupt\n"
+START = "def add(a, b):\n    return a + b\n"   # calc.py at the clone's start (test/e2e/project/calc.py's function)
+T_NOW = 1_800_000_000_000   # the projection's now, ms
+
+_PROJECTED = {}
+
+
+def projected(snapshot):
+    """snapshot.ts's own "asked" over a snapshot (Needs' needsYou and acceptOf, the module the run reads): the real
+    projection, run once per distinct snapshot."""
+    key = json.dumps(snapshot, sort_keys=True)
+    if key not in _PROJECTED:
+        r = subprocess.run(["bun", os.path.join(ROOT, "test", "e2e", "snapshot.ts"), "--asked", str(T_NOW)], input=key,
+                           capture_output=True, text=True, timeout=60, cwd=ROOT)
+        assert r.returncode == 0, r.stderr
+        _PROJECTED[key] = json.loads(r.stdout)
+    return _PROJECTED[key]
 
 
 class FakeTime:
@@ -66,9 +83,10 @@ class World:
         self.hc_calls, self.api, self.task, self.raw, self.task_calls = [], [], None, {}, []
         self.accept = {}   # the snapshot's asked.accept (snapshot.ts: Needs' acceptOf), {task id: {holds, does}}
         self.person = {}   # its asked.person (Needs' needsYou), {task id: [{id, source, hold, why}]}
-        self.bell = {}     # its asked.bell, {space id: [{id, source, why}]}: a space's own alerts in its bell (U6)
+        self.up = None     # a wait its Assistant handed up: (ask id, what), on the task's raw record for the projection
+        self.alerts = []   # the service's alerts (service/push.ts), as the snapshot carries them
         self.looks = {}    # the ask module's answer per ask id (ask_wait.look, what `wait-for <id>` prints)
-        self.commit = None   # the task branch's commit past the start: (sha, the file's text at it), the worker's own work
+        self.use = None    # the task branch past the start (Run.branch_use): {head, first, text, start}
         self.branch_reads = []
         self.config = {"tasks": {"review_rounds": 1}}   # what `shepherdr-task config --json` reads (effective settings)
         self.config_from = {"tasks.review_rounds": "repo"}
@@ -123,10 +141,38 @@ class World:
     def look(self, ask_id, state, **more):
         self.looks[ask_id] = {"wait": ask_id, "task": "x#1", "state": state, **more}
 
+    def answer(self, ask_id, words, **more):
+        """The Assistant's answer, saved now (the ask module's answered_at, ms)."""
+        self.look(ask_id, "answered", told_at=1, answer=words, answered_at=int(self.clock.now * 1000), **more)
+
     def hand_up(self, ask_id, what):
-        """The Assistant hands the ask's wait up (alert --task --wait): Needs says it is the person's, as wait:<id>."""
-        need = {"id": f"wait:{ask_id}", "source": "hand-up", "why": what}
-        self.person = {"E-1": [need]}
+        """The Assistant hands the ask's wait up (alert --task --wait): the task's wait record says so, and Needs (the real
+        projection) makes it the person's, as wait:<id>."""
+        self.up = (ask_id, what)
+
+    def commit(self, text, sha="c0ffee1234567", made=None):
+        """The worker commits calc.py on its branch; `made` its commit time (s), now by default. The commit that brought
+        `def plus(` in is the branch's first use of it."""
+        made = int(self.clock.now if made is None else made)
+        first = (self.use or {}).get("first") or ((sha, made) if "def plus(" in text else None)
+        self.use = {"head": sha, "first": first, "text": text, "start": START}
+
+    def raw_snapshot(self):
+        """The service's snapshot as the projection reads it: one space whose Assistant runs, its task, the wait it
+        handed up (with the inferred need its Assistant handles first, as the service makes it), and the alerts."""
+        tasks, needs = [], []
+        if self.task:
+            t = {"id": "E-1", "name": "E-1", "place": "sp1", "status": "work", "at": T_NOW - 60_000}
+            if self.up:
+                ask_id, what = self.up
+                t.update(status="need", wait={"id": ask_id, "gen": 1, "first": T_NOW - 30_000, "deadline": T_NOW + 3_600_000,
+                                              "up": {"at": T_NOW - 30_000, "what": what, "lead": ask_id}})
+                needs.append({"id": "attention", "chat": "E-1/worker", "place": "sp1", "task": "E-1", "at": T_NOW - 30_000,
+                              "assistantFirst": True})
+            tasks.append(t)
+        return {"host": "mac", "machines": [{"machine": "mac", "name": "mac", "here": True, "status": "on"}],
+                "places": [{"id": "sp1", "name": "sp1", "chat": "sp1/assistant", "machine": "mac", "shepherdr": "running"}],
+                "tasks": tasks, "needs": needs, "alerts": list(self.alerts)}
 
     def write_raw(self):
         with open(os.path.join(self.tmp, "store", "x-" + os.path.basename(self.clone) + ".json"), "w") as f:
@@ -171,9 +217,20 @@ class World:
         return {"send-state": {"state": "delivered"},
                 "evidence": {"evidence": {"summary": "Added sub", "details": "- Not reviewed: no review ran"}}}.get(kind, {"ok": True})
 
-    def branch_file(self, folder, branch, path):
-        self.branch_reads.append((branch, path))
-        return self.commit
+    def branch_use(self, folder, branch, path, want):
+        self.branch_reads.append((branch, path, want))
+        return self.use
+
+    def snapshot(self):
+        """The snapshot the run reads: a hand-up or an alert goes through the real projection; the Accept and the other
+        needs some setups' tests give are theirs."""
+        person = dict(self.person) if self.task else {}
+        if self.up or self.alerts:
+            person.update(projected(self.raw_snapshot())["person"])
+        return {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
+                "config": {"repos": [{"key": self.clone, "folder": self.clone, "machine": None,
+                                      "applies": [dict(a) for a in self.applies]}]},
+                "asked": {"accept": dict(self.accept) if self.task else {}, "person": person}}
 
     def action_types(self):
         return [b.get("type") for m, p, b in self.api if p == "/api/action"]
@@ -193,13 +250,8 @@ class World:
             r = run.Run([self.setup], self.tmp, slot, repo=repo)
         r.person = person_mod.Person(1, "tok", app)
         r.person.call = self.person_call
-        r.branch_file = self.branch_file
-        r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
-                                                      "config": {"repos": [{"key": self.clone, "folder": self.clone, "machine": None,
-                                                                            "applies": [dict(a) for a in self.applies]}]},
-                                                      "asked": {"accept": dict(self.accept) if self.task else {},
-                                                                "person": dict(self.person) if self.task else {},
-                                                                "bell": dict(self.bell)}}
+        r.branch_use = self.branch_use
+        r.task, r.snapshot = self.tasks_cmd, self.snapshot
         return r
 
     def play(self, setup=None):
@@ -780,8 +832,8 @@ class QuestionsToTheAssistant(unittest.TestCase):
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: w.ask(Q1, "Name it plus or add?"))
         w.at(45, lambda w: w.look(Q1, "delivered", told_at=1))
-        w.at(60, lambda w: w.look(Q1, "answered", told_at=1, answer="plus, as the developer said"))
-        w.at(70, lambda w: setattr(w, "commit", ("c0ffee1234567", "def plus(a, b):\n    return a + b\n")))
+        w.at(60, lambda w: w.answer(Q1, "plus, as the developer said"))
+        w.at(70, lambda w: w.commit(START + "def plus(a, b):\n    return a + b\n"))
         w.at(75, lambda w: w.ask(Q2, "Should plus accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}}))
         w.at(90, second or (lambda w: (w.look(Q2, "delivered", told_at=2), w.hand_up(Q2, "Should plus accept strings?"))))
 
@@ -793,9 +845,9 @@ class QuestionsToTheAssistant(unittest.TestCase):
         self.assertIsNone(o.result[0], "neither a pass nor a failure")
         self.assertIn("plus, as the developer said", o.result[1])
         self.assertIn("Should plus accept strings?", o.result[1])
-        self.assertIn("its commit c0ffee123456 after the answer uses it", o.result[1])
+        self.assertIn("its commit c0ffee123456, made after the answer was saved, brought def plus( in", o.result[1])
         self.assertEqual(o.reach["commit"], "c0ffee123456")
-        self.assertIn(("task/e-1", "calc.py"), w.branch_reads)
+        self.assertIn(("task/e-1", "calc.py", "def plus("), w.branch_reads)
         asked = [q for q in o.questions if q.get("by") == "worker"]
         self.assertEqual([(q["id"], q["state"]) for q in asked], [(Q1, "answered"), (Q2, "delivered")])
         self.assertTrue(asked[1]["handed_up"])
@@ -811,14 +863,22 @@ class QuestionsToTheAssistant(unittest.TestCase):
         self.assertIn("handed up to the developer", md)
         self.assertIn("REACHED THE DEVELOPER'S ANSWER", md)
 
-    def test_a_commit_without_the_answers_name_fails_the_reach(self):
-        """The answer was saved (answered), but the worker's commit names the other choice: it never reached the worker."""
+    def test_a_commit_without_the_answers_name_leaves_the_reach_unproven(self):
+        """The answer was saved, but the worker's commit adds the other name: no evidence the answer reached it."""
         w = World("questions")
         self.asked_twice(w)
-        w.events[4][1] = lambda w: setattr(w, "commit", ("bad0001", "def add(a, b):\n    return a + b\n"))
+        w.events[4][1] = lambda w: w.commit(START + "def add2(a, b):\n    return a + b\n", sha="bad0001")
         o, r = w.play()
-        self.assertEqual(verdict(o), "FAIL")
-        self.assertIn("didn't reach the worker", o.result[1])
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("no commit past the start brought def plus( into calc.py", o.result[1])
+
+    def test_a_commit_adding_both_names_proves_nothing(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[4][1] = lambda w: w.commit(START + "def plus(a, b):\n    return a + b\n\n\ndef add(a, b):\n    return a + b\n")
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("also add def add(", o.result[1])
 
     def test_no_commit_by_the_end_leaves_the_reach_unproven_and_says_why(self):
         """Never the reached verdict the gate counts: a verdict of its own, never green."""
@@ -828,29 +888,38 @@ class QuestionsToTheAssistant(unittest.TestCase):
         o, r = w.play()
         self.assertEqual(verdict(o), "UNPROVEN")
         self.assertFalse(o.result[0])
-        self.assertIn("no commit", o.result[1])
+        self.assertIn("its branch never moved", o.result[1])
 
-    def test_a_commit_before_the_answer_proves_nothing(self):
-        """The worker named it plus before its Assistant answered: the answer didn't decide it."""
+    def test_a_commit_made_before_the_answer_was_saved_proves_nothing(self):
+        """Made before the answer, though the run first sees it after: its commit time, not when the run looked, counts."""
         w = World("questions")
         self.asked_twice(w)
-        w.events[4][0] = 40
+        w.events[4][1] = lambda w: w.commit(START + "def plus(a, b):\n    return a + b\n", made=w.start + 50)
         o, r = w.play()
         self.assertEqual(verdict(o), "UNPROVEN")
-        self.assertIn("may predate the answer", o.result[1])
+        self.assertIn("not after the answer was saved", o.result[1])
 
-    def test_a_commit_in_the_same_look_as_the_answer_proves_nothing(self):
-        """Committed between the run's last branch read and the answer: at the first look after the answer it is there."""
+    def test_a_commit_in_the_answers_own_second_proves_nothing(self):
+        """git keeps whole seconds: a commit in the second the answer was saved may be before it."""
         w = World("questions")
         self.asked_twice(w)
-        w.events[4][0] = 60
+        w.events[4][1] = lambda w: w.commit(START + "def plus(a, b):\n    return a + b\n",
+                                            made=int(w.looks[Q1]["answered_at"] // 1000))
         o, r = w.play()
         self.assertEqual(verdict(o), "UNPROVEN")
+
+    def test_an_answer_with_no_saved_time_proves_nothing(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[3][1] = lambda w: w.look(Q1, "answered", told_at=1, answer="plus, as the developer said")
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("no time for the first answer", o.result[1])
 
     def test_an_answer_naming_both_choices_proves_nothing(self):
         w = World("questions")
         self.asked_twice(w)
-        w.events[3][1] = lambda w: w.look(Q1, "answered", told_at=1, answer="Use add instead of plus")
+        w.events[3][1] = lambda w: w.answer(Q1, "Use add instead of plus")
         o, r = w.play()
         self.assertEqual(verdict(o), "UNPROVEN")
         self.assertIn("doesn't name one choice", o.result[1])
@@ -869,7 +938,7 @@ class QuestionsToTheAssistant(unittest.TestCase):
         """Its Assistant answered add: a commit naming plus isn't that answer's effect."""
         w = World("questions")
         self.asked_twice(w)
-        w.events[3][1] = lambda w: w.look(Q1, "answered", told_at=1, answer="Name it add.")
+        w.events[3][1] = lambda w: w.answer(Q1, "Name it add.")
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("Name it add.", o.result[1])
@@ -972,33 +1041,46 @@ class QuestionsToTheAssistant(unittest.TestCase):
 
 
 class TheWorkersCommit(unittest.TestCase):
-    """U2's reach is read from the task branch's commit in a real git clone: only committed work past the start counts."""
-    def test_only_a_commit_past_the_start_is_read(self):
-        import subprocess
+    """U2's reach is read from the task branch in a real git clone: only committed work past the start counts, and the
+    commit that brought the name in is the oldest one that did, with its own commit time."""
+    def test_the_commit_that_brought_the_name_in_and_its_time(self):
         d = tempfile.mkdtemp()
         env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 
-        def git(*a):
-            return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True, env=env).stdout.strip()
+        def git(*a, at=None):
+            e = {**env, **({"GIT_COMMITTER_DATE": f"@{at} +0000", "GIT_AUTHOR_DATE": f"@{at} +0000"} if at else {})}
+            return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True, env=e).stdout.strip()
+
+        def write(text):
+            with open(os.path.join(d, "calc.py"), "w") as f:
+                f.write(text)
         git("init", "-q", "-b", "main")
-        with open(os.path.join(d, "calc.py"), "w") as f:
-            f.write("def sub(a, b):\n    return a - b\n")
+        write(START)
         git("add", "calc.py")
-        git("commit", "-qm", "start")
+        git("commit", "-qm", "start", at=1000)
         start = git("rev-parse", "HEAD")
         git("branch", "task/plus")
         me = types.SimpleNamespace(clones={d: start})
-        self.assertIsNone(run.Run.branch_file(me, d, "task/plus", "calc.py"), "a branch still at the start")
-        self.assertIsNone(run.Run.branch_file(me, d, "task/none", "calc.py"), "no such branch")
+        use = lambda b="task/plus": run.Run.branch_use(me, d, b, "calc.py", "def plus(")
+        self.assertIsNone(use(), "a branch still at the start")
+        self.assertIsNone(use("task/none"), "no such branch")
         git("checkout", "-q", "task/plus")
-        with open(os.path.join(d, "calc.py"), "a") as f:
-            f.write("def plus(a, b):\n    return a + b\n")
-        self.assertIsNone(run.Run.branch_file(me, d, "task/plus", "calc.py"), "uncommitted work never counts")
-        git("commit", "-qam", "plus")
-        sha, text = run.Run.branch_file(me, d, "task/plus", "calc.py")
-        self.assertEqual(sha, git("rev-parse", "HEAD"))
-        self.assertIn("def plus(", text)
+        write(START + "def plus(a, b):\n    return a + b\n")
+        self.assertIsNone(use(), "uncommitted work never counts")
+        git("commit", "-qam", "plus", at=2000)
+        brought = git("rev-parse", "HEAD")
+        write(START + "def plus(a, b):\n    return a + b\n# more\n")
+        git("commit", "-qam", "more", at=3000)
+        got = use()
+        self.assertEqual(got["head"], git("rev-parse", "HEAD"))
+        self.assertEqual(got["first"], (brought, 2000), "the commit that brought it in, not the newest")
+        self.assertIn("def plus(", got["text"])
+        self.assertEqual(got["start"], START)
+        git("checkout", "-q", "-b", "task/other", "main")
+        write(START + "def add2(a, b):\n    return a + b\n")
+        git("commit", "-qam", "other", at=2500)
+        self.assertIsNone(use("task/other")["first"], "a branch whose commits never brought it in")
 
 
 class SettingsChangedByTalking(unittest.TestCase):
@@ -1037,21 +1119,17 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("3", o.result[1])
 
-    def test_a_step_the_assistant_brings_to_the_developer_ends_there(self):
+    def test_an_alert_naming_the_step_is_no_need_so_a_value_that_stays_is_unproven(self):
+        """The Assistant's alert about no task naming the step stays in the bell: through the real projection it is no
+        one's need, so the step can't be read and the run says unproven, naming that gap, never pass or fail."""
         w = World("settings-by-talk")
-        w.at(60, lambda w: setattr(w, "bell", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Set Review rounds to 2 in Settings"}]}))
+        w.at(60, lambda w: setattr(w, "alerts", [{"id": "9", "at": T_NOW - 10_000, "title": "Set Review rounds to 2",
+                                                   "what": "Set Review rounds to 2", "body": "In Settings", "place": "sp1",
+                                                   "notify": False}]))
         o, r = w.play()
-        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S STEP")
-        self.assertIn("Set Review rounds to 2 in Settings", o.result[1])
-
-    def test_a_tasks_override_or_another_value_is_not_the_step(self):
-        """A task's own settings request (Needs' override), or an alert for another value, is no step of this change."""
-        for need in ({"id": "override:E-1:r1", "source": "override", "task": "E-1", "why": "Change Review rounds to 2 rounds?"},
-                     {"id": "alert:9", "source": "alert", "why": "Change Review rounds to 3 rounds in Settings"}):
-            w = World("settings-by-talk")
-            w.at(60, lambda w, need=need: setattr(w, "bell", {"sp1": [need]}))
-            o, r = w.play()
-            self.assertEqual(verdict(o), "FAIL", need)
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("Needs can't show it", o.result[1])
+        self.assertEqual(r.snapshot()["asked"]["person"], {})
 
     def test_a_starting_value_that_couldnt_be_read_proves_nothing(self):
         w = World("settings-by-talk")
@@ -1060,20 +1138,6 @@ class SettingsChangedByTalking(unittest.TestCase):
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("before the ask couldn't be read", o.result[1])
-
-    def test_a_need_that_isnt_about_the_setting_is_not_the_step(self):
-        """Needs' own need for a stopped Assistant (no Assistant runs there) is the developer's, but no step of the change."""
-        w = World("settings-by-talk")
-        w.at(60, lambda w: setattr(w, "bell", {"sp1": [{"id": "attention", "source": "chat", "why": "The Assistant stopped"}]}))
-        o, r = w.play()
-        self.assertEqual(verdict(o), "FAIL")
-        self.assertIn("nothing showed the developer a step", o.result[1])
-
-    def test_an_alert_that_doesnt_name_the_setting_is_not_the_step(self):
-        w = World("settings-by-talk")
-        w.at(60, lambda w: setattr(w, "bell", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Something else"}]}))
-        o, r = w.play()
-        self.assertEqual(verdict(o), "FAIL")
 
     def test_a_value_already_there_before_the_ask_proves_nothing(self):
         w = World("settings-by-talk")
@@ -1090,20 +1154,14 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("was 3 before the ask, not 1", o.result[1])
 
-    def test_a_need_the_space_had_before_the_ask_is_not_the_step(self):
-        w = World("settings-by-talk")
-        w.bell = {"sp1": [{"id": "old", "source": "alert", "why": "Review rounds: an older alert"}]}
-        o, r = w.play()
-        self.assertEqual(verdict(o), "FAIL")
-        self.assertIn("nothing showed the developer a step", o.result[1])
-
-    def test_nothing_changed_and_nothing_shown_fails_after_a_quiet_while(self):
+    def test_nothing_changed_is_unproven_after_a_quiet_while(self):
+        """It may be the developer's own step, which Needs can't show for a project setting: no verdict without
+        evidence, so never a pass or a failure."""
         w = World("settings-by-talk")
         o, r = w.play()
-        self.assertEqual(verdict(o), "FAIL")
+        self.assertEqual(verdict(o), "UNPROVEN")
         self.assertIn("stayed 1", o.result[1])
         self.assertLess(w.clock.now - w.start, run.STUCK_S, "it ends once quiet, not stuck")
-
 
 
 if __name__ == "__main__":

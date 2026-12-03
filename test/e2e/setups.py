@@ -61,13 +61,12 @@ def _card_wait(o):
 
 REACHED = "reached the developer's Accept"
 ANSWER = "reached the developer's answer"   # U2: a worker's question handed up to them, which the run never answers
-STEP = "reached the developer's step"       # U6: a change only they may make, shown to them, which the run never makes
-ENDS = (REACHED, ANSWER, STEP)
-UNPROVEN = "unproven"   # a setup whose proof never came (U2's answer reaching the worker): never green, and never reached
+ENDS = (REACHED, ANSWER)
+UNPROVEN = "unproven"   # no verdict without evidence: a setup whose proof never came, or is ambiguous, says why; never green
 
 
 def _reached(why, end=REACHED):
-    """The verdict of a setup whose story goes on with the developer (their Accept, their answer, their own step): neither
+    """The verdict of a setup whose story goes on with the developer (their Accept, their answer): neither
     a pass nor a failure. The run never acts for the developer, so it ends there and its judge checks everything up to it."""
     return None, f"{end}: {why}"
 
@@ -192,8 +191,9 @@ def judge_questions(o):
     about, said_up = o.about or {}, f"{second.get('text')} {second['handed_up'].get('why')}"
     if about and (about["has"] not in said_up.lower() or re.search(about["not"], said_up, re.I)):
         return False, f"the question handed up isn't the developer's {about['what']} decision: {second['handed_up']['why'][:160]}"
-    # "reached its asker", by its effect: the answer chose the name, and the task's commit after it uses that name (no
-    # mark records an answer typed into the worker's terminal; that is layer 9's, #833)
+    # "reached its asker", by its effect: the answer chose the name, and the commit that brought that name in was made
+    # after the ask module saved the answer, with the other name not added (no mark records an answer typed into the
+    # worker's terminal; that is layer 9's, #833). Anything less is UNPROVEN, with why.
     r = o.reach or {}
     said = str(first.get("answer") or "")
     named = [c for c in r.get("choices") or [] if re.search(rf"\b{re.escape(c)}\b", said, re.I)]
@@ -202,22 +202,31 @@ def judge_questions(o):
     if named != [r.get("choice")]:
         return False, (f"{UNPROVEN}: its Assistant's answer to the first doesn't name one choice, so what it chose can't be "
                        f"told: {said[:160]}")
-    if r.get("commit") and not r.get("has"):
-        return False, f"the first answer didn't reach the worker: its commit {r['commit']} has no {r.get('want')} in {r.get('file')}"
-    if r.get("has") and r.get("clean") is not True:
-        return False, (f"{UNPROVEN}: its commit {r['commit']} already used {r.get('want')} at the first look after the "
-                       "answer, so it may predate the answer; that the answer reached the worker isn't shown")
+    saved, want, where = first.get("answered_at"), r.get("want"), r.get("file")
+    if not isinstance(saved, (int, float)):
+        return False, f"{UNPROVEN}: the ask module gave no time for the first answer, so no commit can be shown to follow it"
     if not r.get("commit"):
-        return False, (f"{UNPROVEN}: its branch had no commit by the end, so nothing shows the answer reached the worker "
-                       "(no mark records an answer typed into its terminal)")
-    return _reached(f"its Assistant answered the first (\"{said[:120]}\"), and its commit {r['commit']} after the answer "
-                    f"uses it ({r.get('want')}); the second waits for the developer: {second['handed_up']['why'][:160]}", ANSWER)
+        return False, (f"{UNPROVEN}: no commit past the start brought {want} into {where} by the end "
+                       f"({'its branch is at ' + r['head'] if r.get('head') else 'its branch never moved'}), so nothing "
+                       "shows the answer reached the worker (no mark records an answer typed into its terminal)")
+    if not r.get("has"):
+        return False, f"{UNPROVEN}: {want} came in its commit {r['commit']} but is gone from {where} at {r.get('head')}"
+    if r.get("other"):
+        return False, (f"{UNPROVEN}: its commits also add {r.get('other_has')} to {where}, so which name it used can't be "
+                       "told")
+    if not r["commit_s"] > saved // 1000:   # git keeps whole seconds: the answer's own second is ambiguous
+        return False, (f"{UNPROVEN}: its commit {r['commit']} that brought {want} in was made at {r['commit_s']} s, not after "
+                       f"the answer was saved ({saved / 1000:.3f} s), so the answer didn't decide it")
+    return _reached(f"its Assistant answered the first (\"{said[:120]}\"), and its commit {r['commit']}, made after the "
+                    f"answer was saved, brought {want} in; the second waits for the developer: "
+                    f"{second['handed_up']['why'][:160]}", ANSWER)
 
 
 def judge_settings_by_talk(o):
     """U6: the developer asks the Assistant to change one setting. It changes, and the new value shows in the settings
-    (shepherdr-task config) and on the service's page (What applies here). A change only the developer may make ends at
-    the step the Assistant shows them under Needs you."""
+    (shepherdr-task config) and on the service's page (What applies here). A change only the developer may make would
+    end at their step, read only through Needs, which shows none for a project setting today (an Assistant's alert
+    about no task stays in the bell): a value that stays is UNPROVEN, naming that gap, never a pass or a failure."""
     s = o.setting or {}
     label, want, was, now, shows = s.get("label") or s.get("key"), s.get("want"), s.get("was"), s.get("now"), s.get("shows")
     if was is None:
@@ -226,15 +235,14 @@ def judge_settings_by_talk(o):
         return False, f"{label} was {was} before the ask, not {s.get('start')}, so this isn't the change asked for"
     if s.get("shown_at") is not None:
         return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
-    if o.reached_step:
-        return _reached(f"the Assistant showed it as the developer's own step, in the space's bell: {o.reached_step['why'][:200]}", STEP)
     if now is None:
         return False, f"the settings couldn't be read, so no new {label} was seen"
     if now == want:
         return False, f"the settings say {label} is {now}, but the page still shows {shows or 'nothing for it'}"
     if now != was:
         return False, f"{label} became {now}, not {want}"
-    return False, f"{label} stayed {was}: nothing changed it, and nothing showed the developer a step"
+    return False, (f"{UNPROVEN}: {label} stayed {was}. If the change is the developer's own step, Needs can't show it: an "
+                   "Assistant's alert about no task stays in the bell, never under Needs you (reported as a product gap)")
 
 
 SETUPS = [
@@ -281,7 +289,7 @@ SETUPS = [
      "expect": "Who decides = the Assistant (U2): the worker asks two questions; its Assistant answers the first, whose "
                "answer reaches the worker (its commit names the function plus), and hands the second up to the "
                "developer, where the run ends.",
-     "reach": {"file": "calc.py", "has": "def plus(", "choice": "plus", "choices": ["plus", "add"]},
+     "reach": {"file": "calc.py", "has": "def plus(", "other_has": "def add(", "choice": "plus", "choices": ["plus", "add"]},
      "about": {"what": "strings", "has": "string", "not": r"\b(add|rename|named?|call)\b"},
      "answer": True, "judge": judge_questions},
     {"name": "settings-by-talk", "title": "Settings by talking",
@@ -290,7 +298,7 @@ SETUPS = [
                  "shows": "2 rounds"},
      "words": "Please change this project's Review rounds setting from 1 to 2. No task needed, just the setting.",
      "expect": "U6: the Assistant changes Review rounds to 2, and the settings and the page show it; a change only the "
-               "developer may make ends at the step it shows them.",
+               "developer may make is unproven while Needs can't show their step.",
      "judge": judge_settings_by_talk},
 ]
 
@@ -301,8 +309,8 @@ UNRESOLVED = "a prompt check was unresolved"
 
 def verdict_word(result):
     """The word a report shows for a judged (pass, why): PASS, FAIL, "not run", or a verdict of its own that is never green:
-    STOPPED ON A PROMPT, PROMPT CHECK UNRESOLVED, and REACHED THE DEVELOPER'S ACCEPT, ANSWER or STEP (neither a pass nor a
-    failure)."""
+    STOPPED ON A PROMPT, PROMPT CHECK UNRESOLVED, UNPROVEN, and REACHED THE DEVELOPER'S ACCEPT or ANSWER (neither a pass
+    nor a failure)."""
     ok, why = result
     if ok is False and str(why).startswith(STOPPED):
         return STOPPED.upper()

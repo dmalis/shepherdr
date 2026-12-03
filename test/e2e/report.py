@@ -132,10 +132,12 @@ def _answer(q):
 
 
 def _reach(r):
-    """U2: whether the first answer reached the worker, read from its task branch's commit."""
+    """U2: whether the first answer reached the worker, read from its task branch: the commit that brought the name in."""
     if not r.get("commit"):
-        return f"unproven: its branch had no commit (wanted {r.get('want')} in {r.get('file')})"
-    return f"commit {r['commit']} on {r.get('branch')} {'uses' if r.get('has') else 'has no'} {r.get('want')} in {r.get('file')}"
+        return (f"no commit brought {r.get('want')} into {r.get('file')}"
+                + (f" (its branch {r.get('branch')} is at {r['head']})" if r.get("head") else " (its branch never moved)"))
+    return (f"commit {r['commit']} on {r.get('branch')} brought {r.get('want')} into {r.get('file')} at {r.get('commit_s')} s"
+            + ("" if r.get("has") else f", gone at {r.get('head')}") + (f"; {r.get('other_has')} was added too" if r.get("other") else ""))
 
 
 def _setting(st):

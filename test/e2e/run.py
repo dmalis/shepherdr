@@ -244,7 +244,8 @@ class Run:
             self.read_setting(o, setup, folder, None)   # its value, and the space's needs, before the ask
         if setup.get("reach"):
             o.reach = {"file": setup["reach"]["file"], "want": setup["reach"]["has"], "choice": setup["reach"].get("choice"),
-                       "choices": setup["reach"].get("choices") or [], "branch": None, "commit": None, "has": False}
+                       "choices": setup["reach"].get("choices") or [], "other_has": setup["reach"].get("other_has"),
+                       "branch": None, "head": None, "commit": None, "has": False}
         started = time.time()
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
@@ -289,7 +290,7 @@ class Run:
                 snap = self.snapshot()
                 tid = observe.task_row_id(snap.get("tasks"), o.task)
                 self.read_asks(o, setup, folder, snap, tid)
-                self.read_reach(o, folder, t, raw)   # after this look at the asks: see read_reach
+                self.read_reach(o, folder, t, raw)
                 # only Needs says a wait is the person's: a Ready card that sits is never guessed to be theirs (its
                 # Assistant's landing decision can take minutes)
                 waits, why = observe.person_wait(snap, tid)
@@ -350,7 +351,7 @@ class Run:
             quiet = not (self.held_since or self.unread or self.terminals_unread)
             if landed_at and now - landed_at > AFTER_LAND_S and quiet:
                 break
-            if (o.reached_accept or o.reached_answer or o.reached_step) and quiet:
+            if (o.reached_accept or o.reached_answer) and quiet:
                 break
             if o.setting and o.setting.get("shown_at") is not None and quiet:
                 break
@@ -400,6 +401,7 @@ class Run:
                     q["state"] = look["state"]
                     if look["state"] == "answered":
                         q["answer"] = str(look.get("answer") or "answered, no words kept")[:400]
+                        q["answered_at"] = look.get("answered_at")   # when its answer was saved (ms), U2's reach
                     elif look["state"] == "closed":
                         q["answer"] = f"closed unanswered ({look.get('how')})"
                     elif look["state"] == "settled":
@@ -413,43 +415,47 @@ class Run:
                     o.reached_answer = {"at": o.at(), "why": up, "id": q["id"]}
                     o.event("reached the developer's answer, which the run never gives", "shepherdr")
 
-    def branch_file(self, folder, branch, path):
-        """The worker's own committed work on its task branch (the clone shares its worktrees' branches): (the branch's
-        commit, `path` at that commit, "" when it has none), when the branch has moved past the clone's starting commit,
-        else None. Nothing uncommitted counts."""
+    def branch_use(self, folder, branch, path, want):
+        """The worker's own committed work on its task branch (the clone shares its worktrees' branches), when the branch
+        has moved past the clone's starting commit, else None: {head, first: (sha, commit time in s) of the oldest commit
+        past the start that brought `want` into `path`, or None, text: `path` at head, start: `path` at the start}.
+        Nothing uncommitted counts."""
         def git(*a):
             return subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True, timeout=30)
-        head = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
-        sha = head.stdout.strip() if head.returncode == 0 else ""
-        if not sha or sha == self.clones.get(folder):
+        start = self.clones.get(folder)
+        got = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
+        head = got.stdout.strip() if got.returncode == 0 else ""
+        if not head or head == start:
             return None
-        shown = git("show", f"{sha}:{path}")
-        return sha, shown.stdout if shown.returncode == 0 else ""
+        log = git("log", "--reverse", "--format=%H %ct", "-S", want, f"{start}..{head}" if start else head, "--", path)
+        first = (log.stdout.split("\n")[0].split() if log.returncode == 0 else []) or None
+        show = lambda sha: (lambda r: r.stdout if r.returncode == 0 else "")(git("show", f"{sha}:{path}"))
+        return {"head": head, "first": (first[0], int(first[1])) if first else None, "text": show(head),
+                "start": show(start) if start else ""}
 
     def read_reach(self, o, folder, t, raw):
-        """U2's proof that the first answer reached the worker, by its effect: the task's commit uses what the answer
-        chose (the name). Nothing marks an answer typed into the worker's terminal (that mark is layer 9's, #833).
-        Its order is the proof: the answer is saved before the ask module says answered, so the branch read after that
-        look (`clean`: no commit had the name yet) comes after the answer, and a commit with the name seen later was made
-        after it. A commit that had it at that first look may predate the answer: never credited (setups.py)."""
+        """U2's proof that the first answer reached the worker, by its effect: the commit that brought the chosen name
+        into the file, made after the ask module saved the answer (setups.py compares the times), with the other name not
+        added. Nothing marks an answer typed into the worker's terminal (that mark is layer 9's, #833)."""
         r = o.reach
         branch = (raw or {}).get("branch") or (t or {}).get("branch")
-        if not r or not branch or (r.get("has") and "clean" in r):
+        if not r or not branch:
             return
-        got = self.branch_file(folder, branch, r["file"])
-        has = bool(got) and r["want"] in got[1]
-        first = next((q for q in o.questions if q.get("by") == "worker" and q.get("id")), None)
-        if first and first.get("state") == "answered" and "clean" not in r:
-            r["clean"] = not has
-        if got and got[0][:12] != r.get("commit"):
-            r.update(branch=branch, commit=got[0][:12], has=has)
-            o.event(f"its commit {r['commit']} {'uses' if has else 'has no'} {r['want']} in {r['file']}", "worker")
+        got = self.branch_use(folder, branch, r["file"], r["want"])
+        if not got or got["head"][:12] == r.get("head"):
+            return
+        first = got["first"]
+        r.update(branch=branch, head=got["head"][:12], commit=first[0][:12] if first else None,
+                 commit_s=first[1] if first else None, has=r["want"] in got["text"],
+                 other=bool(r.get("other_has")) and got["text"].count(r["other_has"]) > got["start"].count(r["other_has"]))
+        o.event(f"its branch is at {r['head']}: " + (f"{r['want']} came in its commit {r['commit']}" if first else
+                                                    f"no commit brought {r['want']} into {r['file']}"), "worker")
 
     def read_setting(self, o, setup, folder, snap):
         """A setting changed by talking (U6): its value as the settings module gives it (shepherdr-task config), and as
-        the service's page shows it (What applies here). `snap` None is the look before the ask: what was, and the
-        alerts the space's bell had already. A new one naming the setting and value is the step the Assistant showed
-        the developer."""
+        the service's page shows it (What applies here). `snap` None is the look before the ask: what was. A step of
+        the developer's own is read only through Needs, which shows none for a project setting today: a value that
+        stays is unproven (setups.py)."""
         want = setup["setting"]
         r = self.task(folder, "config", "--json", "--folder", folder)
         try:
@@ -460,8 +466,7 @@ class Run:
             before = self.snapshot()
             o.setting = {"key": want["key"], "label": want["label"], "start": want.get("start"), "want": want["want"],
                          "was": value, "now": value,
-                         "from": src, "shows": observe.applies_value(before, folder, want["row"]), "shown_at": None,
-                         "needs_before": [n.get("id") for n in observe.space_bell(before, self.space)]}
+                         "from": src, "shows": observe.applies_value(before, folder, want["row"]), "shown_at": None}
             return
         st, shows = o.setting, observe.applies_value(snap, folder, want["row"])
         if (value, shows) != (st["now"], st["shows"]):
@@ -469,12 +474,6 @@ class Run:
         st.update(now=value, shows=shows, **({"from": src} if src else {}))
         if value == want["want"] and shows == want["shows"] and st["shown_at"] is None:
             st["shown_at"] = o.at()
-        new = [n for n in observe.space_bell(snap, self.space)
-               if n.get("id") not in st["needs_before"] and observe.setting_step(n, want["label"], want["want"])]
-        if new and not o.reached_step:
-            why = " · ".join(str(n.get("why") or n.get("source")) for n in new)
-            o.reached_step = {"at": o.at(), "why": why, "id": new[0].get("id")}
-            o.event(f"reached the developer's step, which the run never takes: {why[:160]}", "shepherdr")
 
     # ---- what the driver does as the person, or by hand ----------------------------------------------------------
     def assistant_of(self, space):

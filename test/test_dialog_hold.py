@@ -240,6 +240,7 @@ class AnAskFromQueuedToAnswered(unittest.TestCase):
         code, got = self.wait_for(answered)
         self.assertEqual(code, 0)
         self.assertEqual((got["state"], got["answer"], got["why"]), ("answered", "Keep it.", "done"))
+        self.assertEqual(got["answered_at"], 9000, "when its answer was saved")
         said = "\n".join(self.said)
         self.assertLess(said.index("is queued"), said.index("delivered to your Assistant"))
 

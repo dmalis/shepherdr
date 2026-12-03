@@ -32,7 +32,6 @@ class Observed:
                                     # "held", a screen or the terminal list that couldn't be read): no PASS while any is open
         self.reached_accept = None  # {at, why}: the card where the developer's Accept is next (the run never accepts)
         self.reached_answer = None  # {at, why, id}: a worker's question handed up to the developer (the run never answers)
-        self.reached_step = None    # {at, why, id}: a step of the developer's own the Assistant showed in its space
         self.reach = None           # U2: whether the first answer reached the worker, by its effect: {file, want, branch,
                                     # commit, has}: the task branch's commit and whether its file holds what the answer chose
         self.setting = None         # a setup that changes a setting by talking (U6): {key, label, want, was, now, from,
@@ -253,24 +252,6 @@ def handed_up(snapshot, task_id, ask_id):
 
 
 # ---- a setting changed by talking (U6) --------------------------------------------------------------------------
-
-def setting_step(need, label, value):
-    """Whether an alert in the space's bell is the step of a project setting's change to `value`: one the space's
-    Assistant raised for the developer (`shepherdr-task alert`, no task: a task's own settings request is its task's, never
-    the project's), whose words name the setting (each word of its label: "Review rounds" or "review round") and the value.
-    Needs' own needs (a stopped Assistant, a prompt, a stall) are never it."""
-    if not isinstance(need, dict) or need.get("source") != "alert" or need.get("task"):
-        return False
-    said = str(need.get("why") or "").lower()
-    return all(w.rstrip("s") in said for w in str(label).lower().split()) and bool(re.search(rf"\b{re.escape(str(value))}\b", said))
-
-
-def space_bell(snapshot, space):
-    """Space `space`'s own alerts as its bell shows them (snapshot.ts "asked": the service's alert projection, no task's,
-    still standing), [{id, source, why}]. An Assistant's alert about no task stays in the bell, never under Needs you."""
-    got = ((((snapshot or {}).get("asked") or {}).get("bell") or {}).get(space)) if space else None
-    return [n for n in got if isinstance(n, dict)] if isinstance(got, list) else []
-
 
 def setting_value(config, key):
     """A setting's effective value for a folder and where it comes from, from `shepherdr-task config --json` (the settings

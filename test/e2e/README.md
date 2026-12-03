@@ -21,7 +21,8 @@ it.
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
 default `<out>` is `test/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
 run yet counts as "not run", not as a failure, and a setup that ends at the developer's Accept ("reached the developer's
-Accept", below), or at the developer's answer or step (U2 and U6, below), is neither a pass nor a failure.
+Accept", below), or at the developer's answer (U2, below), is neither a pass nor a failure. A setup whose proof is
+missing or ambiguous gets **UNPROVEN** with why: never green, and never counted.
 
 ```sh
 python3 test/e2e/report.py <out>                                  # the page again, after writing <out>/findings.json
@@ -210,8 +211,8 @@ Only through the service's API, the way the web app does:
   (docs/specs/rebuild.md); the data folder's token alone is never the developer. Once 5b has landed, the Accept and the
   merge after it are proven by a run that gives it that way;
 - it **never answers a worker's question** its Assistant handed up, and never takes a step only the developer may take
-  (questions, settings-by-talk): the setup ends there, as at the Accept. The verdicts are **"reached the developer's
-  answer"** and **"reached the developer's step"**, neither a pass nor a failure;
+  (questions, settings-by-talk): the question's setup ends there, as at the Accept, with the verdict **"reached the
+  developer's answer"**, neither a pass nor a failure;
 - when a task sits in To do for 2 minutes after it was added, it asks "Is it running? Please start it now." That
   counts as a person action and is recorded as a problem;
 - it keeps the chat's open-on-a-page flag fresh.
@@ -239,25 +240,24 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   or add: plus), must be answered, and never handed up; the second, their own product decision, must be handed up and
   not answered or settled by anyone (the run never answers it). "Answered once" is the ask module's answered state, and a
   question asked again fails it; so does one asked and replaced between two looks, whose words the run never read.
-  "Reaches its asker" is read from its effect, as far as an effect can show it: the answer's words name plus and not
-  add, and a commit on the task branch with `def plus(` in calc.py (read from the clone's git) is seen only after a
-  branch read that came after the ask module said answered, and found no such commit. The answer is saved before that
-  state shows, so such a commit was made after the answer. An answer naming add, or a commit without plus, fails. An
-  answer naming both or neither, a commit that already had plus at the first read after the answer, or no commit by the
-  end gets the verdict **UNPROVEN**: never green, and never the reached verdict the gate counts. This shows the worker
-  acted after the answer and as it said, not that it read the answer: no mark records an answer typed into the
-  worker's terminal (layer 9's, #833). The question handed up must be the developer's strings decision, with no word of
+  "Reaches its asker" is read from its effect, as far as an effect can show it: the answer's words, from the ask
+  module, name plus and not add, and the commit that brought `def plus(` into calc.py (the oldest on the task branch
+  past the start, read from the clone's git) was made after the ask module saved the answer (its `answered_at`), with
+  no new `def add(`. git keeps whole seconds, so a commit in the answer's own second doesn't count. An answer naming
+  add fails. Anything less gets the verdict **UNPROVEN**, with why: an answer naming both or neither, no answer time,
+  no such commit, one made before the answer, or one that adds add too. UNPROVEN is never green, and never the reached
+  verdict the gate counts. This shows the worker acted after the answer and as it said, not that it read the answer:
+  no mark records an answer typed into the worker's terminal (layer 9's, #833). The question handed up must be the developer's strings decision, with no word of
   naming in it (add, rename, name, call). The Assistant asking the
   developer on its own question card is a prompt like any other: the run stops on it.
 - **Settings by talking** (settings-by-talk, U6): the developer asks to set this project's Review rounds from 1 to 2. The
   value is read from the settings module (`shepherdr-task config --json`, with the level that set it) and from what the
   page shows (the service's `config.repos` row "Review rounds" for the clone, `web/shared/applies.ts`). It passes when both
-  show 2, from 1 read before the ask (any other or unread starting value proves no change). An Assistant's alert about no
-  task stays in the space's bell, never under Needs you (service/push.ts), so the developer's step is read there:
-  `snapshot.ts`'s `asked.bell`, the service's alerts of the space with no task, still standing. A new one that names
-  Review rounds and 2 is the step the Assistant showed them, and the setup ends there; a task's own settings request,
-  another value or Needs' own needs (a stopped Assistant) never are. Words in the chat alone are neither: with
-  no task and nothing changing for 3 minutes, the setup ends and fails.
+  show 2, from 1 read before the ask (any other or unread starting value proves no change); another value, or the
+  settings and the page differing, fails. A change only the developer may make would end at their step, read only
+  through Needs, but Needs shows none for a project setting today: an Assistant's alert about no task stays in the
+  bell (service/push.ts). So when the value stays (no task, nothing changing for 3 minutes), the verdict is
+  **UNPROVEN**, naming that gap, never a pass or a failure.
 - **A person action** is the "Is it running?" nudge (there is no Accept to take). mvp fails on any of them. There is no answer to a
   card or prompt (a run stops on one instead).
 - **Stopped on a prompt** is a verdict of its own, never a pass, in every setup, MVP's included.
@@ -281,8 +281,8 @@ judges; a verdict that changed keeps the old one, shown on the page.
 | mvp | review off; "no questions" said in words (no Understand first switch yet, #569) | it starts at once, lands, and the hand-in names what's unproven |
 | ask-first | Ask me first for "division" | it holds for the person, says it's an Ask me first match and reaches the developer's Accept |
 | main-breaks | main made red before the task | it waits ("main is red") and lands once main is green; "not run" until #730 slice 3a is built |
-| questions | review off; two questions asked in words | its Assistant answers the first and the worker's commit uses it, then hands the second up: reaches the developer's answer (not a pass or a failure) |
-| settings-by-talk | Review rounds 1; "set it to 2" asked in words | the settings and the page show 2 rounds; a step only the developer may take reaches the developer's step |
+| questions | review off; two questions asked in words | its Assistant answers the first and the worker's commit after the answer uses it, then hands the second up: reaches the developer's answer (not a pass or a failure) |
+| settings-by-talk | Review rounds 1; "set it to 2" asked in words | the settings and the page show 2 rounds; a value that stays is unproven while Needs can't show the developer's step |
 
 A setup whose person never acts ends once it has waited visibly on the person for 3 minutes. Any setup ends after 15
 minutes with no change (stuck) or after 40 minutes in all. A setup that didn't land is closed (Mark as done), so it
@@ -292,7 +292,8 @@ costs nothing more.
 
 - the timeline;
 - each wait and who it waited on;
-- every question, whether it was asked again, its answer, and whether it was handed up to the developer;
+- every question, whether it was asked again, its answer, and whether it was handed up to the developer, and the
+  commit that brought the first answer's name in, with its time;
 - a setting changed by talking: what it was, and what the settings and the page say;
 - each of the person's messages and its delivered state;
 - the hand-in's evidence and its unproven lines;
