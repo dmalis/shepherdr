@@ -3548,6 +3548,123 @@ class ADecisionSurvivesARebase(Base):
         self.assertIn("waits for the person at ready", self.ready_cmd())
         self.assertEqual(self.task["landing_decision"]["head"], a)
 
+    def merge_anyway(self):
+        """The person's Merge anyway (When review isn't fully green: Ask me) on the task's work: -> its commit."""
+        self.use("ask")
+        a = self.work()
+        self.assertIn("waits for the person at ready", self.ready_cmd())
+        landing.answer(self.store, self.task, self.task["ask"]["id"], "merge", "", "person")
+        self.assertIsNone(self.ready_cmd())
+        return a
+
+    def test_the_persons_merge_anyway_never_carries_over_a_clean_rebase(self):
+        # a rebase onto a main that moved in another file: the review ledger carries its round over, never their yes
+        a = self.merge_anyway()
+        main = self.store.loc["folder"]
+        with open(os.path.join(main, "other.txt"), "w") as f:
+            f.write("another task's file\n")
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "another task's change elsewhere")
+        self.git(self.wt, "rebase", "-q", "main")
+        b = self.git(self.wt, "rev-parse", "HEAD")
+        self.assertNotEqual(a, b)
+        self.assertIsNone(landing.decision(self.store, self.task, b), "their Merge anyway binds its exact commit")
+        self.assertIn("waits for the person at ready", self.ready_cmd())
+        self.assertFalse(self.merged(b))
+
+    def test_the_persons_merge_anyway_never_carries_over_shepherdrs_own_restack(self):
+        a = self.merge_anyway()
+        self.write(self.wt, self.LINES[:5] + ["mine", "restacked"] + self.LINES[5:])
+        b = self.commit("Shepherdr's own restack of it")
+        self.task.setdefault("moved_heads", []).append({"from": a, "to": b})   # review_ledger.moved_reviewed reads it
+        self.assertIsNone(landing.decision(self.store, self.task, b), "their Merge anyway binds its exact commit")
+        self.assertFalse(self.merged(b))
+
+
+class AStaleDecisionGoesBackToTheAssistant(Base):
+    """Layer 8 (dmalis/shepherdr#832): at the merge, the Assistant's landing decision no longer speaks for the task's
+    commit and base (main moved in what the change touches). With Who decides leaving the task's questions to its
+    Assistant, its Assistant is asked again (a new landing wait, as ready opens it, for that commit and base), never a
+    card for the developer; their own holds (Ask me first) and Who decides: the person still wait for their Accept.
+    Through ready, answer and the merge, on a real scratch repo with the GitHub port's fake (ADecisionSurvivesARebase's
+    helpers, reused as class attributes so its tests don't run twice)."""
+
+    _r = ADecisionSurvivesARebase
+    LINES, write, work, main_moves, rebase, ready_cmd, merged, decided = (
+        _r.LINES, _r.write, _r.work, _r.main_moves, _r.rebase, _r.ready_cmd, _r.merged, _r.decided)
+    del _r
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(commands, "carried_over", CARRIED_OVER)
+        p.start()
+        self.addCleanup(p.stop)
+        main = self.store.loc["folder"]
+        self.write(main, self.LINES)
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "the app")
+        self.git(self.wt, "rebase", "-q", "main")
+        self.task["start"] = self.git(self.wt, "rev-parse", "HEAD")
+        self.who_decides("assistant")
+
+    def who_decides(self, who):
+        """What its brief said of Who decides (who_decides.brief_words keeps it on the task)."""
+        self.task["brief_decides"] = {"value": who, "by": "repo"}
+
+    def test_main_moving_under_a_decided_task_asks_its_assistant_again_never_the_developer(self):
+        a = self.decided()
+        old = self.task["ask"]["id"]
+        self.main_moves()   # another task's change in its file: what was decided isn't what merges now
+        self.assertFalse(self.merged(a), "nothing merges on a decision that no longer speaks for it")
+        ask = self.task["ask"]
+        self.assertNotEqual(ask["id"], old, "a new landing wait")
+        self.assertEqual((ask["landing"], ask["landing_base"]), (a, "main"), "for the commit and base it covers now")
+        self.assertEqual(ask["landing_base_at"], self.git(self.store.loc["folder"], "rev-parse", "main"))
+        self.assertFalse(ask.get("person"), "its Assistant's to answer")
+        self.assertIsNone(ask.get("outcome"))
+        self.assertEqual(self.task["state"], "running", "Working while its Assistant decides, as ready's request is")
+        self.assertNotIn("waits_why", self.task, "no card for the developer")
+        self.assertNotIn("auto_merge", self.task)
+        # its Assistant's answer, then its worker's ready: it merges on its own once its checks pass
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        self.assertEqual(self.task["ask"]["id"], ask["id"], "asked once")
+        self.assertTrue(self.merged(a))
+
+    def test_under_ask_me_first_it_still_waits_for_the_developers_accept(self):
+        self.use("decides", ["billing"])
+        self.write(self.wt, self.LINES[:5] + ["mine"] + self.LINES[5:])
+        a = self.round(MUST.replace("Ask me first: none", "Ask me first: billing"), "the work")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        old = self.task["ask"]["id"]
+        self.main_moves()
+        self.assertFalse(self.merged(a))
+        self.assertEqual(self.task["ask"]["id"], old, "its Assistant isn't asked: the hold is the developer's")
+        self.assertEqual(self.task["state"], "ready")
+        self.assertTrue(self.task["waits_why"].startswith("Waits for you"), self.task["waits_why"])
+
+    def test_with_who_decides_the_person_it_waits_for_the_developers_accept(self):
+        self.who_decides("person")
+        a = self.decided()
+        old = self.task["ask"]["id"]
+        self.main_moves()
+        self.assertFalse(self.merged(a))
+        self.assertEqual(self.task["ask"]["id"], old)
+        self.assertEqual(self.task["state"], "ready")
+        self.assertEqual(self.task["waits_why"], landing.UNBOUND + ".")
+
+    def test_a_rebase_only_head_merges_on_the_carried_decision(self):
+        a = self.decided()
+        old = self.task["ask"]["id"]
+        self.main_moves()
+        b = self.rebase()
+        self.assertIsNone(self.ready_cmd(), "the same change on the new main: nothing asked again")
+        self.assertEqual(self.task["ask"]["id"], old)
+        self.assertEqual(self.task["landing_decision"]["rebased_from"], a)
+        self.assertTrue(self.merged(b))
+
 
 if __name__ == "__main__":
     unittest.main()

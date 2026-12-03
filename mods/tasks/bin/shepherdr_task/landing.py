@@ -456,6 +456,8 @@ def decision(s, t, head, carried=None):
     if not d or d.get("base", "") != base_of(t):
         return None   # none this run, or a new base: asked again
     d = carry_rebase(s, t, d, head, carried)
+    if d.get("by") == "person" and d.get("head") != head:
+        return None   # the developer's own answer (Merge anyway) binds its exact commit: no rebase, restack or carry
     if d.get("point") and d.get("head") == head:
         now_at = point(s, t, head)
         if now_at and now_at != d["point"]:
@@ -1531,7 +1533,7 @@ def merge_hold(s, t, head, accept=False):
         # it too): the developer's Accept, never Herdr's own merge, before GitHub is read
         return base_held(t, shown(t))
     if s is not None and head and undecided(s, t, head):
-        return hold_it(t, UNBOUND + ".")
+        return ask_again(s, t, head) or hold_it(t, UNBOUND + ".")
     if s is not None and head and merge_undecided(s, t, head):
         return hold_it(t, (MERGE_UNBOUND if merge_decides(s, t) else SWITCHED) + ".")
     if s is not None and head and ban_open(s, t, head):
@@ -1812,6 +1814,30 @@ def undecided(s, t, head):
         return False
     d = decision(s, t, head)
     return not (d and d.get("answer") in LANDS)
+
+
+def ask_again(s, t, head):
+    """Layer 8 (dmalis/shepherdr#832): at a merge Herdr makes on its own, undecided() found that its Assistant's
+    decision to land it no longer speaks for head and its base (main moved in what it touches, a rewritten base).
+    When Who decides leaves the task's questions to its Assistant and no hold on head is the developer's, it goes back
+    to its Assistant, never to the developer: the same request ready opens (request()), for head and its base now, the
+    task Working while it decides (to_decide), its queued merge dropped; its worker says ready again on the answer.
+    Merge: Your Assistant decides asks through its checks (checks_done), its wait its Assistant's (MERGE_UNBOUND).
+    -> the hold's words (a wait), or None: the developer's Accept, as before (UNBOUND)."""
+    from .overrides import routes
+    d = this_run(t)
+    if not (d and d.get("by") != "person" and d.get("answer") in LANDS) or routes(s, t) != "assistant" \
+            or t.get("state") != "ready" or ban_flags(s, t) or not_green(s, t)[0] != SHEPHERDR_DECIDES \
+            or person_hold(s, t, head):
+        return None
+    if merge_decides(s, t):
+        return hold_it(t, MERGE_UNBOUND + ".")
+    if not to_decide(s, t, f"its landing decision no longer speaks for {head[:7]} on {base_of(t) or 'main'}: its "
+                           "Assistant decides again"):
+        return None
+    t.pop("auto_merge", None)
+    request(s, t, head, result(s, t, head), rounds_left=has_rounds_left(s, t))
+    return HELD
 
 
 # ---- #274: an agent can't merge around a hold that is the person's ----------------------------------------------
