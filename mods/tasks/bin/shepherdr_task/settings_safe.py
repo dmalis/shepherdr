@@ -25,6 +25,11 @@ class SettingsEmptied(Exception):
     pass
 
 
+class Stale(Exception):
+    """A write that must find the file as it expects found it changed (write_checked, authority.save's check): its
+    words are the developer's; nothing was written."""
+
+
 def _filled(v):
     if isinstance(v, dict):
         return any(_filled(x) for x in v.values())
@@ -158,7 +163,36 @@ def write(path, d, reset=False, allow=(), tmp="triage-tmp", storage=None):
     if authority.on(path):
         authority.save(d, None, path=path, reset=reset, allow=allow, writer=tmp, storage=storage)
         return
-    write_whole(path, d, reset=reset, allow=allow, tmp=tmp)
+    # under the file's own lock, as a setting request's Set saves (write_checked): never between its check and its write
+    with durable.Lock(f"{path}.lock"):
+        write_whole(path, d, reset=reset, allow=allow, tmp=tmp)
+
+
+def write_checked(path, guard, reset=False, allow=(), trusted=False):
+    """write()'s save with the switch off for a write that must find the file as it expects (a setting request's Set:
+    person_ask.expected): under the file's own lock (the boundary's, authority.save), guard(the file as it is now)
+    returns what to write (applied: its own edits over it), or raises to refuse, nothing written; the file is then
+    written whole, confirmed (write_whole), in the same step."""
+    with durable.Lock(f"{path}.lock"):
+        d = guard(read_strict(path) if os.path.exists(path) else {})
+        write_whole(path, d, reset=reset, allow=allow, trusted=trusted, confirmed=True)
+
+
+def applied(now, base, next):
+    """The file as it is now with a writer's own edits: each value where `next` differs from `base`, the copy the writer
+    started from, set (or removed) in `now`; everything else as `now` holds it. So a save made from a copy read
+    before another writer's change never puts that change back."""
+    if not isinstance(base, dict) or not isinstance(next, dict):
+        return json.loads(json.dumps(next))
+    out = json.loads(json.dumps(now)) if isinstance(now, dict) else {}
+    for k in set(base) | set(next):
+        if k not in next:
+            out.pop(k, None)
+        elif k not in base:
+            out[k] = json.loads(json.dumps(next[k]))
+        elif base[k] != next[k]:
+            out[k] = applied(out.get(k), base[k], next[k])
+    return out
 
 
 def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp", trusted=False, confirmed=False):

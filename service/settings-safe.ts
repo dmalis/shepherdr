@@ -19,6 +19,9 @@ import { log } from "./logs.ts";
 
 export const BACKUPS = 5;
 export class SettingsEmptied extends Error {}
+/** A setting request's Set found its setting changed since its card showed (Through's expect): the message is the
+ *  developer's words; nothing was written. */
+export class StaleSetting extends Error {}
 
 const isObj = (o: unknown): o is Record<string, unknown> => !!o && typeof o === "object" && !Array.isArray(o);
 const filled = (v: unknown): boolean => (isObj(v) ? Object.values(v).some(filled) : Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null);
@@ -90,16 +93,22 @@ export function boundaryOn(path: string): boolean {
 }
 /** Who saves (the boundary's temp name and words) and the copy the writer started from: the authority keys where
  *  `next` differs from `base` are its own edits; the rest are kept as the file holds them under the boundary's lock.
- *  No base: no authority key moves (the settings keeper). */
-export type Through = { base?: unknown; writer?: string };
+ *  No base: no authority key moves (the settings keeper).
+ *  expect (#928's follow-up, a setting request's Set): the value its card was asked over, checked by `_settings-save`
+ *  under the file's lock in the same step as the write (person_ask.expected), with the switch on or off; a setting
+ *  changed since throws StaleSetting and writes nothing, as does one past `until` (ms: the claim on its card ran
+ *  out). Only its own edits are written, over the file as it is under the lock (settings_safe.applied). */
+export type Expect = { key: string; was: unknown; repo: string; space: string | null; until?: number };
+export type Through = { base?: unknown; writer?: string; expect?: Expect | null };
 
 /** The save through the boundary: `shepherdr-task _settings-save`, the one writer of the file's authority keys and of
  *  their copy in the conversation store. Throws SettingsEmptied with its words when refused (nothing written). */
-function throughBoundary(path: string, next: unknown, o: { reset: boolean; allow: string[]; trusted: boolean; base: unknown; writer: string }) {
+function throughBoundary(path: string, next: unknown, o: { reset: boolean; allow: string[]; trusted: boolean; base: unknown; writer: string; expect?: Expect | null }) {
   const r = spawnSync([taskCommand(), "_settings-save"], { stdin: Buffer.from(JSON.stringify({ path, next, ...o })), stdout: "pipe", stderr: "pipe" });
   let out: any = null;
   try { out = JSON.parse(r.stdout.toString().trim().split("\n").pop() || ""); } catch {}
   if (out?.ok) return;
+  if (out?.stale && typeof out.error === "string") throw new StaleSetting(out.error);
   const why = out?.error ?? (r.stderr.toString().trim().split("\n").pop() || `exit ${r.exitCode}`);
   // saved, its copy for settles not committed: settles wait until it is caught up (authority.ready)
   if (out?.saved) { log.warn("settings: saved, its copy for settles not committed", { cause: why }); return; }
@@ -113,8 +122,10 @@ function throughBoundary(path: string, next: unknown, o: { reset: boolean; allow
  *  unless `reset`: the person's own action asked for it. `trusted`: the removals come from a copy a write here left
  *  (the settings sync), so only an unreadable file refuses. With the boundary's switch on, the save is the boundary's
  *  (`base`, `writer`: Through). */
-export function writeSettingsFile(path: string, next: unknown, { reset = false, allow = [], trusted = false, tmp = "web-tmp", mode, base = null, writer = "page" }:
+export function writeSettingsFile(path: string, next: unknown, { reset = false, allow = [], trusted = false, tmp = "web-tmp", mode, base = null, writer = "page", expect = null }:
   { reset?: boolean; allow?: string[]; trusted?: boolean; tmp?: string; mode?: number } & Through = {}) {
+  // a write bound to the value it expects is checked and saved in one step under the file's lock, switch on or off
+  if (expect) return throughBoundary(path, next, { reset, allow, trusted, base, writer, expect });
   if (boundaryOn(path)) return throughBoundary(path, next, { reset, allow, trusted, base, writer });
   if (!reset && existsSync(path)) {
     let before: unknown;

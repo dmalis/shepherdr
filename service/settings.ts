@@ -11,7 +11,7 @@ import { existsSync, readFileSync, statSync, watch } from "node:fs";
 import { CONFIRM_SH, putSh, saveOrThrow } from "./saves.ts";
 import { basename, dirname, join } from "node:path";
 import { HOME, settingsFile, throwaway, where, writableSettings, templateName } from "./paths.ts";
-import { BACKUP_SH, boundaryOn, pushRefused, writeSettingsFile } from "./settings-safe.ts";
+import { BACKUP_SH, boundaryOn, pushRefused, writeSettingsFile, type Expect } from "./settings-safe.ts";
 import * as C from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
 import { SH } from "../core/paths.js";
@@ -121,16 +121,16 @@ const SAFE = (k: string) => !["__proto__", "constructor", "prototype"].includes(
 
 /** reset: the person's own action asked for Herdr's defaults, the one write that may empty the file
  *  (service/settings-safe.ts: any other that would is refused, and the file before is kept as .1 to .5). */
-export function writeSettings(next: any, { reset = false, allow = [] }: { reset?: boolean; allow?: string[] } = {}) {
+export function writeSettings(next: any, { reset = false, allow = [], expect = null }: { reset?: boolean; allow?: string[]; expect?: Expect | null } = {}) {
   next.version = 1;
   // the copy this change started from (draftOf): with the authority boundary on, only the rows it changed move, so a
   // Who decides or Merge saved meanwhile is never put back (layer 10b). One made some other way: the file as it is now
   const base = drafts.get(next) ?? (() => { try { return readSettings(); } catch { return null; } })();
   const path = writableSettings();
-  writeSettingsFile(path, next, { reset, allow, base, writer: "page" });
+  writeSettingsFile(path, next, { reset, allow, base, writer: "page", expect });
   // through the boundary, what was saved may differ from this draft (an authority key saved meanwhile is kept): the
   // listeners (the push to other machines among them) get the file as saved, never the draft
-  const saved = boundaryOn(path) ? readSettings() : next;
+  const saved = boundaryOn(path) || expect ? readSettings() : next;
   for (const fn of written) fn(saved);
 }
 const written = new Set<(file: any) => void>();

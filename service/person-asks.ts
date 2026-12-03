@@ -10,6 +10,7 @@ import { notifies } from "../web/shared/alerts.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import type { Action } from "../web/shared/attention.ts";
 import { settingAct, settingAnswer } from "../web/shared/person-asks.ts";
+import type { Expect } from "./settings-safe.ts";
 
 const MAX_CHOICES = 4;
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -103,8 +104,9 @@ export const NO_REV = "That card may have changed since you saw it: reload the p
 
 /** the card's answer (service/actions.ts "person-ask"): a choice or its own words, sent by shepherdr-task ask-answer
  *  where the ask's list lives, never from an agent's terminal. A Ready task's Accept is never here: it stays on the
- *  task's own card, so a card read before a change can never merge another task. */
-export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: false; error: string }> {
+ *  task's own card, so a card read before a change can never merge another task. claimed: a Set's own answer, for the
+ *  card its claim holds (setAsk), never from the page's body. */
+export async function answerAsk(b: any, run: Run, claimed: string | null = null): Promise<{ ok: true } | { ok: false; error: string }> {
   const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
   const w = id ? askWhere(id) : null;
   if (!w) return { ok: false, error: "That question isn't open any more." };
@@ -114,25 +116,32 @@ export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: 
   // bound to the card as it showed by its revision, which every card sends (one without it, from a page older than
   // the card, is refused); the words go as one --text= option, so words that start with - are never a flag
   if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
-  const r = await run(["ask-answer", w.ask, "--rev", String(b.rev), `--text=${text}`], w.folder, w.machine);
-  let out: any = null;
-  try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
-  if (r.code !== 0 || out?.error) return { ok: false, error: String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") };
+  const r = await run(["ask-answer", w.ask, "--rev", String(b.rev), ...(claimed ? ["--claimed", claimed] : []), `--text=${text}`], w.folder, w.machine);
+  const out = outOf(r);
+  if (out.error) return { ok: false, error: out.error };
   return { ok: true };
 }
 
-type Write = (a: ReturnType<typeof settingAct>) => Promise<{ ok: true } | { ok: false; error: string }>;
-const outOf = (r: { code: number; stdout: string; stderr: string }) => {
+/** how long after its claim began a Set's write may still land (Expect's until): half the claim's own two minutes
+ *  (person_ask.py CLAIM_MS), so a card freed once its claim ran out, on a clock a little apart, is never written after */
+export const SET_WITHIN = 60_000;
+type Write = (a: ReturnType<typeof settingAct>, expect: Expect) => Promise<{ ok: true } | { ok: false; error: string }>;
+const outOf = (r: { code: number; stdout: string; stderr: string }): { error: string | null; out: any } => {
   let out: any = null;
   try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
-  return r.code !== 0 || out?.error ? String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") : null;
+  return { out, error: r.code !== 0 || out?.error ? String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") : null };
 };
 
 /** #928: a setting request's Set or Keep (b.keep), the developer's own. Keep is only its answer, in the same words.
- *  Set is the developer's own. Nothing is written unless its saved request, read where its list
- *  lives, is still open at the revision the card showed and the setting is still at the value it was asked over
- *  (shepherdr-task ask-answer --check): a withdrawn, re-asked or overtaken card changes no setting. Then Settings' own
- *  write (the config action Settings › Tasks sends), then the answer; a write refused answers nothing. */
+ *  Set never writes a stale value (#928's follow-up), in three steps where the request's list and the settings file
+ *  each keep their own lock:
+ *  1. it claims the card where its list lives (shepherdr-task ask-answer --claim): still open at the revision the card
+ *     showed, no other Set under way, its setting still at the value it was asked over; while claimed the card is
+ *     never withdrawn, asked again or answered otherwise;
+ *  2. Settings' own write (the config action Settings › Tasks sends) of the saved request's value, bound to the value
+ *     it was asked over: the settings file's writer checks it under the file's lock in the same step as the write
+ *     (settings-safe.ts Expect), and a setting changed since is refused in the developer's words, nothing written;
+ *  3. the answer, with its claim; a refused write frees the card instead (--release) and answers nothing. */
 export async function setAsk(b: any, run: Run, write: Write): Promise<{ ok: true } | { ok: false; error: string }> {
   const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
   const w = id ? askWhere(id) : null;
@@ -140,10 +149,17 @@ export async function setAsk(b: any, run: Run, write: Write): Promise<{ ok: true
   if (!w.setting) return { ok: false, error: "That question doesn't ask for a setting: answer it in words." };
   if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
   if (b.keep === true) return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(w.setting, false) }, run);
-  const refused = outOf(await run(["ask-answer", w.ask, "--rev", String(b.rev), "--check"], w.folder, w.machine));
-  if (refused) return { ok: false, error: refused };
-  const wrote = await write(settingAct(w.setting));
-  if (!wrote.ok) return wrote;
-  // the setting is set: an answer lost here is settled all the same by the setting's move (person_ask.moved_pass)
-  return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(w.setting, true) }, run);
+  const t0 = Date.now();   // before the claim: its write's deadline is never later than the claim's end
+  const c = outOf(await run(["ask-answer", w.ask, "--rev", String(b.rev), "--claim"], w.folder, w.machine));
+  if (c.error) return { ok: false, error: c.error };
+  const claim = typeof c.out?.claim === "string" ? c.out.claim : "";
+  // the saved request as the claim read it under its list's lock, never the page's copy
+  const st = settingAskOf(c.out?.setting, w.folder, w.machine);
+  const free = () => (claim ? run(["ask-answer", w.ask, "--release", claim], w.folder, w.machine).catch(() => null) : null);
+  if (!claim || !st) { await free(); return { ok: false, error: "That question doesn't ask for a setting Shepherdr can set: answer it in words." }; }
+  const wrote = await write(settingAct(st), { key: st.key, was: st.was, repo: st.repo, space: typeof c.out.space === "string" ? c.out.space : null, until: t0 + SET_WITHIN });
+  if (!wrote.ok) { await free(); return wrote; }
+  // the setting is set: an answer lost here is settled all the same by the setting's move once the claim runs out
+  // (person_ask.moved_pass)
+  return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(st, true) }, run, claim);
 }

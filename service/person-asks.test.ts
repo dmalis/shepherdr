@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks, setAsk, SETTABLE } from "./person-asks.ts";
+import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks, SET_WITHIN, setAsk, SETTABLE } from "./person-asks.ts";
 import { PLUGINS, pluginOn } from "./next.ts";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -223,30 +223,42 @@ test("#928: the keys a card may ask for are the ones shepherdr-task asks for", (
   expect(keys).toEqual([...SETTABLE]);
 });
 
-test("#928, its review: Set writes nothing unless the saved request is still open as it showed and the setting unmoved", async () => {
+test("#928's follow-up: Set claims the card, writes only the value it was asked over, then answers with its claim", async () => {
+  // the page's copy of the card says Merge to checks; the saved request (what the claim reads under its list's lock) is
+  // what is written, never the page's
   readAsks([listOf([ask({ id: "r1", asked_again: NOW, setting: { key: "tasks.merge", value: "checks", was: "ask" } }), ask({ id: "plain" })])]);
-  const calls: string[][] = [], wrote: unknown[] = [];
-  let refuse: string | null = null, writeFails = false;
+  const calls: string[][] = [], wrote: unknown[][] = [];
+  let refuse: string | null = null, writeFails: string | null = null;
+  const saved = { key: "tasks.merge", value: "decides", was: "ask" };
   const run = async (args: string[]) => {
     calls.push(args);
-    return args.includes("--check") && refuse ? { code: 1, stdout: JSON.stringify({ error: refuse }), stderr: "" } : { code: 0, stdout: "{}", stderr: "" };
+    if (args.includes("--claim")) return refuse ? { code: 1, stdout: JSON.stringify({ error: refuse }), stderr: "" }
+      : { code: 0, stdout: JSON.stringify({ ask: "r1", claim: "c0ffee", space: "p:box:shop", setting: saved }), stderr: "" };
+    return { code: 0, stdout: "{}", stderr: "" };
   };
-  const write = async (a: any) => { wrote.push(a); return writeFails ? { ok: false as const, error: "That setting can't be changed here." } : { ok: true as const }; };
-  // checked, then Settings' own write (the page's Merge value), then the answer
+  const write: Parameters<typeof setAsk>[2] = async (a, expected) => { wrote.push([a, expected]); return writeFails ? { ok: false, error: writeFails } : { ok: true }; };
   expect(await setAsk({ ask: "a1b2c3", rev: NOW }, run, write)).toEqual({ ok: false, error: "That question isn't open any more." });
   expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: true });
-  expect(calls).toEqual([["ask-answer", "r1", "--rev", String(NOW), "--check"], ["ask-answer", "r1", "--rev", String(NOW), "--text=Set Merge to On its own when checks pass."]]);
-  expect(wrote).toEqual([{ type: "config", place: "repo:/w/shop", key: "merge", value: "checks" }]);
-  // withdrawn, asked again or the setting moved since (the check refuses): nothing written, nothing answered
+  expect(calls).toEqual([["ask-answer", "r1", "--rev", String(NOW), "--claim"],
+    ["ask-answer", "r1", "--rev", String(NOW), "--claimed", "c0ffee", "--text=Set Merge to Your Assistant decides."]]);
+  // Settings' own write (the page's Merge value), bound to the value the card was asked over, checked by the writer
+  expect(wrote).toEqual([[{ type: "config", place: "repo:/w/shop", key: "merge", value: "decides" },
+    { key: "tasks.merge", was: "ask", repo: "/w/shop", space: "p:box:shop", until: expect.any(Number) }]]);
+  // its write lands within SET_WITHIN of the claim, or not at all, well inside the claim's own two minutes
+  const until = (wrote[0]![1] as any).until;
+  expect(until - Date.now()).toBeGreaterThan(SET_WITHIN - 5_000);
+  expect(until - Date.now()).toBeLessThanOrEqual(SET_WITHIN);
+  // withdrawn, asked again, already being set or moved before the claim: nothing written, nothing answered
   calls.length = 0; wrote.length = 0; refuse = "That question was withdrawn already: nothing was set.";
   expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: false, error: refuse });
   expect([calls.length, wrote.length]).toEqual([1, 0]);
-  // the write refused: no answer
-  calls.length = 0; refuse = null; writeFails = true;
-  expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: false, error: "That setting can't be changed here." });
-  expect(calls.map((c) => c.at(-1))).toEqual(["--check"]);
-  // Keep: no check and no write, only its answer in the row's words
-  calls.length = 0; wrote.length = 0; writeFails = false;
+  // a newer setting between the claim and the write: the writer refuses in the developer's words, the card is freed
+  // and nothing is answered
+  calls.length = 0; refuse = null; writeFails = "This setting changed since the card showed: Merge is On its own when checks pass now. Nothing was set.";
+  expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: false, error: writeFails });
+  expect(calls.map((c) => c.slice(2))).toEqual([["--rev", String(NOW), "--claim"], ["--release", "c0ffee"]]);
+  // Keep: no claim and no write, only its answer in the row's words
+  calls.length = 0; wrote.length = 0; writeFails = null;
   expect(await setAsk({ ask: "r1", rev: NOW, keep: true }, run, write)).toEqual({ ok: true });
   expect(calls).toEqual([["ask-answer", "r1", "--rev", String(NOW), "--text=Keep Merge at Ask the developer first."]]);
   expect(wrote).toEqual([]);
@@ -255,4 +267,12 @@ test("#928, its review: Set writes nothing unless the saved request is still ope
   expect((await setAsk({ ask: "r1" }, run, write)).ok).toBe(false);
   expect((await setAsk({ ask: "plain", rev: NOW }, run, write)).ok).toBe(false);
   expect(calls).toEqual([]);
+});
+
+test("#928's follow-up: a Set's write deadline stays well inside its card's claim (person_ask.py CLAIM_MS)", () => {
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/person_ask.py"), "utf8");
+  const m = py.match(/^CLAIM_MS = (\d+) \* (\d+) \* (\d+)$/m);
+  const claim = m ? Number(m[1]) * Number(m[2]) * Number(m[3]) : 0;
+  expect(claim).toBeGreaterThan(0);
+  expect(SET_WITHIN * 2).toBeLessThanOrEqual(claim);
 });

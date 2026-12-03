@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DATA } from "./paths.ts";
 import { draftOf, readSettings, writeSettings } from "./settings.ts";
-import { boundaryOn, writeSettingsFile } from "./settings-safe.ts";
+import { boundaryOn, StaleSetting, writeSettingsFile } from "./settings-safe.ts";
 import { fenceSync, oldPeers } from "./settings-keeper.ts";
 import { Sync } from "./sync.ts";
 
@@ -181,4 +181,23 @@ test("a synced save through the real boundary goes through with the fence up", (
   writeSettingsFile(file, { ...now, everywhere: { ...now.everywhere, tasks: { decides: "person" } } }, { base: now, trusted: true, tmp: "sync-tmp", writer: "sync" });
   expect(read().everywhere.tasks.decides).toBe("person");
   expect(lstatSync(`${file}.sync-tmp`).isDirectory()).toBe(true);
+});
+
+// #928's follow-up: a setting request's Set writes through the same writer with the value its card was asked over,
+// checked by the real _settings-save under the settings file's lock in the same step as the write, switch on or off
+test("a Set whose setting changed since its card showed is refused in the developer's words and writes nothing", () => {
+  for (const on of [true, false]) {
+    put({ version: 1, everywhere: { ...(on ? ON : {}) }, repos: { "/r": { tasks: { merge: "checks" } } } });
+    const before = read();
+    const draft = draftOf(readSettings());
+    draft.repos["/r"].tasks.merge = "decides";
+    const expected = { key: "tasks.merge", was: "ask", repo: "/r", space: null };
+    expect(() => writeSettings(draft, { expect: expected })).toThrow(new StaleSetting("This setting changed since the card showed: Merge is On its own when checks pass now. Nothing was set."));
+    expect(read()).toEqual(before);
+    // asked over the value it still has: written
+    const again = draftOf(readSettings());
+    again.repos["/r"].tasks.merge = "decides";
+    writeSettings(again, { expect: { ...expected, was: "checks" } });
+    expect(read().repos["/r"].tasks.merge).toBe("decides");
+  }
 });

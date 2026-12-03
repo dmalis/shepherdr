@@ -73,6 +73,7 @@ import { RemoteCalls, hubExec } from "./mcp/remote.ts";
 import { CallIndex } from "./mcp/records.ts";
 import { TaskLogs } from "./task-logs.ts";
 import { Settings, onWritten, mayPush, PUSH, pushBody, readSettings } from "./settings.ts";
+import type { Expect } from "./settings-safe.ts";
 import { reader as effectiveReader, switchOn as effectiveOn } from "./effective.ts";  // layer 3c
 import { Secrets, SecretsHome, secretValue } from "./secrets.ts";
 import { Agents } from "./agents.ts";
@@ -950,8 +951,9 @@ const TASK_ACTS = new Set(["accept", "close", "delete", "archive", "reopen", "ta
 
 /** One of the web app's actions (an Action, POST /api/action), as the page sends it: a voice call's acts go here too. */
 /** 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset). The
- *  one write the page makes of a setting, the Settings page's and a setting request's Set alike (#928) */
-async function configWrite(body: any): Promise<{ ok: true } | { ok: false; error: string }> {
+ *  one write the page makes of a setting, the Settings page's and a setting request's Set alike (#928); the Set's is bound
+ *  to the value its card was asked over (expect, checked by the writer in the same locked step) */
+async function configWrite(body: any, expect: Expect | null = null): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const place = typeof body.place === "string" ? body.place : "all";
     // a repo's (SHEP-335): a space sitting on it goes along, for what a file not moved yet still keeps there
@@ -970,7 +972,7 @@ async function configWrite(body: any): Promise<{ ok: true } | { ok: false; error
         exec(hub, ["git", "-C", bf, "show-ref", "--verify", "--quiet", ref], bm ?? null).catch(() => null)))).some((r) => r?.code === 0);
       if (!there) return { ok: false, error: SC.BASE.missing(want) };
     }
-    setConfig(place, body.key, body.value ?? null, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder: sp.folder ?? null, repo: spaceRepo(sp) } : null);
+    setConfig(place, body.key, body.value ?? null, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder: sp.folder ?? null, repo: spaceRepo(sp) } : null, expect);
     note("settings.changed", { key: body.key, space: place === "all" ? undefined : place });
     model.rebuild();
     if (body.key === "plugin.triage") void triageView.read(); // on: read now; off: its view and cards gone
@@ -1019,8 +1021,8 @@ async function doAction(body: any): Promise<Response> {
   }
   // 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset)
   if (body?.type === "config" && typeof body.key === "string") return json(await configWrite(body));
-  // #928: a setting request's Set: its saved request checked (open, the revision it showed, the setting still at the
-  // value it asked over), then Settings' own write, then the answer (service/person-asks.ts setAsk)
+  // #928: a setting request's Set: its card claimed (open, the revision it showed, the setting still at the value it
+  // asked over), then Settings' own write bound to that value, then the answer (service/person-asks.ts setAsk)
   if (body?.type === "setting-ask") {
     try {
       const r = await setAsk(body, runTask, configWrite);
