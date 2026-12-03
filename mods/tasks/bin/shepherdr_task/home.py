@@ -26,6 +26,7 @@ import re
 import subprocess
 import threading
 
+from . import durable
 from .base import Fail, guard, HOME, hc_json, now, run, STORE, WHERE
 from .settings import LOCAL_MACHINE, SETTINGS
 from .output import say
@@ -270,10 +271,7 @@ def log_news(entries):
     except (OSError, ValueError):
         log = []
     log = (log + entries)[-NEWSLOG_KEEP:]
-    tmp = f"{NEWSLOG}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(log, f)
-    os.replace(tmp, NEWSLOG)
+    durable.write_json(NEWSLOG, log)
 
 
 # ---- the main machine's round ---------------------------------------------------------------
@@ -572,10 +570,7 @@ def home_pass(report, force=False, only=None, to=None):
     if quiet:
         from .news import news_read
         news_read(quiet)
-    tmp = f"{HOME_STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, HOME_STATE)
+    durable.write_json(HOME_STATE, state)
 
 
 # ---- the command ----------------------------------------------------------------------------

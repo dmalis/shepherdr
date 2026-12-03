@@ -9,7 +9,6 @@ resume`). One exception (#1545): an Assistant that was running when the machine 
 cut) starts again on its own conversation once it is back up (back_after_boot). Until 3.1 the tick typed the
 agent back into that shell by itself (SHEP-30)."""
 
-import fcntl
 import json
 import os
 import re
@@ -17,6 +16,7 @@ import secrets
 import subprocess
 import time
 
+from . import durable
 from .base import hc_json, HOME, now, run, SHELLS, STORE
 from .agents import agent_running, front, status_word
 from .sessions import session_of
@@ -246,10 +246,7 @@ def read_cut():
 
 def write_cut(d):
     os.makedirs(STORE, exist_ok=True)
-    tmp = f"{CUT}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, CUT)
+    durable.write_json(CUT, d)
 
 
 def cut_alert_pass(report):
@@ -329,8 +326,7 @@ def restart_assistant(k, message):
     if not addr or "/" in addr:
         return None
     os.makedirs(STORE, exist_ok=True)
-    with open(RESTARTS + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with durable.Lock(RESTARTS + ".lock"):
         try:
             with open(RESTARTS) as f:
                 tried = json.load(f)

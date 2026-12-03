@@ -23,7 +23,7 @@ import os
 import re
 import socket
 
-from . import feedback as fbm
+from . import durable, feedback as fbm
 from .base import APP_HOME, Fail, HOME, SHARE, now
 from .feedback import feedback_on, feedback_repo, one_line, problems, problems_read
 from .feedback_check import gh, version
@@ -302,10 +302,7 @@ def installed_call(args):
         carries[url] = one_line(words, TRY_MAX) or None
     here, gone, at = [], [], now()
     with problems() as ps:
-        tmp = f"{carries_file()}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump({"build": b, "at": at, "issues": carries}, f)
-        os.replace(tmp, carries_file())
+        durable.write_json(carries_file(), {"build": b, "at": at, "issues": carries})
         for k, p in ps.items():
             if not isinstance(p, dict):
                 continue

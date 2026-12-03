@@ -14,11 +14,128 @@ refuses every later save of that open, and shepherdr-task says it once, as its o
 What a command says while it holds a list it will change (output.say()) is held until the list is confirmed, so a
 success is never said before a save that fails."""
 
+import errno
+import fcntl
+import json
 import os
 import sys
 import time
+from time import monotonic, sleep   # a lock's wait: its own clock, whatever a test sets durable.time to
 
 DIR_FLAGS = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+
+
+# ---- the one lock and the one whole-file write (layer 5, docs/specs/layers/5-the-task-store.md) ---------------------
+# Every file shepherdr-task keeps is locked and replaced only here: no other file of it calls fcntl or os.replace
+# (test_repo's guard). A task list's save adds its confirmation on disk (replace(), below); every other record is
+# written whole through a temp file and a rename, so a reader sees the old file or the new one, never half.
+
+class Lock:
+    """An exclusive lock on the file at `path` (made, with its folder, when missing), held until close() or the end of
+    a `with`. wait: None waits as long as it takes; 0 tries once; n > 0 tries for n seconds. `held` says whether it was
+    taken. read_only: where nothing can be written (a read-only sandbox, #841) the lock file is opened to read, which a
+    lock still works on, and `writable` is False; a lock file that isn't there then leaves `f` None."""
+
+    def __init__(self, path, wait=None, read_only=False):
+        self.path, self.f, self.held, self.writable = path, None, False, True
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        except OSError:
+            pass
+        try:
+            self.f = open(path, "a")
+        except OSError as e:
+            if not read_only or e.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
+                raise
+            self.writable = False
+            try:
+                self.f = open(path)
+            except OSError:
+                return
+        self.take(wait)
+
+    def take(self, wait=None):
+        """Takes it again (after release()); -> held."""
+        if self.f is None:
+            return False
+        end = None if not wait else monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | (0 if wait is None else fcntl.LOCK_NB))
+                self.held = True
+                return True
+            except BlockingIOError:
+                if end is None or monotonic() >= end:
+                    return False
+                sleep(0.2)
+
+    def release(self):
+        """Lets go of it, the file kept open for take()."""
+        if self.f is not None and self.held:
+            fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.held = False
+
+    def close(self):
+        if self.f is not None:
+            self.release()
+            self.f.close()
+            self.f = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+def write(path, text, sync=False, keep_mode=False, private=False, encoding=None):
+    """`text` as the whole of `path`, through a temp file beside it and a rename. sync: the file and its folder synced
+    on disk before this returns (a write someone is told of). keep_mode: the old file's permissions kept. private:
+    only its owner may read it, from its first byte."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o666)
+        with os.fdopen(fd, "w", encoding=encoding) as f:
+            f.write(text)
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+        if keep_mode and os.path.exists(path):
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    if sync:
+        sync_dir(os.path.dirname(path) or ".")
+
+
+def write_json(path, data, sync=False, private=False, **dump):
+    """`data` as JSON, the whole of `path` (write()); `dump`: json.dumps's own options (indent, separators)."""
+    write(path, json.dumps(data, **dump), sync=sync, private=private)
+
+
+def move(src, dst):
+    """`src` renamed over `dst` in one step (a file set aside, a rotation, a staged copy put in place)."""
+    os.replace(src, dst)
+
+
+def sync_dir(d):
+    """A rename or a removal in d on disk (a machine that crashes after it keeps it); a folder that can't be opened or
+    synced is let be."""
+    try:
+        fd = os.open(d, DIR_FLAGS)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 class SaveError(BaseException):

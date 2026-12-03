@@ -27,7 +27,7 @@ import json
 import os
 import statistics
 
-from . import wait_record
+from . import durable, wait_record
 from .base import now, plugin_off, STORE
 
 FOLDER = os.path.join(STORE, ".stall-view")
@@ -105,14 +105,7 @@ def load_history():
 
 def _write(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    try:
-        with open(tmp, "w") as f:
-            json.dump(data, f)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    durable.write_json(path, data)
 
 
 def _ended(key, ep, at, end):

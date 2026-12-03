@@ -19,6 +19,7 @@ from .sessions import refresh_sessions
 from .settings import review_limits, settings_block, task_settings
 from .start_after import show_moved
 from .store import is_task_list, locate, open_store, OtherRepo, quoted, read_list, Store, store_files
+from .task_store import set_archived
 
 
 def cmd_where(args):
@@ -227,11 +228,7 @@ def cmd_archive(args):
         t = s.find(args.id)
         if t["state"] == "running" and any(status_word(k) == "working" for k in workers(s, t)):
             raise Fail(f"{s.name(t)} is working: stop it first (shepherdr-task stop {s.ref(t)}), then archive it.")
-        was = bool(t.get("archived"))
-        if not was:
-            t["archived"], t["archived_by"] = now(), "you"
-            t.pop("unarchived", None)
-            s.dirty = True
+        was = not set_archived(t, "you")
         v = view(s, t)
         # dmalis/shepherdr#706: a queued one waits until it's back, and so does every task after it: said, never silent
         holds = "" if was or t["state"] != "queued" else " It won't start until it's back" + (

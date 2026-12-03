@@ -12,7 +12,6 @@ links are normal: a machine reachable from here may not reach back.
 """
 
 import base64
-import fcntl
 import hashlib
 import json
 import os
@@ -25,6 +24,7 @@ import sys
 import threading
 import time
 
+from . import durable
 from .base import ASK_HOME, OLD_SESSION, SESSION, SHARE, sync_held, bundle, ENTRY, Fail, guard, HOME, hc_json, layout, now, PACKAGE, run, STORE, WHERE
 from .news import NO_AGENT, is_assistant, send_or_hold, typing
 from .agents import front, status_word
@@ -554,14 +554,10 @@ def _load_state():
 def _save_state(update):
     """Merges into .machines.json under its lock (sync runs and the scheduler both write it)."""
     os.makedirs(STORE, exist_ok=True)
-    with open(MACHINES + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with durable.Lock(MACHINES + ".lock"):
         d = _load_state()
         update(d)
-        tmp = f"{MACHINES}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=1)
-        os.replace(tmp, MACHINES)
+        durable.write_json(MACHINES, d, indent=1)
         return d
 
 
@@ -791,17 +787,10 @@ def _spawn(argv, log):
 def _busy(name):
     """True while another run holds this lock (a sync or a reach refresh in progress)."""
     try:
-        f = open(os.path.join(STORE, name), "a")
+        with durable.Lock(os.path.join(STORE, name), wait=0) as lk:
+            return not lk.held
     except OSError:
         return True
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return True
-    fcntl.flock(f, fcntl.LOCK_UN)
-    f.close()
-    return False
 
 
 def machines_pass(report):
@@ -869,10 +858,8 @@ def _net():
 
 def cmd_sync_auto(names):
     """The scheduler's detached sync: one at a time (its lock), only the machines it was given."""
-    lock = open(os.path.join(STORE, ".machines-sync.lock"), "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lock = durable.Lock(os.path.join(STORE, ".machines-sync.lock"), wait=0)  # held to the end
+    if not lock.held:
         return
     r = sync(names)
     for x in r["machines"]:
@@ -1055,24 +1042,16 @@ def probe(depth=REACH_DEPTH, timeout=90, relink=False):
     _name_reached_spaces(graph)
     d = {"at": now(), "graph": graph}
     os.makedirs(STORE, exist_ok=True)
-    tmp = f"{REACH}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, REACH)
+    durable.write_json(REACH, d)
     return d
 
 
 def reach(refresh=False, max_age=REACH_EVERY_MS * 2):
     d = _reach_cache()
     if refresh or not d or now() - d.get("at", 0) > max_age:
-        lock = open(os.path.join(STORE, ".reach.lock"), "a")
-        fcntl.flock(lock, fcntl.LOCK_EX)  # one check at a time; a second waits and reads the first's
-        try:
+        with durable.Lock(os.path.join(STORE, ".reach.lock")):  # one check at a time; a second waits and reads the first's
             d2 = _reach_cache()
             d = d2 if d2 and d2.get("at", 0) > (d or {}).get("at", 0) and not refresh else probe(relink=refresh)
-        finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
-            lock.close()
     return d
 
 
@@ -1169,10 +1148,7 @@ def _found():
 
 def _save_found(d):
     os.makedirs(os.path.dirname(FOUND), exist_ok=True)
-    tmp = f"{FOUND}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, FOUND)
+    durable.write_json(FOUND, d)
 
 
 def _linked():
@@ -1256,10 +1232,8 @@ def find(go=False):
     if wait:
         raise Fail(f"Find machines ran {(FIND_EVERY_MS - wait) // 60000} min ago; try again in {-(-wait // 60000)} min")
     os.makedirs(STORE, exist_ok=True)
-    lock = open(os.path.join(STORE, ".find.lock"), "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lock = durable.Lock(os.path.join(STORE, ".find.lock"), wait=0)
+    if not lock.held:
         lock.close()
         raise Fail("Find machines is already running")
     try:
@@ -1287,7 +1261,6 @@ def find(go=False):
         _save_found(d)
         return {"hosts": out, "last": d, "wait_ms": FIND_EVERY_MS}
     finally:
-        fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
 
 
@@ -1587,10 +1560,7 @@ def _leave(graph, target, text, sender=None):
     item = {"for": machine, "to": address, "from": me, "machine": here.get("name") or "", "at": now(), "text": text,
             "space": _space_of(mine), "task": (mine or {}).get("task"), "reply": bool(mine)}
     name = f"{now()}-{secrets_token()}.json"
-    tmp = os.path.join(OUTBOX, "." + name)
-    with open(tmp, "w") as f:
-        json.dump(item, f)
-    os.replace(tmp, os.path.join(OUTBOX, name))
+    durable.write_json(os.path.join(OUTBOX, name), item)   # its temp file ends .tmp: take_outbox skips it
     return {"to": target, "left": True, "machine": machine, "can_reply": bool(mine), "from": me, "held": False}
 
 
@@ -1637,8 +1607,7 @@ def cmd_outbox(args):
 
 def _awaiting(update=None):
     os.makedirs(STORE, exist_ok=True)
-    with open(AWAITING + ".lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    with durable.Lock(AWAITING + ".lock"):
         try:
             with open(AWAITING) as f:
                 d = json.load(f)
@@ -1647,10 +1616,7 @@ def _awaiting(update=None):
         d = {k: v for k, v in d.items() if isinstance(v, dict) and now() < (v.get("until") or 0)}
         if update:
             update(d)
-            tmp = AWAITING + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(d, f)
-            os.replace(tmp, AWAITING)
+            durable.write_json(AWAITING, d)
         return d
 
 

@@ -17,7 +17,6 @@ with the person's yes.
 One problem is the words of its one line (id_of; key_of for a row an older version wrote); each report of it and what
 happened to it are kept in STATE (friction loop, #94: docs/specs/friction-loop.md)."""
 
-import fcntl
 import hashlib
 import json
 import os
@@ -30,6 +29,7 @@ import sys
 import unicodedata
 from contextlib import contextmanager
 
+from . import durable
 from .base import APP_HOME, ENTRY, Fail, GH, HOME, hc_json, now, own_core_check, run, SHARE, STORE
 from .settings import DEFAULTS, bare, read_settings
 
@@ -196,24 +196,20 @@ def problems():
     declined, filed (later: an older version's, noted to offer once the person is back). Written
     only when something changed; an unreadable record is kept aside, never overwritten as empty."""
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with durable.Lock(STATE + ".lock"):
         try:
             ps = read_problems()
         except Unreadable:
             if not os.path.isfile(STATE):
                 raise Fail(f"Couldn't read the feedback record ({STATE}): nothing changed.")
-            os.replace(STATE, f"{STATE}.bad-{now()}")
+            durable.move(STATE, f"{STATE}.bad-{now()}")
             ps = {}
         before = json.dumps(ps, sort_keys=True)
         yield ps
         if json.dumps(ps, sort_keys=True) == before:
             return
         tidy(ps)
-        tmp = f"{STATE}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump({"problems": ps}, f)
-        os.replace(tmp, STATE)
+        durable.write_json(STATE, {"problems": ps})
 
 
 def sourced(p, space, *fields):

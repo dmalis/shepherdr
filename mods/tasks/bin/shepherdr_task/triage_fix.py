@@ -27,7 +27,6 @@ Every GitHub call goes through triage_gh (the privacy check, the budget gate, th
 
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import io
 import json
@@ -35,6 +34,7 @@ import os
 import re
 import sys
 
+from . import durable
 from .base import Fail, now
 from . import triage as tri
 from . import triage_gh as tgh
@@ -90,8 +90,7 @@ def lock_path(repo):
 def start_lock(repo):
     """The per-repo start lock: one run's checks and reservation at a time."""
     os.makedirs(os.path.dirname(tri.RECORD), exist_ok=True)
-    with open(lock_path(repo), "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    with durable.Lock(lock_path(repo)):
         yield
 
 

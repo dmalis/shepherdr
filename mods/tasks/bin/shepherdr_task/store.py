@@ -1,7 +1,5 @@
 """Where a folder's tasks live (~/.herdr/tasks/<slug>.json) and the locked Store that edits them."""
 
-import errno
-import fcntl
 import hashlib
 import json
 import os
@@ -115,11 +113,7 @@ def lock_path(path):
 
 
 def write_list(path, data):
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, separators=(",", ":"))
-        f.write("\n")
-    os.replace(tmp, path)
+    durable.write(path, json.dumps(data, separators=(",", ":")) + "\n")
 
 
 def move_artifacts(old_folder, old_slug, loc):
@@ -132,8 +126,7 @@ def move_artifacts(old_folder, old_slug, loc):
         return
     with ExitStack() as locks:
         for path in sorted((source, destination)):
-            f = locks.enter_context(open(lock_path(path), "a"))
-            fcntl.flock(f, fcntl.LOCK_EX)
+            locks.enter_context(durable.Lock(lock_path(path)))
         if not os.path.isfile(source):
             return
         old = read_list(source)
@@ -287,21 +280,6 @@ def quoted(title):
     return '"' + (" ".join(str(title or "").split()) or "untitled") + '"'
 
 
-def open_lock(path):
-    """(a list's lock file, writable): opened to write, else, where nothing can be written (a
-    read-only sandbox: a Codex reviewer's, #841), to read (a shared lock still works on it), else
-    None when it doesn't exist yet."""
-    try:
-        return open(path, "a"), True
-    except OSError as e:
-        if e.errno not in (errno.EROFS, errno.EACCES, errno.EPERM):
-            raise
-    try:
-        return open(path), False
-    except OSError:
-        return None, False
-
-
 class OtherRepo(Fail):
     """dmalis/shepherdr#599: the list kept for this folder names another repo (other_repo_words())."""
 
@@ -324,28 +302,8 @@ def queue_progress(path, task_id, progress):
     """A status line kept for the list's next holder (Store.save()), since its lock is held now."""
     d = progress_dir(path)
     os.makedirs(d, exist_ok=True)
-    tmp = os.path.join(d, f".{task_id}.{os.getpid()}.tmp")
-    with open(tmp, "w") as f:
-        json.dump({"id": task_id, "progress": progress}, f)
-        # dmalis/shepherdr#474: on disk before the worker is told it was kept
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, os.path.join(d, f"{task_id}.json"))
-    sync_dir(d)
-
-
-def sync_dir(d):
-    """A rename or a removal in d on disk (a machine that crashes after it keeps it)."""
-    try:
-        fd = os.open(d, os.O_RDONLY)
-    except OSError:
-        return
-    try:
-        os.fsync(fd)
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
+    # dmalis/shepherdr#474: on disk before the worker is told it was kept
+    durable.write(os.path.join(d, f"{task_id}.json"), json.dumps({"id": task_id, "progress": progress}), sync=True)
 
 
 class Store:
@@ -370,20 +328,12 @@ class Store:
             os.makedirs(STORE, exist_ok=True)
         except OSError:
             pass
-        self.lock, can = open_lock(lock_path(self.path))
-        if not can:
-            if self.write and not self.best_effort:
-                if self.lock:
-                    self.lock.close()
-                raise Fail(f"Can't change the task list here: {STORE} is read-only (a sandbox?). Run this outside it.")
-            self.write, self.read_only = False, True
-        # #1130: a read never waits for the lock. Every save replaces the list whole (os.replace), so a read sees the old
-        # list or the new one, never half: a plain read takes no lock, and one that would save what it learns (show,
-        # list) saves only when the lock is free now; else it reads like any other. A change waits, up to `wait`.
-        if self.lock and not self.write:
-            self.lock.close()
-            self.lock = None
-        elif self.lock:
+        # #1130: a read never waits for the lock, nor opens it (a read-only sandbox reads too). Every save replaces the
+        # list whole (a rename), so a read sees the old list or the new one, never half: a plain read takes no lock, and
+        # one that would save what it learns (show, list) saves only when the lock is free now; else it reads like any
+        # other. A change waits, up to `wait`.
+        self.lock = None
+        if self.write:
             self.take_lock()
             self.same_list()
         try:
@@ -404,8 +354,7 @@ class Store:
                 # dmalis/shepherdr#599: only a list that isn't there is new; one that can't be read is never written over
                 raise Fail(f"Can't read {source} ({e.strerror or e}). Fix it first.")
         except BaseException:
-            if self.lock:
-                self.lock.close()
+            self.let_go()
             raise
         d = self.data
         d.setdefault("version", 1)
@@ -446,18 +395,10 @@ class Store:
         for _ in range(3):
             if not self.lock or self.owns():
                 return
-            self.lock.close()
-            self.lock = None
+            self.let_go()
             self.slug, self.path, self.moved = resolve_store(self.loc["folder"])
-            self.lock, can = open_lock(lock_path(self.path))
-            if not can:
-                if self.lock:
-                    self.lock.close()
-                    self.lock = None
-                raise Fail(f"Can't change the task list here: {STORE} is read-only (a sandbox?). Run this outside it.")
             self.take_lock()
-        self.lock.close()
-        self.lock = None
+        self.let_go()
         raise Fail(f"Can't open the task list for {self.loc['folder']}: its name keeps being taken by another folder's "
                    "list. Nothing was changed. Try again.")
 
@@ -470,8 +411,7 @@ class Store:
         except ValueError:
             return True   # said below, as before ("isn't valid JSON")
         except OSError as e:
-            self.lock.close()
-            self.lock = None
+            self.let_go()
             raise Fail(f"Can't read {self.path} ({e.strerror or e}). Fix it first.")
         folder = d.get("folder") if isinstance(d, dict) else None
         if not isinstance(folder, str):
@@ -480,8 +420,7 @@ class Store:
         if folder == self.loc["folder"]:
             why = other_repo_words(self.path, d, pid)
             if why:
-                self.lock.close()
-                self.lock = None
+                self.let_go()
                 raise OtherRepo(why)
             return True
         # the same repo, its old folder gone: its own list, moved with it (folder_store_path())
@@ -492,16 +431,10 @@ class Store:
         if source == self.path:
             self.move_locked(source)
             return
-        lock, can = open_lock(lock_path(source))
-        if not can:
-            if lock:
-                lock.close()
-            raise Fail("Can't move the old task list here: it is read-only.")
-        with lock:
-            flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if self.best_effort else 0)
-            try:
-                fcntl.flock(lock, flags)
-            except BlockingIOError:
+        with durable.Lock(lock_path(source), wait=0 if self.best_effort else None, read_only=True) as lock:
+            if not lock.writable:
+                raise Fail("Can't move the old task list here: it is read-only.")
+            if not lock.held:
                 self.write = False
                 return
             self.move_locked(source)
@@ -520,7 +453,7 @@ class Store:
         if old_folder != folder and any(t.get("worktree") for t in d["tasks"]):
             git(folder, "worktree", "repair")
         if source != self.path:
-            os.replace(source, self.path)
+            durable.move(source, self.path)
         repo = remote_repo(folder)
         d.update(folder=folder, name=self.loc["name"], slug=self.slug,
                  github={"repo": repo, "at": 0})
@@ -539,31 +472,33 @@ class Store:
         return json.dumps(self.data, separators=(",", ":"))
 
     def take_lock(self):
-        try:
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        """The list's lock (durable.Lock), opened and taken: a read that would save what it learns gives up its save
+        when the lock isn't free now or can't be written (a read-only sandbox); a change waits up to `wait`, else is
+        refused (Busy), and is refused where nothing can be written."""
+        self.lock = lk = durable.Lock(lock_path(self.path), wait=0, read_only=True)
+        if not lk.writable:
+            self.let_go()
+            if not self.best_effort:
+                raise Fail(f"Can't change the task list here: {STORE} is read-only (a sandbox?). Run this outside it.")
+            self.write, self.read_only = False, True
             return
-        except BlockingIOError:
-            pass
+        if lk.held:
+            return
         if self.best_effort:
+            self.let_go()
+            self.write = False
+            return
+        if not lk.take(self.wait):
+            self.let_go()
+            raise Busy(f"Not saved: busy, try again. The task list for {self.loc['name']} is busy: another "
+                       f"shepherdr-task has held it for over {self.wait:g} s (the scheduler, or a slow command), so "
+                       "nothing was changed. Try again in a minute.")
+
+    def let_go(self):
+        """The list's lock let go and closed (none held: nothing to do)."""
+        if self.lock:
             self.lock.close()
-            self.lock, self.write = None, False
-            return
-        if self.wait is None:
-            fcntl.flock(self.lock, fcntl.LOCK_EX)
-            return
-        end = time.time() + self.wait
-        while True:
-            try:
-                fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return
-            except BlockingIOError:
-                if time.time() >= end:
-                    self.lock.close()
-                    self.lock = None
-                    raise Busy(f"Not saved: busy, try again. The task list for {self.loc['name']} is busy: another "
-                               f"shepherdr-task has held it for over {self.wait:g} s (the scheduler, or a slow command), so "
-                               "nothing was changed. Try again in a minute.")
-                time.sleep(0.2)
+            self.lock = None
 
     def take_progress(self):
         """#1490: the status lines queued while the list was busy (queue_progress()), on their tasks: a newer one
@@ -726,11 +661,11 @@ class Store:
         had, pid = os.path.exists(self.path), self.data.get("project_id")
         if self.holding:
             durable.let_go(True)   # what it said so far is confirmed now; what runs meanwhile says its own
-        fcntl.flock(self.lock, fcntl.LOCK_UN)
+        self.lock.release()
         try:
             yield
         finally:
-            fcntl.flock(self.lock, fcntl.LOCK_EX)
+            self.lock.take()
             if self.holding:
                 durable.hold()
             why, fresh, gone = None, None, False
@@ -783,9 +718,7 @@ class Store:
             said = False
             raise
         finally:
-            if self.lock:
-                fcntl.flock(self.lock, fcntl.LOCK_UN)
-                self.lock.close()
+            self.let_go()
             if self.holding:
                 # dmalis/shepherdr#599: what the command said is said now, after its last list's save, or never
                 self.holding = False
@@ -883,7 +816,7 @@ class Store:
                         if sid:
                             a["session"], a["log"] = sid, log
                     t["agents"].append(a)
-            os.replace(p, p + ".migrated")
+            durable.move(p, p + ".migrated")
             self.dirty = True
 
 

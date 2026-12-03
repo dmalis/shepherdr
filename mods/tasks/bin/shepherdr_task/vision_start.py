@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import time
 
+from . import durable
 from .base import STORE
 from . import vision
 
@@ -179,7 +180,7 @@ def copy_for(folder, text, sha):
     tmp = f"{p}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         f.write(text)
-    os.replace(tmp, p)
+    durable.move(tmp, p)
     for old in glob.glob(os.path.join(FILES, f"{key}-*.md")):
         try:
             if old != p and time.time() - os.path.getmtime(old) > KEEP_S:

@@ -22,7 +22,6 @@ Every GitHub call goes through triage_gh.call (the privacy check, the budget gat
 
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import json
 import os
@@ -31,6 +30,7 @@ import shlex
 import sys
 import time
 
+from . import durable
 from .base import Fail, git, hc_json, now, plugin_off, run, STORE
 from .settings import bare, read_settings
 from . import feedback as fbm, triage_gh as tgh
@@ -191,8 +191,7 @@ def record():
     """Triage's record under its lock; written only when it changed, whole, owner-only. An unreadable record is never
     overwritten: Fail."""
     os.makedirs(os.path.dirname(RECORD), exist_ok=True)
-    with open(RECORD + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with durable.Lock(RECORD + ".lock"):
         try:
             d = record_read()
         except Unreadable as e:
@@ -201,11 +200,7 @@ def record():
         yield d
         if json.dumps(d, sort_keys=True) == before:
             return
-        tmp = f"{RECORD}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(d, f)
-        os.replace(tmp, RECORD)
+        durable.write_json(RECORD, d, private=True)
 
 
 def repo_rec(d, repo):

@@ -266,11 +266,6 @@ class SaveMeanwhile(unittest.TestCase):
     step takes the lock and is read again under it; the second waits for the lock and adds to the renamed list."""
     setUp, cli, run_it = Move.setUp, Move.cli, Move.run_it
 
-    def test_the_lock_is_the_stores(self):
-        from shepherdr_task import store
-        path = os.path.join(self.store, "dev-x.json")
-        self.assertEqual(rename._list_lock(path), store.lock_path(path))
-
     def save_meanwhile(self, at):
         from shepherdr_task import store
         path = os.path.join(self.store, "dev-x.json")

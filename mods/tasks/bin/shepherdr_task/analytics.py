@@ -19,6 +19,7 @@ import re
 import shutil
 import time
 
+from . import durable
 from .base import WHERE
 
 KEEP_DAYS = 90
@@ -175,10 +176,7 @@ def fold(day_path, rollup_path):
                 sums[f"{e}.{k}"] = sums.get(f"{e}.{k}", 0) + v
     r.setdefault("days", [])
     r["days"] = sorted(set(r["days"]) | {os.path.basename(day_path)[:10]})
-    tmp = rollup_path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(r, f, separators=(",", ":"))
-    os.replace(tmp, rollup_path)
+    durable.write_json(rollup_path, r, separators=(",", ":"))
     os.remove(day_path)
 
 

@@ -18,7 +18,6 @@
 
 Nothing here retries: a call that didn't go out is the caller's to try on its next pass."""
 
-import fcntl
 import json
 import os
 import re
@@ -26,7 +25,7 @@ import subprocess
 import tempfile
 import time
 
-from . import ghbudget
+from . import durable, ghbudget
 from . import triage_public as public
 from .base import GH, now, STORE, json_dict
 
@@ -64,10 +63,7 @@ def _read():
 
 def _write(d):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, STATE)
+    durable.write_json(STATE, d)
 
 
 class _state:
@@ -75,8 +71,7 @@ class _state:
 
     def __enter__(self):
         os.makedirs(os.path.dirname(STATE), exist_ok=True)
-        self._f = open(STATE + ".rw", "a")
-        fcntl.flock(self._f, fcntl.LOCK_EX)
+        self._f = durable.Lock(STATE + ".rw")
         self.d = _read()
         return self.d
 
@@ -153,8 +148,7 @@ def call(args, *, repo, text=None, body=None, write=False, create=False, yes=Fal
     try:
         if write:
             os.makedirs(os.path.dirname(LOCK), exist_ok=True)
-            lock = open(LOCK, "a")
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            lock = durable.Lock(LOCK)
             d = _read()
             if create and bulk and bulk_left(d, repo) <= 0:
                 return Result(False, why="pace", err=f"The batch's pace: at most {BULK_HOUR} new issues an hour")

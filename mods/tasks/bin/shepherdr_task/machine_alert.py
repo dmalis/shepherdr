@@ -12,12 +12,12 @@ that never buzzes (service/push.ts agentAlerts: the bell only).
 A tool that still writes shepherdr.alert on the scheduler's terminal itself keeps working; the docs name only this
 command."""
 
-import fcntl
 import hashlib
 import json
 import os
 import socket
 
+from . import durable
 from .base import Fail, now, run, STORE
 from .output import say
 from .scheduler import SCHEDULER, ensure_scheduler
@@ -63,10 +63,7 @@ def held():
 
 def _keep(alerts):
     os.makedirs(STORE, exist_ok=True)
-    tmp = f"{_file()}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(alerts, f, ensure_ascii=False)
-    os.replace(tmp, _file())
+    durable.write_json(_file(), alerts, ensure_ascii=False)
 
 
 def _show(alerts):
@@ -87,23 +84,15 @@ def ident(title):
     return "m" + hashlib.sha1(f"{socket.gethostname()}\0{title}".encode()).hexdigest()[:12]
 
 
-class _Locked:
+def _locked():
     """One change at a time (two timers firing at once)."""
-    def __enter__(self):
-        os.makedirs(STORE, exist_ok=True)
-        self.f = open(os.path.join(STORE, ".machine-alerts.lock"), "a")
-        fcntl.flock(self.f, fcntl.LOCK_EX)
-        return self
-
-    def __exit__(self, *exc):
-        fcntl.flock(self.f, fcntl.LOCK_UN)
-        self.f.close()
+    return durable.Lock(os.path.join(STORE, ".machine-alerts.lock"))
 
 
 def raise_alert(args, title, body):
     """Sets (or updates) this machine's alert titled `title` in the bell."""
     own_user()
-    with _Locked():
+    with _locked():
         alerts = held()
         was = next((a for a in alerts if a["title"] == title), None)
         if was and was.get("body") == body:
@@ -130,7 +119,7 @@ def raise_alert(args, title, body):
 def settle(args, title):
     """--settled "<title>": this machine's alert with that title cleared (its bell row says Resolved); others stay."""
     own_user()
-    with _Locked():
+    with _locked():
         alerts = held()
         was = next((a for a in alerts if a["title"] == title), None)
         if not was:

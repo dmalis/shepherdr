@@ -3,6 +3,7 @@
 import os
 import re
 
+from . import durable
 from .reply_note import WHEN
 from .settings import OLD_INSTRUCTIONS, TEMPLATES, template_name
 from .wait_words import worker_rule  # #584: the one wait, in the same words everywhere
@@ -467,10 +468,7 @@ def instructions(role):
     if text is None or new.strip() != text.strip():
         try:
             os.makedirs(TEMPLATES, exist_ok=True)
-            tmp = os.path.join(TEMPLATES, f".{template_name(role)}.md.tmp")
-            with open(tmp, "w") as f:
-                f.write(new)
-            os.replace(tmp, path)
+            durable.write(path, new)
         except OSError:
             pass
     return body.strip()

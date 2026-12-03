@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import time
 
+from . import durable
 from .base import WHERE
 
 CACHE = os.environ.get("SHEPHERDR_TASK_SANDBOX_CACHE") or os.path.join(WHERE.roots["state"], "codex-sandbox.json")
@@ -109,10 +110,7 @@ def check(fresh=False):
         return broken
     try:
         os.makedirs(os.path.dirname(CACHE), exist_ok=True)
-        tmp = CACHE + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump({"key": key, "at": time.time(), "broken": broken}, f)
-        os.replace(tmp, CACHE)
+        durable.write_json(CACHE, {"key": key, "at": time.time(), "broken": broken})
     except OSError:
         pass
     return broken

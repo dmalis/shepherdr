@@ -9,12 +9,13 @@ and returns with the answer (or how it closed). Reads the task lists and its own
 hc get, never presses anything."""
 
 import contextlib
-import fcntl
 import json
 import os
 import re
 import sys
 import time
+
+from . import durable
 
 KEEP_MS = 7 * 24 * 3600000  # a record this old is dropped
 ASK_ID = re.compile(r"[0-9a-f]{16}")   # asks.cmd_ask: secrets.token_hex(8)
@@ -38,8 +39,7 @@ def record(now=None):
     """The record under its lock (the news pass and the held queue's pass may both write it)."""
     p = record_path()
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with durable.Lock(p + ".lock"):
         try:
             with open(p) as f:
                 rec = json.load(f)
@@ -52,10 +52,7 @@ def record(now=None):
         now = int(time.time() * 1000) if now is None else now
         rec["told"] = {k: at for k, at in rec["told"].items() if isinstance(at, (int, float)) and now - at < KEEP_MS}
         rec["pending"] = {k: v for k, v in rec["pending"].items() if isinstance(v, dict) and now - (v.get("at") or 0) < KEEP_MS}
-        tmp = p + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(rec, f)
-        os.replace(tmp, p)
+        durable.write_json(p, rec)
 
 
 def ids_in(text):

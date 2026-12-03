@@ -137,10 +137,8 @@ def stop_note(kind, **fields):
         except OSError:
             lines = []
         lines = lines[-(STOP_LOG_LINES - 1):] + [json.dumps({"at": now(), "kind": kind, **fields}, ensure_ascii=False) + "\n"]
-        tmp = f"{STOP_LOG}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            f.writelines(lines)
-        os.replace(tmp, STOP_LOG)
+        from . import durable   # here, not at the top: base stays importable beside layout alone (test_flow's clock tree)
+        durable.write(STOP_LOG, "".join(lines))
     except Exception:  # noqa: BLE001 - a log line never stops the agent work it records
         pass
 

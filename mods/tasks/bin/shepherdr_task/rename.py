@@ -34,7 +34,6 @@ Standalone on purpose (like layout.py): the installer imports it from the source
 in core/legacy-names.js (reading old session logs) and in the changelog only: test/test_repo.py checks that."""
 
 import datetime
-import fcntl
 import glob
 import json
 import os
@@ -43,7 +42,9 @@ import shutil
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import nullcontext
+
+from . import durable
 
 TOOLS = ("task", "artifact", "secret", "browser", "desktop", "mcp")
 OLD = "herdr"                 # the old prefix: herdr-<tool>, herdr.<label>, <herdr-<tag>>, HERDR_<VAR>
@@ -206,33 +207,6 @@ def _read(path):
         return None
 
 
-def _write(path, text):
-    tmp = f"{path}.{NEW}-new.{os.getpid()}"
-    st = os.stat(path) if os.path.exists(path) else None
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
-    if st:
-        os.chmod(tmp, st.st_mode & 0o7777)
-    os.replace(tmp, path)
-
-
-@contextmanager
-def _held(path, lock):
-    """dmalis/shepherdr#734: `path` under the lock its writers take (`lock`), so a save confirmed meanwhile is read
-    again here, never written over: they wait while this reads, changes and writes it."""
-    with open(lock, "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
-
-
-def _list_lock(path):
-    """The task store's own lock for one of its lists (store.lock_path)."""
-    return os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".lock")
-
-
 def _rewrite(c, path, what, lock=None):
     """The old names in one text file in today's words (backed up first). -> whether it changed. `lock`: the lock
     its writers take, held from the read to the write (#734)."""
@@ -240,19 +214,14 @@ def _rewrite(c, path, what, lock=None):
     if text is None or not old_in(text):
         return False
     if not c.dry:
-        with _held(path, lock) if lock else _nothing():
+        with durable.Lock(lock) if lock else nullcontext():
             text = _read(path)   # again, under the lock
             if text is None or not old_in(text):
                 return False
             c.backup(path)
-            _write(path, modern(text))
+            durable.write(path, modern(text), keep_mode=True, encoding="utf-8")
     c.did(f"{what}: old names rewritten in {_short(c, path)}")
     return True
-
-
-@contextmanager
-def _nothing():
-    yield
 
 
 def _short(c, path):
@@ -434,7 +403,8 @@ def step_store(c):
         if c.dry:
             _store_marks(c, name, text)
             continue
-        with _held(path, _list_lock(path)):   # #734: read again and written under the list's own lock
+        from .store import lock_path
+        with durable.Lock(lock_path(path)):   # #734: read again and written under the list's own lock
             _store_marks(c, name, _read(path), path)
 
 
@@ -467,7 +437,6 @@ def _save_list(c, name, path, d):
     """#734: a task list saved the store's way (store.Open.commit): the next revision and a new operation id, written
     through a synced temp file and confirmed on disk (durable.replace). -> whether it was confirmed."""
     import uuid
-    from . import durable
     rev = d.get("revision")
     d["revision"] = (rev if type(rev) is int and rev > 0 else 0) + 1
     d["operation_id"] = uuid.uuid4().hex
@@ -595,7 +564,8 @@ def step_mcp(c, folders=()):
             if text and re.search(r"[\"'/]" + OLD + r"-mcp[\"']", text):
                 if not c.dry:
                     c.backup(path)
-                    _write(path, re.sub(r"([\"'/])" + OLD + r"-mcp([\"'])", r"\1" + NEW + r"-mcp\2", text))
+                    durable.write(path, re.sub(r"([\"'/])" + OLD + r"-mcp([\"'])", r"\1" + NEW + r"-mcp\2", text),
+                                  keep_mode=True, encoding="utf-8")
                 c.did(f"{_short(c, path)}: its MCP servers now go behind {NEW}-mcp (commit that change in that repo)")
 
 
@@ -751,13 +721,7 @@ def _save_registrations(c, change, path=None):
     except (OSError, ValueError):
         had = []
     rows = change(had if isinstance(had, list) else [])
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # owner-only from its first byte
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(json.dumps(rows, indent=2) + "\n")
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    durable.write(path, json.dumps(rows, indent=2) + "\n", sync=True, private=True, encoding="utf-8")
 
 
 def restore_old_labels(home=None, state=None, hc=True, env=None, session=None):
@@ -874,9 +838,7 @@ def _journal(c, res):
         j["changed_at"] = res["at"]
     if not res["waiting"] and not res["left"]:
         j.setdefault("done", res["at"])
-    with open(path + ".tmp", "w") as f:
-        json.dump(j, f, indent=2)
-    os.replace(path + ".tmp", path)
+    durable.write_json(path, j, indent=2)
     if res["changed"] or res["left"]:
         with open(os.path.join(c.state, "rename.log"), "a") as f:
             at = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -929,12 +891,8 @@ def ensure(home=None, first_only=False, every_s=60):
             return None
         if not pending(home):
             return None
-        import fcntl
-        os.makedirs(c.state, exist_ok=True)
-        with open(os.path.join(c.state, "rename.lock"), "a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
+        with durable.Lock(os.path.join(c.state, "rename.lock"), wait=0) as lock:
+            if not lock.held:
                 return None   # another shepherdr-task (or the installer) is moving it now
             return migrate(home)
     except Exception:   # anything: the next run tries again, and `shepherdr doctor` says what's left
@@ -1054,7 +1012,7 @@ def _try(c, tried, who):
     path = os.path.join(c.state, "rename.json")
     j = _state_json(path)
     j["tried"] = sorted(tried)
-    _write(path, json.dumps(j, indent=2) + "\n")
+    durable.write(path, json.dumps(j, indent=2) + "\n", keep_mode=True, encoding="utf-8")
 
 
 def restart_assistant_resumed(c, k, why=None):

@@ -36,7 +36,8 @@ class ReadOnlyStore(unittest.TestCase):
                 if any(c in mode for c in "wax+"):
                     raise OSError(errno.EROFS, "Read-only file system", path)
                 return real(path, mode, *a, **k)
-            with mock.patch.object(store, "open", ro, create=True):
+            # the list is read in the store, its lock opened in durable (layer 5's one lock)
+            with mock.patch.object(store, "open", ro, create=True), mock.patch.object(store.durable, "open", ro, create=True):
                 for write in ("try", False):
                     with store.Store(loc, write=write) as s:
                         self.assertEqual([t["id"] for t in s.data["tasks"]], [1])

@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-from . import layout
+from . import durable, layout
 from .base import Fail
 from . import channel_core
 from .self_update import finish, TIMEOUT_S
@@ -59,11 +59,7 @@ def _json(p):
 
 def _write(p, data):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + f".tmp-{os.getpid()}"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=1, sort_keys=True)
-        f.write("\n")
-    os.replace(tmp, p)
+    durable.write(p, json.dumps(data, indent=1, sort_keys=True) + "\n")
 
 
 # ---- Stable's store, read only -------------------------------------------------------------------

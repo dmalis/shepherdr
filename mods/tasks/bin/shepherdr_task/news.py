@@ -1,6 +1,5 @@
 """News: what changed in a space's tasks, told to its Assistant."""
 
-import fcntl
 import html
 import json
 import os
@@ -10,6 +9,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 
+from . import durable
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
@@ -948,10 +948,7 @@ _held_open = []  # the HELD this process has open under its lock: a hold() from 
 
 
 def _save_news(state):
-    tmp = f"{NEWS}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, NEWS)
+    durable.write_json(NEWS, state)
 
 
 @contextmanager
@@ -961,8 +958,7 @@ def held_messages():
         yield _held_open[-1]
         return
     os.makedirs(STORE, exist_ok=True)
-    with open(HELD + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with durable.Lock(HELD + ".lock"):
         try:
             with open(HELD) as f:
                 held = json.load(f)
@@ -984,10 +980,7 @@ def held_messages():
 
 
 def _save_held(held):
-    tmp = f"{HELD}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(held, f)
-    os.replace(tmp, HELD)
+    durable.write_json(HELD, held)
 
 
 def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task=None):

@@ -7,10 +7,9 @@ held: still in the held list, or taken out for an agent that is starting with it
 neither, so it was dropped (kept too long, or its agent ended) or was never held here: the page says Not sent, with
 Retry. A sent mark is kept a while (KEEP_MS), long past any page's asking."""
 
-import fcntl
-import json
 import os
 
+from . import durable
 from .base import now, STORE, json_dict
 
 SENT = os.path.join(STORE, ".held-sent.json")  # {mark: when it went}
@@ -32,15 +31,11 @@ def _change(path, keep_ms, add=(), drop=()):
     if not add and not drop:
         return
     os.makedirs(STORE, exist_ok=True)
-    with open(path + ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with durable.Lock(path + ".lock"):
         t = now()
         got = {m: at for m, at in _read(path).items() if isinstance(at, (int, float)) and t - at < keep_ms and m not in drop}
         got.update({m: t for m in add})
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(got, f)
-        os.replace(tmp, path)
+        durable.write_json(path, got)
 
 
 def going(items):

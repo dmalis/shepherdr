@@ -11,7 +11,7 @@ import os
 import time
 
 from .base import now, run, json_dict
-from . import github
+from . import durable, github
 
 LIMIT = "GitHub's request limit"   # the words every wait for it starts with (merge_waits())
 LOOK_EVERY = 5 * 60000              # how often the REST budget is read while Herdr reads GitHub (rate_limit is free)
@@ -35,10 +35,7 @@ def write(d):
     p = path()
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        tmp = f"{p}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f)
-        os.replace(tmp, p)
+        durable.write_json(p, d)
     except OSError:
         pass  # a read-only store: no budget kept, every call goes as before
 
