@@ -109,6 +109,10 @@ test("Dismiss closes a question, a permission or a plan without an answer, and s
 
 // The web served from another machine than the agent's: its asks wait in its own machine's data/chat-asks, read and
 // answered through herdr-core's link (machine.exec there; here a sh on a second throwaway home).
+// A test that answers there has this limit of its own: that side is a real sh (ANSWER) that syncs to disk before it goes
+// on, and a sync(1) that flushes the whole disk for one file (uutils') takes seconds on a busy one.
+const REAL_SYNCS = 30_000;
+
 test("another machine's ask: a card here, answered there", async () => {
   const there = mkdtempSync(join(tmpdir(), "shep-asks-m3-"));
   const td = join(there, "data", "chat-asks");
@@ -143,7 +147,7 @@ test("another machine's ask: a card here, answered there", async () => {
   expect(readFileSync(join(td, "end", "t12.1700000000.7"), "utf8")).toBe("Allowed on the web\n");
   expect(asks.of("m3/t12").length).toBe(0);
   expect(asks.endsOf("m3/t12")[0]).toMatchObject({ how: "Allowed on the web" });
-});
+}, REAL_SYNCS);
 
 test("another machine's ask answered there first: it closes here with how", async () => {
   const there = mkdtempSync(join(tmpdir(), "shep-asks-m4-"));
@@ -336,11 +340,6 @@ test("dmalis/shepherdr#670's review: an Allow not taken in time, then a Deny tak
   expect(readFileSync(join(dir, "end", id), "utf8")).toBe("Denied on the web\n");
   expect(asks.endsOf("t76").at(-1)?.how).toBe("Denied on the web");
 });
-
-// A limit of their own for the next test and the one after it: the other machine's side is a real sh (ANSWER) that
-// syncs to disk before it goes on, and a sync(1) that flushes the whole disk for one file (uutils') takes seconds on a
-// busy one.
-const REAL_SYNCS = 30_000;
 
 test("dmalis/shepherdr#670's review: two picks on another machine at once: only the one its hook took counts", async () => {
   const there = mkdtempSync(join(tmpdir(), "shep-asks-m6-"));
