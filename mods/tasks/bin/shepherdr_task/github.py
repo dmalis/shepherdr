@@ -1718,8 +1718,7 @@ def _cwds():
             name = st[st.index("(") + 1:st.rindex(")")]
             out.append((int(n), int(st[st.rindex(")") + 2:].split()[1]), name, cwd))
         return out
-    lsof = lsof_path()
-    if not lsof:
+    if not (lsof := lsof_path()):
         return out
     parent = {}
     for line in run(["ps", "-axo", "pid=,ppid=,comm="]).stdout.splitlines():

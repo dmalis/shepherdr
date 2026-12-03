@@ -524,8 +524,8 @@ def shell_scripts():
 
 class LsofNeverByNameAlone(unittest.TestCase):
     """GitHub #948: on a Mac herdr-core's PATH can lack /usr/sbin, where lsof is, so a bare lsof finds nothing and says
-    nothing. Shipped code runs core/chat-log.js's "$lsof" (shell, its LSOF) or shepherdr_task.base.lsof_path (Python);
-    any other line that names the program also names /usr/sbin/lsof."""
+    nothing. Shipped code gets it from shepherdr_task.base.lsof_path (Python), else the line that names the program also
+    names /usr/sbin/lsof (shell: "$(command -v lsof || echo /usr/sbin/lsof)")."""
 
     NAMED = re.compile(r"""(["'`])lsof\1""")                       # ["lsof", …], which("lsof")
     RUN = re.compile(r"(?<![\w$/.-])lsof\s+-|(?:\$\(|[|;&]|^)\s*lsof\s+[\"'$]")   # lsof -p …, $(lsof "$f")
@@ -549,7 +549,7 @@ class LsofNeverByNameAlone(unittest.TestCase):
         for line in ('      f=$(lsof -p "$p" -Fn 2>/dev/null)', '    lsof -n -p "$pids" -Fpn', '    if not shutil.which("lsof"):',
                      '    run(["lsof", "-p", p, "-Fn"])', "exec(`lsof -iTCP`)", 'x=$(lsof "$file")'):
             self.assertTrue(self.bare(line), line)
-        for line in ('      f=$("$lsof" -p "$p" -Fn)', "command -v lsof >/dev/null 2>&1 || lsof=/usr/sbin/lsof",
+        for line in ('      f=$("$(command -v lsof || echo /usr/sbin/lsof)" -p "$p" -Fn)', '    lsof = lsof_path()',
                      'return shutil.which("lsof") or shutil.which("/usr/sbin/lsof")', "// lsof -F's sockets",
                      'say("lsof didn\'t see the connection either")'):
             self.assertFalse(self.bare(line), line)

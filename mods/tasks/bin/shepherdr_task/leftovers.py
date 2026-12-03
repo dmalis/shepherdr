@@ -285,11 +285,8 @@ def ports_of(pids):
             except OSError:
                 pass
         return out
-    lsof = lsof_path()
-    if not lsof:
-        return set()
     try:
-        text = subprocess.run([lsof, "-nP", "-a", "-p", ",".join(map(str, pids)), "-iTCP", "-sTCP:LISTEN", "-Fn"],
+        text = subprocess.run([lsof_path() or "/usr/sbin/lsof", "-nP", "-a", "-p", ",".join(map(str, pids)), "-iTCP", "-sTCP:LISTEN", "-Fn"],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, timeout=20).stdout
     except (OSError, subprocess.SubprocessError):
         return set()
