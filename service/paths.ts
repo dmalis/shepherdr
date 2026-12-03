@@ -85,6 +85,13 @@ function readChannel(env: Record<string, string | undefined> = process.env) {
 }
 export const CHANNEL = readChannel();
 export { readChannel };
+// layout.py CHANNELS "root": where a channel's root is under ~, so Stable can tell a channel is installed beside it
+const CHANNEL_ROOTS: Record<string, string> = { insiders: join(".local", "share", "shepherdr-insiders") };
+/** dmalis/shepherdr#848 phase 2: whether that channel is installed on this home (its root's marker names it) */
+export function channelHere(name: string, home = HOME): boolean {
+  if (!CHANNEL_ROOTS[name]) return false;
+  try { return JSON.parse(readFileSync(join(home, CHANNEL_ROOTS[name], "channel.json"), "utf8"))?.channel === name; } catch { return false; }
+}
 /** This channel's home folder: its Everything space's, and for a channel the only folder it takes work in
  *  (channel.ts outsideWork; shepherdr_task layout.work_home). Stable's is ~. */
 export const WORK_HOME = CHANNEL.root ? join(HOME, WORK_HOMES[CHANNEL.name]) : HOME;

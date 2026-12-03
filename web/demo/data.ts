@@ -725,11 +725,13 @@ const waitingOnDay = (s: Snapshot): Snapshot => {
   }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' = 'normal'): Snapshot {
   if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'waitingon') return waitingOnDay(snapshot('normal'))  // #965
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
+  // #848 phase 2: Stable with Insiders beside it, the developer having lowered the hours: Settings › About's two rows
+  if (mode === 'stablemoves') return { ...snapshot('normal'), stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default' } }
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
   if (mode === 'landinggroup') return landingGroup(landingDay(snapshot('normal'), true))  // #883's follow-up
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756

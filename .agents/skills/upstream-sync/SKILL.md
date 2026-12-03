@@ -273,6 +273,26 @@ your own.
 hold: tell the person with `shepherdr-task alert "<what, a few words>" --body "<why>"`, add it to the open `pipeline`
 issue in fixed words unless it already says so, then step 7.
 
+## Moving Stable
+
+Stable moves only by a run of its own, never by "Install each merge" (docs/specs/channels.md, "Phase 2"), and every
+such run needs the developer's yes for that one run. The run is Stable's install step (no `--channel`):
+- **Up to an Insiders tag:** `tools/install-merged --run <key> --folder <space> --promote <insiders-tag> --e2e <the
+  end-to-end run's out folder on that tag's commit>`. Promote's gates hold it in words (`held`, gate
+  `promote-gates`): Insiders' healthy hours on that commit (`channels.promote_hours`, 48 unless the developer set
+  less) and, while `channels.promote_e2e` is on, a report of the runner's whole run on that commit with every setup
+  passed. Hold it ([Held](#held), `--blocker main-promote`) and tell the Assistant what is missing; never lower a gate
+  yourself.
+- **Back:** `tools/install-merged --run <key> --folder <space> --back` takes Stable to the install before its last
+  promote, its task records kept by the fenced down steps.
+- **Main's tip** (the one-time "Move Stable up to main"): the same run without either flag. Once Insiders is
+  installed, its settle needs the developer's yes for `main`, and installs the commit that yes named.
+- **The developer's yes:** a `held` with gate `developer-yes` names it: `tools/pipeline allow-stable
+  <insiders-tag|main|back>`, run by the developer from a checkout of main in a terminal of their own outside Herdr. It
+  refuses an agent's terminal: never run it, and never ask the person to paste its output. Hold the run
+  (`--blocker main-permission`), tell the Assistant the exact command, and end; the run is started again once they
+  have given it.
+
 ## Schedules
 
 - "Install each merge" runs each time a task in this space is merged: our own merges merge right away, without

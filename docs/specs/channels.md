@@ -14,7 +14,8 @@ gets the same, in two phases:
   `layout.py`. Insiders is a second install under its own root, on the Linux dev machine, running only the notes test
   project, and it takes every merge. **Stable is frozen at its install tag** and keeps running its old code: Insiders
   needs nothing from Stable's side. Same `HOME`, same sign-ins, no isolation layer.
-- **Phase 2, later** (one paragraph at the end): projects moving between channels, promote and rollback across them.
+- **Phase 2** (its section at the end): part 1, built, moves Stable up by promote and back, on the developer's yes
+  for each run; part 2, later, moves projects between channels.
 
 ## Words
 
@@ -399,13 +400,91 @@ throwaway sessions, free ports), then the switch-over's step 7:
   `Site` from the root, the upstream-sync skill's install part, `test/tools/test_install.py`. AGENTS.md's line on the Insiders session.
 - `web/plugins/channel/`: the chip, the About row, the other channel's notice.
 
-## Phase 2: projects move, Stable moves up (its own design, later)
+## Phase 2: projects move, Stable moves up
 
-After the foundation's storage layer lands (#850), a second design covers what phase 1 leaves out: moving
-shepherdr-dev and other projects between channels (drain, then switch, their history kept), promoting Stable at the
-rebuild's checkpoints after Insiders ran the tag healthily and the end-to-end run passed, rollback per channel across
-layouts, Insiders on the tailnet, the Mac and other machines, and asks between Assistants on different channels. It
-builds on phase 1's one root and changes none of it.
+It builds on phase 1's one root and changes none of it. Two parts:
+- **Part 1, built:** Stable moves up by promote, goes back across channels, and takes the developer's yes for each run.
+- **Part 2, later** (named on #848): moving projects between channels (shepherdr-dev and others: drain, then switch,
+  their chats, tasks, open questions, schedules and settings carried over, resuming after a crash), the Mac and other
+  machines with the check of the exact tag on the real pair, Insiders on the tailnet, a browser page for Insiders, and
+  asks between Assistants on different channels.
+
+### Words
+
+- **Promote:** Stable installs an exact Insiders install tag (`insiders-<version>-<n>`), never main's tip.
+- **Back:** Stable returns to the install it ran before its last promote.
+- **The developer's yes for Stable:** one use, for one run, given only from a terminal of the developer's own.
+- **Moving Stable up** (Settings › About, on Stable with Insiders beside it): the two gates' values and their sources.
+
+### Part 1: promote
+
+- **A run moves Stable up:** a schedule run on Stable (Run now only; the one-time "Move Stable up to main" schedule's
+  kind), its brief: `tools/install-merged --run <key> --folder <space> --promote <insiders-tag> --e2e <out folder>`, no
+  `--channel`. The walk calls `tools/pipeline promote <tag>` in `settle`'s place; everything after it is Stable's
+  install step as for any install: install, health (its own `ours-*` tag on that commit), the rollback to the baseline
+  with its down steps on a failed health, "Live since" on the issues it brought, finish.
+- **`promote` pins the tag's commit** (phase settled, path `promote`), refused in words with nothing written until:
+  1. the tag is on the fork and its commit on main;
+  2. Stable's quarantine doesn't list it, and Stable doesn't run it already (then: nothing);
+  3. **Insiders' healthy hours:** Insiders ran that exact commit healthily for at least `channels.promote_hours`
+     (default 48): from its healthy install in Insiders' own record to the next install begun there (a newer merge
+     starts the hours again, as rebuild.md says), or now while Insiders still runs it. A commit Insiders quarantined,
+     or a broken Insiders, has none;
+  4. **the end-to-end run,** while `channels.promote_e2e` is on (default): the runner's report (`--e2e <out folder>`)
+     names that commit with nothing uncommitted, and every setup the runner has at that commit passed or ended at the
+     developer's Accept, answer or step, as those setups are meant to. Not run, UNPROVEN, stopped on a prompt or
+     failed is no pass;
+  5. **the developer's yes** for that tag, taken (marked used by this run) only once every gate holds.
+- **The gates are switches** (web/shared/settings-schema.json, group "Moving Stable up", Everywhere only), read by
+  the install step through the effective-settings module, with their source: a refusal names the setting, its value
+  and where it comes from ("of the 48 that Moving Stable up asks (channels.promote_hours, the default)"). A settings
+  file that can't be trusted holds the promote: it never passes on defaults. The developer lowers them by asking their
+  Assistant; Settings › About shows both, read only, on Stable while Insiders is installed beside it.
+- **Its record:** every promote is kept in Stable's sync state (`promotions`): the tag, its commit, the run, the yes,
+  what each gate found, the install it left (`from`: commit, version, tag) and its outcome. A back marks it, never
+  removes it.
+
+### Part 1: back
+
+- `tools/install-merged --run <key> --folder <space> --back` calls `tools/pipeline back`: with the developer's yes for
+  a back, Stable returns to the `from` of its last promote, while Stable still runs that promote's commit (else
+  refused, nothing moved). It is `recover`'s path aimed at that commit, plus the rollback's fenced down steps before
+  the checkout: the task store goes to that tag's layout, counted by the older tag's own reader, so the records
+  written since the promote are kept. Health on it, then it is the baseline; the tag it left is quarantined on Stable
+  ("the developer took Stable back"), so no later promote takes it again.
+- A back that dies on the way resumes as a back (`--back` again: preflight's `rolling-back`).
+
+### Part 1: the developer's yes
+
+- `tools/pipeline allow-stable <insiders-tag|main|back>`, from a checkout of main, in a terminal of the developer's own
+  outside Herdr. Refused by process ancestry (`shepherdr_task/caller.py`, as `shepherdr insiders allow`): an agent's
+  CLI or herdr-core above it, an agent's terminal variables, or ancestry that can't be read (fails closed). Nothing
+  is written then. The Assistant never runs it and never words it as something it could.
+- It records one yes in Stable's sync state, naming the tag and its commit (`main`: main's tip as it is then), and
+  replaces an earlier unused one. The run that pins its candidate takes it; that run may take it again on a resume, no
+  other run can.
+- A run without it is held (kind permission, gate `developer-yes`) with the exact command.
+- **Stable's settle of main's tip** (the install step without `--channel`), once Insiders is installed on this home
+  (its root's marker), also takes the developer's yes, `allow-stable main`, and installs exactly the commit that yes
+  named, even when main moved on. Without Insiders, settle is as before. A run settled before this change and held at
+  its permission (the one-time "Move Stable up to main") settles again on its resume, so it carries on once the
+  developer gives that yes.
+- The schedule's `may_update` stays: Stable's installed code (its updater) still asks for it. The yes is the
+  install step's gate in front of it, given per run.
+
+### Part 1: what was given up
+
+- **The Assistant moving Stable on its own at the checkpoint** (rebuild.md, Part 5; #850): the brief has the
+  developer give Stable's install permission per run, never an agent. The Assistant prepares the run and its evidence;
+  the developer's yes starts it. rebuild.md's "done by the Assistant and announced" now means: prepared and announced
+  by the Assistant, started on the developer's yes.
+- **A timed promote** (#848's switch "on its own after a set time"): needs no yes by definition, so it waits for the
+  developer's checkpoint decision.
+- **The checkpoint's other evidence** (each layer's last pull request an ancestor, every assertion on the candidate,
+  shadows clean, the numbers, the real pair): part 1's gates are the two the brief names; the rest stays the
+  Assistant's checklist before it asks for the yes.
+- **Recover's down steps:** only a back runs them; a plain `recover` across a layout is unchanged (a follow-up).
+- **A Settings row the developer edits:** the rows are read only; the value changes by talking.
 
 ## Choices made for the developer
 
@@ -426,8 +505,7 @@ builds on phase 1's one root and changes none of it.
 
 From the brief and the earlier designs, left for phase 2 or dropped:
 - **Moving projects between channels:** no switch, drain or "Open in Insiders" button; shepherdr-dev stays on Stable.
-- **Promote, the checkpoint rule, the e2e gate and the 48 hours,** and rollback across channels or layouts: until
-  phase 2, Stable takes only a fix the developer asks for, cherry-picked onto its own tag.
+- **Promote, the e2e gate and the 48 hours,** and rollback across channels: built in phase 2, part 1 (above).
 - **Asks between Assistants on different channels.**
 - **The Mac and other machines** for Insiders, and the real-pair check.
 - **Insiders on the tailnet:** it waits for Stable to run a `tailscale.ts` that looks only at its own port.
