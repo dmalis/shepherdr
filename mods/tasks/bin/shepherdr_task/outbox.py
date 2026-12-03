@@ -869,6 +869,20 @@ def cmd_messages(args):
     print(json.dumps(page_read(max(0, int(args.after or 0))), ensure_ascii=False, separators=(",", ":")))
 
 
+def of_kind(kind, storage=None):
+    """[(id, envelope, {recipient: mark state})] of every message of this kind, in recorded order (layer 10d: the
+    fan-out send's read of what is still owed, fan_send.open_of)."""
+    with (storage or DbFile()).reading() as db:
+        if db is None:
+            return []
+        marks = {}
+        for mid, to, st in db.execute("select k.message, k.recipient, k.state from marks k join messages m "
+                                      "on m.id = k.message where m.kind = ? order by k.rowid", (str(kind),)):
+            marks.setdefault(mid, {})[to] = st
+        return [(mid, json.loads(env), marks.get(mid, {})) for mid, env in
+                db.execute("select id, envelope from messages where kind = ? order by rowid", (str(kind),))]
+
+
 def held(cause, kind=None, storage=None):
     """[(message id, recipient, mark)] of every mark held for this cause (of this kind's messages), oldest first."""
     with (storage or DbFile()).reading() as db:

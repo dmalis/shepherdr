@@ -62,21 +62,12 @@ def open_of(kind, storage=None):
     """The records of `kind` still owed to someone (a mark not taken or withdrawn), none another record superseded,
     oldest first, as fan_out reads them: [{id, kind, scope, payload, body, to}]."""
     scope_of = SCOPES[str(kind)]
-    with (storage or outbox.DbFile()).reading() as db:
-        if db is None:
-            return []
-        import json
-        rows = [(mid, json.loads(env)) for mid, env in
-                db.execute("select id, envelope from messages where kind = ? order by rowid", (str(kind),))]
-        marks = {}
-        for mid, to, st in db.execute("select k.message, k.recipient, k.state from marks k join messages m "
-                                      "on m.id = k.message where m.kind = ? order by k.rowid", (str(kind),)):
-            marks.setdefault(mid, []).append((to, st))
-    gone = {env.get("supersedes") for _, env in rows}
+    rows = outbox.of_kind(kind, storage)
+    gone = {env.get("supersedes") for _, env, _ in rows}
     final = {m.value for m in outbox.FINAL}
     out = []
-    for mid, env in rows:
-        owed = [to for to, st in marks.get(mid, []) if st not in final]
+    for mid, env, marks in rows:
+        owed = [to for to, st in marks.items() if st not in final]
         if mid in gone or not owed:
             continue
         out.append({"id": mid, "kind": env["kind"], "scope": scope_of(env), "payload": env.get("payload") or {},

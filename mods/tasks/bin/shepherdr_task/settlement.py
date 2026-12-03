@@ -122,7 +122,9 @@ def answer(s, t, wait, how, words, labels, by_person=False, storage=None, path=N
     if no:
         raise Fail(no)
     ref, space = s.ref(t), space_of(t)
-    mid = record_wait(ref, t, wait, space, storage)
+    record_wait(ref, t, wait, space, storage)
+    from . import reconcile   # 10d: a question its task brought from another space is carried first, by its key
+    mid = reconcile.current(ref, t, wait, storage)
     caller, sender = caller_of(labels, by_person)
     needs = need_of(t, wait, space)
     said = {}
