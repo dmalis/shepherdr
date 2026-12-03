@@ -38,10 +38,11 @@ test("a mark outside the contract is never shown as something: its conversation 
   const r = new ConversationReads(async () => ({ seq: 1, conversations: [
     question("bad", "shop", "SHOP-7", { "assistant:shop": { state: "read", since: T, seen: "read" } }),
     question("ok", "shop", "SHOP-7", { "assistant:shop": held("working") }),
-  ], left_out: 2 }), () => {});
+  ], left_out: 2, left_out_by_space: { shop: 1, garden: 1 } }), () => {});
   return r.read([null]).then(() => {
     expect(r.page(tasks).map((c) => c.id)).toEqual(["ok"]);
-    expect(r.leftOut()).toBe(3);
+    // 12d: each chat its own count (#634): the store's, and the one outside the contract in its space
+    expect(r.leftOut()).toEqual({ "p:shop": 2, "p:garden": 1 });
   });
 });
 

@@ -871,7 +871,17 @@ def messages_of(scope=None, *, since=None, limit=100, only=None, storage=None):
                     c["closed"]["answer"] = said
             out.append(c)
     out.sort(key=lambda c: -c.pop("last"))
-    return {"conversations": out[:limit], "left_out": max(0, len(out) - limit)}
+    # (12d: and how many in each space, when any: a space's chat says only its own, #634)
+    by = _by_space(out[limit:])
+    return {"conversations": out[:limit], "left_out": max(0, len(out) - limit), **({"left_out_by_space": by} if by else {})}
+
+
+def _by_space(convs):
+    """how many conversations in each space ("" for none)"""
+    by = {}
+    for c in convs:
+        by[c.get("space", "")] = by.get(c.get("space", ""), 0) + 1
+    return by
 
 PAGE_LIMIT = 200   # the page's read: the newest conversations, and how many it left out (messages_of's own count)
 
@@ -880,7 +890,8 @@ def page_read(after=0, limit=PAGE_LIMIT, storage=None):
     """The page's read of the store (layer 12b; the service runs `shepherdr-task messages --json --after <seq>` on each
     machine) -> {"seq": the change log's cursor now, "conversations", "left_out"} as messages_of gives them, or
     {"seq", "same": True} when nothing moved since `after` (a cursor outside the kept log reads everything again).
-    Past the limit only settled history is left out: a conversation with a mark still waiting always comes."""
+    Past the limit only settled history is left out: a conversation with a mark still waiting always comes. When any
+    is left out, "left_out_by_space" says how many in each space (12d)."""
     moved = changes(after, storage)
     if after and not moved["rows"] and not moved["reset"]:
         return {"seq": moved["seq"], "same": True}
@@ -894,7 +905,10 @@ def page_read(after=0, limit=PAGE_LIMIT, storage=None):
         shown = {c["id"] for c in got["conversations"]}
         more = [c for c in messages_of(None, limit=len(waiting) + 1, only=waiting, storage=storage)["conversations"]
                 if c["id"] not in shown]
-        got = {"conversations": got["conversations"] + more, "left_out": max(0, got["left_out"] - len(more))}
+        by = {k: n - _by_space(more).get(k, 0) for k, n in got.get("left_out_by_space", {}).items()}
+        by = {k: n for k, n in by.items() if n > 0}
+        got = {"conversations": got["conversations"] + more, "left_out": max(0, got["left_out"] - len(more)),
+               **({"left_out_by_space": by} if by else {})}
     return {"seq": moved["seq"], **got}
 
 

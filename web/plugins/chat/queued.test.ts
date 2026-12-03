@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import type { Chat, Question } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
-import { editedDraft, heldOf, isHeld, ownAsk } from './queued.ts'
+import { editedDraft, heldOf, isHeld, ownAsk, queuedWords } from './queued.ts'
+import type { PageConversation } from '@shared/marks.ts'
 import { questionsBelow } from './newest.ts'
 
 // #1560: messages held for the agent's turn are rows over the box (Send now, Edit, Remove) until they go in; while
@@ -41,4 +42,13 @@ test("the box answers only its own agent's open question", () => {
 test('the pill counts questions below', () => {
   expect(questionsBelow(1)).toBe('1 question below')
   expect(questionsBelow(3)).toBe('3 questions below')
+})
+
+test("12d: a held row says what its record in the store says (why it waits), and Queued only while there is none", () => {
+  const record = (state: string, cause?: string) => [{ id: 'chat:c1', space: 'p:shop', state: 'open', messages: [{ id: 'chat:c1', kind: 'chat', from: 'developer', to: ['assistant:shop'], body: 'hi', at: 1, marks: { 'assistant:shop': { state, seen: 'not-yet-confirmed', since: 1, ...(cause ? { cause } : {}) } } }] }] as unknown as PageConversation[]
+  expect(queuedWords(out({ chat: 'p:shop', hold: true }), record('held', 'working'), 'p:shop')).toBe('Waiting: it is working')
+  expect(queuedWords(out({ chat: 'p:shop', hold: true }), record('held', 'developer-typing'), 'p:shop')).toMatch(/^Waiting: /)
+  // the switch off (no conversations), or not recorded yet: as before
+  expect(queuedWords(out({ chat: 'p:shop', hold: true }), undefined, 'p:shop')).toBe('Queued')
+  expect(queuedWords(out({ chat: 'p:shop', hold: true }), [], 'p:shop')).toBe('Queued')
 })

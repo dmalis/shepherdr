@@ -245,3 +245,14 @@ test('a send refused takes its tap back: the row says Not delivered on its own l
   const refused = withDelivery([row('out:c9', {}, { failed: 'Not sent: a message chat:c9 with other words is recorded already.' })], [], 'p:shop', () => undefined)
   expect(refused[0]!.msg.delivery).toBeUndefined()
 })
+
+test('12d: while the read catches up, one that went shows Not yet confirmed (one check), never Sent; then its record', () => {
+  const went = { ...row('m5', { cid: 'c5', at: T }), mark: 'sent' as const }
+  const got = withDelivery([went], [], 'p:shop', () => undefined)
+  expect(markWords(ticksOf(got[0]!.msg.delivery!))).toBe('Not yet confirmed')
+  expect(withDelivery([went], [chatOf('c5', m('taken', 'delivered'))], 'p:shop', () => undefined)[0]!.msg.delivery!.marks['assistant:shop']!.state).toBe('taken')
+  // a row the chat shows as read (an older message, from before the switch) stays as it was: no guess
+  expect(withDelivery([{ ...row('m6', { cid: 'c6' }), mark: 'read' as const }], [], 'p:shop', () => undefined)[0]!.msg.delivery).toBeUndefined()
+  // nor on another machine's chat until its store is read (no recipient here)
+  expect(withDelivery([went], [], 'p:mini:shop', () => undefined)[0]!.msg.delivery).toBeUndefined()
+})

@@ -3,6 +3,7 @@
 // the box with Send now, Edit and Remove, so a wrong one can still be fixed or taken back.
 import type { Chat, Question } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
+import { deliveryOf, markWords, ticksOf, type PageConversation } from '@shared/marks.ts'
 
 /** one held for its turn, for the answer to its agent's question (dmalis/shepherdr#59), or a new Assistant's first
  *  message for it to be ready (layer 7), not one that failed or is
@@ -12,6 +13,13 @@ export const isHeld = (o: Outgoing) => o.state !== 'failed' && o.state !== 'unsu
 /** this chat's held ones, oldest first, until the chat has them (they went in) */
 export function heldOf(outbox: Outgoing[], key: string, chat?: Chat): Outgoing[] {
   return outbox.filter((o) => o.chat === key && isHeld(o) && !chat?.messages.some((m) => m.cid === o.cid))
+}
+
+/** 12d (switch Conversations and marks): a held row's line, from its record in the store (why it waits, the marks'
+ *  own words); Queued while the store has none (the switch off, or not read yet) */
+export function queuedWords(o: Outgoing, conversations: PageConversation[] | undefined, key: string): string {
+  const d = deliveryOf(conversations, o.cid, key)
+  return d ? markWords(ticksOf(d)) : 'Queued'
 }
 
 /** Edit on a held one: its words back in the box, above what is typed there now */

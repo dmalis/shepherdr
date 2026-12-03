@@ -246,24 +246,28 @@ export function recipientOf(chat: unknown): string | null {
 export type Delivery = { to: string[]; marks: Record<string, PageMark> }
 /** 12c: your own message's record, by the id the page gave it (`chat:<cid>`, service/sends.ts), from the store's read;
  *  undefined when the store has none. sending: it is on its way and nothing came back yet: the tap drawn at once, a
- *  clock that says Sending, until the record replaces it (or a refusal takes it back). */
-export function deliveryOf(conversations: PageConversation[] | undefined, cid: string | undefined, chat: string, sending?: number): Delivery | undefined {
+ *  clock that says Sending, until the record replaces it (or a refusal takes it back). went (12d): the send said it
+ *  went in, and the store's read hasn't caught up yet: one check, Not yet confirmed, as the store will say (never the
+ *  old Sent). */
+export function deliveryOf(conversations: PageConversation[] | undefined, cid: string | undefined, chat: string, sending?: number, went?: number): Delivery | undefined {
   if (!conversations || !cid) return undefined
   for (const c of conversations) {
     if (c.messages[0]?.kind !== Kind.CHAT) continue
     const m = c.messages.find((x) => x.id === `chat:${cid}`)
     if (m) return { to: m.to, marks: m.marks }
   }
-  const to = sending === undefined ? null : recipientOf(chat)
-  return to ? { to: [to], marks: { [to]: { state: MarkState.PENDING, seen: Seen.NOT_YET_CONFIRMED, since: sending! } } } : undefined
+  const to = sending === undefined && went === undefined ? null : recipientOf(chat)
+  const state = sending !== undefined ? MarkState.PENDING : MarkState.TYPED
+  return to ? { to: [to], marks: { [to]: { state, seen: Seen.NOT_YET_CONFIRMED, since: (sending ?? went)! } } } : undefined
 }
 
 /** 12c: a chat's rows with Delivery's record on each of your messages, on its last part only (its words, or its last
  *  file), so its marks show once; the same message object while its record is the same, so a drawn bubble isn't drawn
  *  again. Not on one that didn't go (its own line says so, with Send again) nor on words left in its agent's box (#965's
- *  Not sent line says that). sending(cid): when it was tapped, while it is on its way. */
+ *  Not sent line says that). sending(cid): when it was tapped, while it is on its way. A row the chat marks sent went
+ *  in: Not yet confirmed until the store's read has it (12d: never Sent while the read catches up). */
 const withRecord = new WeakMap<Message, { said: string; msg: Message }>()
-export function withDelivery<R extends { msg: Message; failed?: string; unsure?: string }>(rows: R[], conversations: PageConversation[] | undefined, chat: string, sending: (cid: string) => number | undefined): R[] {
+export function withDelivery<R extends { msg: Message; failed?: string; unsure?: string; mark?: 'sent' | 'read' }>(rows: R[], conversations: PageConversation[] | undefined, chat: string, sending: (cid: string) => number | undefined): R[] {
   if (!conversations) return rows
   const done = new Set<string>()
   const out = [...rows]
@@ -273,7 +277,8 @@ export function withDelivery<R extends { msg: Message; failed?: string; unsure?:
     if (r.msg.who !== 'you' || !cid || done.has(cid)) continue
     done.add(cid)
     if (r.failed !== undefined || r.unsure !== undefined || r.msg.unsent) continue
-    const d = deliveryOf(conversations, cid, chat, sending(cid))
+    // (12d: one the chat would mark Sent went in: Not yet confirmed until its record is read; Read stays the chat's)
+    const d = deliveryOf(conversations, cid, chat, sending(cid), r.mark === 'sent' ? r.msg.at ?? 0 : undefined)
     if (!d) continue
     const said = JSON.stringify(d)
     const was = withRecord.get(r.msg)

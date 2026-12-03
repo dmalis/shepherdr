@@ -16,7 +16,7 @@ type StoreMark = { state: string; since: number; cause?: string; seen: string };
 type StoreMessage = { id: string; kind: string; from: string; to: string[]; re?: string; body?: string; payload?: Record<string, unknown>; at: number; marks: Record<string, StoreMark> };
 export type StoreConversation = { id: string; kind: string; state: string | null; space?: string; messages: StoreMessage[] };
 /** outbox.page_read's answer: the cursor, and the conversations unless nothing moved since the one asked from */
-export type StoreRead = { seq: number; same?: true; conversations?: StoreConversation[]; left_out?: number };
+export type StoreRead = { seq: number; same?: true; conversations?: StoreConversation[]; left_out?: number; left_out_by_space?: Record<string, number> };
 
 /** how often a machine is asked whether its store moved, while a page is open and the switch is on */
 export const CONVERSATIONS_EVERY = 3000;
@@ -73,7 +73,7 @@ export function pageConversations(got: StoreConversation[], machine: string | nu
 }
 
 export class ConversationReads {
-  private got = new Map<string | null, { seq: number; list: StoreConversation[]; leftOut: number }>();
+  private got = new Map<string | null, { seq: number; list: StoreConversation[]; leftOut: Record<string, number> }>();
   constructor(private run: (machine: string | null, after: number) => Promise<StoreRead | null>, private changed: () => void) {}
 
   async read(machines: (string | null)[]): Promise<void> {
@@ -83,7 +83,7 @@ export class ConversationReads {
       const had = this.got.get(m);
       const r = await this.run(m, had?.seq ?? 0).catch(() => null);
       if (!r || (r.same && had)) return;
-      this.got.set(m, { seq: r.seq, list: r.conversations ?? [], leftOut: r.left_out ?? 0 });
+      this.got.set(m, { seq: r.seq, list: r.conversations ?? [], leftOut: r.left_out_by_space ?? {} });
       moved = true;
     }));
     if (moved) this.changed();
@@ -93,10 +93,20 @@ export class ConversationReads {
     return [...this.got].flatMap(([m, g]) => pageConversations(g.list, m, tasks));
   }
 
-  /** how many conversations aren't shown: past each read's limit, or with a mark outside the contract */
-  leftOut(): number {
-    let n = 0;
-    for (const [m, g] of this.got) n += g.leftOut + g.list.length - pageConversations(g.list, m, []).length;
-    return n;
+  /** how many conversations aren't shown, by the chat they belong to (`p:[<machine>:]<space>`; 12d, #634: a chat
+   *  says only its own): past each read's limit, or with a mark outside the contract */
+  leftOut(): Record<string, number> {
+    const out: Record<string, number> = {};
+    const add = (m: string | null, space: string | undefined, n: number) => {
+      if (!space || n <= 0) return;
+      const k = `p:${m ? `${m}:` : ""}${space}`;
+      out[k] = (out[k] ?? 0) + n;
+    };
+    for (const [m, g] of this.got) {
+      for (const [space, n] of Object.entries(g.leftOut)) add(m, space, n);
+      const shown = new Set(pageConversations(g.list, m, []).map((c) => c.id));
+      for (const c of g.list) if (!shown.has(c.id)) add(m, c.space, 1);
+    }
+    return out;
   }
 }

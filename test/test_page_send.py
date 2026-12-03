@@ -92,6 +92,28 @@ class Moves(unittest.TestCase):
         self.assertEqual(self.mark()["state"], "taken")
 
 
+class LeftOut(unittest.TestCase):
+    """12d: the page's read says how many it left out in each space, so a chat counts only its own (#634)."""
+
+    def test_counted_by_the_space_each_belongs_to(self):
+        store = MemoryConversations()
+        for i in range(3):
+            page_send.record(f"s{i}", "assistant:shop", f"shop {i}", storage=store)
+            page_send.move(f"s{i}", None, "taken", storage=store)
+        page_send.record("g0", "assistant:garden", "garden 0", storage=store)
+        page_send.move("g0", None, "taken", storage=store)
+        got = outbox.page_read(0, limit=1, storage=store)
+        self.assertEqual(got["left_out"], 3)
+        kept = got["conversations"][0]["space"]
+        self.assertEqual(sum(got["left_out_by_space"].values()), 3)
+        self.assertEqual(got["left_out_by_space"].get(kept, 0), 3 - 1 if kept == "shop" else 0)
+
+    def test_none_left_out_says_nothing_more(self):
+        store = MemoryConversations()
+        page_send.record("s0", "assistant:shop", "shop", storage=store)
+        self.assertNotIn("left_out_by_space", outbox.page_read(0, storage=store))
+
+
 class Command(unittest.TestCase):
     """`shepherdr-task chat-mark`, as the service runs it, on a real store file."""
 

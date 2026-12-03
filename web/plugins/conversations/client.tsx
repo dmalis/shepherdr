@@ -21,7 +21,7 @@ export const mineOf = (snap: Snapshot | null, thread: Pick<Thread, 'place' | 'ta
 export function conversationCards(snap: Snapshot, thread: Thread) {
   const mine = mineOf(snap, thread)
   const cards = mine.map((c) => ({ key: `cv:${c.id}`, at: c.messages.at(-1)!.at, after: () => true, node: <Line c={c} snap={snap} /> }))
-  const n = snap.conversationsLeftOut ?? 0
+  const n = snap.conversationsLeftOut?.[thread.place] ?? 0
   if (!n || thread.task) return cards
   const at = Math.min(...mine.map((c) => c.messages[0]!.at)) - 1
   return [{ key: 'cv:left-out', at: Number.isFinite(at) ? at : 0, after: () => true, node: <p className="fold quiet" data-left-out={n}>{leftOutWords(n)}</p> }, ...cards]

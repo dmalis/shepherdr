@@ -37,3 +37,18 @@ test('a picture that fails to load turns into a plain line, never a broken pictu
   expect(src).toContain("if (lost && isImage(f.name)) return")
   expect(src).toContain("<span>{lostLine}</span>")
 })
+
+test("12d: a file you sent that is your message's last part carries its marks (the plugins' message edge)", async () => {
+  const { registry } = await import('@client/kernel.ts')
+  const View = ({ msg }: { msg: Message }) => <i data-edge={msg.delivery ? 'marks' : 'none'} />
+  registry.messageEdge.push({ order: 90, View })
+  try {
+    const delivery = { to: ['assistant:shop'], marks: { 'assistant:shop': { state: 'typed', seen: 'not-yet-confirmed', since: 1 } } } as unknown as Message['delivery']
+    const pic: Message = { id: 'out:c1:1', who: 'you', delivery, file: { name: 'a.png', path: '/a.png' } }
+    expect(renderToStaticMarkup(<FileRow msg={pic} chat={chat} gap={false} />)).toContain('data-edge="marks"')
+    const doc: Message = { id: 'out:c1:2', who: 'you', delivery, file: { name: 'notes.pdf', path: '/notes.pdf' } }
+    expect(renderToStaticMarkup(<FileRow msg={doc} chat={chat} gap={false} />)).toContain('data-edge="marks"')
+  } finally {
+    registry.messageEdge.splice(registry.messageEdge.findIndex((x) => x.View === View), 1)
+  }
+})
