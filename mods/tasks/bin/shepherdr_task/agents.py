@@ -750,6 +750,30 @@ def last_question(task, address=None):
     return None
 
 
+# Feedback d171be5298: a worker whose command its own permissions blocked ended its turn with "Needed from you: allow …
+# or run it yourself", no question mark, and its fresh status line ("waiting on the follow-up task to run") held its
+# card in Working for 15 minutes. Last words that name a need of the person's ask them as a question does.
+NEEDS_PERSON = re.compile(
+    r"\b(?:needed from you|needs? from you|need(?:s|ed)? (?:you|your)\b|"
+    r"(?:please|can you|could you|would you)\s+(?:allow|approve|run|confirm|grant|start|answer|decide|accept)\b|"
+    r"run (?:it|this|that|them) yourself|"
+    r"(?:blocked|denied|refused) by (?:my |its |the )?(?:own )?(?:permissions?|auto mode|sandbox))", re.I)
+
+
+def needs_the_person(task, address=None):
+    """Its last message, after the person last wrote, asks them: a question (last_question), or words that name a need
+    of theirs (NEEDS_PERSON)."""
+    if last_question(task, address):
+        return True
+    for d in reversed(log_tail(agent_log(task, address), 65536)):
+        if from_person(d) is not None:
+            return False
+        text = spoken(said(d))
+        if text:
+            return bool(NEEDS_PERSON.search(text))
+    return False
+
+
 def turn_began(task, address=None):
     """When its agent's current turn began: the last time someone wrote to it (its log's
     timestamp, ms), or None when its log doesn't say."""
@@ -1521,7 +1545,7 @@ def own_work(task, live, ready=False, background_only=False):
         if background_only:
             continue
         ended = background_jobs(log)[1] if log else 0
-        if not ready and waits_on_own(task, address, ended) and not last_question(task, address):
+        if not ready and waits_on_own(task, address, ended) and not needs_the_person(task, address):
             return True
         # Mid-turn, a long command of its own still running in the foreground: Herdr can read
         # Claude Code idle then (SHEP-133: HOME-1 read Needs you during a 50 s Bash). Unless a

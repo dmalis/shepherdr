@@ -4,7 +4,8 @@ import json
 
 from .base import now
 from .agents import (
-    agent_running, asking, detail, live_helpers, ask_reason, held_ask, last_words, own_line, own_work, OUT_OF_ROUNDS, status_word, STATUSES,
+    agent_running, asking, detail, live_helpers, ask_reason, held_ask, last_words, own_line, own_work, OUT_OF_ROUNDS, says_it_waits,
+    status_word, STATUSES,
     stopped_facts, task_status, REASONS, written_since,
 )
 from .queues import waiting_ext, waiting_for
@@ -46,7 +47,9 @@ def view(s, task, live=None, helpers=()):
     v.update(stopped_facts(task, v["status"], v["needs"], v["why"]))
     if v["needs"] == "reply":
         # Refused ready with its rounds used up (review_refusal): the Assistant can add one.
-        v["why"] = own_line(task) or (OUT_OF_ROUNDS if task.get("review_out") else None) or last_words(task)
+        # feedback d171be5298: a status line that says it waits on its own work is no reason it needs the person
+        line = own_line(task)
+        v["why"] = (None if line and says_it_waits(line) else line) or (OUT_OF_ROUNDS if task.get("review_out") else None) or last_words(task)
         # Stalls 2d (docs/specs/typed-asks.md): a typed ask's own question, never a guess from its last words
         from .agents import fit
         from .wait_record import typed_mark
