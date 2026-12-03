@@ -49,6 +49,8 @@ test('the flags it becomes: always from a card, the record only when whole, neve
   expect(cardArgs({ commit: head, into: 'release\u00a02.0' })).toEqual(['--card', '--commit', head, '--into', 'release\u00a02.0'])
   expect(cardArgs({ commit: 'c'.repeat(64), into: 'main' })).toEqual(['--card', '--commit', 'c'.repeat(64), '--into', 'main'])
   expect(cardArgs({ commit: head, into: 'a\tb' })).toEqual(['--card'])
+  const long = `${'r'.repeat(130)}/${'s'.repeat(130)}`   // git takes a name longer than 255 in all (its parts aren't)
+  expect(cardArgs({ commit: head, into: long })).toEqual(['--card', '--commit', head, '--into', long])
   // none whole: still from a card, so shepherdr-task accepts nothing and the card is shown again
   expect(cardArgs({ commit: head })).toEqual(['--card'])
   expect(cardArgs({ commit: 'not a sha', into: 'main' })).toEqual(['--card'])

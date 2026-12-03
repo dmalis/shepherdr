@@ -42,7 +42,7 @@ def github_as(view, calls, merge=(True, "", "")):
     def gh(*args):
         calls.append(args)
         if args[:2] == ("pr", "view") and "--json" in args:
-            return True, str((view() or {}).get("baseRefName") or "") + "\n", ""   # its -q .baseRefName
+            return True, json.dumps({"baseRefName": (view() or {}).get("baseRefName")}), ""   # --json baseRefName
         return merge if args[:2] == ("pr", "merge") else (True, "", "")
     return gh
 
@@ -1553,7 +1553,7 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertIsNone(landing.checks_done(self.store, self.task, staging, "passed"))
         # the head too: GitHub at another commit than the card's by the Accept's merge holds, its branch the same
         self.assertFalse(self.accept({**staging, "headRefOid": "c" * 40}), "an Accept of a never merges another commit")
-        self.assertEqual(self.task["waits_why"], landing.MOVED + ".")
+        self.assertTrue(self.task["waits_why"].startswith(landing.MOVED + ": your Accept was for "), self.task["waits_why"])
         self.assertNotIn("landing_accepted", self.task)
         self.assertNotIn("merge_failed", self.task)
         self.assertTrue(self.accept(staging), "the developer's Accept lands it, into the branch its card shows")
@@ -1588,7 +1588,7 @@ class LandingDecisionStaysAnswerable(Base):
              "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
         self.task["pr"].update(checks="passed", checks_at={"head": "c" * 40})
         self.assertFalse(self.accept(v), "an Accept of a never merges c")
-        self.assertEqual(self.task["waits_why"], landing.MOVED + ".")
+        self.assertTrue(self.task["waits_why"].startswith(landing.MOVED + ": your Accept was for "), self.task["waits_why"])
         self.assertEqual((self.task["state"], self.task.get("merge_failed")), ("ready", None))
         self.assertTrue(self.accept({**v, "headRefOid": a}), "at the card's commit, it lands")
 
@@ -1736,7 +1736,7 @@ class OneApprovalRecord(Base):
         self.assertEqual(landing.card(self.task), {"head": a, "into": "staging"})
         # GitHub at another commit by the Accept's merge: held, its words about the commit, its card still staging
         self.assertFalse(self.accept({**staging, "headRefOid": "c" * 40}))
-        self.assertEqual(self.task["waits_why"], landing.MOVED + ".")
+        self.assertTrue(self.task["waits_why"].startswith(landing.MOVED + ": your Accept was for "), self.task["waits_why"])
         card = landing.card(self.task)
         self.assertEqual(card, {"head": a, "into": "staging"}, "the card's words and its Accept: one record")
         # what the app shows is that record as the list keeps it, never worked out again from the task's fields
@@ -2061,7 +2061,7 @@ class OneHeadOneDestination(Base):
                     self.task["head"], self.task["pushed"] = b, {"sha": b, "at": 1}   # stack.move's push
                 self.assertEqual(self.scheduler(self.DONE, auto=None, at=b), (False, []), "b never merges on a's Accept")
                 self.ended()
-                self.assertEqual(self.task["waits_why"], landing.MOVED + ".")
+                self.assertTrue(self.task["waits_why"].startswith(landing.MOVED), self.task["waits_why"])
                 self.assertEqual(self.scheduler(self.DONE, auto=None, at=b), (False, []), "nor on a later pass")
 
     def local(self, stack):
@@ -2116,7 +2116,8 @@ class OneHeadOneDestination(Base):
 
     def rebased_merge(self, extra):
         """The developer's Accept of a here while main moved (no fast-forward: its agent is asked to rebase and merge),
-        then its agent rebases (extra: a commit of its own first) and runs `merge --rebased`. -> (a, main before)."""
+        then its agent rebases (extra: a commit of its own first; "binary": one that only changes a binary file's
+        bytes) and runs `merge --rebased`. -> (a, main before)."""
         from shepherdr_task import launch
         a = self.handed_in("ask")
         main = self.store.loc["folder"]
@@ -2127,7 +2128,10 @@ class OneHeadOneDestination(Base):
         self.assertFalse(self.accept(None, commit=a, into="main", card=True))
         self.assertTrue(self.task.get("merge_requested"), "its agent was asked to merge it")
         self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "main"})
-        self.commit("more work after the Accept") if extra else None
+        if extra == "binary":
+            self.binary(b"\x89PNG\x00\x02")
+        elif extra:
+            self.commit("more work after the Accept")
         self.git(self.wt, "rebase", "-q", "main")
         was = self.git(main, "rev-parse", "main")
         labels = {"shepherdr.task": self.store.key(self.task)}
@@ -2136,15 +2140,27 @@ class OneHeadOneDestination(Base):
             commands.cmd_merge(argparse.Namespace(id=1, by_agent=False, json=False, rebased=True))
         return a, was
 
+    def binary(self, data):
+        """A commit of logo.png's bytes in its worktree."""
+        with open(os.path.join(self.wt, "logo.png"), "wb") as f:
+            f.write(data)
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", "the logo")
+
     def test_merge_rebased_lands_only_the_accepted_change(self):
         """Case 2: `merge --rebased` fast-forwards only the accepted commit's own change, rebased; a commit its agent
-        added after the Accept ends the Accept and its merge request: nothing lands."""
-        with contextlib.ExitStack() as stack:
-            self.local(stack)
-            self.settings({"merge": "ask"})
-            self.round(NONE)
-            with self.assertRaises(Fail) as e:
-                self.rebased_merge(extra=True)
+        added after the Accept ends the Accept and its merge request: nothing lands. A binary file's new bytes too
+        (review round 1: a diff's summary of a binary file reads the same whatever its bytes)."""
+        for extra in (True, "binary"):
+            with self.subTest(extra=extra), contextlib.ExitStack() as stack:
+                self.setUp()
+                self.local(stack)
+                self.settings({"merge": "ask"})
+                with open(os.path.join(self.wt, "logo.png"), "wb") as f:
+                    f.write(b"\x89PNG\x00\x01")   # in the accepted commit
+                self.round(NONE)
+                with self.assertRaises(Fail) as e:
+                    self.rebased_merge(extra=extra)
             self.assertIn("nothing merged", str(e.exception))
             main = self.store.loc["folder"]
             self.assertNotEqual(self.git(main, "rev-parse", "main"), self.git(self.wt, "rev-parse", "HEAD"))
@@ -2154,6 +2170,8 @@ class OneHeadOneDestination(Base):
         with contextlib.ExitStack() as stack:
             self.local(stack)
             self.settings({"merge": "ask"})
+            with open(os.path.join(self.wt, "logo.png"), "wb") as f:
+                f.write(b"\x89PNG\x00\x01")   # a binary file in it lands as accepted
             self.round(NONE)
             self.rebased_merge(extra=False)
             main = self.store.loc["folder"]
@@ -2169,6 +2187,47 @@ class OneHeadOneDestination(Base):
         self.ended()
         self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now staging).")
         self.assertEqual(landing.card(self.task), {"head": a, "into": "staging"}, "its card asks again, for staging")
+
+    def test_an_accept_never_takes_a_retarget_known_while_github_catches_up(self):
+        """Review round 1: GitHub shows the pull request into staging and not yet the commit Herdr pushed: the branch is
+        checked all the same, so the Accept saves no approval and schedules no retry."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.task["pushed"] = {"sha": a, "at": 10 ** 13}   # just pushed: GitHub still catching up
+        self.assertFalse(self.accept(self.pending("f" * 40, "staging"), commit=a, into="main", card=True))
+        self.ended()
+        self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now staging).")
+        self.assertEqual(landing.card(self.task), {"head": a, "into": "staging"})
+
+    def test_a_retarget_the_scheduler_reads_ends_the_accept_for_the_old_branch(self):
+        """Review round 1: accepted into staging (its card's #730 hold), then GitHub shows it into release: the tick's
+        read (landing.checks_done) moves the card, and the Accept for staging ends with the merge it asked for."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.task.update({landing.SHOWN: "staging", "landing_accepted": {"head": a, "base": "staging"},
+                          "merge_asked": 1, "auto_merge": "checks", "merge_by": "person"})
+        landing.checks_done(self.store, self.task, self.view(a, "release"), "passed")
+        self.ended()
+        self.assertEqual(landing.card(self.task), {"head": a, "into": "release"})
+
+    def test_the_merge_call_reads_its_branch_exactly(self):
+        """Review round 1: GitHub's answer right before the merge call names release followed by a non-breaking space,
+        another branch than the accepted release: never merged (gh's output is stripped, so it is read as JSON)."""
+        from shepherdr_task.github_port import GhCli, moved
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            return (True, json.dumps({"baseRefName": "release\u00a0"}) + "\n", "") if args[:2] == ("pr", "view") else \
+                (True, "", "")
+        ok, err = GhCli(gh).merge("o/r", 7, "a" * 40, "x@users.noreply.github.com", base="release")
+        self.assertFalse(ok)
+        self.assertEqual(moved(err), "release\u00a0")
+        self.assertNotIn(("pr", "merge"), [c[:2] for c in calls])
+        self.assertEqual(GhCli(gh).merge("o/r", 7, "a" * 40, "x@users.noreply.github.com", base="release\u00a0"),
+                         (True, ""), "the same branch, exactly: merged")
 
     def test_an_accept_binds_the_commit_its_card_showed_never_another_head(self):
         """Case 4: --commit a (the card) with --head b (a vision pair's head): nothing accepted."""

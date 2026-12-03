@@ -1561,10 +1561,8 @@ def unbound(t, head, into, same=None):
     branch it lands in (None: not read, that one not compared). same(a, b): commit b counts as the accepted a (`merge
     --rebased`: a, rebased). Either another: the Accept and every merge it asked for end together (expire), and what
     comes next is that commit's own Merge policy (#882), or the developer's Accept again. -> the Accept it ended, or None."""
-    a = t.get("landing_accepted")
-    if not isinstance(a, dict) or not head and into is None:
-        return None
-    if (not head or a.get("head") == head or same and same(a.get("head"), head)) and (
+    if not isinstance(a := t.get("landing_accepted"), dict) or (
+            not head or a.get("head") == head or same and same(a.get("head"), head)) and (
             into is None or a.get("base", "") == into):
         return None
     expire(t)
@@ -1586,7 +1584,9 @@ def unbound_hold(t, head, into, accept=False):
     was = unbound(t, head, into)
     if not was or not accept and new(t) and was.get("base", "") == (into or was.get("base", "")):
         return None
-    return base_held(t, into or base_of(t), was.get("base"), None if was.get("base") != into else MOVED + ".")
+    again = "" if head == card(t)["head"] else " Its agent hands it in again at that commit (ready) before it can merge."
+    return base_held(t, into or base_of(t), was.get("base"), None if was.get("base") != into else
+                     f"{MOVED}: your Accept was for {str(was.get('head'))[:7]}, and it is at {head[:7]} now.{again}")
 
 
 def unbound_here(s, t, same=None):
@@ -1600,14 +1600,12 @@ def unbound_here(s, t, same=None):
 
 
 def same_change(folder, a, b, base):
-    """#923, `merge --rebased`: commit b is commit a's own change on branch base, rebased: each one's whole change since
-    its merge base with base, its edited lines only (no context, line numbers or blob ids: a base that moved around it
-    is the same change). A commit added on the way, or a conflict resolved, is another change, and asks again."""
-    def change(tip):
-        ok, mb, _ = git(folder, "merge-base", base, tip)
-        ok, out, _ = git(folder, "diff", "--no-color", "--no-ext-diff", "--unified=0", mb, tip) if ok else (False, "", "")
-        return ok and [ln[:2] if ln.startswith("@@") else ln for ln in out.splitlines() if not ln.startswith("index ")]
-    return bool(a and b) and (a == b or (change(a) or None) == change(b))
+    """#923, `merge --rebased`: commit b is exactly commit a's own change on branch base, rebased: a replayed onto base
+    (git merge-tree, clean) is b's tree, every byte of it (binary files too). A commit added on the way, or a conflict
+    resolved, is another change, and asks again; so does a git that can't replay it (before 2.38)."""
+    from .after_merge import _put
+    tree, clean = _put(folder, None, base, a) if a and b and a != b else (None, None)
+    return bool(a and b) and (a == b or bool(clean) and tree == git(folder, "rev-parse", f"{b}^{{tree}}")[1])
 
 
 def card_moved(t, args):
@@ -1629,7 +1627,9 @@ def card_moved(t, args):
 
 def base_held(t, into, was=None, why=None):
     """#730: a merge into branch `into`, not the one its landing was decided (was: the person's Accept given) for,
-    waits for the developer's Accept, its card showing that branch (SHOWN). why: other words (view_hold: its head)."""
+    waits for the developer's Accept, its card showing that branch (SHOWN). why: other words (view_hold: its head).
+    #923: an Accept for another branch ends here too, with every merge it asked for (the tick's retarget: checks_done)."""
+    unbound(t, None, into)
     t.pop("auto_merge", None)
     t[SHOWN], t["waits_why"] = into, why or f"{BASE_MOVED} ({was or base_of(t) or 'main'}, now {into})."
     return HELD

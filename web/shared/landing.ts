@@ -67,7 +67,7 @@ export const itemsWords = (items: string[]) => items.join(', ')
 export type LandingCard = { head: string; into: string }
 // a commit (SHA-1 or SHA-256), and a branch git allows (check-ref-format: any letters, no ASCII space, controls or
 // ~^:?*[\; #923: a non-breaking space is a name git takes, so `\s` is never the test), never read as a flag
-const SHA = /^[0-9a-f]{7,64}$/, BRANCH = /^(?!-)[^ \x00-\x1f\x7f~^:?*[\\]{1,255}$/u
+const SHA = /^[0-9a-f]{7,64}$/, BRANCH = /^(?!-)[^ \x00-\x1f\x7f~^:?*[\\]+$/u
 
 /** a record as shepherdr-task keeps it, or null */
 export const cardOf = (c: { head?: unknown; into?: unknown } | null | undefined): LandingCard | null =>

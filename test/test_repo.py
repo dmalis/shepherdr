@@ -374,12 +374,27 @@ console.log(JSON.stringify(out));"""
                 with open(os.path.join(folder, f), encoding="utf-8") as fh:
                     if read.search(fh.read()):
                         bad.append(f"{f}: reads the Accept's head or base (landing.unbound compares them)")
-        src = lambda f: open(os.path.join(folder, f), encoding="utf-8").read()
-        # GitHub's merge and its retry, Accept's merge here and merge --rebased, ready's hand-in, the one merge call
-        for f, needle, n in (("merge_gate.py", "landing.unbound_hold(", 1), ("merge_gate.py", "landing.unbound_here(", 2),
-                             ("hand_in.py", "landing.unbound(", 1), ("landing.py", "unbound_hold(t, at", 1)):
-            if src(f).count(needle) < n:
-                bad.append(f"{f}: {needle} is a merge path's check (#923)")
+        import ast
+        bodies = {}   # (file, function): its source
+        for f in sorted(os.listdir(folder)):
+            if f.endswith(".py"):
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    src = fh.read()
+                for node in ast.walk(ast.parse(src)):
+                    if isinstance(node, ast.FunctionDef):
+                        bodies[(f, node.name)] = ast.get_source_segment(src, node)
+        # review round 1: each merge entry point, by name, asks the check itself: GitHub's merge and its retry, the one
+        # merge call (merge_guard.pr_merge through view_hold; every other caller of GitHub's merge goes through it),
+        # ready's hand-in; and every function that moves a base to a task's branch here asks unbound_here
+        for (f, name), check in (("merge_gate.py", "_merge_now"), "landing.unbound_hold("), \
+                (("landing.py", "view_hold"), "unbound_hold("), (("merge_guard.py", "pr_merge"), "landing.view_hold("), \
+                (("hand_in.py", "finalize"), "landing.unbound("):
+            if check not in (bodies.get((f, name)) or ""):
+                bad.append(f"{f}: {name} asks {check} (#923)")
+        for (f, name), body in bodies.items():
+            here = re.search(r"\bff_merge\(|[\"']fetch[\"'],\s*[\"']\.[\"']", body) and name != "ff_merge"
+            if here and "unbound_here(" not in body:
+                bad.append(f"{f}: {name} merges a task here without landing.unbound_here (#923)")
         self.assertEqual(bad, [])
 
     def test_service_spawns_in_its_session(self):

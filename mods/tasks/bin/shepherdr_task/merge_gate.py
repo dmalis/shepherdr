@@ -333,12 +333,15 @@ def _merge_now(s, t, accept=False):
         from . import vision_hold  # dmalis/shepherdr#616: the person's Accept of the very push its card showed held
         vpin = vision_hold.pin(t, v, accept)
         said = None if vpin else head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
+        from . import landing  # dmalis/shepherdr#923: the person's Accept binds this head (once GitHub shows the one
+        # pushed) into this branch (always), before any wait
+        if held := landing.unbound_hold(t, None if said else v.get("headRefOid"), v.get("baseRefName"), accept):
+            return held
         if said:
             if said != GITHUB_CATCHING_UP and not accept:
                 # dmalis/shepherdr#266: a commit its risk line wasn't read for parks for the person, never its worker
                 # dmalis/shepherdr#616: a commit pushed after ready that changes the vision file parks for the person
                 # too; #730: landing.py's, which an older task's risk line goes through as before
-                from . import landing
                 held = landing.merge_hold(s, t, v.get("headRefOid")) or vision_hold.merge_hold(s, t, v.get("headRefOid"))
                 if held:
                     return held   # parked for the person, or GitHub didn't say its base: tried again, never its worker
@@ -346,9 +349,6 @@ def _merge_now(s, t, accept=False):
                 said = t["attention"] = f"{MERGE_FAILED}: {said}"
                 t["attention_at"] = now()
             return said
-        from . import landing  # dmalis/shepherdr#923: the person's Accept binds this head into this branch, before any wait
-        if held := landing.unbound_hold(t, v.get("headRefOid"), v.get("baseRefName"), accept):
-            return held
         if mergeable_waits(s, t, v):  # dmalis/shepherdr#97: GitHub still works out whether the commit pushed merges
             return GITHUB_CATCHING_UP
         held = merge_hold(s, t, v, accept)  # dmalis/shepherdr#235: merge=ask merges only on the Accept, at its commit

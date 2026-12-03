@@ -293,15 +293,17 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
   check. Nothing an earlier Accept asked for merges a later commit.
 - **One check, on every merge path, right before it acts (#923).** `landing.unbound(t, head, into)` compares the
   Accept's commit and branch with what this merge would land and where; any difference ends the Accept (above). Its
-  callers: GitHub's merge and its scheduled retry (`merge_gate._merge_now`, after GitHub caught up with Herdr's push
-  and before any wait for checks, so an Accept never schedules a retry for a retarget it already knows; `view_hold`
-  at the one merge call), ready's hand-in, Accept's merge here and `merge --rebased` (`unbound_here`: the branch's tip
-  now). At GitHub's merge another branch, or the person's Accept just given, holds (#730's hold, the card naming the
-  branch); another commit alone is that commit's own Merge to decide at the same merge, and an older task's, which
-  has none, holds. `merge --rebased` lands only the accepted commit's own change, rebased (`landing.same_change`: its
-  edited lines since its merge base, the same before and after); a commit its agent added after the Accept, or a
-  conflict it resolved, asks again. Turned down: `git patch-id`, which hashes the context lines around each edit
-  too, so a base that moved next to the change would read as another change.
+  callers: GitHub's merge and its scheduled retry (`merge_gate._merge_now`, before any wait for checks, so an Accept
+  never schedules a retry for a retarget it already knows: its branch always, its commit once GitHub shows the one
+  Herdr pushed), `view_hold` at the one merge call, ready's hand-in, Accept's merge here and `merge --rebased`
+  (`unbound_here`: the branch's tip now), and every #730 hold (`base_held`: the tick's retarget too). At GitHub's
+  merge another branch, or the person's Accept just given, holds (#730's hold, the card naming the branch and, for
+  another commit, both commits); another commit alone is that commit's own Merge to decide at the same merge, and an
+  older task's, which has none, holds. `merge --rebased` lands only the accepted commit's own change, rebased
+  (`landing.same_change`: the accepted commit replayed onto the base, `git merge-tree`, is the rebased tip's tree,
+  every byte); a commit its agent added after the Accept, or a conflict it resolved, asks again. Turned down:
+  comparing the two diffs (a binary file's diff summary reads the same whatever its bytes) and `git patch-id` (it
+  hashes the context lines too). test_repo's guard holds each entry point to its check by name.
 - **The Accept's commit is its card's** (#923). `--head` (a vision pair's head) is that same commit or nothing is
   accepted; the card's commit is the vision hold's head while one holds. An older task's Accept here checks its
   branch's tip too (`local_record(exact=True)`), as a newer one's does.
@@ -313,11 +315,12 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
   the card's branch (`landing_shown`). A refused Accept keeps it for its card (`overrides.Stale` saves the list).
   An archived repo looks into any branch too (`archived_pr`, #923), so an Accept never merges here behind one.
 - **The app sends every branch name git allows** (`web/shared/landing.ts`, #923): only ASCII's space and controls
-  are refused, never a non-breaking space; a commit may be a SHA-256 one (64 hex).
+  are refused, never a non-breaking space, and no length cap of its own (git has none for the whole name); a
+  commit may be a SHA-256 one (64 hex).
 - **The merge call pins the head and checks the base.** GitHub's merge (`PUT /pulls/{n}/merge`, `gh pr merge
   --match-head-commit`) pins only the head (`sha`). There is no parameter for the destination. So
-  `github_port.GhCli.merge(base=)` reads the destination again right before the call, and one that changed is not
-  merged: #730's hold, Ready for the developer's Accept, its card naming the new branch. What can't be pinned: a
+  `github_port.GhCli.merge(base=)` reads the destination again right before the call, as JSON so its name is exact
+  (gh's plain output is stripped, a name's own spaces with it: #923), and one that changed is not merged: #730's hold, Ready for the developer's Accept, its card naming the new branch. What can't be pinned: a
   retarget in the moment between that read and GitHub's merge. Turned down: merging and reverting when the merge
   commit's base turns out wrong (it would land first, then undo, on a shared branch).
 
