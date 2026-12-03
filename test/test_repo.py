@@ -2332,9 +2332,18 @@ class FanOutGuard(unittest.TestCase):
         self.assertEqual(self.users(r"How\.MOVED_ON", skip=("outbox.py",)), ["reconcile.py"])
         self.assertEqual(self.users(r"@\{space\}"), ["reconcile.py"])
 
+    UNKNOWN = r"Mark\.UNKNOWN|\bmark\([^)]*[\"']unknown[\"']"
+
+    def test_only_the_fan_out_send_claims_a_try(self):
+        """10d part 2: a try is claimed (its mark unknown, before the paste) only by fan_send.trying, so a pass that
+        dies after the paste never types it again and no other path marks a try it didn't make."""
+        self.assertEqual(self.users(self.UNKNOWN, skip=("outbox.py", "protocol_gen.py")), ["fan_send.py"])
+
     def test_a_bypass_fails_it(self):
         self.assertTrue(re.search(r"\bfan_out\.fan_out\(", "got = fan_out.fan_out(ev, agents)"))
         self.assertTrue(re.search(r"How\.MOVED_ON", "outbox.settle(cid, outbox.How.MOVED_ON, by=x)"))
+        self.assertTrue(re.search(self.UNKNOWN, "outbox.mark(mid, to, Mark.UNKNOWN)"))
+        self.assertTrue(re.search(self.UNKNOWN, 'outbox.mark(mid, to, "unknown")'))
 
 
 class SettlementGuard(unittest.TestCase):

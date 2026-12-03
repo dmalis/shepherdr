@@ -10,6 +10,8 @@ answer to the conversation store (outbox.deliver), so a send path types only wha
   or nobody in scope: nothing recorded. -> {record, same, supersedes, refused, owes}: owes, the recipients whose mark
   still waits for a try (pending, held or failed), so a pass that died before typing types it next time and one that
   typed it never types it again.
+- trying(id, recipient, terminal): right before the paste, the try claimed on its mark (unknown), so a pass that dies
+  after the paste never types it again (10d part 2); untried(id, recipient): the paste didn't go after it (failed, owed).
 - typed(id, recipient): one try kept on its mark (outbox.typed: Not yet confirmed until evidence).
 - terminals(sent, agents): the terminal each owed recipient is typed into.
 
