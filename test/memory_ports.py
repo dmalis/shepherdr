@@ -134,6 +134,15 @@ class MemoryForge:
         p = None if self.limited else self.pull.get((repo, number))
         return copy.deepcopy(p)
 
+    def pr_for_push(self, repo, head, number=None, base=None):
+        if self.limited:
+            return None
+        p = self.pull.get((repo, number))
+        if not p or p.get("state") != "OPEN":
+            p = next((p for (r, _), p in self.pull.items() if r == repo and p.get("state") == "OPEN" and p.get("headRefName") == head
+                      and not p.get("isCrossRepository") and (not base or p.get("baseRefName") == base)), None)
+        return {k: p.get(k) for k in ("title", "headRefName", "baseRefName")} if p else {}
+
     def checks(self, repo, sha):
         rows, whole = (self.check_rows.get((repo, sha)) or ([], False)) if not self.limited else ([], False)
         return {"rows": copy.deepcopy(rows), "whole": whole, "limited": self.limited}

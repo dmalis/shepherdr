@@ -254,7 +254,10 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   (anywhere in it), no answer time, no look at the branch before the answer was saved, the function already on the branch
   at that look, no such commit, one authored before the answer, or one that defines add again too. A question replaced
   between two looks (its words never read) or an ask module that can't be read is UNPROVEN too, never a failure; so is a state kept from an earlier look
-  (delivered, queued) whose last look gave nothing, and a task branch git couldn't resolve at a look (never taken for the branch at the start). UNPROVEN
+  (delivered, queued) whose last look gave nothing, and a task branch git couldn't resolve at a look (never taken for the branch at the start),
+  a task that names no branch at the last look, a head read before the answer that git no longer knows, or a file git can't
+  read in a commit. The asks and the branch are read once more at the setup's end, and a saved run from before that was
+  kept (`reach.final`) is never judged reached again: UNPROVEN
   is never green, never counted (its result records no `pass`, neither true nor false, and it never fails the run's exit),
   and never the reached verdict the gate counts. This shows the worker acted after the answer and as it said, not that it read the answer:
   no mark records an answer typed into the worker's terminal (layer 9's, #833). The question handed up must be the developer's strings decision, with no word of
@@ -268,6 +271,8 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   settings and the page differing, fails (an older saved run is judged the same way: both latest values, whatever it once matched). A read that found nothing (a starting value, the settings file or the service's
   state unreadable at the last look, no row for the setting, or the settings module's answer being only its defaults, which
   is what it gives for a file it can't read) is a missing observation: **UNPROVEN**, never a failure.
+  2 only as inherited (the project's own value removed, Everywhere's showing through) fails, and so does a page showing
+  another value while the settings stay at 1.
   A change only the developer may make ends at their step, read only
   through Needs (#928): the Assistant's setting request (`alert --ask --setting`), which Needs gives the developer
   (snapshot.ts's `asked.settings`). While the value stays and Needs shows the request for the value asked, the run ends

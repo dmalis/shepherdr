@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The checks a pull request here must pass on GitHub anyway, in one list (dmalis/shepherdr#897): `shepherdr-task ready`
-runs this file first (mods/tasks/bin/shepherdr_task/pre_ready.py), so a failure is told to the agent before it hands in,
-and .github/workflows/check.yml runs it too, a job at a time (`--only <id>`): a command is written once, here.
+runs this file first (mods/tasks/bin/shepherdr_task/pre_ready.py: by its own path, in the branch merged with its base),
+so a failure is told to the agent before it hands in, and .github/workflows/check.yml runs it too, a job at a time
+(`--only <id>`): a command is written once, here.
 
     tools/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--pr N --repo R] [--merged] [--only ID ...] [--no-prepare | --prepare-only]
 
@@ -11,7 +12,9 @@ a command `{base}` is the ref the branch is compared with, `{branch}` and `{titl
 naming a value that isn't there is left out, and a check that needs one it hasn't is skipped (and said). It prints what
 each check said and, when any failed, the end of each one's words last; exits 1 then. A check skipped is said on stderr.
 --merged runs the checks, by the merged tree's own copy of this file, in a clean checkout of the branch merged with the
-base, as GitHub's run does (committed work only). Standard library only. docs/develop.md, "The pre-ready checks"."""
+base, as GitHub's run does (committed work only). It and --pr are what an installed ready from before gives (the new one
+makes the merged tree and reads the pull request itself). SIGTERM stops the running command's group too. Standard library
+only. docs/develop.md, "The pre-ready checks"."""
 import argparse
 import json
 import os
@@ -21,7 +24,7 @@ import subprocess
 import sys
 import tempfile
 
-# the repo this runs in (cwd's): ready feeds this file to python on stdin, from the task's worktree, so it has no place of its own
+# the repo this runs in (cwd's): an older ready feeds this file to python on stdin, so it has no place of its own
 ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True).stdout.strip() or os.getcwd()
 LAST = 25       # lines of a failed check's words said again at the end
 TIMEOUT = 300   # seconds a command may take: a check that hangs is a failure that says so, never a ready that doesn't return
@@ -48,6 +51,9 @@ def execute(argv, root, timeout=TIMEOUT):
     except subprocess.TimeoutExpired:
         os.killpg(p.pid, signal.SIGKILL)   # its children too (a build's)
         return 124, p.communicate()[0] + f"\n(it didn't finish in {timeout} seconds and was stopped)"
+    except BaseException:   # the list itself stopped (ready's deadline): its command's group goes with it
+        os.killpg(p.pid, signal.SIGKILL)
+        raise
 
 
 def snapshot(root, base):
@@ -132,6 +138,7 @@ def run(checks, root, base=None, branch=None, title=None, only=None, prepare=Tru
 
 
 def main(argv=None):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     p = argparse.ArgumentParser(prog="pre-ready", description=__doc__.split("\n\n")[0])
     for name in ("base", "branch", "title"):
         p.add_argument("--" + name)

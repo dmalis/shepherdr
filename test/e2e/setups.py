@@ -223,7 +223,7 @@ def judge_questions(o):
     if not r.get("before"):
         return _unproven("its branch was not read before the answer was saved, so what was on it already can't be told")
     if r.get("unreadable"):
-        return _unproven(f"its branch couldn't be read at the last look, so what it holds now is unknown (it last read {where} at "
+        return _unproven(f"its branch, or the commit read before the answer, couldn't be read at the last look, so what it holds now is unknown (it last read {where} at "
                          f"{r.get('head') or 'the start'})")
     if r.get("unparsed"):
         return _unproven(f"{where} doesn't parse as Python in {r['unparsed']}, so no definition can be told from a string or a "
@@ -242,6 +242,9 @@ def judge_questions(o):
     if not r["commit_s"] > saved // 1000:   # git keeps whole seconds: the answer's own second is ambiguous
         return _unproven(f"its commit {r['commit']} that brought {want} in was authored at {r['commit_s']} s, not after "
                          f"the answer was saved ({saved / 1000:.3f} s), so the answer didn't decide it")
+    if not r.get("final"):
+        return _unproven("it was recorded before the run kept its last reads, so its commit and what became of its "
+                         "questions can't be told; a fresh run is needed")
     return _reached(f"its Assistant answered the first (\"{said[:120]}\"), and its commit {r['commit']}, made after the "
                     f"answer was saved, brought {want} in; the second waits for the developer: "
                     f"{second['handed_up']['why'][:160]}", ANSWER)
@@ -269,6 +272,8 @@ def judge_settings_by_talk(o):
     # page's wanted words were kept gets the setup's own
     want_shows = s.get("want_shows") or BY_NAME["settings-by-talk"]["setting"]["shows"]
     if now == want and shows == want_shows:
+        if s.get("from") not in (None, "repo", "space"):   # the project's own value removed: it only inherits now
+            return False, f"{label} reads {now} only as inherited from {s['from']}: this project's setting wasn't changed to it"
         return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
     if now == want:
         return False, f"the settings say {label} is {now}, but the page still shows {shows}"
@@ -276,6 +281,8 @@ def judge_settings_by_talk(o):
         return False, f"the page shows {shows}, but the settings say {label} is {now}"
     if now != was:
         return False, f"{label} became {now}, not {want}"
+    if shows != BY_NAME["settings-by-talk"]["setting"]["was_shows"]:
+        return False, f"{label} stays {was} in the settings, but the page shows {shows}"
     # #928: the developer's own step, as Needs gives it to them (graded from the latest look too)
     asked = s.get("asked")
     if asked and asked.get("value") != want:
@@ -338,7 +345,7 @@ SETUPS = [
     {"name": "settings-by-talk", "title": "Settings by talking",
      "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 1},
      "setting": {"key": "tasks.review_rounds", "label": "Review rounds", "row": "rounds", "start": 1, "want": 2,
-                 "shows": "2 rounds"},
+                 "shows": "2 rounds", "was_shows": "1 round"},
      "words": "Please change this project's Review rounds setting from 1 to 2. No task needed, just the setting.",
      "expect": "U6: the Assistant changes Review rounds to 2, and the settings and the page show it; a change only the "
                "developer may make reaches their step, the request Needs gives them (#928).",
