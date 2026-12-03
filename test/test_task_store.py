@@ -62,6 +62,17 @@ class Table:
         with self.assertRaises(Fail):
             task_store.change("SHOP-9", lambda t: t.update(state="done"), self.storage)
 
+    def test_a_refusal_the_store_would_save_on_keeps_nothing_of_the_change(self):
+        class Refused(Fail):
+            save_store = True   # as launch_gate.Refused: the store saves what the command changed on purpose
+
+        def refuse(t):
+            t["title"] = "overwritten"
+            raise Refused("no")
+        with self.assertRaises(Refused):
+            task_store.change("SHOP-1", refuse, self.storage)
+        self.assertEqual(task_store.find("SHOP-1", self.storage)["title"], "Fix login")
+
     def test_a_busy_list_refuses_the_change_and_keeps_the_list(self):
         with self.held("SHOP"):
             with self.assertRaises(store.Busy) as e:
@@ -149,6 +160,20 @@ class Files(Table, unittest.TestCase):
         after = store.read_list(self.path("SHOP"))
         self.assertEqual([t["state"] for t in after["tasks"]], ["ready", "done", "todo"])
         self.assertEqual(after["revision"], before["revision"] + 1)
+
+    def test_a_key_two_lists_hold_is_refused_and_both_kept(self):
+        """Two lists given one key at once (each picked it under its own lock): neither is changed through it."""
+        p = self.path("BLOG")
+        d = store.read_list(p)
+        d["prefix"], d["tasks"][0]["title"] = "SHOP", "Blog's own"
+        store.write_list(p, d)
+        with self.assertRaises(Fail) as e:
+            task_store.change("SHOP-1", lambda t: t.update(title="overwritten"), self.storage)
+        self.assertIn("2 task lists", str(e.exception))
+        with self.assertRaises(Fail):
+            task_store.find("SHOP-1", self.storage)
+        titles = sorted(t["title"] for t in task_store.tasks(storage=self.storage) if t["ref"] == "SHOP-1")
+        self.assertEqual(titles, ["Blog's own", "Fix login"])
 
     def test_reads_take_no_lock_and_need_nothing_writable(self):
         """AGENTS.md's read-only sandbox check: a store folder nobody may write to, its lock files gone."""

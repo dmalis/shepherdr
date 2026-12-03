@@ -69,7 +69,7 @@ Store (two writers of one file while callers move) and moving every caller now (
 |---|---|
 | #734: a save made while the rename update runs is kept (under the store's lock) | `test_rename.SaveMeanwhile` (kept, now through `store.lock_path` and `durable.Lock`) |
 | Every write under the store's lock; two writers can't interleave | `test_task_store.Files.test_two_writers_never_interleave` |
-| A failed save loses nothing; refused rather than lost | `Table.test_a_save_that_fails_is_refused_with_words_and_the_list_kept`, `test_a_change_that_fails_saves_nothing`, `test_a_busy_list_refuses_the_change_and_keeps_the_list` (both adapters) |
+| A failed save loses nothing; refused rather than lost; a refusal fn raises keeps nothing; a key two lists hold is refused | `Table.test_a_refusal_the_store_would_save_on_keeps_nothing_of_the_change`, `Files.test_a_key_two_lists_hold_is_refused_and_both_kept`, `Table.test_a_save_that_fails_is_refused_with_words_and_the_list_kept`, `test_a_change_that_fails_saves_nothing`, `test_a_busy_list_refuses_the_change_and_keeps_the_list` (both adapters) |
 | Reads take no lock, need nothing writable (#841) | `Files.test_reads_take_no_lock_and_need_nothing_writable`, `test_task_records.ReadOnlyStore` (kept) |
 | `find` across live and archive | `Table.test_find_finds_a_task_set_aside_too`, `test_archive_sets_a_task_aside_and_find_still_finds_it` (the archive file: the archive part) |
 | The one write: whole or not at all, modes kept | `OneLockOneWrite` |

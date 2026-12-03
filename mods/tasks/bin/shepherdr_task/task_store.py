@@ -42,9 +42,12 @@ class JsonFiles:
     def edit(self, prefix, fn, wait=CHANGE_WAIT):
         """fn(the list's data) under the list's lock, then saved (Store's save: confirmed on disk) -> what fn returned.
         fn raising saves nothing; a busy list raises store.Busy, a failed save durable.SaveError."""
-        folder = next((d["folder"] for d in self.lists() if d.get("prefix") == prefix), None)
-        if not folder:
+        folders = [d["folder"] for d in self.lists() if d.get("prefix") == prefix]
+        if not folders:
             raise Fail(f"No task list here has the key {prefix}.")
+        if len(folders) > 1:   # two lists given one key at once: never a guess at which one is meant
+            raise Fail(f"{len(folders)} task lists here have the key {prefix} ({', '.join(folders)}). Nothing was changed.")
+        folder = folders[0]
         with Store(locate(folder), wait=wait) as s:
             if s.data.get("prefix") != prefix:
                 raise Fail(f"The task list for {folder} has another key now ({s.data.get('prefix')}). Nothing was changed.")
@@ -72,25 +75,30 @@ def _key(task_id):
 
 
 def find(task_id, storage=None):
-    """The task with this key, set aside or not, as read now; None when there is none."""
+    """The task with this key, set aside or not, as read now; None when there is none. A key two lists hold names no
+    one task: refused (Fail)."""
     pre, n = _key(task_id)
-    for d in (storage or JsonFiles()).lists():
-        if d.get("prefix") == pre:
-            return next((_out(d, t) for t in d["tasks"] if isinstance(t, dict) and t.get("id") == n), None)
-    return None
+    hits = [d for d in (storage or JsonFiles()).lists() if d.get("prefix") == pre]
+    if len(hits) > 1:
+        raise Fail(f"{len(hits)} task lists here have the key {pre}: name the task by its folder.")
+    return next((_out(d, t) for d in hits for t in d["tasks"] if isinstance(t, dict) and t.get("id") == n), None)
 
 
 def change(task_id, fn, storage=None, wait=CHANGE_WAIT):
     """fn(task) changes the task in place, under its list's lock, and the list is saved -> the task as saved. Refused
     (Fail, store.Busy, durable.SaveError) rather than lost: when fn raises, the task isn't there, the list is busy for
-    longer than `wait` or its save fails, nothing of fn's change is kept unconfirmed."""
+    longer than `wait` or its save fails, nothing of fn's change is kept unconfirmed. fn works on a copy, put in place
+    only once it returns: a refusal it raises keeps nothing of it, even one the store would save on (save_store)."""
     pre, n = _key(task_id)
 
     def edit(d):
         t = next((t for t in d["tasks"] if isinstance(t, dict) and t.get("id") == n), None)
         if t is None:
             raise Fail(f"No task {task_id} in {d['folder']}.")
-        fn(t)
+        work = copy.deepcopy(t)
+        fn(work)
+        t.clear()
+        t.update(work)
         return _out(d, t)
     return (storage or JsonFiles()).edit(pre, edit, wait=wait)
 
