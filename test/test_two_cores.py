@@ -9,7 +9,11 @@ and settings file with `settlement` on; a sends what a peer sends.
 - A synced revocation: a's save through b's boundary (`shepherdr-task _settings-save` over the link) moves Who decides
   to the developer; b's copy follows at the next revision, and b's settle then refuses the Assistant it let before.
 - Fan-out live on b: one setting news is one record to sp1's Assistant, typed once into its terminal, never into sp2's
-  (sharing its folder); sent again, nothing is typed; an older revision is refused and typed nowhere."""
+  (sharing its folder); sent again, nothing is typed; an older revision is refused and typed nowhere.
+- The same through the Assistants' settings pass itself (10d part 2), with stand-in agents (test/timing_agent.py) that
+  report their status: a setting never starts a turn (kinds.json's next-turn), so while sp1's Assistant works its
+  record stays owed and nothing is typed; once it rests the next pass types it once, a pass after that nothing, and
+  sp2's Assistant hears nothing."""
 import home_guard  # noqa: F401  (first: a throwaway HOME and runtime folder)
 import json
 import os
@@ -25,6 +29,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 from test_guard import HC, unguarded  # noqa: E402
 
 FAR = os.path.join(ROOT, "test", "two_cores_b.py")
+STAND_IN = os.path.join(ROOT, "test", "timing_agent.py")
 TASK = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")
 
 
@@ -46,7 +51,8 @@ class TwoCores(unittest.TestCase):
         self.store, self.file = os.path.join(self.tmp, "b-store"), os.path.join(self.tmp, "b-settings.json")
         os.makedirs(self.store)
         self.far_env = {"SHEPHERDR_TASK_STORE": self.store, "SHEPHERDR_TASK_SETTINGS": self.file,
-                        "SHEPHERDR_SESSION": self.b, "HC_SESSION": self.b, "PATH": self.env["PATH"]}
+                        "SHEPHERDR_SESSION": self.b, "HC_SESSION": self.b, "PATH": self.env["PATH"],
+                        "SHEPHERDR_TASK_THROWAWAY": "1"}   # shepherdr-task's own hc calls on b (the pass), in this runtime folder only
         self.first = {"everywhere": {"plugins_on": ["settlement"], "tasks": {"decides": "assistant"}}}
         got = self.save(self.first, {})
         self.assertTrue(got["ok"], got)
@@ -122,6 +128,69 @@ class TwoCores(unittest.TestCase):
         self.assertEqual(one.count("setting review is now off (seq 5)"), 1, one)
         self.assertNotIn("seq 4", one)
         self.assertEqual(two, "", "never the other space sharing its folder")
+
+    def stand_in(self, name, space, logs):
+        """An Assistant on b: the stand-in agent (test/timing_agent.py, named claude, reporting its status as Claude
+        Code does), started on a brief and held working on it while <logs>/hold exists -> its terminal id."""
+        r = self.hc(self.b, "run", "--bg", "--name", name, "--label", "shepherdr.role=coordinator",
+                    "--label", f"shepherdr.space={space}", "--", sys.executable, STAND_IN, logs, "Start the day")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return self.term(name)
+
+    def term(self, name):
+        return json.loads(self.hc(self.b, "get", name, "--json").stdout)["address"]
+
+    def state_of(self, name):
+        st = (json.loads(self.hc(self.b, "get", name, "--json").stdout).get("status") or {})
+        return st.get("state") if isinstance(st, dict) else st
+
+    def until(self, name, states):
+        for _ in range(100):
+            if self.state_of(name) in states:
+                return
+            time.sleep(0.1)
+        self.fail(f"{name} never reached {states}: {self.state_of(name)}")
+
+    def inputs(self, logs, term):
+        try:
+            with open(os.path.join(logs, f"{term}.jsonl")) as f:
+                return [e["text"] for e in map(json.loads, f) if e["ev"] == "input"]
+        except OSError:
+            return []
+
+    def test_setting_news_through_the_pass_waits_for_its_assistants_rest_and_goes_once(self):
+        """Part 1's review: the proof through settings_pass itself. The contract's next-turn rule (kinds.json: a setting
+        never starts a turn): while sp1's Assistant works, the pass types nothing and its record stays owed; once it
+        rests, the next pass types it once, and a pass after that nothing. sp2's Assistant, on the same folder with a
+        setting of its own unchanged, is told nothing."""
+        logs = os.path.join(self.tmp, "agents")
+        os.makedirs(os.path.join(logs, "do"))
+        open(os.path.join(logs, "hold"), "w").close()
+        terms = {name: self.stand_in(name, space, logs) for name, space in (("as1", "sp1"), ("as2", "sp2"))}
+        for name in terms:
+            self.until(name, ("working",))
+            self.assertEqual(self.far("note", terms[name]), {"note": True})
+        base = self.read()
+        nxt = json.loads(json.dumps(base))
+        nxt.setdefault("spaces", {})["sp1"] = {"agents": {"suggestions": False}}   # a setting of the space's own
+        self.assertTrue(self.save(nxt, base)["ok"])
+        rev = base["revision"] + 1
+        rid = f"setting:sp1:suggestions:{rev}"
+        busy = self.far("pass")
+        self.assertEqual(self.inputs(logs, terms["as1"]), [], "never typed into a turn")
+        self.assertEqual(busy["marks"].get(rid), {"assistant:sp1": "pending"}, busy)
+        for name in terms:   # both turns end: each Assistant rests
+            with open(os.path.join(logs, "do", terms[name]), "a") as f:
+                f.write(json.dumps({"done": True}) + "\n")
+            self.until(name, ("done", "idle"))
+        went = self.far("pass")
+        self.assertEqual(went["marks"].get(rid), {"assistant:sp1": "typed"}, went)
+        self.far("pass")
+        one = self.inputs(logs, terms["as1"])
+        self.assertEqual(len(one), 1, one)
+        self.assertIn('name="suggestions"', one[0])
+        self.assertEqual(self.inputs(logs, terms["as2"]), [], "never the other space sharing its folder")
+        self.assertEqual(list(went["marks"]), [rid], "one record, to sp1's Assistant only")
 
 
 if __name__ == "__main__":

@@ -6,14 +6,17 @@ its answer as one JSON line on stdout:
 - ask: task SHOP-7's wait w1 recorded as its question to space sp1's Assistant.
 - settle: sp1's Assistant answers it through settle (settlement.answer) -> {ok, by} or {ok: false, error}.
 - fanout <value> <seq>: one `setting` news for sp1 through the fan-out send, typed into each owed Assistant's
-  terminal on b (hc send), its mark moved to typed -> {owes, refused, typed}."""
+  terminal on b (hc send), its mark moved to typed -> {owes, refused, typed}.
+- note <terminal>: the Assistant in that terminal told its settings, as its session's start tells it (session_note).
+- pass: the Assistants' settings pass itself (assistant_settings.settings_pass, its due check reset) -> {report,
+  marks: {record id: {recipient: state}}} of every `setting` record in b's store."""
 import json
 import os
 import subprocess
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mods", "tasks", "bin"))
-from shepherdr_task import authority, fan_send, settlement  # noqa: E402
+from shepherdr_task import assistant_settings, authority, fan_send, outbox, settlement  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 
 SP1 = {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}
@@ -63,6 +66,16 @@ def main(op, *rest):
                 fan_send.typed(got["record"]["id"], to)
                 typed.append(to)
         return {"owes": got["owes"], "refused": got["refused"], "typed": typed, "agents": [a["address"] for a in agents]}
+    if op == "note":
+        return {"note": bool(assistant_settings.session_note(rest[0]))}
+    if op == "pass":
+        try:
+            os.remove(assistant_settings.STATE)   # due now, whatever the clock
+        except OSError:
+            pass
+        report = {}
+        assistant_settings.settings_pass(report, {})
+        return {"report": report, "marks": {mid: marks for mid, _, marks in outbox.of_kind("setting")}}
     raise SystemExit(f"unknown step {op}")
 
 
