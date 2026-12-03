@@ -210,8 +210,9 @@ export class Contract {
     return node.enum;
   }
 
-  conversations(roles: Rec[] = [], maySettle?: (conversation: string, sender: string) => boolean): Conversations {
-    return new Conversations(this, roles, maySettle);
+  conversations(roles: Rec[] = [], maySettle?: (conversation: string, sender: string) => boolean,
+    launchLive?: (conversation: string) => boolean): Conversations {
+    return new Conversations(this, roles, maySettle, launchLive);
   }
 }
 
@@ -221,15 +222,20 @@ type Conv = { kind: string; message: Rec; state: string; holds: { id: string; fr
 export class Conversations {
   profiles: Record<string, Rec>;
   maySettle: (conversation: string, sender: string) => boolean;
+  // The Review ledger's answer to "is a reviewer launch live under this work" (layer 8): the schema can't see a
+  // launch, so a finished end waits for it as for anything open under it (open-under). None: never live.
+  launchLive: (conversation: string) => boolean;
   messages = new Map<string, { print: string; message: Rec; answer: Answer }>();
   convs = new Map<string, Conv>();
   states = new Map<string, string>();
   projectOf = new Map<string | null, string | null>();
 
-  constructor(readonly c: Contract, roles: Rec[] = [], maySettle?: (conversation: string, sender: string) => boolean) {
+  constructor(readonly c: Contract, roles: Rec[] = [], maySettle?: (conversation: string, sender: string) => boolean,
+    launchLive?: (conversation: string) => boolean) {
     this.profiles = { ...c.builtin };
     for (const p of roles) this.profiles[p.role] = p;
     this.maySettle = maySettle ?? (() => true);
+    this.launchLive = launchLive ?? (() => false);
   }
 
   party(address: unknown): Party {
@@ -387,10 +393,10 @@ export class Conversations {
         if (kind === Kind.ANSWER && "head" in op && "base" in op && (p.head !== op.head || p.base !== op.base)) {
           return refused(Refusal.STALE);
         }
-        if (ENDS.includes(p.outcome as string) && this.under(reId).some((u) => {
+        if (ENDS.includes(p.outcome as string) && (this.under(reId).some((u) => {
           const uc = this.convs.get(u)!;
           return c.live.includes(uc.state);
-        })) return refused(Refusal.OPEN_UNDER);
+        }) || this.launchLive(reId))) return refused(Refusal.OPEN_UNDER);
         changes[reId] = moved;
         for (const cid of (op.covers ?? []) as string[]) {
           const q = this.convs.get(cid)!;

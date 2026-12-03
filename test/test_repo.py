@@ -2172,6 +2172,33 @@ class NeedRowsGuard(unittest.TestCase):
                          "(a removal lowers its LABEL_LEFT count)")
 
 
+class ReviewLedgerGuard(unittest.TestCase):
+    """Layer 8 (docs/specs/layers/8-the-review-ledger.md): a task's review rounds have one writer,
+    review_ledger.record, which checks each round's typed fields (kind, outcome, risk, timing, Must fix) before it
+    keeps it. No other file appends to, assigns or empties t["reviews"]; review_ledger.py itself writes it once, in
+    record. Its readers move onto ledger() in the layer's next part, and this guard grows to them then."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+    WRITE = re.compile(r"""setdefault\(\s*["']reviews["']|\[\s*["']reviews["']\s*\]\s*(?:=(?!=)|\+=|\.(?:append|extend|insert|clear|pop|remove)\b)|\.pop\(\s*["']reviews["']""")
+
+    def test_only_the_ledger_writes_a_tasks_rounds(self):
+        found = {}
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    n = len(self.WRITE.findall(fh.read()))
+                if n:
+                    found[f] = n
+        self.assertEqual(found, {"review_ledger.py": 1}, "a review round is written only by review_ledger.record")
+
+    def test_the_guard_sees_each_way_of_writing(self):
+        for line in ('t.setdefault("reviews", []).append(r)', 't["reviews"] = []', "t['reviews'].append(r)",
+                     't["reviews"] += [r]', 't.pop("reviews", None)', 't["reviews"].clear()'):
+            self.assertTrue(self.WRITE.search(line), line)
+        for line in ('t.get("reviews") or []', 'len(t["reviews"])', 'if t["reviews"] == []:'):
+            self.assertFalse(self.WRITE.search(line), line)
+
+
 class TaskStoreGuard(unittest.TestCase):
     """Layer 5 (docs/specs/layers/5-the-task-store.md): every file shepherdr-task keeps is locked and replaced through
     durable.py's one lock and one write (durable.Lock, durable.write, durable.move), never with its own fcntl or

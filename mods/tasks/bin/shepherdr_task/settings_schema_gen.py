@@ -345,6 +345,126 @@ DATA = json.loads(r'''{
    ]
   },
   {
+   "key": "tasks.review_timing",
+   "label": "Review timing",
+   "group": "review",
+   "type": "choice",
+   "values": [
+    [
+     "before_merge",
+     "Before merge"
+    ],
+    [
+     "after_merge",
+     "After merge"
+    ],
+    [
+     "off",
+     "Off"
+    ]
+   ],
+   "default": "before_merge",
+   "scopes": [
+    "everywhere",
+    "repo",
+    "task"
+   ],
+   "reader": 17
+  },
+  {
+   "key": "tasks.review_timing_low",
+   "label": "Review timing for low risk",
+   "group": "review",
+   "type": "choice",
+   "values": [
+    [
+     "usual",
+     "As Review timing"
+    ],
+    [
+     "before_merge",
+     "Before merge"
+    ],
+    [
+     "after_merge",
+     "After merge"
+    ],
+    [
+     "off",
+     "Off"
+    ]
+   ],
+   "default": "usual",
+   "scopes": [
+    "everywhere",
+    "repo",
+    "task"
+   ],
+   "reader": 17
+  },
+  {
+   "key": "tasks.review_timing_medium",
+   "label": "Review timing for medium risk",
+   "group": "review",
+   "type": "choice",
+   "values": [
+    [
+     "usual",
+     "As Review timing"
+    ],
+    [
+     "before_merge",
+     "Before merge"
+    ],
+    [
+     "after_merge",
+     "After merge"
+    ],
+    [
+     "off",
+     "Off"
+    ]
+   ],
+   "default": "usual",
+   "scopes": [
+    "everywhere",
+    "repo",
+    "task"
+   ],
+   "reader": 17
+  },
+  {
+   "key": "tasks.review_timing_high",
+   "label": "Review timing for high risk",
+   "group": "review",
+   "type": "choice",
+   "values": [
+    [
+     "usual",
+     "As Review timing"
+    ],
+    [
+     "before_merge",
+     "Before merge"
+    ],
+    [
+     "after_merge",
+     "After merge"
+    ],
+    [
+     "off",
+     "Off"
+    ]
+   ],
+   "default": "usual",
+   "scopes": [
+    "everywhere",
+    "repo",
+    "task"
+   ],
+   "reader": 17
+  },
+  {
    "key": "tasks.merge",
    "label": "Merge",
    "group": "landing",

@@ -229,21 +229,13 @@ def parse(words):
 
 # ---- the review result at a commit ------------------------------------------------------------------------------
 
-def _speaks(s, t, wt, rec_head, head, carried):
-    if not rec_head or not head:
-        return False
-    if rec_head == head or head in review_ledger.moved_reviewed(t, {rec_head}):
-        return True
-    return bool(wt) and os.path.isdir(wt) and bool((carried or review_ledger.carried_over)(s, t, wt, {rec_head}, head))
-
-
 def record_for(s, t, head, carried=None):
     """This run's newest review record that speaks for head (on it, Herdr's restack of it, or one carrying over), or
     None."""
     from .review_ledger import rounds_this_run
     wt = t.get("worktree")
     for r in reversed(rounds_this_run(t)):
-        if r.get("head") and _speaks(s, t, wt, r["head"], head, carried):
+        if r.get("head") and review_ledger.speaks(s, t, wt, r["head"], head, carried):
             return r
     return None
 
@@ -470,7 +462,7 @@ def decision(s, t, head, carried=None):
             return None   # the base's history under it changed: what was decided isn't what merges
     if base_moved(s, t, d.get("base_at"), d.get("head")):
         return None   # SD-576: the base moved under it in what the decided change touches: asked again
-    if _speaks(s, t, t.get("worktree"), d.get("head"), head, carried):
+    if review_ledger.speaks(s, t, t.get("worktree"), d.get("head"), head, carried):
         return d
     # dmalis/shepherdr#730, asked once: an answer binds to the findings it answered, so commits since that add or change
     # only tests or docs keep it; one that changes product code asks again. A fix asked for always gets its own decision.

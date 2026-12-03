@@ -1533,3 +1533,233 @@ class ReviewerPacketCarriesTheProof(unittest.TestCase):
             packet = self.packet()
         self.assertNotIn("No proof yet", packet)
         self.assertNotIn("The task's proof", packet)
+
+
+# ---- layer 8: the ledger's read (docs/specs/layers/8-the-review-ledger.md) ------------------------------------------
+
+def _ledger_task(**kw):
+    """A worktree task with reviewer records and two rounds of its own, at commit h2. No worktree on disk: a round
+    speaks for head only on it or on Herdr's own restack of it (moved_heads)."""
+    t = {"id": 1, "title": "Fix the login", "state": "running", "mode": "worktree", "worktree": None,
+         "review_records": True, "review_gate": True, "started": 100, "head": "h2",
+         "set": {"review": "on", "review_rounds": 2}}
+    t.update(kw)
+    return t
+
+
+def _round(head, verdict, n=1, at=200, **kw):
+    """A reviewer's round as review_records writes it from its log."""
+    return {"round": n, "result": "report", "text": "…", "head": head, "launch": f"L{n}", "verdict": verdict,
+            "at": at, **kw}
+
+
+class TheLedger(unittest.TestCase):
+    """ledger(s, t, head): one read of what review says of a commit, its rounds and its reviewers (#832)."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        from shepherdr_task import review_ledger
+        self.L = review_ledger
+
+    def ledger(self, t, head="h2", settings=None):
+        s = Store([t])
+        return self.L.ledger(s, t, head, settings=settings)
+
+    def test_nothing_recorded(self):
+        got = self.ledger(_ledger_task())
+        self.assertTrue(got.on)
+        self.assertEqual((got.allowed.n, got.used.code, got.left), (2, 0, 2))
+        self.assertEqual(got.covers_head, "unreviewed")
+        self.assertIsNone(got.record)
+        self.assertFalse(got.launch_live)
+        self.assertEqual((got.timing.value, got.timing.source), ("before_merge", "timing"))
+
+    def test_review_off_is_off(self):
+        got = self.ledger(_ledger_task(set={"review": "off"}, reviews=[_round("h2", "clear")]))
+        self.assertEqual(got.covers_head, "off")
+        self.assertFalse(got.on)
+        self.assertEqual((got.timing.value, got.timing.source), ("off", "review"))
+
+    def test_a_pass_and_a_must_fix_on_head(self):
+        got = self.ledger(_ledger_task(reviews=[_round("h2", "clear")]))
+        self.assertEqual((got.covers_head, got.used.code, got.left), ("passed", 1, 1))
+        self.assertEqual((got.record.outcome, got.record.kind, got.record.head), ("passed", "code", "h2"))
+        got = self.ledger(_ledger_task(reviews=[_round("h2", "must_fix")]))
+        self.assertEqual((got.covers_head, got.used.code, got.left), ("must_fix", 1, 1))
+
+    def test_a_round_on_an_older_commit_speaks_only_through_herdrs_restack(self):
+        self.assertEqual(self.ledger(_ledger_task(reviews=[_round("h1", "clear")])).covers_head, "unreviewed")
+        moved = _ledger_task(reviews=[_round("h1", "clear")], moved_heads=[{"from": "h1", "to": "h2"}])
+        self.assertEqual(self.ledger(moved).covers_head, "passed")
+
+    def test_no_verdict_is_no_result_and_uses_no_round(self):
+        # #832: 5 reviewers ended on progress prose; a result with no verdict is never a pass or a must-fix
+        got = self.ledger(_ledger_task(reviews=[_round("h2", None)]))
+        self.assertEqual(got.covers_head, "unreviewed")
+        self.assertEqual((got.used.code, got.used.no_verdict, got.left), (0, 1, 2))
+        self.assertEqual(got.record.outcome, "no_verdict")
+
+    def test_could_not_run_uses_no_round_and_never_reads_passed_or_must_fix(self):
+        # a provider's refusal: its own state, with its words, and a re-send is the same attempt
+        launches = [{"id": "L1", "sha": "h2", "at": 150, "state": "failed", "refused": True, "why": "an error",
+                     "agent": "codex"},
+                    {"id": "L2", "sha": "h2", "at": 160, "state": "failed", "refused": True, "why": "an error",
+                     "agent": "codex"},   # the same refusal sent again: the same attempt
+                    {"id": "L3", "sha": "h2", "at": 170, "state": "failed", "why": "sandbox", "agent": "claude"}]
+        got = self.ledger(_ledger_task(review_launches=launches))
+        self.assertEqual((got.covers_head, got.used.code, got.used.could_not_run, got.left), ("unreviewed", 0, 2, 2))
+        self.assertEqual(got.reviewers[0]["state"], "failed")
+
+    def test_a_workers_own_report_counts_as_today(self):
+        # `reviewed --report` with no reviewer log: the worker's word, a round that passes, as before this layer
+        rec = {"round": 1, "result": "report", "text": "nothing must be fixed", "head": "h2", "at": 200}
+        got = self.ledger(_ledger_task(reviews=[rec]))
+        self.assertEqual((got.covers_head, got.used.code, got.record.outcome), ("passed", 1, "reported"))
+
+    def test_artifact_and_final_rounds_are_their_own_kinds(self):
+        art = {"round": 1, "result": "report", "text": "…", "no_commit": True, "artifact": "a1", "at": 150,
+               "verdict": "clear", "launch": "LA"}
+        fin = _round("h2", "clear", n=2, final=True, at=300)
+        got = self.ledger(_ledger_task(reviews=[art, _round("h2", "must_fix"), fin]))
+        self.assertEqual((got.used.code, got.used.artifact, got.used.final, got.left), (1, 1, 1, 1))
+        self.assertEqual([self.L.round_of(r).kind for r in (art, fin)], ["artifact", "final"])
+        self.assertEqual(self.L.round_of(art).artifact, "a1")
+
+    def test_two_slots_keep_two_verdicts_with_their_lens(self):
+        rec = _round("h2", "must_fix", slots=[
+            {"slot": 1, "agent": "codex", "outcome": "passed", "lens": "security"},
+            {"slot": 2, "agent": "claude", "outcome": "must_fix",
+             "findings": [{"id": "F1", "level": "blocker", "answer": {"how": "fixed", "by": "worker"}}]}])
+        got = self.L.round_of(rec)
+        self.assertEqual([(x.agent, x.outcome, x.lens) for x in got.slots],
+                         [("codex", "passed", "security"), ("claude", "must_fix", None)])
+        self.assertEqual(got.slots[1].findings, [{"id": "F1", "level": "blocker", "answer": {"how": "fixed", "by": "worker"}}])
+        self.assertEqual(got.outcome, "must_fix")
+
+    def test_risk_is_the_contracts_words_and_an_omitted_one_is_never_low(self):
+        self.assertEqual(self.L.round_of(_round("h2", "clear", risk={"risky": True, "why": "x"})).risk, "high")
+        self.assertEqual(self.L.round_of(_round("h2", "clear", risk={"risky": False})).risk, "medium")
+        self.assertIsNone(self.L.round_of(_round("h2", "clear")).risk)
+        self.assertEqual(self.L.round_of(_round("h2", "clear", risk="low")).risk, "low")
+
+    def test_its_risk_and_must_fix_words_are_the_contracts(self):
+        from shepherdr_task import protocol_gen
+        self.assertEqual([x.value for x in self.L.Risk], [x.value for x in protocol_gen.Risk])
+        self.assertEqual([x.value for x in self.L.MustFix], [x.value for x in protocol_gen.Level])
+        from shepherdr_task.effective_settings import row
+        for key in ("tasks.review_timing", "tasks.review_timing_low", "tasks.review_timing_medium",
+                    "tasks.review_timing_high"):
+            self.assertLessEqual({x.value for x in self.L.When}, {v for v, _ in row(key)["values"]}, key)
+
+    def test_review_timing_and_review_by_risk(self):
+        from shepherdr_task.effective_settings import Read
+        d = {"everywhere": {"tasks": {"review_timing": "before_merge", "review_timing_high": "after_merge",
+                                      "review_timing_low": "off"}}}
+        risky = _ledger_task(reviews=[_round("h2", "clear", risk={"risky": True})])
+        got = self.ledger(risky, settings=Read(d, "ok"))
+        self.assertEqual((got.risk, got.timing.value, got.timing.source), ("high", "after_merge", "risk"))
+        plain = _ledger_task(reviews=[_round("h2", "clear", risk={"risky": False})])
+        got = self.ledger(plain, settings=Read(d, "ok"))   # medium is `usual`: the project's Review timing
+        self.assertEqual((got.risk, got.timing.value, got.timing.source), ("medium", "before_merge", "timing"))
+        unread = self.ledger(_ledger_task(), settings=Read(d, "ok"))   # no risk given: never read as low
+        self.assertEqual((unread.risk, unread.timing.value), (None, "before_merge"))
+        after = Read({"everywhere": {"tasks": {"review_timing": "after_merge"}}}, "ok")
+        self.assertEqual(self.ledger(_ledger_task(), settings=after).timing.value, "after_merge")
+
+    def test_allowed_says_where_it_came_from_and_each_grant(self):
+        grants = [{"by": "person", "rounds": 1, "at": 300, "why": "one more"}]
+        got = self.ledger(_ledger_task(review_rounds_added=1, round_grants=grants))
+        self.assertEqual((got.allowed.n, got.allowed.rounds_by, got.allowed.on_by), (3, "task", "task"))
+        self.assertEqual(got.allowed.grants, grants)
+
+    def test_a_live_launch(self):
+        self.assertTrue(self.ledger(_ledger_task(review_launches=[{"id": "L1", "sha": "h2", "at": 150,
+                                                                   "state": "running"}])).launch_live)
+        rnd = {"id": "rr-1", "sha": "h2", "state": "open", "at": 150,
+               "slots": [{"slot": 1, "state": "passed"}, {"slot": 2, "state": "running"}]}
+        self.assertTrue(self.ledger(_ledger_task(review_round=rnd)).launch_live)
+        rnd = {**rnd, "slots": [{"slot": 1, "state": "passed"}, {"slot": 2, "state": "waiting"}]}
+        self.assertFalse(self.ledger(_ledger_task(review_round=rnd)).launch_live)
+        self.assertFalse(self.ledger(_ledger_task(review_launches=[{"id": "L1", "state": "recorded"}])).launch_live)
+
+    def test_beside_todays_result(self):
+        """Slice 1: covers_head agrees with landing.result for every shape, but the two the must-adds change."""
+        from shepherdr_task import landing
+        shapes = {
+            "none": ([], {}), "pass": ([_round("h2", "clear")], {}), "must fix": ([_round("h2", "must_fix")], {}),
+            "older": ([_round("h1", "clear")], {}),
+            "moved": ([_round("h1", "clear")], {"moved_heads": [{"from": "h1", "to": "h2"}]}),
+            "fix then pass": ([_round("h1", "must_fix"), _round("h2", "clear", n=2, at=300)], {}),
+            "before this run": ([_round("h2", "clear", at=50)], {}),
+            "worker's word": ([{"round": 1, "result": "report", "head": "h2", "at": 200}], {}),
+            "old pass": ([{"round": 1, "result": "pass", "head": "h2", "at": 200}], {}),
+            "waived": ([_round("h2", "clear", waived=["claude"])], {}),
+            "final must fix": ([_round("h2", "clear"), _round("h2", "must_fix", n=2, final=True, at=300)], {}),
+            "off": ([_round("h2", "clear")], {"set": {"review": "off"}}),
+            "no verdict": ([_round("h2", None)], {}),
+        }
+        differ = {"no verdict": ("passed", "unreviewed")}   # #832: no verdict is no result
+        for name, (reviews, kw) in shapes.items():
+            t = _ledger_task(reviews=reviews, **kw)
+            today = landing.result(Store([t]), t, "h2")
+            got = self.ledger(t).covers_head
+            self.assertEqual((today, got), differ.get(name, (today, today)), name)
+
+
+class TheOneWriter(unittest.TestCase):
+    """record(t, rnd): the only writer of a task's rounds, with the typed fields (#832)."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        from shepherdr_task import review_ledger
+        self.L = review_ledger
+
+    def test_it_appends_and_stamps_the_kind(self):
+        t = _ledger_task()
+        got = self.L.record(t, _round("h2", "clear"))
+        self.assertIs(t["reviews"][-1], got)
+        self.assertEqual(got["kind"], "code")
+        art = self.L.record(t, {"round": 2, "result": "report", "no_commit": True, "artifact": "a1", "at": 1})
+        self.assertEqual(art["kind"], "artifact")
+
+    def test_it_keeps_the_level_and_timing_it_ran_under(self):
+        t = _ledger_task(set={"review": "on", "review_rounds": 2, "must_fix": "blocker"})
+        got = self.L.record(t, _round("h2", "clear"), s=Store([t]))
+        self.assertEqual((got["must_fix"], got["timing"]), ("blocker", "before_merge"))
+
+    def test_a_word_outside_its_set_is_refused_and_nothing_is_written(self):
+        for bad in ({"kind": "research"}, {"outcome": "pass"}, {"risk": "risky"}, {"timing": "later"},
+                    {"must_fix": "huge"}):
+            t = _ledger_task()
+            with self.assertRaises(ValueError, msg=str(bad)):
+                self.L.record(t, {**_round("h2", "clear"), **bad})
+            self.assertNotIn("reviews", t)
+
+
+class AnEndWaitsForALiveReviewer(unittest.TestCase):
+    """Layer 2's must-add: a task's end, valid in every other way, is refused only while the ledger holds a live
+    reviewer launch (open-under), and accepted once it is gone. The schema can't see a launch: the contract asks."""
+
+    def test_a_merged_end_waits_for_the_launch(self):
+        sys.path.insert(0, BIN)
+        from shepherdr_task import protocol
+        with open(os.path.join(ROOT, "protocol", "fixtures", "review.json"), encoding="utf-8") as f:
+            steps = json.load(f)["steps"]
+        end = next(i for i, x in enumerate(steps) if x["message"]["id"] == "result:task:SHOP-8")
+        live = {"task:SHOP-8": True}
+        asked = []
+
+        def launch_live(cid):
+            asked.append(cid)
+            return live.get(cid, False)
+
+        book = protocol.Contract.load().conversations(launch_live=launch_live)
+        for x in steps[:end]:
+            book.take(x["message"], x.get("caller", x["message"].get("from")))
+        msg = steps[end]["message"]
+        self.assertEqual(book.take(msg, msg["from"]).refused, "open-under")
+        self.assertEqual(book.state("task:SHOP-8"), "open")
+        self.assertIn("task:SHOP-8", asked)
+        live["task:SHOP-8"] = False
+        self.assertEqual(book.take(msg, msg["from"]).expect, "accepted")
+        self.assertEqual(book.state("task:SHOP-8"), "closed")

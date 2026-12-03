@@ -1,0 +1,99 @@
+# Layer 8: the Review ledger, then the Merge gate's foundations
+
+Core rebuild, layer 8. Part of #832 and #850. Plan: [rebuild.md](../rebuild.md), "Layer 8"; the modules:
+[deep-modules.md](../deep-modules.md), candidates 3 (Review ledger), 5 (Merge gate) and 9 (one "is it merged"). Built
+on 3b's split (`review_ledger.py` and `merge_gate.py` exist as files) and 3c's `effective()`. Skills: **codebase-design**
+(one interface per module), **tdd** (a table of records and heads first), **domain-modeling** (the words below). No
+separate design round: the developer chose speed (2026-12-03).
+
+## The parts, in order
+
+| Part | What | State |
+|---|---|---|
+| **8, the ledger's read and its one writer** (this one) | `ledger(s, t, head)` beside today's code, compared with it in a test; the round's typed fields (`kind`, `outcome`, `must_fix`, a slot's `lens`, a finding's `answer`, `risk`, `timing`); `record(t, round)`, the only writer of `t["reviews"]`; Review timing and review by risk declared and read; the end refused while a reviewer launch is live; the guard | this pull request |
+| 8, the callers | The 12 copies of "does a round cover this commit" become `covers_head` calls; `rounds_left`, `artifact_rounds`, `rounds_this_run` and the older `cmd_reviewed` go; rounds counted by facts in ready and reviewed; `show --json` publishes the ledger and the card renders it | next |
+| 8, the gate | `merge_gate.decide`, `land` with the record written first, `merged(t)`, the one budgeted observer; the holds as one list | after |
+| 8, the developer's holds | #750, #747 and the vision hold cleared only by the developer, through 5b's `caller()` | after 5b |
+
+## The words
+
+- **Round:** one review of one range of the task's work, by one or more reviewers (its **slots**). A round is one
+  record from the moment it is recorded.
+- **Kind** of a round: `code` (a commit's change), `artifact` (a research task's named artifact; no head of its own)
+  or `final` (the Final check, one more look, never one of the rounds).
+- **Outcome** of a round: `passed`, `must_fix`, `could_not_run` (the reviewer never judged it: refused by its
+  provider, its sandbox, a failed start) or `no_verdict` (it ended without a verdict line). A worker's own
+  `reviewed --report` with no reviewer log is `reported`, which counts as today: its word passes it.
+- **Rounds used** counts only `passed` and `must_fix` code rounds (rounds by facts, #832). `could_not_run` and
+  `no_verdict` use no round, and neither ever reads as passed or must fix.
+- **Allowed:** the round budget now, with where it came from (the task's own value, its brief's, the project's) and
+  each added round as its own grant.
+- **Covers head:** what review says of a commit: `off`, `passed`, `must_fix` or `unreviewed`.
+- **Risk:** the contract's `low`, `medium`, `high` (layer 2's review result), one word everywhere (the Assistant,
+  2026-12-03: no second set of words). Omitted stays omitted, never `low`. Today's reviewers answer only "Risky
+  change: yes / no": yes reads `high`, no reads `medium` (not `low`: a no is not a claim of low risk, and a project
+  that reviews low-risk work after merge must never skip the review on it), none is omitted.
+- **Review timing:** `before_merge` (today's), `after_merge` or `off`. The project's **review by risk** gives each
+  risk level its own timing (`usual`: the project's Review timing).
+
+## The interface (`review_ledger.py`)
+
+```python
+ledger(s, t, head, carried=None, settings=None) -> Ledger
+#   on, allowed: Allowed(n, on_by, rounds_by, grants), used: Used(code, artifact, final, no_verdict, could_not_run),
+#   left, covers_head, reviewers (#796's rows), record (the round that speaks for head, as round_of reads it),
+#   launch_live, risk, timing: Timing(value, risk, source)
+round_of(rec) -> Round      # one stored record, typed: kind, outcome, must_fix, head, slots (lens), findings (answer), risk, timing
+record(t, rnd) -> dict       # the only writer of t["reviews"]: checks the typed fields, stamps kind, appends
+launch_live(t) -> bool       # a reviewer launch is running now: one reviewer's, or a slot of an open round
+speaks(s, t, wt, rec_head, head, carried=None) -> bool   # does a round on rec_head speak for head (moved from landing._speaks)
+```
+
+- **A pure read.** `ledger` writes nothing; `settings` is 3c's `read()` captured once (read now when omitted), and
+  Review timing and review by risk are read through `effective()` for the task's repo.
+- **Beside today's code.** `covers_head` agrees with `landing.result` for every recorded shape except the two the
+  must-adds change on purpose: a reviewer's round with no verdict and a round that could not run are `unreviewed`
+  here (today a no-verdict record passes `passed_for`). The comparison test lists both as the known differences;
+  the callers move to the ledger in the next part, one caller per change.
+- **Not in it:** whether a reviewer's terminal works or ended (Agent state's). `launch_live` reads only the launch
+  rows the task keeps.
+
+## Review timing and review by risk (the developer, 2026-12-03)
+
+A must-have: a project can set when review happens (before merge, after merge, off), and review by risk, each of the
+contract's three levels with its own timing. **This layer builds the records and the read; the settings' write side
+comes with layer 17.** So:
+
+- `web/shared/settings-schema.json` declares `tasks.review_timing` (`before_merge`, `after_merge`, `off`; default
+  `before_merge`) and `tasks.review_timing_low`, `_medium`, `_high` (`usual`, then the three; default `usual`), each
+  `reader: 17`: declared and read by the ledger now, shown nowhere and settable by no command until 17.
+- `ledger().timing` resolves: Review off is `off`; else the risk level's own timing when the round that speaks for
+  head gives a risk and that level isn't `usual`; else Review timing. Its `source` says which (`review`, `risk`,
+  `timing`). With nothing set it is `before_merge`, today's, so no task changes.
+- Every round written through `record()` keeps the `timing` it ran under and its `risk`, so a later after-merge round
+  is told apart from a before-merge one on the record, not by guessing from when it ran.
+- What the Merge gate does with each timing and risk, and with none, is the gate's part (its `decide`); an omitted
+  risk is never read as `low` there either.
+
+## The end refused while a reviewer launch is live (from layer 2)
+
+The schema can't see a launch, so the contract asks the ledger. `Conversations` (both languages) takes a
+`launch_live(conversation)` hook beside `may_settle`; a task's finished end (`merged`, `closed`, `abandoned`, `done`)
+is refused `open-under` while it says yes, and accepted once the launch is gone. Without a hook nothing changes (every
+fixture runs as before). Nothing sends through the contract yet, so this is no switch: Delivery wires the hook to
+`review_ledger.launch_live` when it moves sends onto the contract (layer 9).
+
+## The guard
+
+`test/test_repo.py`'s `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns
+`t["reviews"]`. Readers are the next part's (slice 5 of deep-modules.md's candidate 3); the guard grows then.
+
+## Turned down
+
+- **A switch for this part:** nothing a person sees changes (a read beside today's code, one writer that writes the
+  same records plus typed fields), so the plan's "behind a switch" has nothing to hold. The callers' move, which
+  changes what ready and the card say, is where the switch goes if one is needed.
+- **The developer's draft words low / normal / risky** for risk: the contract's low / medium / high are the one set
+  (the Assistant's answer, 2026-12-03).
+- **A map-typed setting for review by risk:** the declaration has no map type, and three choice rows show and
+  validate with what 3c built.

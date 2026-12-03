@@ -3,6 +3,8 @@
 import os
 import shlex
 import subprocess
+from collections import namedtuple
+from enum import Enum
 
 from . import pr_body_file, review_rebase
 from .agent_state import workers
@@ -18,6 +20,217 @@ from .store import open_store
 
 
 REVIEWED = ("report", "pass", "changes")  # a recorded review round (report: the agent's own reviewed)
+
+
+# ---- layer 8: the ledger's read and its one writer (docs/specs/layers/8-the-review-ledger.md) ---------------------
+# ledger(s, t, head) is one pure read of what review says of a commit; record(t, rnd) is the only writer of
+# t["reviews"] (test_repo's ReviewLedgerGuard). The callers still read today's functions below; they move onto
+# ledger() in this layer's next part, one caller per change.
+
+class Kind(str, Enum):
+    CODE = "code"
+    ARTIFACT = "artifact"
+    FINAL = "final"
+
+
+class Outcome(str, Enum):
+    PASSED = "passed"
+    MUST_FIX = "must_fix"
+    COULD_NOT_RUN = "could_not_run"
+    NO_VERDICT = "no_verdict"
+    REPORTED = "reported"
+
+
+class Covers(str, Enum):
+    OFF = "off"
+    PASSED = "passed"
+    MUST_FIX = "must_fix"
+    UNREVIEWED = "unreviewed"
+
+
+class When(str, Enum):
+    """Review timing (tasks.review_timing and its by-risk rows)."""
+    BEFORE_MERGE = "before_merge"
+    AFTER_MERGE = "after_merge"
+    OFF = "off"
+
+
+class Risk(str, Enum):
+    """The contract's review result (its generated Risk; a test keeps them equal). Not imported: a file that imports
+    the generated module is held to its enums everywhere, and this one still reads older records' words."""
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class MustFix(str, Enum):
+    """The Must fix level a round ran under (settings.LEVELS, the contract's Level)."""
+    BLOCKER = "blocker"
+    MAJOR = "major"
+    MINOR = "minor"
+
+
+COUNTED = (Outcome.PASSED, Outcome.MUST_FIX, Outcome.REPORTED)   # rounds by facts (#832): what spends a round
+PASSES = (Outcome.PASSED, Outcome.REPORTED)
+LEGACY = {"pass": Outcome.PASSED, "changes": Outcome.MUST_FIX}   # `review --pass` / `--changes`, the oldest kind
+FAILED = "failed"   # a launch row's state (review_records) when no reviewer judged it
+
+Ledger = namedtuple("Ledger", "on allowed used left covers_head reviewers record launch_live risk timing")
+Allowed = namedtuple("Allowed", "n on_by rounds_by grants")
+Used = namedtuple("Used", "code artifact final no_verdict could_not_run")
+Timing = namedtuple("Timing", "value risk source")
+Round = namedtuple("Round", "kind outcome head artifact must_fix slots risk timing at waived")
+Slot = namedtuple("Slot", "slot agent outcome lens findings why")
+
+
+def _word(enum, v):
+    try:
+        return enum(v)
+    except ValueError:
+        return None
+
+
+def kind_of(rec):
+    own = _word(Kind, rec.get("kind"))
+    if own:
+        return own
+    return Kind.FINAL if rec.get("final") else Kind.ARTIFACT if rec.get("no_commit") else Kind.CODE
+
+
+def outcome_of(rec):
+    """passed, must_fix, could_not_run, no_verdict, or reported (a worker's own `reviewed --report`, no reviewer log:
+    its word passes it, as before this layer). A reviewer's record with no verdict line is no result (#832)."""
+    own = _word(Outcome, rec.get("outcome")) or LEGACY.get(rec.get("result"))
+    if own:
+        return own
+    v = rec.get("verdict")
+    if v == "must_fix":
+        return Outcome.MUST_FIX
+    if v == "clear":
+        return Outcome.PASSED
+    return Outcome.NO_VERDICT if rec.get("launch") else Outcome.REPORTED
+
+
+def risk_of(rec):
+    """The contract's low, medium or high, or None: omitted is never low. Today's "Risky change: yes / no" reads high
+    / medium (a no is no claim of low risk)."""
+    v = (rec or {}).get("risk")
+    if isinstance(v, str):
+        return _word(Risk, v)
+    if isinstance(v, dict) and isinstance(v.get("risky"), bool):
+        return Risk.HIGH if v["risky"] else Risk.MEDIUM
+    return None
+
+
+def round_of(rec):
+    """One stored record, typed. Its words stay on the record itself."""
+    slots = [Slot(x.get("slot"), x.get("agent"), x.get("outcome"), x.get("lens"),
+                  x["findings"] if isinstance(x.get("findings"), list) else [], x.get("why"))
+             for x in rec.get("slots") or [] if isinstance(x, dict)]
+    return Round(kind_of(rec), outcome_of(rec), rec.get("head"), rec.get("artifact"), rec.get("must_fix"), slots,
+                 risk_of(rec), rec.get("timing"), rec.get("at"), rec.get("waived"))
+
+
+def speaks(s, t, wt, rec_head, head, carried=None):
+    """Does a round on rec_head speak for head: on it, Herdr's own restack of it, or one that carries over to it."""
+    if not rec_head or not head:
+        return False
+    if rec_head == head or head in moved_reviewed(t, {rec_head}):
+        return True
+    return bool(wt) and os.path.isdir(wt) and bool((carried or carried_over)(s, t, wt, {rec_head}, head))
+
+
+def launch_live(t):
+    """A reviewer launch is running now: one reviewer's, or a slot of an open round (its terminal's own state is
+    Agent state's; this reads the launch rows the task keeps)."""
+    from . import review_records, review_slots
+    if review_records.running_all(t):
+        return True
+    rnd = review_slots.current(t)
+    return bool(rnd) and any(isinstance(x, dict) and x.get("state") == "running" for x in rnd.get("slots") or [])
+
+
+def _could_not_run(t):
+    """This run's attempts no reviewer judged (refused by its provider, a failed start, its sandbox): one per commit
+    and reviewer, as a re-send is the same attempt."""
+    from .review_records import launches
+    since = t.get("started") or 0
+    return len({(x.get("sha"), x.get("agent")) for x in launches(t)
+                if x.get("state") == FAILED and not x.get("design") and (x.get("at") or 0) >= since})
+
+
+def _rows(s, t):
+    from .settings import task_settings
+    return {x["label"]: x for x in task_settings(s, t)}
+
+
+def _timing(s, t, on, risk, settings=None):
+    if not on:
+        return Timing(When.OFF, risk, "review")
+    from . import effective_settings as E
+    r = settings or E.read()
+    subject = E.Repo(s.loc["folder"], t.get("space"))
+    if risk:
+        own = _word(When, E.effective(r, subject, f"tasks.review_timing_{risk.value}").value)
+        if own:
+            return Timing(own, risk, "risk")
+    return Timing(_word(When, E.effective(r, subject, "tasks.review_timing").value) or When.BEFORE_MERGE, risk, "timing")
+
+
+def ledger(s, t, head, carried=None, settings=None):
+    """What review says of head, and of the task's rounds: one read, writing nothing. settings: effective_settings'
+    read(), captured once (read now when omitted)."""
+    from . import review_decide, review_records, review_slots
+    from .overrides import grants
+    rows = _rows(s, t)
+    rev, rr = rows.get("Review") or {}, rows.get("Review rounds") or {}
+    on = bool(review_records.on(t) and rev.get("value"))
+    n = int(rr.get("value") or 0) if rev.get("value") else 0
+    allowed = Allowed(n, rev.get("by"), rr.get("by"), grants(t))
+    recs = [r for r in t.get("reviews") or [] if isinstance(r, dict) and r.get("result") in REVIEWED]
+    typed = [(r, round_of(r)) for r in recs]
+    code = sum(1 for _, x in typed if x.kind is Kind.CODE and x.outcome in COUNTED)
+    used = Used(code, sum(1 for _, x in typed if x.kind is Kind.ARTIFACT), sum(1 for _, x in typed if x.kind is Kind.FINAL),
+                sum(1 for _, x in typed if x.kind is Kind.CODE and x.outcome is Outcome.NO_VERDICT), _could_not_run(t))
+    wt = t.get("worktree")
+    this_run = [(r, round_of(r)) for r in rounds_this_run(t)]
+    speaking = [(r, x) for r, x in this_run if speaks(s, t, wt, r.get("head"), head, carried)]
+    rec = speaking[-1][1] if speaking else None
+    if not on:
+        covers = Covers.OFF
+    elif review_decide.covers(s, t, wt, head, carried):
+        covers = Covers.PASSED   # a must-fix the deciding side moved to a follow-up on head (#558)
+    else:
+        passes = {r["head"] for r, x in this_run if r.get("head") and x.outcome in PASSES and not r.get("waived")}
+        judged = [x for _, x in speaking if x.outcome in COUNTED]
+        if passes and head and (head in passes or head in moved_reviewed(t, passes) or (
+                bool(wt) and os.path.isdir(wt) and bool((carried or carried_over)(s, t, wt, passes, head)))):
+            covers = Covers.PASSED
+        else:
+            covers = Covers.MUST_FIX if judged and judged[-1].outcome is Outcome.MUST_FIX else Covers.UNREVIEWED
+    risk = rec.risk if rec else None
+    return Ledger(on, allowed, used, max(0, n - code), covers, review_slots.reviewers(t), rec, launch_live(t), risk,
+                  _timing(s, t, bool(rev.get("value")), risk, settings))
+
+
+def record(t, rnd, s=None):
+    """The only writer of a task's rounds: checks the typed fields, stamps the round's kind (and, given s, the Must fix
+    level and the Review timing it ran under), and appends it. A word outside its set writes nothing."""
+    for field, words in (("kind", Kind), ("outcome", Outcome), ("timing", When), ("must_fix", MustFix)):
+        if rnd.get(field) is not None and _word(words, rnd[field]) is None:
+            raise ValueError(f"A review round's {field} is one of {', '.join(w.value for w in words)}, not {rnd[field]!r}.")
+    risk = rnd.get("risk")
+    if risk is not None and not (_word(Risk, risk) if isinstance(risk, str) else isinstance(risk, dict)):
+        raise ValueError(f"A review round's risk is one of {', '.join(w.value for w in Risk)}, not {risk!r}.")
+    rnd["kind"] = kind_of(rnd).value   # kept as plain JSON words
+    if s is not None:
+        rows = _rows(s, t)
+        must = _word(MustFix, (rows.get("Must fix") or {}).get("value"))
+        if must:
+            rnd.setdefault("must_fix", must.value)
+        rnd.setdefault("timing", _timing(s, t, bool((rows.get("Review") or {}).get("value")), risk_of(rnd)).value.value)
+    t.setdefault("reviews", []).append(rnd)
+    return rnd
 
 
 def rounds_used(t):
@@ -311,9 +524,8 @@ def cmd_reviewed(args):
         seen = seen_by_worker(t, getattr(args, "vision", None))
         from .review_log import report_kept  # dmalis/shepherdr#739: its lines kept, so its verdict reads as written
         text = report_kept(args.report)
-        t.setdefault("reviews", []).append({"round": used + 1, "result": "report", "text": text, "at": now(), "head": head,
-                                            "by": os.environ.get("HC_TERMINAL_ID"), **(art or {}),
-                                            **({SEEN: seen} if seen else {})})
+        record(t, {"round": used + 1, "result": "report", "text": text, "at": now(), "head": head,
+                   "by": os.environ.get("HC_TERMINAL_ID"), **(art or {}), **({SEEN: seen} if seen else {})}, s)
         t.pop("review_out", None)
         s.dirty = True
         v = view(s, t)
@@ -440,7 +652,7 @@ def cmd_review(args):
         n = rv.get("round") or len(t.get("reviews") or []) + 1
         rec = {"round": n, "result": "pass" if args.passed else "changes", "text": (text or args.notes or "").strip(),
                "at": now(), "head": t.get("head"), "by": os.environ.get("HC_TERMINAL_ID")}
-        t.setdefault("reviews", []).append(rec)
+        record(t, rec, s)
         s.dirty = True
         if args.passed:
             msg = f"{s.name(t)}: review round {n} passed. " + finalize(s, t)
