@@ -210,17 +210,22 @@ def limits():
     return {cli: {"state": "no-access", "why": why, "at": at} for cli, why in NO_USAGE.items() if which(cli)}
 
 
-def tasks_usage():
-    """What shepherdr-task's leftover pass last saw here (leftovers.py usage): memory per task, the kept ones, the last stops."""
+def _state(*name):
+    """A file of shepherdr-task's own state here (layout.py's state root), as JSON: a dict, else None."""
     one = os.environ.get("SHEPHERDR_HOME")
     state = os.path.join(one, "state") if one and os.path.isabs(one) else os.path.join(
         os.environ.get("XDG_STATE_HOME") if os.path.isabs(os.environ.get("XDG_STATE_HOME") or "") else os.path.join(HOME, ".local", "state"), "shepherdr")
     try:
-        with open(os.path.join(state, "leftovers", "usage.json")) as f:
+        with open(os.path.join(state, *name)) as f:
             d = json.load(f)
     except (OSError, ValueError):
         return None
     return d if isinstance(d, dict) else None
+
+
+def tasks_usage():
+    """What shepherdr-task's leftover pass last saw here (leftovers.py usage): memory per task, the kept ones, the last stops."""
+    return _state("leftovers", "usage.json")
 
 
 def main(argv):
@@ -228,6 +233,9 @@ def main(argv):
     u = tasks_usage()
     if u:
         out["tasks"] = u
+    g = _state("guard-intent.json")   # layer 11b: whether this machine's guard took its switch (guard.py intent_state)
+    if g:
+        out["guard"] = g
     if "--limits" in argv:
         out["limits"] = limits()
     sys.stdout.write(json.dumps(out) + "\n")

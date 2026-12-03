@@ -279,6 +279,19 @@ class Writers(unittest.TestCase):
         r = self.th.ht("alert", "--clear", rid, "--json", terminal="w1")
         self.assertEqual((r["code"], json.loads(r["out"])["cleared"]), (0, False), r["err"])
 
+    def test_a_held_commands_need_is_cleared_only_by_the_developer(self):
+        """Layer 11b: a prompt row (a command the guard held for the developer) is theirs alone to settle (may_settle):
+        an agent's clear is refused with who may, whatever the switch; the developer's Leave it clears it."""
+        row = need_rows.raise_need({"source": "prompt", "id": "prompt:w1:abc", "why": "Run `hc server restart` yourself?",
+                                    "body": "x", "terminal": "w1", "command": "hc server restart"}, self.storage)
+        r = self.th.ht("alert", "--clear", row["id"], "--json", terminal="w1")
+        self.assertNotEqual(r["code"], 0, r["out"])
+        self.assertIn("Only the developer may settle this", r["err"] + r["out"])
+        self.assertEqual([x["id"] for x in need_rows.open_needs(self.storage)], [row["id"]])
+        r = self.th.ht("alert", "--clear", row["id"], "--json")
+        self.assertEqual((r["code"], json.loads(r["out"])["cleared"]), (0, True), r["err"] + r["out"])
+        self.assertEqual(need_rows.open_needs(self.storage), [])
+
     def test_off_the_label_as_before_and_no_row(self):
         self.switch(False)
         r = self.th.ht("alert", "Deploy is down", "--body", "Checks fail", terminal="w1")

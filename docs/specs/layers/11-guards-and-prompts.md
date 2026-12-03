@@ -59,6 +59,45 @@ number and a copy over the live install still honour the Assistant's yes word; t
 own sessions, as the stand-in's menu check does; Settings shows the switch as saved, not whether each machine's
 guard folder has taken it.
 
+## 11b: the held command's ask
+
+Still behind `guard-intent`, off. Built on layer 7's durable Needs rows (`need_rows.py`), layer 10's `may_settle` and
+5b's `caller()`; no new store and no second Needs path.
+
+- **A held command raises a durable need.** `cmd_guard` (the stand-in's adapter) raises one row through
+  `need_rows.raise_need` when a verdict holds a *command* (`need.command`): source `prompt`, so the Needs rule puts it
+  in row 1 and `may_settle` gives it to the developer alone. Its id is `prompt:<terminal>:<the command's hash>`: the
+  same command held again counts once more on the same row, never a second one. A hold for a send into a prompt on
+  screen raises nothing: that prompt is already its own row-1 need. The row is raised whatever `alert-rows` says (its
+  reader is always on); a row that can't be saved never changes the verdict.
+- **#600's relay, in the row's words:** which agent asks (the row names its terminal; the service names it by its
+  task's title or its space's Assistant, as every alert), why (what the command would do, and that only the developer
+  may do it), and a recommendation: "Run it only if you asked for exactly this".
+- **The developer's options, on its card under Needs you:** *Copy command*, to run it yourself from your own terminal,
+  and *Leave it*, which clears the row (`shepherdr-task alert --clear <id>`, the service's `need-clear` action). A
+  prompt row is cleared only by the developer: from an agent's terminal the clear is refused with `may_settle`'s words
+  (`refusal_words`), whoever asks. The reader passes the row's source through (`rowAlert`'s `prompt`), and
+  `needs.ts` reads such an alert as source `prompt`, not a hand-up; one with no task shows under its space.
+- **A kill by number and a copy over the live install are in the table**, so with the switch on the Assistant's yes
+  word no longer lets them through: `kill <pid>` of herdr-core, the scheduler or the live service (by `ps`, as the sh
+  rule), and `cp|mv|install|ln` onto the live commands or the live install's code (`live()`, as the sh rule). Their
+  prefilter words: kill on every call, a copy only when a word names `shepherdr`, `herdr`, `hc` or `.local`, or the
+  call runs under `~/.local`.
+- **The prompt check binds to the send's real destination:** `look(t, session)`. shepherdr-task sets its own
+  `HC_SESSION` at import (base.py), so `_guard` restores the caller's (`CALLER_SESSION`) before deciding, and
+  `live_look` reads a terminal only on Shepherdr's own session, the one its `hc` reaches: a send into the Herdr app's
+  `default` is no longer judged by another session's terminal of the same name. Reading `default` too waits for the
+  contract part.
+- **The switch's effective state:** each start writes `guard-intent.json` beside the leftover pass's state (on or off,
+  when, and why the `intent` marker couldn't be written); `machine.py` sends it with the machine's health, and
+  Settings › Plugins says under the switch which machines have taken it, which haven't yet, and where it failed.
+- **The caller:** `caller_of` keeps the guard's launch marks first and asks 5b's `caller()` for the rest
+  (`assistant:<project>` is the Assistant, the developer is the developer, everything else staff).
+- **A prompt in a runner's or end-to-end run** already stops it under Needs you (test/e2e, R's first part; its
+  judge `setups.stops_on_a_prompt`). 11b adds the held command: an open `prompt` row raised from one of the run's own
+  terminals is a prompt like any other, and stops the run.
+- **The numbers:** the prompt flow (`test/timing.py flows prompt`) run again on this branch, against layer 1's.
+
 ## Decided
 
 - **Part 1 doesn't raise a new need for a held command:** its need is returned and told to the agent; the durable

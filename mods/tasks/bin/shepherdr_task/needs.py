@@ -194,6 +194,15 @@ def clear_alert(args):
     rid = str(args.clear or "").strip()
     if not rid:
         raise Fail("Name the alert to clear by its id: shepherdr-task alert --clear <id> (alert --json says its id).")
+    was = next((r for r in need_rows.open_needs() if r["id"] == rid), None)
+    if was and was.get("source") == "prompt":
+        # layer 11b: a command the guard held is the developer's alone to settle (Needs' may_settle, row 1)
+        from .feedback_page import in_agent_terminal
+        from .needs_rule import may_settle, refusal_words
+        from .protocol_gen import Position
+        no = refusal_words(may_settle(was, {"position": Position.STAFF if in_agent_terminal() else Position.DEVELOPER}, {}))
+        if no:
+            raise Fail(f"{no} Nothing was cleared.")
     row = need_rows.clear_need(rid, "cleared")
     me, label = os.environ.get("HC_TERMINAL_ID"), False
     if me:

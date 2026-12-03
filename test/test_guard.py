@@ -404,6 +404,26 @@ class IntentSwitch(Stand):
         self.assertEqual(self.asks()[:2], ["_guard hc send t5 hi", "_on-menu t5"])
         self.assertFalse([x for x in self.ran() if " send " in x])
 
+    def test_on_a_copy_over_the_live_install_is_held_as_the_developers_ask(self):
+        """Layer 11b: an Assistant's yes word on a copy over the live commands no longer lets it through: the real
+        `_guard` holds it and raises the developer's need (layer 7's row, source prompt), which off it never did."""
+        from shepherdr_task import base, need_rows
+        live = os.path.join(os.environ["HOME"], ".local", "bin")
+        os.makedirs(live, exist_ok=True)
+        open(os.path.join(live, "hc"), "a").close()
+        line = f"SHEPHERDR_GUARD_ASKED=1 cp /tmp/x {live}/hc"
+        self.task_cli()
+        self.switch(False)
+        self.assertEqual(self.call(line, start=guard.assistant_argv).returncode, 0)
+        self.switch(True)
+        r = self.call(line, start=guard.assistant_argv)
+        self.assertEqual(r.returncode, 77, r.stderr)
+        self.assertIn("Shepherdr held:", r.stderr)
+        self.assertEqual(len(self.ran()), 1, "only the call with the switch off ran")
+        rows = [x for x in need_rows.open_needs(need_rows.NeedsFile(base.STORE)) if x.get("command") == f"cp /tmp/x {live}/hc"]
+        self.assertEqual([x["source"] for x in rows], ["prompt"])
+        need_rows.clear_need(rows[0]["id"], "cleared", storage=need_rows.NeedsFile(base.STORE))
+
     def test_on_a_call_with_no_rule_word_asks_nothing(self):
         self.switch(True)
         self.task_cli()
@@ -423,6 +443,44 @@ class IntentSwitch(Stand):
                 self.assertEqual(self.call("SHEPHERDR_GUARD_ASKED=1 hc server restart",
                                            start=guard.assistant_argv).returncode, 0)   # and lets this through, as today
         self.assertEqual(self.ran(), ["hc HC_SESSION=shepherdr server restart"] * 3)
+
+
+class IntentState(Stand):
+    """Layer 11b: each start says whether this machine's guard took the switch, and why not when its marker couldn't be
+    written; machine.py sends that with the machine's health (Settings › Plugins says it per machine)."""
+
+    switch = IntentSwitch.switch
+
+    def state(self):
+        with open(guard.intent_state()) as f:
+            return json.load(f)
+
+    def machine(self):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "machine.py")],
+                           capture_output=True, text=True, env=dict(os.environ))
+        return json.loads(r.stdout.splitlines()[-1])
+
+    def test_taken_off_and_on(self):
+        store = os.path.join(self.tmp, "store2")
+        for on in (True, False):
+            self.switch(on)
+            guard.guard_dir(store)
+            s = self.state()
+            self.assertEqual((s["want"], s["on"], "failed" in s), (on, on, False))
+            self.assertEqual(self.machine()["guard"]["on"], on)
+
+    def test_a_marker_that_cant_be_written_is_said(self):
+        store = os.path.join(self.tmp, "store3")
+        self.switch(False)
+        d = guard.guard_dir(store)
+        os.chmod(d, 0o555)   # the guard's folder can't be written: switched on, its marker isn't
+        self.addCleanup(os.chmod, d, 0o755)
+        self.switch(True)
+        guard.guard_dir(store)
+        s = self.state()
+        self.assertEqual((s["want"], s["on"]), (True, False))
+        self.assertTrue(s["failed"])
+        self.assertTrue(self.machine()["guard"]["failed"])
 
 
 class Launch(unittest.TestCase):
