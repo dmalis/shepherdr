@@ -79,14 +79,15 @@ export const onOwnMenu = (compat: Compat, addr: string) => {
   return !!(c && SCREENS.agentMenuOf(c));
 };
 
+/** core/send.js's io for typing into one agent's terminal from the app (cid: the message going, see BoxWatch.holds);
+ *  layer 9c: the send gate (switch safe-delivery) asked again at the moment of typing, as its question is */
+const typeIo = (hub: Hub, compat: Compat, a: string, cid?: string) =>
+  ({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asking(hub, compat, a) || !!gate(hub, a), boxed: boxedIn(a, cid) });
+/** #965: the screen right before a send types (in its turn) holds another message of the developer's: nothing is typed */
+const boxedIn = (a: string, cid?: string) => (screen: string) => boxWatch.holds(a, screen, cid);
 /** One page's message to its agent, its files' paths after its words. -> { ok, at } once it is in the agent's terminal
  *  (Claude Code's box clear: core/send.js settleBox), or { waiting } held for the agent's turn or for the answer to
  *  its question; else it throws. */
-/** core/send.js's io for typing into one agent's terminal from the app (cid: the message going, see BoxWatch.holds) */
-const typeIo = (hub: Hub, compat: Compat, a: string, cid?: string) =>
-  ({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asking(hub, compat, a), boxed: boxedIn(a, cid) });
-/** #965: the screen right before a send types (in its turn) holds another message of the developer's: nothing is typed */
-const boxedIn = (a: string, cid?: string) => (screen: string) => boxWatch.holds(a, screen, cid);
 async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const a = addr(b.addr);
   const text = str(b.text ?? "").trim();
