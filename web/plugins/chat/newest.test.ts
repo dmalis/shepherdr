@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { JUMP_PAD, isOffEnd, jumpBy, newSince, onEnd, pillOf, setOffEnd, toEnd } from './newest.ts'
 
 const r = (id: string, mine = false) => ({ id, mine })
@@ -49,4 +50,12 @@ test('the questions-below pill hides while a jumped-to card is highlighted; the 
   expect(pillOf({ count: 2 }, false, true)).toBe('end')
   expect(pillOf({ count: 0, asks: 1 }, true, false)).toBe('end')
   expect(pillOf(null, false, false)).toBeNull()
+})
+
+test('the room under a jumped-to card clears the pill over the chat foot', () => {
+  const css = readFileSync(new URL('../../src/ds.css', import.meta.url), 'utf8')
+  const toend = /\.toend\{[^}]*\}/.exec(css)![0]
+  const height = Number(/height:(\d+)px/.exec(toend)![1])
+  const above = Number(/bottom:calc\(100% \+ (\d+)px\)/.exec(toend)![1])
+  expect(JUMP_PAD).toBeGreaterThan(height + above)
 })

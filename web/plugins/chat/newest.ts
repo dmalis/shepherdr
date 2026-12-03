@@ -80,8 +80,10 @@ export function toAsk(chat: string) {
   return !!go
 }
 
-/** room kept under a jumped-to card that doesn't fit, so its last line (a card's buttons) never sits on the view's edge */
-export const JUMP_PAD = 16
+/** room kept under a jumped-to card, so its last line (a card's buttons) is never under the ↓ or questions-below pill
+ *  that floats over the chat's foot once its highlight ends (ds.css .toend: 40px high, 12px above the box), with 8px
+ *  to spare */
+export const JUMP_PAD = 60
 
 /** how far to scroll so a jumped-to row shows (a tap on a red count, a link to a message): centred when it fits with
  *  JUMP_PAD to spare on each side, else its end in view, JUMP_PAD above the view's bottom, its top cut off instead.
@@ -98,4 +100,25 @@ export function pillOf(off: OffEnd | null, past: boolean, jumping: boolean): 'as
   if (!off) return null
   if (off.asks && !past) return jumping ? null : 'asks'
   return 'end'
+}
+
+/** keeps a jumped-to row where jumpBy put it while still() holds and the reader hasn't touched the chat: the view
+ *  shrinks after the jump as the box's tray and reply line come in, and the row grows as its card fills in, either of
+ *  which pushed a tall card's buttons back below the fold (Feedback 41a72cfa85). -> stop. */
+export function keepPlaced(sc: HTMLElement, el: HTMLElement, still: () => boolean): () => void {
+  if (typeof ResizeObserver === 'undefined') return () => {}
+  const INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
+  const ro = new ResizeObserver(() => {
+    if (!still() || !sc.contains(el)) return stop()
+    const by = jumpBy(el.getBoundingClientRect(), sc.getBoundingClientRect())
+    if (Math.abs(by) >= 1) sc.scrollBy({ top: by, behavior: 'instant' })
+  })
+  function stop() {
+    ro.disconnect()
+    for (const e of INPUT) sc.removeEventListener(e, stop)
+  }
+  ro.observe(sc)
+  ro.observe(el)
+  for (const e of INPUT) sc.addEventListener(e, stop, { passive: true })
+  return stop
 }

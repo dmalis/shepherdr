@@ -1,0 +1,3 @@
+{
+  "add.out": "#829 (Feedback f073dac835): a plain add says it started nothing, with the command that starts it, with start-intent's switch on or off, so an Assistant never tells the person a task's agent is on it before its start"
+}
