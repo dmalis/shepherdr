@@ -183,3 +183,29 @@ class MemoryLists:
         self.data[prefix] = work
         self.saves += 1
         return out
+
+
+class MemoryNeeds:
+    """The Needs rows' storage in memory (layer 7, docs/specs/layers/7-alerts-then-the-outbox.md): need_rows.NeedsFile's
+    interface. It keeps the real one's rules: a change is saved whole or not at all, and a save can fail (`fail_save`),
+    leaving the rows as they were."""
+
+    def __init__(self):
+        self.data = {"v": 1, "needs": []}
+        self.fail_save = False
+        self.saves = 0
+
+    def load(self):
+        return copy.deepcopy(self.data)
+
+    def edit(self, fn, wait=None):
+        from shepherdr_task import durable
+        work = copy.deepcopy(self.data)
+        out = fn(work)
+        if out is None:   # it changed nothing: nothing saved
+            return None
+        if self.fail_save:
+            raise durable.NotSaved("Not saved: the alerts file couldn't be written.")
+        self.data = work
+        self.saves += 1
+        return out
