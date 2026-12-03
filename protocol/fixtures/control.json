@@ -135,6 +135,24 @@
       "expect": "accepted", "state": {"heads-up:SHOP-11:base-moved:bbb2222": "closed"}, "reaches": {"worker:SHOP-11": "next-turn"}
     },
     {
+      "note": "The developer pauses the whole project: this task's share of it is one hold, its scope and the fan-out's group named (layer 10).",
+      "message": {"v": 1, "id": "hold:SHOP-11:proj", "act": "direct", "kind": "hold", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:35:40Z",
+        "payload": {"kind": "landing", "cause": "developer-asked", "reason": "Pause this project", "scope": "project", "group": "hold:shop:1"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "A wider hold's scope is project or everything; its one task needs none.",
+      "message": {"v": 1, "id": "hold:SHOP-11:wide", "act": "direct", "kind": "hold", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:35:45Z",
+        "payload": {"kind": "landing", "cause": "developer-asked", "reason": "Pause it", "scope": "task"}},
+      "expect": "invalid"
+    },
+    {
+      "note": "Released: this task's share ends by its own hold's id, once.",
+      "message": {"v": 1, "id": "resume:SHOP-11:proj", "act": "direct", "kind": "resume", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:35:50Z",
+        "payload": {"reason": "Go on", "hold": "hold:SHOP-11:proj"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
       "note": "The task closes while held (its pull request closed unmerged): its holds end with it.",
       "message": {"v": 1, "id": "result:task:SHOP-11", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["assistant:shop"], "re": "task:SHOP-11", "made": "2026-12-01T16:36:00Z",
         "payload": {"outcome": "closed", "summary": "Its pull request was closed without merging"}},
