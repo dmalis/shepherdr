@@ -256,7 +256,8 @@ duplicate. Opening a layer is such a pull request too. The run after a merge has
 request brings both numbers to or below them, runs `--write` (which removes the entry and takes the new numbers), and
 without the entry the check is strict again.
 While the rebuild's layers run at once, the entry is `--open rebuild`: any branch starting `layer-` or title
-"Layer <number>:" (3d, 5, 12) is its own, and CI lets only layer 18's pull request close it.
+"Layer <number>:" (3d, 5, 12) is its own, and CI lets only layer 18's pull request close it. Its budget was raised
+once, from 3000/150 to 6000/250: CI passes exactly that step (`REBUILD_RAISE`), which layer 18 removes.
 
 ### The pre-ready checks
 

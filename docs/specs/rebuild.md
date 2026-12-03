@@ -596,7 +596,9 @@ Each layer section below lists only what is its own. Every layer also:
     the entry, which needs both numbers at or below the starting ones, and the ceiling then takes the new numbers.
     **Layers at once** (the developer's speed rules, #850, 3 December 2026): the one entry is then `rebuild`, whose own
     are every layer's pull requests (a branch starting `layer-`, or a title "Layer <number>:"), and CI lets only layer
-    18's pull request close it.
+    18's pull request close it. Its budget was raised once, from 3000 code and 150 duplicated lines to 6000 and 250,
+    since the building layers used it up before the deleting ones (13 to 18) take old paths out: CI passes exactly that
+    step (`REBUILD_RAISE`), and layer 18 removes the exception when it closes the entry.
     CI also fails a pull request whose file's ceiling or budget is above its base's, and the pull request that
     introduces the file unless its ceiling is the base's counts exactly. Nothing raises the ceiling.
   - **Its first counts** (2 December 2026, on main at fa8edf10c, no layer open): 99 305 code lines (`mods/tasks` 43 026,

@@ -328,6 +328,21 @@ class TheRebuildIsOpen(unittest.TestCase):
         ratchet.save(data)
         self.assertEqual(self.pull("task/x", "Layer 5: more room"), 1)
 
+    def test_only_the_one_named_raise_of_its_budget_passes(self):
+        def budget(code, duplicated):
+            data = ratchet.load()
+            data["open"]["budget"] = {"code": code, "duplicated": duplicated}
+            ratchet.save(data)
+        budget(3000, 150)
+        self.commit("the budget before the raise")
+        for code, duplicated, passes in ((6000, 250, 0), (6001, 250, 1), (6000, 251, 1), (6000, 150, 1), (3001, 150, 1)):
+            budget(code, duplicated)
+            self.assertEqual(self.pull("task/x", "Layer 18: more room"), passes, (code, duplicated))
+        budget(6000, 250)
+        self.commit("raised")
+        budget(9000, 350)                                         # and no step further
+        self.assertEqual(self.pull("task/x", "Layer 18: more room"), 1)
+
     def test_only_layer_18s_pull_request_may_close_it(self):
         self.assertEqual(ratchet.main(["--write"]), 0)            # at its start, so the counts allow it
         for branch, title in (("task/x", "Layer 3d: the start intent"), ("task/layer-4a-logs", "Install health"),
