@@ -182,6 +182,55 @@ class SendPaths(unittest.TestCase):
         self.assertEqual(news.send_or_hold("t3", "note"), "sent")
         self.assertEqual(self.sent, ["note"])
 
+    # ---- layer 9d: what the switch needs before it goes on
+
+    def reads(self, *records):
+        """hc get answers these in turn, the last one from then on: the agent's word changing between two reads."""
+        seq = [dict(r) for r in records]
+        got = lambda *a: seq.pop(0) if len(seq) > 1 else seq[0]  # noqa: E731
+        for obj in (news, machines):
+            p = mock.patch.object(obj, "hc_json", got)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_off_the_last_dispatch_types_as_before_though_a_prompt_opened(self):
+        self.reads(RESTING, ASKING)
+        self.assertEqual(news.send_or_hold("t3", "note"), "sent")
+        self.assertEqual(self.sent, ["note"])
+
+    def test_on_the_last_dispatch_reads_the_agent_again_right_before_it_types(self):
+        """9c's follow-up: the gate was asked before the last read, not on it. A prompt that opened between the two is
+        never typed into: held, and it goes once that's answered."""
+        self.gate = True
+        self.reads(RESTING, ASKING)
+        self.assertEqual(news.send_or_hold("t3", "note"), "held")
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.held_list(), ["note"])
+        # the held line's own last read too: the word changed after its first look
+        self.reads(RESTING, STARTING)
+        news.held_pass({})
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.held_list(), ["note"])
+        self.reads(RESTING)
+        news.held_pass({})
+        self.assertEqual(self.sent, ["note"])
+        self.assertEqual(self.held_list(), [])
+
+    def test_on_a_startup_hold_past_its_limit_shows_stalled_with_since_when(self):
+        """It stays held (never dropped), and the overdue list shows it late, since it was held, with why."""
+        self.gate = True
+        t0 = 1_000_000
+        with mock.patch.object(news, "now", lambda: t0):
+            self.assertEqual(news.send_or_hold("t3", "a task's note"), "held")
+        later = t0 + overdue.LIMITS["held"] * 60_000 + 1
+        with mock.patch.object(news, "now", lambda: later):
+            news.held_pass({})
+        rows = overdue.of_held({})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["since"], rows[0]["cause"]), (t0, overdue.HELD_WHY["starting"]))
+        self.assertTrue(overdue.late(rows[0], later))
+        self.assertEqual(self.held_list(), ["a task's note"])
+
 
 if __name__ == "__main__":
     unittest.main()
