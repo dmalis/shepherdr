@@ -153,22 +153,26 @@ class StartIntent(unittest.TestCase):
         self.assertEqual((t["start_intent"]["when"], t["start_intent"]["by"], t["added_by"]), ("now", "assistant", "assistant"))
         self.assertRegex(self.add("Again", start=True, json=False), r'^"Again" added \(.*APP-2\)\. "Again" started: t9 in ')
 
-    def test_a_crash_before_the_write_leaves_neither(self):
-        def killed():
+    def test_the_task_and_its_intent_are_saved_before_the_launch(self):
+        def killed():   # the launch, then the start's write is lost: the task is on disk already, never its key again
+            on_disk.append([(t["state"], t["start_intent"]["when"]) for t in self.tasks()])
             raise KeyboardInterrupt
-        self.launch = killed
+        on_disk, self.launch = [], killed
         with self.assertRaises(KeyboardInterrupt):
             self.add("Go", start=True)
-        self.assertEqual(self.tasks(), [])
+        self.assertEqual(on_disk, [[("todo", "now")]])
+        self.assertEqual(self.add("Next")["ref"], "APP-2")
 
-    def test_a_failed_add_start_adds_nothing_and_says_why(self):
+    def test_a_failed_add_start_keeps_the_task_and_names_it(self):
         def broke():
             raise Fail("its agent's CLI isn't installed")
         self.launch = broke
         with self.assertRaises(Fail) as e:
             self.add("Go", start=True)
-        self.assertIn("its agent's CLI isn't installed", str(e.exception))
-        self.assertEqual(self.tasks(), [])
+        self.assertIn("added (its key, for commands only: APP-1). It couldn't start: its agent's CLI isn't installed", str(e.exception))
+        self.assertIn("shepherdr-task start APP-1", str(e.exception))
+        t = self.task(1)
+        self.assertEqual((t["state"], t["start_intent"]["when"]), ("todo", "now"))
 
     def test_add_start_with_after_waits_for_it(self):
         self.add("First")

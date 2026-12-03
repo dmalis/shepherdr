@@ -81,7 +81,8 @@ def cmd_add(args):
             # dmalis/shepherdr#54: --after starts it by itself afterwards (start_after.py)
             queue_at_add(s, t, space or default_space())
             launch_gate.intend(t, "after", args=args)
-        begun = add_start(args, s, t) if getattr(args, "start", False) else None
+        if getattr(args, "start", False) and t["state"] == "todo":
+            launch_gate.intend(t, "now", args=args)  # saved before any launch (add_start); To do: the queue leaves it
         v = view(s, t)
         waits = queue_reason(s, t) if t["state"] == "queued" else None
         if t["state"] == "queued":
@@ -93,8 +94,8 @@ def cmd_add(args):
             v["brief_heads_up"] = heads
         # SHEP-335: what it got from its repo's settings (or Everywhere's), so the Assistant knows the repo's, not its own
         got = [x for x in task_settings(s, t) if x["by"] and x["by"] != "task" and x["label"] in ("Review", "Merge", "Proof", "Agent")]
-    if begun:
-        return told(args, s, t, *begun, said=f"{s.name(t)} added (its key, for commands only: {s.ref(t)}). ")
+    if getattr(args, "start", False):
+        return add_start(args, s.ref(t))
     if at or t["state"] == "queued":
         ensure_scheduler_quietly()
     if t["state"] == "queued" and not waits:
@@ -167,14 +168,23 @@ def shared_branch_warning(s, t):
             f"once started: shepherdr-task edit {s.ref(t)} --branch <that branch>.")
 
 
-def add_start(args, s, t):
-    """add --start (Start, decision 7): the add above and start_in in one store write, all or nothing: a start refused
-    or failed adds nothing (its words say why); a provider's stop holds it queued (Held), its start still asked for."""
+def add_start(args, ref):
+    """add --start (Start, decision 7), after the add's own write saved the task and its intent: start's own start of
+    it, in a second write, so no worker runs for a task not saved. A start that fails keeps the task (To do, its
+    intent kept) and names its key; a provider's stop holds it queued (Held)."""
     import argparse
     # the add set its agent, picks, branch and pull request on the task already: the start takes them from there
     go = argparse.Namespace(**{**vars(args), **dict.fromkeys(("model", "effort", "speed", "permission", "compact", "argv",
                                                               "agent", "at", "in_", "branch", "pr")), "now": False})
-    return start_in(s, t, go, first=True)
+    said = None
+    try:
+        with open_store(args) as s:
+            t = s.find(ref)
+            said = f"{s.name(t)} added (its key, for commands only: {ref}). "
+            got = start_in(s, t, go, first=True)
+    except Fail as e:
+        raise type(e)(f"{said or ''}It couldn't start: {e} `shepherdr-task start {ref}` starts it.") from e
+    told(args, s, t, *got, said=said)
 
 
 def scheduled_at(args):
