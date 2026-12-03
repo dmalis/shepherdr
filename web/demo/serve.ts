@@ -20,6 +20,8 @@
 // Each page's case is its own (a cookie named by the demo's port: two demos on one host never mix, #466).
 // `POST /demo/change` changes a row while pages are open, as if elsewhere (#383; change() below, and shots.ts's
 // `change` step): `curl -d '{"tasks":"SHOP-12","set":{"status":"done"}}' 127.0.0.1:7799/demo/change`.
+// `?case=marks` (core rebuild layer 12): #shop's conversations as quiet lines with their marks, your answer pinned
+// until its asker has it, and your own messages' checks (marks.ts).
 // `?case=radar` is Radar's clickable prototype: its row, page and fixtures, and its one card in #shop and Needs you (radar.ts).
 // `?case=asks` has #notes' Shepherdr asking in plain words, nothing running there, and the portal space idle with a task up next.
 // `?case=stalls` is the quiet stall view (dmalis/shepherdr#488): an install held over Tasks, a task in #shop gone quiet, and
@@ -41,6 +43,7 @@ import type { Chat, Message, Snapshot, Task } from '../shared/types.ts'
 import { withLinks } from '../../service/artifact-links.ts'
 import { commandList } from '../../core/slash.js'
 import { reachable } from '../../core/mentions.js'
+import { marksMessages } from './marks.ts'
 import { artifacts, catalog, chats as seed, config, EV, foldersOf, MENU_ASK, newSpaceInfo, NOTES_ASK, NOTES_CHAT, PIN_OWN, PIN_OWN_MSG, PIN_PLACE, snapshot } from './data.ts'
 import { demoBuild, demoBuilds } from './builds.ts'
 import { caseCookie, caseOf, keepCase } from './keep-case.ts'
@@ -63,7 +66,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop', 'marks'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
@@ -153,6 +156,8 @@ const chatFor = (s: Sock, key: string): Chat => {
   // dmalis/shepherdr#592: ?case=pins: #shop's Shepherdr asked its own question, before anything said there since
   if ((s.data.mode === 'pins' || s.data.mode === 'pinstop') && key === PIN_PLACE)
     chat = { ...chat, messages: [...chat.messages.filter((m) => !m.id.startsWith('n')), pinOwn, ...chat.messages.filter((m) => m.id.startsWith('n'))] }
+  // ?case=marks (layer 12): your two messages to #shop's Assistant, with Delivery's marks
+  if (s.data.mode === 'marks' && key === 'p:mac-mini:shop') chat = { ...chat, messages: [...chat.messages, ...marksMessages()] }
   if (s.data.mode === 'radar') chat = { ...chat, messages: chat.messages.map((m) => (m.question?.id === 'q-pay' && m.question.sent === undefined ? { ...m, question: { ...m.question, sent: 0, said: m.question.choices[0]?.label } } : m)) }
   return s.data.mode === 'down' ? { ...chat, messages: chat.messages.map(({ suggest, suggests, ...m }) => m) } : chat
 }
