@@ -2410,6 +2410,9 @@ class OwnerGuard(unittest.TestCase):
     and only the scheduler's round keeps it served (owner.keep); task_store's reads ask it through owner.ask."""
 
     FOLDER = TaskStoreGuard.FOLDER
+    # The mark's name is "rollback", and so is SQLite's statement that ends a transaction: execute("rollback") is that.
+    OWNERS_OWN = (r"start_unix_server|SO_PEERCRED|LOCAL_PEER|\bsock\.(?:bind|listen)\(|['\"]\.owner\.sock['\"]"
+                  r"|(?<!execute\()['\"]rollback['\"]")
 
     def files(self):
         for f in sorted(os.listdir(self.FOLDER)):
@@ -2418,10 +2421,15 @@ class OwnerGuard(unittest.TestCase):
                     yield f, fh.read()
 
     def test_only_the_owner_serves_its_socket_and_reads_who_calls(self):
-        bad = [f for f, text in self.files()
-               if re.search(r"start_unix_server|SO_PEERCRED|LOCAL_PEER|\bsock\.(?:bind|listen)\(|['\"]\.owner\.sock['\"]|(?<!execute\()['\"]rollback['\"]",
-                            text)]
+        bad = [f for f, text in self.files() if re.search(self.OWNERS_OWN, text)]
         self.assertEqual(bad, [], "a Unix socket served, a peer read or the owner's socket or fence named outside owner.py")
+
+    def test_the_guard_tells_the_rollbacks_mark_from_sqlites_rollback(self):
+        for named in ('FENCE = "rollback"', "state_path('rollback')", 'os.path.join(folder, "rollback")',
+                      'execute(state_path("rollback"))'):
+            self.assertRegex(named, self.OWNERS_OWN)
+        for transaction in ('db.execute("rollback")', "self.db.execute('rollback')"):
+            self.assertNotRegex(transaction, self.OWNERS_OWN)
 
     def test_only_the_schedulers_round_keeps_the_owner_served(self):
         keepers = [f for f, text in self.files() if re.search(r"\bowner\.(keep|serve)\(", text)]
