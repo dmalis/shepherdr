@@ -1104,7 +1104,7 @@ def route_text(route):
 def cmd_reach(args):
     d = reach(refresh=args.refresh)
     if getattr(args, "quiet", False):
-        print(f"{time.strftime('%H:%M:%S')} reach: {len(nodes(d['graph']))} machine(s)", flush=True)
+        logs.info("reach map refreshed", machines=len(nodes(d["graph"])))
         return
     if args.json:
         print(json.dumps({"at": d["at"], "from": (d["graph"].get("core") or {}).get("name"), "machines": [

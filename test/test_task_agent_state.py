@@ -157,10 +157,14 @@ class TickAsPasses(unittest.TestCase):
             raise RuntimeError("it broke")
         steps = (("first", broken), ("second", ran.append))
         out = io.StringIO()
+        from shepherdr_task import logs
+        logs.setup("scheduler", echo=True)   # as the scheduler sets it: its terminal says each line
+        self.addCleanup(logs.setup, "shepherdr-task")
         with mock.patch.object(self.au, "ROUND_AFTER", steps), contextlib.redirect_stdout(out):
             self.au.one_pass({})
         self.assertEqual(len(ran), 1)
-        self.assertIn("first: it broke", out.getvalue())
+        said = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertIn(("first failed", "RuntimeError: it broke"), [(x["msg"], x["cause"]) for x in said])
 
 
 class MemoryGuardRepeat(unittest.TestCase):
