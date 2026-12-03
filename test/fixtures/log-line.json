@@ -11,10 +11,20 @@
     ["the key sk-ant-api03-AAAABBBBCCCCDDDDEEEE was refused", "the key [redacted] was refused"],
     ["ghp_abcdefghijklmnopqrstuvwxyz0123 expired", "[redacted] expired"],
     ["cloning https://user:pw123@example.com/a.git", "cloning https://[redacted]@example.com/a.git"],
-    ["SHOP-2 used 3 tokens for the secret page", "SHOP-2 used 3 tokens for the secret page"]
+    ["SHOP-2 used 3 tokens for the secret page", "SHOP-2 used 3 tokens for the secret page"],
+    ["npm run preview -- --token VALUE --port 4000", "npm run preview -- --token [redacted] --port 4000"],
+    ["serve --password 'two words' --secret=s3cr3t --key abc123", "serve --password [redacted] --secret=[redacted] --key [redacted]"],
+    ["Command '['gh', '--client-secret', 'abc']' failed", "Command '['gh', '--client-secret', [redacted]]' failed"],
+    ["env KEY=abc AWS_SECRET_ACCESS_KEY=def PASSWORD=ab&cd run", "env KEY=[redacted] AWS_SECRET_ACCESS_KEY=[redacted] PASSWORD=[redacted] run"],
+    ["curl -H 'Authorization: Basic dXNlcjpwdw==' x", "curl -H 'Authorization: Basic [redacted]' x"],
+    ["Authorization: token abc123 refused", "Authorization: token [redacted] refused"],
+    ["Authorization: abc123 refused", "Authorization: [redacted] refused"],
+    ["the answer was {\"password\": \"hunter2\"}", "the answer was {\"password\": \"[redacted]\"}"],
+    ["gho_abcdefghijklmnopqrstuvwxyz0123 expired", "[redacted] expired"],
+    ["--keys 2 and --tokens 5 shown", "--keys 2 and --tokens 5 shown"]
   ],
   "redacted_fields": {
-    "in": {"token": "abc", "client_secret": "s3", "Authorization": "Basic x", "tokens": 42, "key": "dev-shop#1", "nested": [{"apiKey": "k1", "note": "password=p1"}]},
-    "out": {"token": "[redacted]", "client_secret": "[redacted]", "Authorization": "[redacted]", "tokens": 42, "key": "dev-shop#1", "nested": [{"apiKey": "[redacted]", "note": "password=[redacted]"}]}
+    "in": {"token": "abc", "client_secret": "s3", "Authorization": "Basic x", "tokens": 42, "key": "dev-shop#1", "nested": [{"apiKey": "k1", "note": "password=p1"}], "argv": ["serve", "--token", "VALUE", "--port", "1"]},
+    "out": {"token": "[redacted]", "client_secret": "[redacted]", "Authorization": "[redacted]", "tokens": 42, "key": "dev-shop#1", "nested": [{"apiKey": "[redacted]", "note": "password=[redacted]"}], "argv": ["serve", "--token", "[redacted]", "--port", "1"]}
   }
 }

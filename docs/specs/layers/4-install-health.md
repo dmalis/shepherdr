@@ -180,8 +180,12 @@ log.info | warn | error(msg, { task, cause, ...fields }); log.child(fields)     
 
 - **One format**, held for both by `test/fixtures/log-line.json` (the keys, the levels, the redaction cases). `task`
   and `cause` are on every line, null when there is none.
-- **Secrets are redacted** in both: a field named like one (`token`, `client_secret`, `Authorization`, `apiKey`), and
-  a text shaped like one (a bearer token, `key=value`, a known key prefix, a password in a URL).
+- **Secrets are redacted** in both before a line is written: a field named like one (`token`, `client_secret`,
+  `Authorization`, `apiKey`), and a text shaped like one (`--token VALUE`, `--password`, `--secret` and `--key` too,
+  `NAME=VALUE` and a quoted `"password": …` for such names, an `Authorization` header, a known key prefix such as a
+  GitHub token's, a password in a URL). A secret with none of these shapes can't be told from other words, so no
+  caller logs one on purpose. A caller that cuts a text redacts it first (`logs.redact`).
+- **Its owner's alone:** both files are 0600, one found wider included.
 - **Bounded:** 2 MiB, then `.1` and `.2`. Python's processes share `<state>/logs/tasks.jsonl` and take its lock for
   each line; the service writes `<state>/service/logs/service.jsonl` and is its one writer (its two small commands that
   could write beside it print their answers and log rarely).

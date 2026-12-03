@@ -32,12 +32,26 @@ DEPTH = 6            # a field nested deeper is left out (a value that holds its
 
 # the same rules as service/logs.ts's; test/fixtures/log-line.json's cases hold both to them
 SECRET_NAME = re.compile(r"(token|secret|password|passwd|authorization|cookie|api[-_]?key|private[-_]?key)$", re.I)
-SECRET_TEXT = (
-    (re.compile(r"\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}", re.I), r"\1 [redacted]"),
-    (re.compile(r"""((?:token|secret|password|passwd|api[-_]?key|private[-_]?key)=)(?!\[redacted\])[^&\s"']+""", re.I), r"\1[redacted]"),
-    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|sk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})"), "[redacted]"),
-    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[redacted]@"),
-)
+SECRET_FLAG = re.compile(r"^--[\w-]{0,64}(?:token|password|passwd|secret|key)$", re.I)   # in an argv list, the next item is it
+_VALUE = r"""(?:"[^"]*"|'[^']*'|[^\s"']+)"""
+_SCHEME = r"(?:bearer|basic|token|digest|bot|apikey|oauth)"
+SECRET_TEXT = tuple((re.compile(shape, re.I), to) for shape, to in (
+    (r"\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}", r"\1 [redacted]"),
+    # an Authorization header, its scheme kept
+    (r"""(authorization["']?\s*[:=]\s*["']?(?:""" + _SCHEME + r"""\s+)?)(?!""" + _SCHEME + r"""\s|\[redacted\])[^\s"',\[]+""", r"\1[redacted]"),
+    # a URL's query parameter ends at the next &
+    (r"""([?&][\w.-]{0,64}(?:token|secret|password|passwd|key)=)(?!\[redacted\])[^&\s"']+""", r"\1[redacted]"),
+    # --token VALUE, --token=VALUE, and '--token', 'VALUE' in a printed argv
+    (r"""(--[\w-]{0,64}(?:token|password|passwd|secret|key)(?:=|["']?\s*,\s*|\s+))(?!\[redacted\])""" + _VALUE, r"\1[redacted]"),
+    # TOKEN=VALUE, AWS_SECRET_ACCESS_KEY=VALUE
+    (r"((?:token|secret|password|passwd|key)=)(?!\[redacted\])" + _VALUE, r"\1[redacted]"),
+    # "password": "VALUE" in a printed body
+    (r"""(["'][\w.-]{0,64}(?:token|secret|password|passwd|api[-_]?key|private[-_]?key)["']\s*:\s*)(["'])(?!\[redacted\])[^"']*["']""",
+     r"\1\2[redacted]\2"),
+    (r"\b(?:sk-[A-Za-z0-9_-]{16,}|sk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})",
+     "[redacted]"),
+    (r"(://)[^/\s:@]+:[^/\s@]+@", r"\1[redacted]@"),
+))
 
 _LEVELS = {logging.INFO: "info", logging.WARNING: "warn", logging.ERROR: "error"}
 _proc, _echo = "shepherdr-task", False
@@ -92,11 +106,18 @@ def error(msg, task=None, cause=None, folder=None, **fields):
     _write(logging.ERROR, msg, task, cause, folder, fields)
 
 
+def redact(text):
+    """The text with its credential-shaped parts replaced. A caller that cuts a text redacts it first: a cut secret has
+    lost its shape."""
+    for shape, to in SECRET_TEXT:
+        text = shape.sub(to, text)
+    return text
+
+
 def _clean(v, depth=0):
     """A value as it may be logged: secrets redacted, a long text cut."""
     if isinstance(v, str):
-        for shape, to in SECRET_TEXT:
-            v = shape.sub(to, v)
+        v = redact(v)
         return v[:TEXT] + "…" if len(v) > TEXT else v
     if v is None or isinstance(v, (bool, int, float)):
         return v
@@ -105,7 +126,9 @@ def _clean(v, depth=0):
     if isinstance(v, dict):
         return {str(k): "[redacted]" if SECRET_NAME.search(str(k)) else _clean(x, depth + 1) for k, x in v.items()}
     if isinstance(v, (list, tuple, set)):
-        return [_clean(x, depth + 1) for x in v]
+        items = list(v)
+        return ["[redacted]" if i and isinstance(items[i - 1], str) and SECRET_FLAG.match(items[i - 1])
+                else _clean(x, depth + 1) for i, x in enumerate(items)]
     return _clean(str(v), depth + 1)
 
 
@@ -139,10 +162,18 @@ class _File(logging.Handler):
             with durable.Lock(file + ".lock", wait=LOCK_S) as lock:
                 if lock.held:
                     _rotate(file, len(text.encode("utf-8", "replace")))
-                with open(file, "a", encoding="utf-8", errors="replace") as f:
+                with open(file, "a", encoding="utf-8", errors="replace", opener=_owner_only) as f:
                     f.write(text)
         except Exception:  # noqa: BLE001 - a log line never stops the work it records
             pass
+
+
+def _owner_only(path, flags):
+    """The log file is its owner's alone, one an older run left wider included."""
+    fd = os.open(path, flags, 0o600)
+    if os.fstat(fd).st_mode & 0o077:
+        os.fchmod(fd, 0o600)
+    return fd
 
 
 def _rotate(file, more):

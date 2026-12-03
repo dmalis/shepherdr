@@ -63,6 +63,14 @@ class OneLog(unittest.TestCase):
             self.assertEqual((line["msg"], line["cause"], line["detail"]), (kept, "ValueError: " + kept, kept))
         self.assertEqual({k: v for k, v in fields.items() if k not in FORMAT["keys"]}, FORMAT["redacted_fields"]["out"])
 
+    def test_the_log_file_is_its_owners_alone(self):
+        self.addCleanup(os.umask, os.umask(0))
+        logs.info("new", folder=self.dir)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        os.chmod(self.path, 0o644)
+        logs.info("an older file", folder=self.dir)
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
     def test_the_log_is_bounded_and_the_newest_lines_are_kept(self):
         with mock.patch.object(logs, "MAX_BYTES", 1000), mock.patch.object(logs, "KEEP", 2):
             for n in range(200):

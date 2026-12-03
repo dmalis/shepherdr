@@ -364,7 +364,7 @@ def _stop(procs, roots, why, force=False):
         except OSError:
             continue
         p = procs[pid]
-        done.append({"pid": pid, "task": p.get("owner"), "cmd": p["cmd"][:300], "mb": round(p["kb"] / 1024), "why": why,
+        done.append({"pid": pid, "task": p.get("owner"), "cmd": logs.redact(p["cmd"])[:300], "mb": round(p["kb"] / 1024), "why": why,
                      "signal": "KILL" if force else "TERM"})
     shares = close_shares(ports)
     for d in done:

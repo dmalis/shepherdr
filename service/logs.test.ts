@@ -1,7 +1,7 @@
 // The service's one log (logs.ts, layer 4b): JSON Lines in the format test/fixtures/log-line.json names (shepherdr-task's
 // is held to it too), the task and the cause on each line, secrets redacted, kept under a size bound by rotation.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import FORMAT from "../test/fixtures/log-line.json";
@@ -43,6 +43,18 @@ test("secrets are redacted, in a field by its name and in any text by its shape"
   FORMAT.redacted_text.forEach(([, kept], i) => expect([lines[i].msg, lines[i].cause, lines[i].detail]).toEqual([kept, `Error: ${kept}`, kept]));
   const { at, level, proc, pid, task, cause, msg, ...fields } = lines.at(-1);
   expect(fields).toEqual(FORMAT.redacted_fields.out);
+});
+
+test("the log file is its owner's alone", () => {
+  const was = process.umask(0);
+  try {
+    const mode = () => statSync(join(dir, "service.jsonl")).mode & 0o777;
+    quiet().info("new");
+    expect(mode()).toBe(0o600);
+    chmodSync(join(dir, "service.jsonl"), 0o644);
+    quiet().info("an older file");
+    expect(mode()).toBe(0o600);
+  } finally { process.umask(was); }
 });
 
 test("the log is bounded and the newest lines are kept", () => {
