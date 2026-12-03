@@ -14,9 +14,11 @@ answer to the conversation store (outbox.deliver), so a send path types only wha
   after the paste never types it again (10d part 2); untried(id, recipient): the paste didn't go after it (failed, owed).
 - typed(id, recipient): one try kept on its mark (outbox.typed: Not yet confirmed until evidence).
 - terminals(sent, agents): the terminal each owed recipient is typed into.
+- newest(kind, scope, keys): the newest record of a cause, whatever its marks (a setting keyed by its own change).
 
-Kinds that go through it so far: `setting` (the Assistants' setting news, assistant_settings.settings_pass, behind
-`settlement`). A kind's fan-out scope is read back from its own envelope (SCOPES), never kept beside it."""
+Kinds that go through it so far, behind `settlement`: `setting` (the Assistants' setting news,
+assistant_settings.settings_pass) and `heads-up` (a worker's base moved and now conflicts, heads_up.py, 10d part 3).
+A kind's fan-out scope is read back from its own envelope (SCOPES), never kept beside it."""
 
 from . import fan_out, outbox
 from .protocol_gen import Kind, Mark
@@ -39,7 +41,13 @@ def _scope_of_setting(env):
     return {"task": task} if task else {"space": s.partition(":")[2]}
 
 
-SCOPES = {Kind.SETTING.value: _scope_of_setting}   # how each kind's record names its scope
+def _scope_of_task(env):
+    """A kind sent to one task names it in its `re`, its task's conversation (task:<key>): a heads-up's."""
+    return {"task": str(env.get("re") or "").partition(":")[2]}
+
+
+SCOPES = {Kind.SETTING.value: _scope_of_setting,   # how each kind's record names its scope
+          Kind.HEADS_UP.value: _scope_of_task}
 
 
 def agents_of(terminals):
@@ -77,14 +85,45 @@ def open_of(kind, storage=None):
     return out
 
 
+def newest(kind, scope, keys, storage=None):
+    """The newest record of `kind` for this scope whose payload holds these coalesce keys' values, whatever its marks
+    -> (its id, its envelope), else None. A setting's record is keyed by its own change (10d part 3): the same words as
+    its newest record are that change, whatever the file's revision moved for."""
+    scope_of = SCOPES[str(kind)]
+    for mid, env, _marks in reversed(outbox.of_kind(kind, storage)):
+        p = env.get("payload") or {}
+        if scope_of(env) == scope and all(p.get(k) == v for k, v in keys.items()):
+            return mid, env
+    return None
+
+
+def _never_tried(rec):
+    """Every mark withdrawn, none ever tried: the record was taken back before anyone could have read it."""
+    marks = (rec or {}).get("marks", {}).values()
+    return bool(marks) and all(m["state"] == Mark.WITHDRAWN.value and not (m.get("evidence") or {}).get("tries")
+                               and not (m.get("evidence") or {}).get("trying") for m in marks)
+
+
 def _owes(rec):
     return [to for to, m in (rec or {}).get("marks", {}).items() if m["state"] in OWED]
 
 
 def send(event, agents, *, id, made=None, storage=None):
     """One event recorded once for everyone in its scope it reaches (fan_out) -> {record, same, supersedes, refused,
-    owes}. id: its natural key (a retry passes the same). Nothing is typed here: the caller types each of `owes`."""
+    owes}. id: its natural key (a retry passes the same): one recorded under it already is that record, whatever its
+    words now (a heads-up names the base's newest, which moves while its collision stays the same). re: the
+    conversation it names (a heads-up's task, required by the contract). Nothing is typed here: the caller types
+    each of `owes`."""
     kind = event["kind"]
+    had, base, n = outbox.state(id, storage), id, 1
+    while had is not None and _never_tried(had):
+        # withdrawn before any try (a newer record of its cause superseded it): the cause back again is told anew,
+        # under the next id of its key (as a carried question's .2), never taken as told (the review's blocker)
+        n += 1
+        id = f"{base}.{n}"
+        had = outbox.state(id, storage)
+    if had is not None:
+        return {"record": had, "same": id, "supersedes": None, "refused": None, "owes": _owes(had)}
     payload = dict(event.get("payload") or {})
     if kind == Kind.SETTING.value:
         payload["scope"] = _payload_scope(event["scope"])
@@ -98,8 +137,8 @@ def send(event, agents, *, id, made=None, storage=None):
         return dict(out, record=rec, owes=_owes(rec))
     if not got["to"]:
         return out
-    rec = outbox.deliver(id, kind, got["to"], event.get("body") or "", sender=event["from"], payload=payload,
-                         made=made, supersedes=got["supersedes"], storage=storage)
+    rec = outbox.deliver(id, kind, got["to"], event.get("body") or "", event.get("re"), sender=event["from"],
+                         payload=payload, made=made, supersedes=got["supersedes"], storage=storage)
     if got["supersedes"]:
         withdraw(got["supersedes"], storage)
     return dict(out, record=rec, owes=_owes(rec))

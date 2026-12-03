@@ -240,6 +240,21 @@ def set_notes(t, args):
             t.pop(f"{which}_notes", None)
 
 
+def _conversation(s, t, space, text, launched=None):
+    """Layer 10d part 3, behind `settlement`: the task's own conversation recorded before its agent is launched with
+    the brief, and that try kept once it was (task_conversation.py). A store that can't be written never stops a
+    start: what names the conversation later records it first (ensure)."""
+    from . import durable, task_conversation
+    from .settings import bare
+    try:
+        if launched is None:
+            task_conversation.record(s.ref(t), t, bare(space) if space else None, text)
+        elif launched.get("address"):
+            task_conversation.typed(s.ref(t), launched["address"])
+    except (Exception, durable.SaveError):  # noqa: BLE001: the start goes on as before
+        pass
+
+
 class Held(Fail):
     """begin()'s `hold` said no right before its agent's launch: the task waits in the queue again, as it was."""
 
@@ -290,7 +305,11 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
     from .launch_gate import Refused
     try:
         # dmalis/shepherdr#754: the gate reads the stop again inside launch(), after the brief is written
-        return launch(s, t, argv, space, brief(s, t, parent, space, argv), parent=parent, setup=setup, by=by, pressed=pressed)
+        text = brief(s, t, parent, space, argv)
+        _conversation(s, t, space, text)   # layer 10d: its conversation recorded before its agent gets the brief
+        a = launch(s, t, argv, space, text, parent=parent, setup=setup, by=by, pressed=pressed)
+        _conversation(s, t, space, text, a)
+        return a
     except Refused as e:
         said = {k: t[k] for k in ("attention", "attention_at") if k in t}
         put_back(t, before)
