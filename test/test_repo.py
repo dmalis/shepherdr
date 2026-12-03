@@ -2299,7 +2299,7 @@ class OwnerGuard(unittest.TestCase):
 
     def test_only_the_owner_serves_its_socket_and_reads_who_calls(self):
         bad = [f for f, text in self.files()
-               if re.search(r"start_unix_server|SO_PEERCRED|LOCAL_PEER|\bsock\.(?:bind|listen)\(|['\"]\.owner\.sock['\"]|['\"]\.rollback['\"]",
+               if re.search(r"start_unix_server|SO_PEERCRED|LOCAL_PEER|\bsock\.(?:bind|listen)\(|['\"]\.owner\.sock['\"]|['\"]rollback['\"]",
                             text)]
         self.assertEqual(bad, [], "a Unix socket served, a peer read or the owner's socket or fence named outside owner.py")
 

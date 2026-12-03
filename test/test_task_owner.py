@@ -395,10 +395,28 @@ class Fence(Scratch):
         self.assertFalse(self.ensure(self.started(calls))["started"])
         self.assertEqual(calls, [])
 
-    def test_the_mark_is_saved_before_fence_returns(self):
+    def test_the_mark_is_saved_outside_the_store_before_fence_returns(self):
         owner.fence("why")
-        with open(os.path.join(self.tasks_dir, ".rollback")) as f:
+        with open(os.path.join(self.root, "rollback")) as f:
             self.assertEqual(json.load(f)["why"], "why")
+        self.assertFalse(os.path.exists(os.path.join(self.tasks_dir, "rollback")))
+
+    def test_starts_stay_refused_across_the_stores_swap(self):
+        """The rollback puts its staged store in place of the live one while the fence is up: the mark stays, and
+        nothing starts the owner on the swapped folder (the review's blocker)."""
+        owner.fence("rolling back")
+        staged = os.path.join(self.root, "t.staged")
+        os.makedirs(staged)
+        os.rename(self.tasks_dir, os.path.join(self.root, "t.old"))
+        os.rename(staged, self.tasks_dir)
+        calls = []
+        out = self.ensure(self.started(calls))
+        self.assertEqual((out["started"], out.get("fenced"), calls), (False, "rolling back", []))
+
+    def test_a_mark_that_cant_be_confirmed_on_disk_raises(self):
+        with mock.patch.object(owner.durable, "confirm_dir", side_effect=OSError(5, "Input/output error")):
+            with self.assertRaises(OSError):
+                owner.fence("why")
 
 
 if __name__ == "__main__":

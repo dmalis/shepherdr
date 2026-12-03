@@ -29,8 +29,8 @@ from .base import Fail
 SWITCH = "task-owner"
 API = 1
 SOCKET = ".owner.sock"
-FENCE = ".rollback"
-START_LOCK = ".owner-start.lock"
+FENCE = "rollback"              # in the state folder (state_path), outside every store a rollback swaps
+START_LOCK = "owner-start.lock"
 SOCKET_MAX = 100        # bytes: a Unix socket's path (104 on macOS, 108 on Linux, with room to spare)
 CONNECT_S = 2           # a client's wait for the owner to take its call
 ANSWER_S = 30           # ... and for its answer (a big list's)
@@ -64,6 +64,16 @@ def _beside(name):
 
 def socket_path():
     return _beside(SOCKET)
+
+
+def state_path(name):
+    """The rollback's mark and the start lock: in the channel's state folder, never inside a store the rollback
+    swaps for its staged copy (a mark there would go with the swapped folder, and a start get through). Beside a
+    test's own store, outside it too."""
+    from .base import WHERE
+    if os.path.realpath(store.STORE) != os.path.realpath(WHERE.path("tasks")):
+        return os.path.join(os.path.dirname(store.STORE.rstrip(os.sep)), name)
+    return os.path.join(WHERE.roots["state"], name)
 
 
 # ---- memory ---------------------------------------------------------------------------------
@@ -358,7 +368,7 @@ def ask(route, params=None):
 def fenced():
     """Why the rollback's fence is up, or None."""
     try:
-        with open(_beside(FENCE)) as f:
+        with open(state_path(FENCE)) as f:
             return (json.load(f) or {}).get("why") or "a rollback"
     except FileNotFoundError:
         return None
@@ -371,7 +381,7 @@ def admitted(wait=START_WAIT_S):
     """ensure_scheduler's look-and-start, one at a time with the fence -> why the fence is up, or None. A store folder
     that can't hold the lock (a read-only sandbox) still sees the mark."""
     try:
-        lock = durable.Lock(_beside(START_LOCK), wait=wait, read_only=True)
+        lock = durable.Lock(state_path(START_LOCK), wait=wait, read_only=True)
     except OSError:
         lock = None
     try:
@@ -385,13 +395,16 @@ def admitted(wait=START_WAIT_S):
 
 def fence(why):
     """The rollback's mark: no start of the owner from here on (ensure_scheduler, a client's or the timer's). Waits
-    for a start already admitted to finish, then saves the mark, synced."""
-    with durable.Lock(_beside(START_LOCK)):
-        durable.write_json(_beside(FENCE), {"why": why}, sync=True)
+    for a start already admitted to finish, then saves the mark and confirms it on disk: a folder sync that fails
+    raises (OSError), and the rollback doesn't go on."""
+    path = state_path(FENCE)
+    with durable.Lock(state_path(START_LOCK)):
+        durable.write_json(path, {"why": why}, sync=True)
+        durable.confirm_dir(os.path.dirname(path))
 
 
 def unfence():
     """The mark lifted: the owner may start again."""
-    with durable.Lock(_beside(START_LOCK)):
+    with durable.Lock(state_path(START_LOCK)):
         with contextlib.suppress(FileNotFoundError):
-            os.remove(_beside(FENCE))
+            os.remove(state_path(FENCE))

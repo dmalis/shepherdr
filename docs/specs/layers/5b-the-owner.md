@@ -58,10 +58,13 @@ them before the writes would make the owner a second writer beside the CLI's. Th
   rule stands.
 - **A client starts it:** a read that finds the owner down runs `ensure_scheduler` once, quietly, then reads the
   files for this call; the next call finds it up.
-- **The rollback's fence:** `owner.fence(why)` writes the `.rollback` mark in the store's folder, synced; while it is
-  up, `ensure_scheduler` starts nothing and says why. `owner.unfence()` lifts it. The rollback's wiring (layer 5's
-  own task) calls them; nothing does yet.
-- **One start admitted at a time with the fence:** `ensure_scheduler`'s look-and-start holds `.owner-start.lock`, and
+- **The rollback's fence:** `owner.fence(why)` writes the `rollback` mark in the channel's state folder
+  (`owner.state_path`), confirmed on disk (a folder sync that fails raises, and the rollback stops); while it is up,
+  `ensure_scheduler` starts nothing and says why. `owner.unfence()` lifts it. The rollback's wiring (layer 5's own
+  task) calls them; nothing does yet. **Never in the store's folder:** the rollback swaps that folder for its staged
+  copy, and a mark inside it would go with the old one and let a start through (the review's blocker,
+  `Fence.test_starts_stay_refused_across_the_stores_swap`).
+- **One start admitted at a time with the fence:** `ensure_scheduler`'s look-and-start holds `owner-start.lock` in the state folder, and
   `fence` takes the same lock before it writes the mark: a start already admitted finishes before the fence is up,
   and one that comes after sees the mark (`Fence.test_a_start_admitted_before_the_fence_finishes_first`). Then the
   rollback stops the owner and waits for it to exit (the wiring task's).
