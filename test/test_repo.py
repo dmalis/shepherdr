@@ -1639,6 +1639,25 @@ class ClosedSets(unittest.TestCase):
                for v, t in found]
         self.assertEqual(bad, [])
 
+    # Needs' own files (layer 10c): Need's words (yes, decision) are everyday words elsewhere, so OUT_OF_RULE leaves
+    # them out; here a need's kind is only ever read through the generated Need (docs/specs/layers/2-the-contract.md)
+    NEEDS_FILES = ("mods/tasks/bin/shepherdr_task/needs_rule.py", "mods/tasks/bin/shepherdr_task/settlement.py",
+                   "web/shared/may-settle.ts", "web/shared/needs.ts")
+
+    def test_needs_own_files_compare_a_needs_words_through_its_enum(self):
+        import sys
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from shepherdr_task.protocol_gen import Need
+        words = {m.value for m in Need} - self.values()   # the words only Need has: another set's are the ratchet's
+        self.assertTrue({"yes", "decision"} <= words)
+        caught = self.compares({"a.py": 'if need == "decision":\n    pass\n', "b.ts": "if (n.need === 'yes') {}"}, words)
+        self.assertEqual({k: [v for v, _ in f] for k, f in caught.items()}, {"a.py": ["decision"], "b.ts": ["yes"]})
+        files = self.code_files()
+        self.assertTrue(set(self.NEEDS_FILES) <= set(files), "each of Needs' files is still where this rule looks")
+        bad = [f"{rel}: raw {v!r} in {t}" for rel, found in self.compares(
+            {k: files[k] for k in self.NEEDS_FILES}, words).items() for v, t in found]
+        self.assertEqual(bad, [], "Needs' files read a need's words through the generated Need")
+
     def test_raw_compares_elsewhere_only_go_down(self):
         now = {}
         for rel, found in self.compares(self.code_files(), self.values()).items():
@@ -2263,6 +2282,33 @@ class SettlementGuard(unittest.TestCase):
             with self.assertRaises(outbox.Refused):
                 outbox.deliver(f"{kind}:question:SHOP-7:1", kind, ["worker:SHOP-7"], re="question:SHOP-7:1",
                                sender="assistant:shop", payload=payload, storage=MemoryConversations())
+
+    # Layer 10c: with settlement on, every answer goes through settle (settlement.answer), which asks may_settle. Today's
+    # wait record is written only after it: an answer's own write (wait_record.settle_answered) is made by the answer
+    # command, after settlement.answer, and by overrides.settle_stale, a clear (a hold gone), never a settle.
+    ANSWER_WRITES = {"asks.py": 1, "overrides.py": 1}
+
+    def code(self, f):
+        with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_only_settlement_asks_may_settle_and_only_the_answer_command_answers_a_wait(self):
+        asks, writes = [], {}
+        for f in sorted(os.listdir(self.FOLDER)):
+            if not f.endswith(".py") or f in ("needs_rule.py", "needs_rule_gen.py"):
+                continue
+            text = self.code(f)
+            if re.search(r"\bneeds_rule\.may_settle\(|from \.needs_rule import [^\n]*\bmay_settle\b", text) and f != "settlement.py":
+                asks.append(f)
+            n = len(re.findall(r"\bsettle_answered\(", text))
+            if n and f != "wait_record.py":
+                writes[f] = n
+        self.assertEqual(asks, [], "who may settle a need is asked only by settle's caller, settlement.py")
+        self.assertEqual(writes, self.ANSWER_WRITES, "an answer's write to today's wait record has one path")
+        cmd = self.code("asks.py")
+        cmd = cmd[cmd.index("def cmd_answer("):]
+        self.assertLess(cmd.index("settlement.answer("), cmd.index("settle_answered("),
+                        "the answer command settles before it writes today's record")
 
 
 class MergeGateGuard(unittest.TestCase):

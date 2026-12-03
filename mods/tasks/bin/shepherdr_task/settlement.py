@@ -104,7 +104,7 @@ def answer(s, t, wait, how, words, labels, by_person=False, storage=None, path=N
     def may_settle(conversation, _sender, copy):
         if copy is None:
             raise outbox.Refused(outbox.Refusal.NOT_ALLOWED, authority.BEING_APPLIED)
-        # a hand-up's card is the developer's; the question itself, its own facts (needs-rule.json's settle.sources)
+        # a hand-up's card is the developer's; the question itself, its own facts (the rule's settle sources)
         facts = need if conversation == mid else {"source": "hand-up", "space": space}
         said[conversation] = needs_rule.may_settle(facts, caller, authority_for(copy, s, t))
         return said[conversation]["may"]
@@ -135,7 +135,7 @@ def migrate(storage=None, tasks=None):
     out = {"recorded": [], "had": []}
     for ref, t in tasks:
         for w in [x for x in (wait_record.open_wait(t), wait_record.open_ask(t)) if x]:
-            if w.get("kind", "reply") != "reply":   # an ask has no kind: a reply wait
+            if w.get("kind", wait_record.REPLY) != wait_record.REPLY:   # an ask has no kind: a reply wait
                 continue   # a conflict, failing checks or a stop: no question to answer (shepherdr-task fix, resume)
             mid = message_id(ref, w["id"])
             if mid in out["recorded"] + out["had"]:
@@ -144,3 +144,12 @@ def migrate(storage=None, tasks=None):
             record_wait(ref, t, w["id"], space_of(t), storage)
             out["had" if had else "recorded"].append(mid)
     return out
+
+
+def cmd_migrate(_args):
+    """`shepherdr-task _settlement-migrate`: migrate(), its counts as JSON. Run when settlement is switched on (an
+    answer records its own wait first either way, so a wait missed here is recorded when it is answered)."""
+    import json
+    got = migrate()
+    print(json.dumps({"recorded": len(got["recorded"]), "had": len(got["had"])}))
+    return 0

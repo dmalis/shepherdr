@@ -212,7 +212,7 @@ class HandUp(Base):
         self.assertEqual(again, c, "a retry is the first result")
 
     def test_2_a_take_back_one_member_refuses_settles_nothing(self):
-        def may(conversation, caller):
+        def may(conversation, caller, copy):
             return conversation != Q8 or caller == DEV   # Who decides leaves SHOP-8's question to the developer
         with self.assertRaises(outbox.Refused) as e:
             self.settle("hand-up:shop:1", how="withdrawn", words="Keep it", by=ASSISTANT, may_settle=may)

@@ -44,6 +44,7 @@ ASK_AFTER_MIN = 5          # "Late after"'s default (its row: Settings › Notif
 REOPEN_MS = 60_000         # closed this recently and back with the same mark: the same wait (a status flicker), even
                            # past its deadline
 KINDS = ("reply", "attention", "stopped")
+REPLY = KINDS[0]   # the one kind an answer settles (settlement.migrate)
 # a reply wait's words that say nothing of which question it is (agents.py REASONS["reply"], OUT_OF_ROUNDS, and news'
 # plain form)
 STOCK = ("Waits for your reply", "Waits for a reply", "Out of review rounds")
