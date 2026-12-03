@@ -122,11 +122,13 @@ const taskOfAlert = (snap: Pick<Snapshot, 'tasks'>, a: Alert) => (a.task ? snap.
  * last read; none: by age alone).
  */
 export function alertStands(a: Alert | undefined | null, snap: Pick<AttentionSnap, 'tasks' | 'machines'>, now: number): boolean {
-  if (!a?.notify || a.ended) return false
+  if (!a?.notify) return false
+  // layer 11b: a command the guard held for the developer stands until they run it or leave it (its row's clear),
+  // its agent ended or not
+  if (a.prompt) return true
+  if (a.ended) return false
   // fork "Needs you 6b": a hand-up of waits is said by the waits themselves (their record keeps it), never twice
   if (a.waits?.length) return false
-  // layer 11b: a command the guard held for the developer stands until they run it or leave it (its row's clear)
-  if (a.prompt) return true
   const at = Number(a.at) || 0
   const task = taskOfAlert(snap, a)
   if (task && (task.archived || task.status === 'done')) return false

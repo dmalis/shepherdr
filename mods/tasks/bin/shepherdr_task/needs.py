@@ -186,6 +186,17 @@ def cmd_alert(args):
             "Kept in the bell (an alert about no task never buzzes: name its task with --task to hand it up).")
 
 
+def clear_refusal(rest):
+    """An agent's `alert --clear <id>` of a held command's row (prompt:…, a machine's prefix allowed): may_settle's
+    words, else None. Read from the id alone, for a clear that goes where the row can't be read first."""
+    from .needs_rule import may_settle, refusal_words
+    from .protocol_gen import Need, Position
+    ids = [rest[i + 1] for i, a in enumerate(rest[:-1]) if a == "--clear"] + [a[8:] for a in rest if a.startswith("--clear=")]
+    if any(i.rpartition("/")[2].startswith(f"{Need.PROMPT}:") for i in ids):
+        return refusal_words(may_settle({"source": Need.PROMPT}, {"position": Position.STAFF}, {}))
+    return None
+
+
 def clear_alert(args):
     """--clear <id>: the alert with that id is over. Its row closed (kept, with how), and, from the agent's terminal
     that set it as a label (the switch off), that label taken off: a row written while the switch was on still

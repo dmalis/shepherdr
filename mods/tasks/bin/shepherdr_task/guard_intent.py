@@ -453,14 +453,22 @@ def live_look(t, session):
         return None, None
 
 
-def ask_developer(v, env, storage=None):
+def ask_developer(v, env, storage=None, who=None):
     """11b: a held command as the developer's durable need (layer 7's rows, source prompt: the Needs rule's row 1,
     which may_settle gives the developer alone), raised again under the same id while it is open. #600's relay: the
-    row names the terminal that asks (the service names its agent), why, and a recommendation. A row that can't be
-    saved never changes the verdict."""
+    row names the terminal that asks (the service names its agent), why, and a recommendation. It keeps whose it is
+    (who: 5b's caller(); a task's agent its task, an Assistant its space), so its card stays when that terminal is
+    gone. -> None when saved, else why not: the verdict never changes, the agent is told to relay it."""
     import hashlib
     from . import need_rows
     cmd, me = v.need["command"], env.get("HC_TERMINAL_ID") or "no-terminal"
+    if who is None:
+        try:
+            from .caller import caller
+            who = caller()
+        except Exception:
+            who = ""
+    kind, _, of = str(who or "").partition(":")
     try:
         need_rows.raise_need({
             "source": "prompt", "id": f"prompt:{me}:{hashlib.sha256(cmd.encode()).hexdigest()[:12]}",
@@ -468,12 +476,15 @@ def ask_developer(v, env, storage=None):
             "body": ("Shepherdr held it: only you may run a command that stops, restarts, updates or reconfigures the "
                      "live Shepherdr. Recommended: run it only if you asked for exactly this, from your own terminal; "
                      "otherwise leave it."),
-            "terminal": None if me == "no-terminal" else me, "command": cmd}, storage)
-    except Exception:
-        pass
+            "terminal": None if me == "no-terminal" else me, "command": cmd,
+            **({"task": of} if kind in ("worker", "reviewer") and of else {}),
+            **({"space": of, "role": "coordinator"} if kind == Position.ASSISTANT and of else {})}, storage)
+    except Exception as e:
+        return getattr(e, "strerror", None) or str(e) or type(e).__name__
+    return None
 
 
-def cmd_guard(words, env=None, look=live_look, storage=None, caller=None):
+def cmd_guard(words, env=None, look=live_look, storage=None, caller=None, who=None):
     """`shepherdr-task _guard <program> <args…>`: exit 0 to run it, 77 refused or held (the words on stderr), 3 when
     it can't decide (the stand-in's own sh rules decide then). Judged with the caller's own HC_SESSION, which
     shepherdr-task replaced with its own at import (base.CALLER_SESSION)."""
@@ -487,9 +498,13 @@ def cmd_guard(words, env=None, look=live_look, storage=None, caller=None):
         return 3
     if v.kind == RUN:
         return 0
+    words = v.words.rstrip("\n")
     if v.kind == HOLD and (v.need or {}).get("command"):
-        ask_developer(v, env, storage)
-    sys.stderr.write(v.words.rstrip("\n") + "\n")
+        failed = ask_developer(v, env, storage, who)
+        words += ("\nIt waits under Needs you for the developer." if failed is None else
+                  f"\nShepherdr couldn't put it under Needs you ({failed}): tell the developer yourself, with the "
+                  "command and why.")
+    sys.stderr.write(words + "\n")
     return 77
 
 

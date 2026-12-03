@@ -108,3 +108,22 @@ test("a held command's row is the developer's prompt, with its command, in its t
   const records = needRecords({ ...s, alerts: out } as any, {}, later).filter((n: any) => n.id.startsWith("alert:prompt:"));
   expect(records.map((n: any) => [n.source, n.row, n.owner])).toEqual([["prompt", 1, "person"], ["prompt", 1, "person"]]);
 });
+
+// review round 1 of layer 11b: an Assistant restarted (its terminal and chat gone), a task's agent ended: the held
+// command keeps its card, by the space and task its row kept
+test("a held command's row stays in its space or task after its terminal is gone", async () => {
+  const { attentionOf } = await import("../web/shared/attention.ts");
+  const held: MachineRows[] = [
+    { machine: null, needs: [{ id: "prompt:t9:bb", source: "prompt", why: "Run `shepherdr update` yourself?", body: "…", at: 6, terminal: "t9", role: "coordinator", space: "sp1", command: "shepherdr update" }] },
+    { machine: "vmb", needs: [
+      { id: "prompt:t3:cc", source: "prompt", why: "Run `hc server stop` yourself?", body: "…", at: 7, terminal: "t3", role: "coordinator", space: "sp2", command: "hc server stop" },
+      { id: "prompt:t4:dd", source: "prompt", why: "Run `hc update` yourself?", body: "…", at: 8, terminal: "t4", task: "SHOP-2", command: "hc update" },
+    ] },
+  ];
+  const s: any = { ...snap, tasks: [{ id: "vmb:SHOP-2", name: "Fix cart", place: "vmb/sp2", status: "work" }] };
+  const out = agentAlerts(terms([], held), s, () => null, "/nonexistent");
+  expect(out.map((a) => [a.id, a.place ?? null, a.task ?? null, a.prompt])).toEqual([
+    ["prompt:t9:bb", "sp1", null, true], ["vmb/prompt:t3:cc", "vmb/sp2", null, true], ["vmb/prompt:t4:dd", "vmb/sp2", "vmb:SHOP-2", true]]);
+  const acts = attentionOf({ ...s, alerts: out } as any, 10).actions.filter((a) => a.kind === "alert");
+  expect(acts.map((a) => [a.id, a.place])).toEqual([["alert:prompt:t9:bb", "sp1"], ["alert:vmb/prompt:t3:cc", "vmb/sp2"], ["alert:vmb/prompt:t4:dd", "vmb/sp2"]]);
+});

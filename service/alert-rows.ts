@@ -18,6 +18,7 @@ export type NeedRow = {
   ops?: boolean; memory?: boolean; outcome?: { how: string; at: number; note?: string };
   /** layer 11b: a source prompt row's command, held by the guard for the developer */
   command?: string;
+  space?: string;
 };
 export type Overflow = { count: number; since?: number; why?: string };
 export type MachineRows = { machine: string | null; needs: NeedRow[]; overflow?: Overflow | null };
@@ -42,6 +43,8 @@ export function rowAlert(machine: string | null, r: NeedRow) {
     ...(ops ? { ops: true } : {}), stands: true,
     // layer 11b: a command the guard held for the developer (source prompt): row 1, theirs alone, with its command
     ...(r.source === Need.PROMPT ? { prompt: true, ...(r.command ? { command: String(r.command).slice(0, 2000) } : {}) } : {}),
+    // its Assistant's space, kept on the row (review round 1), so its card stays after a restart
+    ...(r.source === Need.PROMPT && r.space ? { place: machine && !String(r.space).includes("/") ? `${machine}/${r.space}` : String(r.space) } : {}),
   };
 }
 

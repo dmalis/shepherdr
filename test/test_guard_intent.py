@@ -234,11 +234,12 @@ class CallerOf(unittest.TestCase):
                 self.assertEqual(g.caller_of({}, procs=procs), want)
 
 
-def _guard(words, env, look=None, storage=None, caller=None):
-    """`shepherdr-task _guard <words…>` in-process: (exit code, stderr)."""
+def _guard(words, env, look=None, storage=None, caller=None, who=""):
+    """`shepherdr-task _guard <words…>` in-process: (exit code, stderr). who: 5b's caller() for the row."""
     err = io.StringIO()
     with mock.patch("sys.stderr", err):
-        code = g.cmd_guard(words, env=dict(env, HOME=os.environ["HOME"]), look=look, storage=storage, caller=caller)
+        code = g.cmd_guard(words, env=dict(env, HOME=os.environ["HOME"]), look=look, storage=storage, caller=caller,
+                           who=who)
     return code, err.getvalue()
 
 
@@ -276,6 +277,26 @@ class HeldAsk(unittest.TestCase):
         self.assertEqual(_guard(["shepherdr", "update"], self.env, storage=self.storage)[0], 77)
         self.assertEqual(len(self.rows()), 2, "another command is another need")
 
+    def test_the_row_keeps_whose_it_is_after_its_terminal_goes(self):
+        """Review round 1: an Assistant's ask keeps its space, a task agent's its task, so the card stays when the
+        terminal and its chat are gone (an Assistant restarted)."""
+        self.assertEqual(_guard(["hc", "server", "restart"], self.env, storage=self.storage, who="assistant:sp1")[0], 77)
+        self.assertEqual(_guard(["shepherdr", "update"], dict(self.env, HC_TERMINAL_ID="t-w"), storage=self.storage,
+                                who="worker:SD-9")[0], 77)
+        got = {r["terminal"]: (r.get("space"), r.get("task"), r.get("role")) for r in self.rows()}
+        self.assertEqual(got, {"t-asst": ("sp1", None, "coordinator"), "t-w": (None, "SD-9", None)})
+
+    def test_a_row_that_couldnt_be_saved_is_said_to_the_agent(self):
+        """Review round 1: still held, and the agent is told the developer wasn't, so it relays the ask itself."""
+        broken = mock.Mock(edit=mock.Mock(side_effect=OSError(30, "Read-only file system")))
+        code, err = _guard(["hc", "server", "restart"], self.env, storage=broken)
+        self.assertEqual(code, 77)
+        self.assertIn("Shepherdr held:", err)
+        self.assertIn("couldn't put it under Needs you (Read-only file system)", err)
+        self.assertIn("tell the developer yourself", err)
+        code, err = _guard(["hc", "server", "restart"], self.env, storage=self.storage)
+        self.assertIn("It waits under Needs you", err)
+
     def test_a_prompt_on_screen_a_refusal_or_a_run_raise_nothing(self):
         shown = {"t5": _record("trust")}
         self.assertEqual(_guard(["hc", "send", "t5", "go"], self.env, look=lambda t, _s: shown.get(t, (None, None)),
@@ -283,12 +304,6 @@ class HeldAsk(unittest.TestCase):
         self.assertEqual(_guard(["hc", "server", "restart"], TASK, storage=self.storage)[0], 77)
         self.assertEqual(_guard(["hc", "ls"], self.env, storage=self.storage)[0], 0)
         self.assertEqual(self.rows(), [], "a prompt on screen is its own need; a refusal and a run ask nothing")
-
-    def test_a_need_that_cant_be_saved_still_holds(self):
-        broken = mock.Mock(edit=mock.Mock(side_effect=OSError("read-only")))
-        code, err = _guard(["hc", "server", "restart"], self.env, storage=broken)
-        self.assertEqual(code, 77)
-        self.assertIn("Shepherdr held:", err)
 
 
 class KillAndCopy(unittest.TestCase):

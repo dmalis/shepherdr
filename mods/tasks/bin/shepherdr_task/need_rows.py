@@ -29,7 +29,7 @@ OPEN_MAX = 100      # open rows on one machine; past it the oldest one-off is se
 CLOSED_KEEP = 200   # closed rows kept, newest first: by count, never by age
 SWITCH = "alert-rows"
 # a need's own fields beside its words: what the reader needs to show it as today's label alert showed it
-EXTRA = ("task", "tasks", "terminal", "role", "about", "waits", "restart", "ops", "memory", "command")
+EXTRA = ("task", "tasks", "terminal", "role", "about", "waits", "restart", "ops", "memory", "command", "space")
 
 
 def on():

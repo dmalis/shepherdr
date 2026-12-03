@@ -277,7 +277,8 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     // dmalis/shepherdr#783: a machine's own alert (shepherdr-task alert from a timer, machine_alert.py), from that machine
     const own = a.ops === true;
     const who = (of ? taskWho(snap, of.id) : "") || (own ? machineWho(snap, k.address, a.task) : restart ? String(a.task || "This computer") : k.labels?.["shepherdr.role"] === "coordinator" || coord ? T.assistantWho(coord?.name) : k.program?.name ?? "Agent");
-    const place = of?.place ?? coord?.id;
+    // layer 11b: a held command's row keeps its space (its Assistant's terminal and chat may be gone)
+    const place = of?.place ?? coord?.id ?? (a.prompt === true && typeof a.place === "string" ? a.place : undefined);
     // fork Needs you 6b: an Assistant's own alert about no task stays in the bell (only a hand-up, --task, pings for
     // it); a task's agent's, one about a task, and any other helper's (a sign-in only the person can do) still reach them
     const assistant = k.labels?.["shepherdr.role"] === "coordinator" || !!coord;

@@ -67,14 +67,18 @@ Still behind `guard-intent`, off. Built on layer 7's durable Needs rows (`need_r
   in row 1 and `may_settle` gives it to the developer alone. Its id is `prompt:<terminal>:<the command's hash>`: the
   same command held again counts once more on the same row, never a second one. A hold for a send into a prompt on
   screen raises nothing: that prompt is already its own row-1 need. The row is raised whatever `alert-rows` says (its
-  reader is always on); a row that can't be saved never changes the verdict.
+  reader is always on). It keeps whose it is (5b's `caller()`): a task's agent its task, an Assistant its space, so
+  its card stays after that terminal ends or restarts, and it stands until cleared. A row that can't be saved never
+  changes the verdict, and the agent is told so ("Shepherdr couldn't put it under Needs you (why): tell the developer
+  yourself"); a saved one says it waits under Needs you.
 - **#600's relay, in the row's words:** which agent asks (the row names its terminal; the service names it by its
   task's title or its space's Assistant, as every alert), why (what the command would do, and that only the developer
   may do it), and a recommendation: "Run it only if you asked for exactly this".
 - **The developer's options, on its card under Needs you:** *Copy command*, to run it yourself from your own terminal,
   and *Leave it*, which clears the row (`shepherdr-task alert --clear <id>`, the service's `need-clear` action). A
   prompt row is cleared only by the developer: from an agent's terminal the clear is refused with `may_settle`'s words
-  (`refusal_words`), whoever asks. The reader passes the row's source through (`rowAlert`'s `prompt`), and
+  (`refusal_words`), whoever asks, and an agent's clear sent to another machine or a job (`--on`, `--detach`) is
+  refused before it goes, read from its id (`needs.clear_refusal`), since there no terminal can be read. The reader passes the row's source through (`rowAlert`'s `prompt`), and
   `needs.ts` reads such an alert as source `prompt`, not a hand-up; one with no task shows under its space.
 - **A kill by number and a copy over the live install are in the table**, so with the switch on the Assistant's yes
   word no longer lets them through: `kill <pid>` of herdr-core, the scheduler or the live service (by `ps`, as the sh
@@ -121,7 +125,8 @@ Still behind `guard-intent`, off. Built on layer 7's durable Needs rows (`need_r
 | The adapter: off changes nothing, on asks the decision, a broken answer falls back to the sh rules | `test_guard.IntentSwitch` |
 | One decision | `test_repo.OneGuardDecision`: only `guard_intent.py` holds the rule table; the stand-in's prefilter words come from it |
 | 11b: a held command is the developer's durable need, raised once per command, never changing the verdict | `test_guard_intent.HeldAsk`; end to end through the real `_guard`: `test_guard.IntentSwitch.test_on_a_copy_over_the_live_install_is_held_as_the_developers_ask` |
-| 11b: only the developer clears it (`may_settle`) | `test_need_rows.Writers.test_a_held_commands_need_is_cleared_only_by_the_developer` |
+| 11b: only the developer clears it (`may_settle`), here or sent elsewhere | `test_need_rows.Writers.test_a_held_commands_need_is_cleared_only_by_the_developer`, `…test_an_agents_clear_of_a_held_command_is_refused_before_it_goes_elsewhere` |
+| 11b: its card stays after its terminal is gone; a row that couldn't be saved is said to the agent | `service/alert-rows.test.ts` ("… after its terminal is gone"), `test_guard_intent.HeldAsk` |
 | 11b: it shows under Needs you as a row-1 prompt, in its task or its Assistant's space, standing until cleared | `service/alert-rows.test.ts` ("a held command's row …") |
 | 11b: kill by number and a copy over the live install in the table | `test_guard_intent.KillAndCopy` |
 | 11b: the prompt check reads the send's real destination | `test_guard_intent.Destination` |
