@@ -297,14 +297,20 @@ function alertNew(snap: any) {
   let out = alerted ? pushChanges(alerted, now, waitingNow.count, waitingNow.tags) : [];
   if (snap.attention) ledger.track(snap.attention, away);
   ledger.keep(now);
+  // layer 7: owed from here until its bell row is saved and its push has gone; a restart between tells it again, once
+  ledger.owe(out.map((a) => a.key));
   if (!ledger.save()) { ledger.unsend(out.map((a) => a.key)); out = []; }
   push.made = new Set([...now.values()].map((a) => a.tag).filter(Boolean) as string[]);
   // the phone's and watch's glance, with these same words (service/glance.ts)
   try { readNews(snap); glance.set(glanceOf(snap, now, Date.now(), newsOf)); } catch (err) { console.error(`glance: ${(err as Error).message}`); }
   // a device with the app on screen hears it there, as a notice of the app's own (none when its card is on screen);
   // every other device by push
+  // the bell's row first, kept on disk: nothing goes before it (owed, it goes on a later tick once the list is saved)
+  inbox.record(alerted as Map<string, any> | null, now, away, ledger.owing());
+  if (!inbox.saved) return;
   for (const { key, ...a } of out) { if (!BELL_ONLY.includes(a.topic)) live.alert(eventOf(key, a)); void push.send(a); }
-  inbox.record(alerted as Map<string, any> | null, now, away);
+  ledger.paid();
+  ledger.save();
 }
 compat.agents = new Agents(hub);
 (compat.agents as Agents).onOffer = () => live.refresh();

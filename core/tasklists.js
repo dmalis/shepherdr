@@ -112,8 +112,13 @@ export function panelLists(stdout, files = new Map()) {
 // opened) comes back named: listCut(). readTaskLists(run, files) -> { lists, files, cut } (null: couldn't be read).
 export const CHANGES_DROP = ["agents_md", "pr_note"];
 // Layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): the machine's alerts as durable rows (shepherdr_task/need_rows.py)
-// come with its lists, whole (they are few: at most 100 open and 200 closed), "=" when unchanged. needsOf(files): its rows.
+// come with its lists (they are few: at most 100 open and 200 closed), "=" when unchanged. needsOf(files): its rows.
+// Part 2: they have a budget of their own, NEEDS_BUDGET, counted in the read's whole cap (CHANGES_MAX) before any list:
+// past it, closed rows come without their words, then the longest open bodies are cut in the read (NEEDS_CUT, the row
+// says `cut`), never in the file. So a machine's alerts can't push its lists out of a read, nor its lists its alerts.
 export const NEEDS_FILE = ".need-rows.json";
+export const NEEDS_BUDGET = 1024 * 1024;
+const NEEDS_CUT = 4096;
 export const isNeeds = (d) => !!d && typeof d === "object" && !Array.isArray(d) && Array.isArray(d.needs);
 export function needsOf(files) {
   const d = files?.get(NEEDS_FILE)?.data;
@@ -130,6 +135,7 @@ for a in sys.stdin.buffer.read().decode("utf-8", "replace").split("\\n"):
         known[p[0]] = (p[1], set(p[2].split(",")) if p[2] else set())
 drop = set(${JSON.stringify(CHANGES_DROP)})
 NEEDS = ${JSON.stringify(NEEDS_FILE)}
+nbudget, ncut = ${NEEDS_BUDGET}, ${NEEDS_CUT}
 budget, most, cut = ${CHANGES_BUDGET}, ${CHANGES_MAX}, ${TEXT_CUT}
 used, whole, written = 0, 0, 0
 def dump(t):
@@ -140,6 +146,26 @@ def small(t):
         o = {k: v for k, v in o.items() if not isinstance(v, (dict, list))}
     return o
 out = sys.stdout.buffer
+def rows(d):
+    # the alert rows within their own budget: closed rows' words go first, then the longest open bodies are cut
+    size = lambda x: len(json.dumps(x, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
+    total = size(d)
+    if total <= nbudget:
+        return d
+    def shrink(r, fn):
+        nonlocal total
+        total -= size(r)
+        fn(r)
+        total += size(r)
+    for r in d["needs"]:
+        if isinstance(r, dict) and r.get("outcome") and "body" in r:
+            shrink(r, lambda r: r.pop("body"))
+    live = sorted((r for r in d["needs"] if isinstance(r, dict) and isinstance(r.get("body"), str)), key=lambda r: -len(r["body"]))
+    for r in live:
+        if total <= nbudget or len(r["body"]) <= ncut:
+            break
+        shrink(r, lambda r: r.update(body=r["body"][:ncut] + "\\u2026", cut=1))
+    return d
 def aside(a, n, live):
     # a list's tasks set aside in its archive (shepherdr-task's store.py, "the archive"): its committed first n bytes
     # (the list's archive_len: what lies past them was never committed), each id's last line, but those the live list
@@ -175,7 +201,9 @@ for n in sorted(os.listdir(".")):
                 raw = f.read()
             d = json.loads(raw.decode("utf-8"))
             if n == NEEDS and isinstance(d, dict) and isinstance(d.get("needs"), list):
-                out.write((n + "\\t" + stamp + "\\n" + json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\\n@@shepherdr-task-list@@\\n").encode("utf-8", "replace"))
+                rec = (n + "\\t" + stamp + "\\n" + json.dumps(rows(d), ensure_ascii=False, separators=(",", ":")) + "\\n@@shepherdr-task-list@@\\n").encode("utf-8", "replace")
+                out.write(rec)
+                written += len(rec)
                 continue
             if not (isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)):
                 continue

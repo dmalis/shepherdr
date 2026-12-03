@@ -243,3 +243,34 @@ test("a list still coming in parts after the most reads one call makes is named,
   expect(got.lists[0].tasks.length).toBeGreaterThan(0);
   expect(await readTaskLists(async () => ({ code: 1, stdout: "" }))).toBe(null);
 });
+
+// Layer 7, part 2 (docs/specs/layers/7-alerts-then-the-outbox.md): the alert rows have a read budget of their own,
+// counted in the read's whole cap: 300 rows at the largest body never push the lists out, and the file keeps every word.
+test("the alert rows come within their own budget, beside every list, the file left whole", async () => {
+  const { h, dir } = home();
+  writeFileSync(join(dir, "busy.json"), JSON.stringify(busy));
+  const body = "Слово ".repeat(20_000);   // 120,000 characters, more in bytes
+  const needs = Array.from({ length: 300 }, (_, i) => ({ id: `n${i}`, source: "alert", why: `Alert ${i}`, body, at: i,
+    ...(i < 200 ? { outcome: { how: "cleared", at: i } } : {}) }));
+  const file = JSON.stringify({ v: 1, needs });
+  writeFileSync(join(dir, ".need-rows.json"), file);
+  sizes.length = 0;
+  const got = await readTaskLists(run(h));
+  expect(sizes.every((n) => n < CAP)).toBe(true);
+  expect(got.lists.map((l) => l.slug)).toEqual(["busy"]);
+  expect(got.lists[0].tasks.length).toBe(busy.tasks.length);
+  expect(got.needs.length).toBe(300);
+  const open = got.needs.filter((r) => !r.outcome);
+  expect(open.length).toBe(100);
+  // each open row whole, or cut to its first words, marked; the cut ones are the longest; all within the budget
+  expect(open.every((r) => r.body === body || (r.cut === 1 && r.body.length <= 4097 && body.startsWith(r.body.slice(0, -1))))).toBe(true);
+  expect(open.filter((r) => r.cut).length).toBeGreaterThan(90);
+  expect(Buffer.byteLength(JSON.stringify({ v: 1, needs: got.needs }))).toBeLessThanOrEqual(1024 * 1024);
+  expect(got.needs.filter((r) => r.outcome).every((r) => r.body === undefined)).toBe(true);
+  expect(require("node:fs").readFileSync(join(dir, ".need-rows.json"), "utf8")).toBe(file);
+  // a few rows of usual size come whole
+  writeFileSync(join(dir, ".need-rows.json"), JSON.stringify({ v: 1, needs: [{ id: "a", source: "alert", why: "Deploy is down", body: "x".repeat(3000) }] }));
+  const small = await readTaskLists(run(h));
+  expect(small.needs[0].body).toBe("x".repeat(3000));
+  expect(small.needs[0].cut).toBeUndefined();
+});
