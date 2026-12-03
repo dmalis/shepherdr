@@ -1,5 +1,5 @@
-// "Who decides" (dmalis/shepherdr#551) on Settings › Tasks, for Everything or one repo: who answers a task's questions,
-// you (the default) or the space's Shepherdr. Its words and choices: web/shared/decides.ts. A two-way choice with what
+// Approvals, once "Who decides" (dmalis/shepherdr#551, #603) at the top of Settings › Tasks, for Everything or one
+// repo: Auto (the default: the Assistant says yes to what it can settle) or Ask me (a card for each). Its words and choices: web/shared/decides.ts. A two-way choice with what
 // the value means under the label, as Merge and Ask me after beside it (iOS's and Slack's settings rows).
 import { DECIDES, DECIDES_DEFAULT, DECIDES_LABEL, decidesAbout } from '@shared/decides.ts'
 import type { LevelConfig } from '@shared/types.ts'

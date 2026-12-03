@@ -18,6 +18,7 @@ import { Choice as Seg } from './choice.tsx'
 import { setChatSide, type Layout, type Side } from './sides.ts'
 import { AskFirstRow, ReviewRows } from './review-rows.tsx'
 import { DecidesRow } from './decides-row.tsx'
+import { PresetRow } from './preset-row.tsx'
 import { AppliesRowButton } from './applies-open.tsx'
 import { MainBreaksRow, Source } from './main-breaks-row.tsx'
 import { BanRiskRow } from './ban-risk-row.tsx'
@@ -186,9 +187,10 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
         </p>
       )}
       {part === 'Tasks' && <>
-      {/* fork #551, dmalis/shepherdr#603: who answers a task's questions, you or your Assistant: first on Settings, the
-          switch that decides how much reaches you (#995) */}
+      {/* fork #551, dmalis/shepherdr#603: Approvals (who answers a task's questions, you or your Assistant) first on
+          Settings, the switch that decides how much reaches you (#995); then the Preset (layer 17a) */}
       <DecidesRow place={place} lv={lv} own={own} />
+      <PresetRow place={place} lv={lv} own={own} />
       {title('starting')}
       <Agents snap={snap} place={place} only={['Tasks']} />
       <StartRows place={place} lv={lv} own={own} />

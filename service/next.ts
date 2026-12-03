@@ -31,6 +31,8 @@ import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChang
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
 import * as SC from "../core/settings.js";
 import { sourcesOf, type Read as EffectiveRead } from "./effective.ts";  // layer 3c, behind rebuild.effective_settings
+import { PRESET_DEFAULT, presetLayer, presetOf, presetValues } from "../web/shared/settings-schema.ts";  // layer 17a
+const PRESET_KEY = "preset";
 
 /** core rebuild layer 12's switch (docs/specs/layers/12-the-page.md): the page plugin web/plugins/conversations and the
  *  socket's revisioned patches (live.ts) */
@@ -145,6 +147,13 @@ export type Defaults = { Chats: AgentPick; Tasks: AgentPick; Reviews: AgentPick 
 /** fieldwise: a role's pick merged field by field over base's, as shepherdr-task's settings_for merges a file's layers
  *  (dmalis/shepherdr#640: a repo, or the older machine layer, may set only a model or an effort) */
 function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelConfig; own: string[] } {
+  // layer 17a: a level's preset fills what the level doesn't set, just below its own values (effective_settings
+  // with_presets): its values go on first, and byPreset says which rows it filled, for their source line
+  const preset = presetOf(layer);
+  if (preset) {
+    const filled = levelOf(presetLayer(preset), base, fieldwise);
+    base = { ...filled.lv, byPreset: { ...base.byPreset, ...Object.fromEntries(filled.own.map((id) => [id, preset])) } };
+  }
   const own: string[] = [];
   const agents = { ...base.agents };
   for (const [name, key] of Object.entries(ROLE) as [keyof typeof ROLE, string][]) {
@@ -196,6 +205,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   const buildToLast = buildToLastOf(t[BUILD_TO_LAST_KEY]);  // fork #794
   if (buildToLast !== null) own.push(BUILD_TO_LAST_KEY);
   const textOf = (k: string, was?: string) => (text(k)?.trim() ? text(k)! : was ?? "");
+  if (preset) own.push("preset");
+  const byPreset = Object.fromEntries(Object.entries(base.byPreset ?? {}).filter(([id]) => !own.includes(id)));
   return {
     own,
     lv: {
@@ -229,6 +240,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       base: textOf(BASE_KEY, base.base).trim(),
       dailyNote: dailyNote ?? base.dailyNote ?? DAILY_NOTE_DEFAULT,
       buildToLast: buildToLast ?? base.buildToLast ?? BUILD_TO_LAST_DEFAULT,
+      preset: preset ?? base.preset ?? PRESET_DEFAULT,
+      ...(Object.keys(byPreset).length ? { byPreset } : {}),
     },
   };
 }
@@ -356,8 +369,9 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
  *  null puts a row back to Everything's value (Reset). A task's setting asked of a space (a voice call) goes to the repo
  *  it sits on (scope.repo); on a repo, `scope` is a space sitting on it, if any (what a file not moved yet carries).
  *  expect: a setting request's Set (#928's follow-up), a task setting's write bound to the value its card was asked
- *  over, checked by the writer in the same locked step (settings-safe.ts Expect); any other key refuses it. */
-export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null, expect: Expect | null = null) {
+ *  over, checked by the writer in the same locked step (settings-safe.ts Expect); any other key refuses it.
+ *  Returns what the page needs back: a preset's Apply, its Undo (the values it cleared, as they were). */
+export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null, expect: Expect | null = null): { undo?: Record<string, unknown> } | void {
   // read strictly: a file that can't be read now refuses the change, never a write of {} and one setting over all of it
   const next = draftOf(readSettings());
   if (expect && (/^(plugin|shortcut|shortcuts|analytics|triage)\./.test(key) || key === "codexPerm" || key === CODEX_TRUST_KEY)) {
@@ -413,7 +427,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
   const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY, BAN_KEY,
-    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, MAIN_BREAKS_KEY].includes(key);
+    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, MAIN_BREAKS_KEY].includes(key) || key === PRESET_KEY;
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -443,6 +457,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (Object.keys(t).length) layer.tasks = t; else delete layer.tasks;
   };
   const m = /^agents\.(Chats|Tasks|Reviews)$/.exec(key);
+  let back: { undo?: Record<string, unknown> } | void = undefined;
   if (m) {
     const p = value === null ? null : pickOf(value);
     if (value !== null && (!p || !/^[\w.-]{1,40}$/.test(p.agent) || [p.model, p.effort, p.perm].some((x) => x != null && !/^[\w.\[\]:/ -]{1,80}$/.test(String(x))))) throw new Error("Not an agent.");
@@ -508,6 +523,31 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // fork Needs you 6b: one of the row's own choices (web/shared/ask-after.ts), minutes; null: as Everything's
     if (value !== null && !isAskAfter(value)) throw new Error("Not one of its choices.");
     task("ask_after", value);
+  } else if (key === PRESET_KEY) {
+    // layer 17a: Apply ({id, apply: true}) sets this scope's preset and clears its own values for the preset's keys, so
+    // the preset's show (the Assistant's answer: within one scope an explicit value wins, and Apply clears it); Undo
+    // ({undo}) puts back what Apply cleared; null: Reset, back to the level below's
+    const v = value as { id?: unknown; apply?: unknown; undo?: unknown } | null;
+    if (v !== null && (typeof v !== "object" || Array.isArray(v))) throw new Error("Not one of its choices.");
+    if (v?.undo && typeof v.undo === "object") {
+      // only the keys a preset names, and the preset itself: an Undo can put back nothing else
+      const was = v.undo as Record<string, unknown>;
+      const may = new Set(["preset", ...Object.keys(presetValues(presetOf(layer))).map((k) => k.slice(6))]);
+      if (Object.keys(was).some((f) => !may.has(f))) throw new Error("Not one of its choices.");
+      for (const f of Object.keys(was)) task(f, was[f] ?? null);
+    } else if (v === null) task("preset", null);
+    else {
+      const id = typeof v.id === "string" && presetOf({ tasks: { preset: v.id } });
+      if (!id) throw new Error("Not one of its choices.");
+      const t = layer.tasks ?? {};
+      const undo: Record<string, unknown> = { preset: t.preset ?? null };
+      for (const k of Object.keys(presetValues(id))) {
+        const f = k.slice(6);
+        if (t[f] !== undefined) { undo[f] = t[f]; task(f, null); }
+      }
+      task("preset", id);
+      back = { undo };
+    }
   } else if (key === "decides") {
     // fork #551: Who decides, "person" or "assistant" as shepherdr-task reads it (who_decides.py); null: as Everything's
     if (value !== null && !DECIDES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
@@ -561,7 +601,8 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (!Object.keys(next.repos).length) delete next.repos;
     Object.assign(next.spaces[from!], before);
     const wrote = spreadChange(next, there, before, after, REPO_SECTIONS, unshown);
-    return writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`), expect });
+    writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`), expect });
+    return back;
   }
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
   const entry = all ? `everywhere/${m ? ROLE[m[1] as keyof typeof ROLE] : key === "alerts" ? "alerts" : "tasks"}`
@@ -569,6 +610,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   // Reviewers writes Everything's reviewer list beside its rounds
   const also = all && key === REVIEWERS_KEY ? ["everywhere/reviewer"] : [];
   writeSettings(next, { allow: [entry, ...also, ...(repo && from ? [`spaces/${from}`] : [])], expect });
+  return back;
 }
 
 /* ---------- the picker's lists ---------- */

@@ -41,7 +41,7 @@ class Sources(Files):
     """Each effective value names its source: task, brief, project, space, legacy, everywhere or default."""
 
     def test_nothing_saved_gives_the_default(self):
-        self.assertEqual(self.at({}, "tasks.merge"), ("checks", "default")   # #603: Shepherdr's defaults are Prototype's)
+        self.assertEqual(self.at({}, "tasks.merge"), ("checks", "default"))   # #603: Shepherdr's defaults are Prototype's
         self.assertEqual(self.at({}, "tasks.must_fix"), ("major", "default"))
         self.assertEqual(self.at({}, "tasks.ask_after"), (5, "default"))
 

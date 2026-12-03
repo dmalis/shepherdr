@@ -280,15 +280,14 @@ class AssistantHearsIt(unittest.TestCase):
     def test_its_row(self):
         k, label, text, value, parts = who_decides.row({"tasks": {"decides": "assistant"}})
         self.assertEqual((k, label, value, parts), ("decides", "Approvals", "assistant", [("tasks", "decides")]))
-        self.assertIn("answer it yourself", text)
-        # the person's addition: a choice they would notice still goes to them, one question, recommendation first;
-        # technical ones it settles, listed in the pull request
-        self.assertIn("A choice between ways the person would notice (what the product does, how it looks or feels, "
-                      "what it costs them) that the repo's docs and their earlier decisions don't settle still goes to "
-                      "them with `shepherdr-task alert`, as one question with your recommendation first", text)
-        self.assertIn("purely technical ones you settle, and the task lists them in its pull request as decided "
-                      "without the person", text)
-        self.assertIn("anything upstream stay the person's", text)
+        # the person's addition, kept short for the note's room (#603): it settles a task's decisions, listed in the
+        # pull request; a choice they would notice still goes to them, recommendation first. What only the person may
+        # decide never reaches it: the worker keeps its question tool for those (LINE)
+        self.assertIn("settle it from the person's instructions and evidence, and its pull request lists what you "
+                      "settled", text)
+        self.assertIn("one they would notice (what the product does, looks or costs) their docs don't settle, or one you "
+                      "can't, goes to them, your recommendation first", text)
+        self.assertIn("a new secret, what a repo's AGENTS.md reserves for the person", who_decides.LINE["assistant"])
         self.assertEqual(who_decides.row({"tasks": {}})[3], "assistant")
 
     def test_a_running_assistant_isnt_told_the_new_row_at_its_default(self):
@@ -334,7 +333,7 @@ class Seams(unittest.TestCase):
 
     def test_the_window_writes_what_herdr_task_reads(self):
         shared = self.read("web", "shared", "decides.ts")
-        self.assertEqual(re.findall(r"\['(\w+)', '[^']+'\]", shared), sorted(who_decides.LINE)   # Auto first, as Settings shows it)
+        self.assertEqual(re.findall(r"\['(\w+)', '[^']+'\]", shared), sorted(who_decides.LINE))   # Auto first, as Settings shows it
         self.assertRegex(self.read("service", "next.ts"), r'"decides"(,\s*(\.\.\.)?\w+)*\]\.includes\(key\)')
         self.assertIn("<DecidesRow place={place} lv={lv} own={own} />", self.read("web", "src", "settings.tsx"))
 

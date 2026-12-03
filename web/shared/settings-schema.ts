@@ -38,3 +38,36 @@ export function sourceWords(source: string, mine: string): string {
   return SOURCES[source] ?? source
 }
 
+
+/* ---- presets (layer 17a, docs/specs/layers/17a-presets.md) ---- */
+type PresetSet = { id: string; label: string; about: string; values: Record<string, unknown> }
+const PRESETS = (SCHEMA as unknown as { presets: { sets: PresetSet[] } }).presets.sets
+
+/** Shepherdr's own defaults are this preset's values (the declaration's presets.default) */
+export const PRESET_DEFAULT: string = (SCHEMA as unknown as { presets: { default: string } }).presets.default
+
+/** the presets, in their order: id, words, small print */
+export const presets = (): { id: string; label: string; about: string }[] => PRESETS.map(({ id, label, about }) => ({ id, label, about }))
+
+/** a preset's values by key ("tasks.proof": false), or {} for one the declaration doesn't know */
+export const presetValues = (id: string | null | undefined): Record<string, unknown> => PRESETS.find((p) => p.id === id)?.values ?? {}
+
+/** the preset a settings layer sets itself, or null (none, or one the declaration doesn't know): effective_settings.preset_of */
+export function presetOf(layer: unknown): string | null {
+  const v = (layer as { tasks?: { preset?: unknown } } | null)?.tasks?.preset
+  return typeof v === 'string' && PRESETS.some((p) => p.id === v) ? v : null
+}
+
+/** a preset's values as a settings layer ({tasks: {...}}), as effective_settings.preset_layer: the page's older merge
+ *  (service/next.ts levelOf) puts it just below the scope that sets it, as with_presets does */
+export function presetLayer(id: string): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {}
+  for (const [k, v] of Object.entries(presetValues(id))) {
+    const [section, field] = k.split('.') as [string, string]
+    ;(out[section] ??= {})[field] = v
+  }
+  return out
+}
+
+/** whether a declared setting is advice (enforced: false): shown and told, never a switch (VISION promise 8) */
+export const isAdvice = (key: string): boolean => (SCHEMA.settings as { key: string; enforced?: boolean }[]).find((r) => r.key === key)?.enforced === false

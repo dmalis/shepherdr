@@ -984,14 +984,13 @@ def rounds_words(t):
 def row(cfg):
     """assistant_settings.rows' line: (key, label, text, value, parts)."""
     n = count((cfg.get("tasks") or {}).get(KEY))
-    other = ("Any change of a task's Review, Review rounds, Final check, Merge or Who decides (add/edit --set, answer "
-             "--final-check) is the person's: run edit --set as they asked and Herdr asks them to confirm it on the "
-             "task's card (it applies once they do); without that the settings decide")
+    other = ("A task's Review, rounds, Final check, Merge or Approvals change only on the person's yes: run add/edit "
+             "--set as they asked; Herdr confirms it on the task's card")
     if on():   # 10b part 2 (#920): the settlement switch on
         other = ("You set a task's Review, Review rounds, Final check and Proof yourself (add/edit --set, answer "
-                 "--final-check), no card, when Who decides in its folder is you, before it says ready and not in an "
+                 "--final-check), no card, when Approvals in its folder is Auto, before it says ready and not in an "
                  "edit that moves it; each shows as set by you on its Settings line, its Start card and its hand-in. Its "
-                 "Merge, Who decides and When review isn't fully green stay the person's: run edit --set as they asked "
+                 "Merge, Approvals and When review isn't fully green stay the person's: run edit --set as they asked "
                  "and Herdr asks them to confirm it on the task's card; without that the settings decide")
     if n:
         # dmalis/shepherdr#730: an older setting, kept only for tasks started before the landing switches (allowance)
@@ -1001,8 +1000,7 @@ def row(cfg):
                 "review decision blocks it: for those rounds this replaces \"add a round only when the person asks\". "
                 f"Past them the decision goes to the person as one question with your recommendation. {other}")
     else:
-        text = ("none: a task's extra review rounds are the person's (its used-up review goes to them as one question, "
-                f"with your recommendation, when you ask for one). {other}")
+        text = f"none (a used-up review goes to the person as one question, your recommendation first). {other}"
     return ("extra_rounds", LABEL, text, str(n), [("tasks", KEY)])
 
 

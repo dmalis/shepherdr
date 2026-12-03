@@ -955,7 +955,7 @@ const TASK_ACTS = new Set(["accept", "close", "delete", "archive", "reopen", "ta
 /** 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset). The
  *  one write the page makes of a setting, the Settings page's and a setting request's Set alike (#928); the Set's is bound
  *  to the value its card was asked over (expect, checked by the writer in the same locked step) */
-async function configWrite(body: any, expect: Expect | null = null): Promise<{ ok: true } | { ok: false; error: string }> {
+async function configWrite(body: any, expect: Expect | null = null): Promise<{ ok: true; undo?: Record<string, unknown> } | { ok: false; error: string }> {
   try {
     const place = typeof body.place === "string" ? body.place : "all";
     // a repo's (SHEP-335): a space sitting on it goes along, for what a file not moved yet still keeps there
@@ -974,7 +974,7 @@ async function configWrite(body: any, expect: Expect | null = null): Promise<{ o
         exec(hub, ["git", "-C", bf, "show-ref", "--verify", "--quiet", ref], bm ?? null).catch(() => null)))).some((r) => r?.code === 0);
       if (!there) return { ok: false, error: SC.BASE.missing(want) };
     }
-    setConfig(place, body.key, body.value ?? null, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder: sp.folder ?? null, repo: spaceRepo(sp) } : null, expect);
+    const back = setConfig(place, body.key, body.value ?? null, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder: sp.folder ?? null, repo: spaceRepo(sp) } : null, expect);
     note("settings.changed", { key: body.key, space: place === "all" ? undefined : place });
     model.rebuild();
     if (body.key === "plugin.triage") void triageView.read(); // on: read now; off: its view and cards gone
@@ -985,7 +985,7 @@ async function configWrite(body: any, expect: Expect | null = null): Promise<{ o
       await triageView.read();
       if (!done.ok) return { ok: false, error: done.error ?? "It wasn't saved." };
     }
-    return { ok: true };
+    return { ok: true, ...(back ? back : {}) };
   } catch (err) { return { ok: false, error: (err as Error).message }; }
 }
 

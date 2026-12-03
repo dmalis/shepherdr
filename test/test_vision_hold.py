@@ -7,6 +7,7 @@ always a fake."""
 
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
+import json
 import os
 import sys
 import unittest
@@ -52,7 +53,12 @@ class Base(unittest.TestCase):
         """The pair a hold or an Accept is for: head and the base commit GitHub shows now (and the card's why)."""
         return {"head": head, "base": self.pr_base["oid"], **({"why": why} if why else {})}
 
-    def use(self, d):
+    def use(self, d, holds=True):
+        """d as the settings file. holds: Everywhere's Changes to the vision file set to Wait for my Accept, unless d
+        sets it itself (#603: Shepherdr's default is Like any other change, which holds nothing)."""
+        if holds and "vision_changes" not in json.dumps(d):
+            every = d.get("everywhere") or {}
+            d = {**d, "everywhere": {**every, "tasks": {**(every.get("tasks") or {}), "vision_changes": "accept"}}}
         self.settings_mod = self.settings(d)
         # the person's own shell (no herdr-core terminal): the agent cases below say theirs
         env = {k: v for k, v in os.environ.items() if k not in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")}
@@ -83,15 +89,16 @@ class Base(unittest.TestCase):
 class TheSetting(Base):
     def test_default_everywhere_repo_and_task_with_their_sources(self):
         s, t = self.store, self.task
+        self.use({}, holds=False)
         self.assertEqual(self.settings_mod.DEFAULTS["tasks"]["vision_changes"], vision_hold.DEFAULT)
-        self.assertEqual(vision_hold.mode(s, t), ("accept", None))
-        self.use({"everywhere": {"tasks": {"vision_changes": "merge"}}})
-        self.assertEqual(vision_hold.mode(s, t), ("merge", "all"))
-        self.use({"repos": {self.main: {"tasks": {"vision_changes": "merge"}}}})
-        self.assertEqual(vision_hold.mode(s, t), ("merge", "repo"))
-        # review round 1: a value set by hand that equals the default keeps its source
+        self.assertEqual(vision_hold.mode(s, t), ("merge", None))   # #603: Like any other change is the default
         self.use({"everywhere": {"tasks": {"vision_changes": "accept"}}})
         self.assertEqual(vision_hold.mode(s, t), ("accept", "all"))
+        self.use({"repos": {self.main: {"tasks": {"vision_changes": "accept"}}}})
+        self.assertEqual(vision_hold.mode(s, t), ("accept", "repo"))
+        # review round 1: a value set by hand that equals the default keeps its source
+        self.use({"everywhere": {"tasks": {"vision_changes": "merge"}}})
+        self.assertEqual(vision_hold.mode(s, t), ("merge", "all"))
         self.use({"repos": {self.main: {"tasks": {"vision_changes": "merge"}}}})
         self.settings_mod.set_task(t, "vision_changes", "wait for my accept")
         self.assertEqual(vision_hold.mode(s, t), ("accept", "task"))
@@ -101,17 +108,19 @@ class TheSetting(Base):
             self.settings_mod.set_task(t, "vision_changes", "sometimes")
         # a value the file can't mean is the default
         self.use({"everywhere": {"tasks": {"vision_changes": "nonsense"}}})
-        self.assertEqual(vision_hold.mode(s, t)[0], "accept")
+        self.assertEqual(vision_hold.mode(s, t)[0], "merge")
 
     def test_show_says_it_beside_the_vision_line_with_its_source(self):
+        self.use({}, holds=False)
         block = self.settings_mod.settings_block(self.store, self.task, sources=True)
-        self.assertIn("- Vision changes: wait for the person's Accept: a pull request that changes VISION.md never merges "
-                      "on its own, whatever Merge says (Herdr's default)", block)
-        self.settings_mod.set_task(self.task, "vision_changes", "merge")
+        # #603: Like any other change is the default
+        self.assertIn("- Vision changes: like any other change: a change to VISION.md merges as Merge says (Herdr's "
+                      "default)", block)
+        self.settings_mod.set_task(self.task, "vision_changes", "accept")
         block = self.settings_mod.settings_block(self.store, self.task, sources=True)
         # review round 1: nothing records who set a task's own, so show never says the assistant did
-        self.assertIn("- Vision changes: like any other change: a change to VISION.md merges as Merge says (set for this "
-                      "task; who set it isn't recorded)", block)
+        self.assertIn("- Vision changes: wait for the person's Accept: a pull request that changes VISION.md never merges "
+                      "on its own, whatever Merge says (set for this task; who set it isn't recorded)", block)
         self.assertEqual(self.settings_mod.SET_BY["task"], "set by the assistant for this task",
                          "upstream's words for its own task overrides stay as they are")
         # nothing watched: no line

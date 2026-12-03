@@ -46,8 +46,8 @@ describe('the rule: one table, settings to owner and level', () => {
     ['a decision under Who decides = you', { source: 'triage', decision: true, decides: 'person' }, 3],
     ['a decision under Who decides = Assistant', { source: 'triage', decision: true, decides: 'assistant' }, 4],
     ['a guidance ask under Who decides = you', { source: 'wait', decision: false, decides: 'person' }, 4],
-    // Who decides never saved is its default, the person (web/shared/decides.ts)
-    ['a decision with Who decides never saved', { source: 'triage', decision: true }, 3],
+    // #603: Who decides (Approvals) never saved is its default, Auto: the Assistant's (web/shared/decides.ts)
+    ['a decision with Who decides never saved', { source: 'triage', decision: true }, 4],
     // quiet holds never reach the person by themselves
     ['a red main', { source: 'hold', hold: 'main-red' }, 4],
     ['a moved base', { source: 'hold', hold: 'base-moved' }, 4],
@@ -56,7 +56,8 @@ describe('the rule: one table, settings to owner and level', () => {
     ['a held reviewer while its task works', { source: 'review' }, 4],
     // Ban risk follows its switch
     ['ban risk at Ask me', { source: 'hold', hold: 'ban-risk', banRisk: 'ask' }, 1],
-    ['ban risk with the switch never saved', { source: 'hold', hold: 'ban-risk' }, 1],
+    // #603: never saved is its default, My Assistant decides (web/shared/landing.ts)
+    ['ban risk with the switch never saved', { source: 'hold', hold: 'ban-risk' }, 4],
     ['ban risk at My Assistant decides', { source: 'hold', hold: 'ban-risk', banRisk: 'decides' }, 4],
     ['ban risk the Assistant handed up', { source: 'hold', hold: 'ban-risk', banRisk: 'decides', up: 'asked' }, 2],
     ['ban risk Off', { source: 'hold', hold: 'ban-risk', banRisk: 'off' }, null],
@@ -67,7 +68,8 @@ describe('the rule: one table, settings to owner and level', () => {
     ['review not green at Merge anyway', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'merge' }, null],
     // never saved: the switch's default is Shepherdr decides (web/shared/landing.ts), so the Assistant's
     ['review not green never saved, Who decides = Assistant', { source: 'hold', hold: 'review-not-green', decides: 'assistant' }, 4],
-    ['review not green never saved, Who decides never saved', { source: 'hold', hold: 'review-not-green' }, 3],
+    ['review not green never saved, Who decides = you', { source: 'hold', hold: 'review-not-green', decides: 'person' }, 3],
+    ['review not green never saved, Who decides never saved', { source: 'hold', hold: 'review-not-green' }, 4],   // #603: Auto
     ['a refused reviewer at Merge anyway', { source: 'hold', hold: 'review-refused', reviewNotGreen: 'merge' }, 1],
     ['a skipped reviewer at Merge anyway', { source: 'hold', hold: 'review-skipped', reviewNotGreen: 'merge' }, 1],
     ['a hand-in without review at Merge anyway', { source: 'hold', hold: 'review-without', reviewNotGreen: 'merge' }, 1],

@@ -508,14 +508,16 @@ class BanRiskSwitch(Base):
         rows = {r[0]: r for r in landing.lines(self.store, self.task)}
         self.assertEqual(rows[landing.BAN_LABEL][1], landing.BAN_WORDS["decides"])
         self.assertIn("ban risk as Ban risk says", rows[landing.ASK_FIRST_LABEL][1])
-        # the Assistant's note: a row only while it decides (Ask me is in Ask me first for's words)
+        # the Assistant's note, kept short (#603): Ask me and My Assistant decides (the default) are said in Ask me first
+        # for's words, a row only at Off; its request says when to hold (BAN_HOLD_WHEN)
         keys = lambda cfg: {r[0]: r for r in assistant_settings.landing_rows(cfg)}
         self.assertNotIn("ban_risk", keys({"tasks": {"ban_risk": "ask"}}))
-        self.assertIn("ban_risk", keys({"tasks": {}}), "My Assistant decides, Shepherdr's default: its row")
+        self.assertNotIn("ban_risk", keys({"tasks": {}}))
         self.assertIn("and always ban risk", keys({"tasks": {"ban_risk": "ask", "ask_first_for": ["billing"]}})["ask_first"][2])
         got = keys({"tasks": {"ban_risk": "decides", "ask_first_for": ["billing"]}})
-        self.assertIn("plan usage", got["ban_risk"][2])
-        self.assertNotIn("ban risk", got["ask_first"][2])
+        self.assertIn("billing; ban risk: yours at ready", got["ask_first"][2])
+        self.assertIn("off (no ban-risk check", keys({"tasks": {"ban_risk": "off"}})["ban_risk"][2])
+        self.assertIn("plan usage", landing.BAN_HOLD_WHEN)
         # a task's own --set can't loosen it
         self.settings({"merge": "checks", "ban_risk": "ask"})   # Ban risk: Ask me, set
         self.task.pop("brief_landing")

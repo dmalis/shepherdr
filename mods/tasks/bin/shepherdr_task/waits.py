@@ -51,7 +51,8 @@ def in_folder(t):
 # Where the Merge rule that holds it comes from, said in a sentence (fork UI 15, dmalis/shepherdr#184): "in this repo,
 # tasks merge only when you say so", never the setting's name and value.
 MERGE_WHERE = {"repo": "in this repo", "space": "in this space", "machine": "on this machine",
-               "Everywhere": "in every space", "default": "by default"}
+               "Everywhere": "in every space", "default": "by default",
+               "Prototype preset": "by the Prototype preset", "Live product preset": "by the Live product preset"}   # layer 17a
 
 
 def waits_why(s, t, policy, by=None):

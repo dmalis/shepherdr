@@ -134,7 +134,7 @@ class TheAssistantHearsIt(Files):
         self.assertEqual(rs["proof"]["value"], "on")
         self.assertEqual(rs["review"]["value"], "on")
         self.assertEqual(rs["preset"]["value"], "live_product")
-        self.assertIn("Advice, which Shepherdr doesn't enforce yet", rs["preset"]["text"])
+        self.assertIn("advice, not enforced, and a repo's own rule (its AGENTS.md's, deploy too) wins: ", rs["preset"]["text"])
         # a value set by hand stays
         rs = {r["key"]: r for r in assistant_settings.rows(None, {"everywhere": {"tasks": {"proof": True}}}, folder=F)}
         self.assertEqual(rs["proof"]["value"], "on")

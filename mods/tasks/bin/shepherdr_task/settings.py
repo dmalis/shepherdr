@@ -184,16 +184,17 @@ def setting_sources(s, space=None, d=None):
     everywhere, machine, mine = settings_layers(s, space, d)
     from .effective_settings import PRESETS, with_presets
     out = {}
+    # layer 17a: a preset's value says so ("Prototype preset")
+    ls = with_presets(d, [("everywhere", everywhere), ("machine", machine), ("project", mine)])
+    named = {p: f"{v['label']} preset" for p, v in PRESETS.items()} | {"everywhere": "Everywhere", "machine": "machine"}
     for section, vals in DEFAULTS.items():
         keys = list(vals) if vals else [None]
+        mine_word = "repo" if section in REPO_SECTIONS else "space"
         for key in keys:
             name = f"{section}.{key}" if key else section
             src = "default"
-            # layer 17a: a preset's value says so ("Prototype preset")
-            ls = with_presets(d, [("everywhere", everywhere), ("machine", machine), ("project", mine)])
             for word, layer in ls:
-                word = (f"{PRESETS[word]['label']} preset" if word in PRESETS else "Everywhere" if word == "everywhere"
-                        else ("repo" if section in REPO_SECTIONS else "space") if word == "project" else word)
+                word = named.get(word, mine_word)
                 part = layer.get(section) if isinstance(layer, dict) else None
                 if (key and isinstance(part, dict) and part.get(key) is not None) or (not key and part):
                     src = word

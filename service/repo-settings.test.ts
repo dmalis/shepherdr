@@ -163,9 +163,9 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   expect(repoOwnAt(bare, "vm:/r", "/r", "vm", null, REPO_SECTIONS)).toEqual({});
   withFile(bare, () => {
     const cfg = configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: codex }, spaces: [], secrets: [], plans: {} as any, repos: [{ key: "vm:/r", folder: "/r", machine: "vm", name: "r", spaces: ["vm/b"], tasks: 1 }] });
-    expect(merge(cfg.repos?.find((r) => r.key === "vm:/r")?.applies)).toMatchObject({ value: "Your Assistant decides", from: "default" });
-    // the editor on the same page reads the same space: Herdr's default, not the later space's On its own
-    expect(cfg.repos?.find((r) => r.key === "vm:/r")?.merge).toBe("decides");
+    expect(merge(cfg.repos?.find((r) => r.key === "vm:/r")?.applies)).toMatchObject({ value: "On its own when checks pass", from: "default" });   // #603: Prototype's
+    // the editor on the same page reads the same space: Herdr's default, not the later space's Right away
+    expect(cfg.repos?.find((r) => r.key === "vm:/r")?.merge).toBe("checks");
   });
 });
 

@@ -19,25 +19,28 @@ const row = () => repoApplies(layersFor(read(), null, read().repos?.["/r/shop"] 
 
 test("#616: set and Reset for Everything and a repo, its source in What applies here", () => {
   writeFileSync(file, JSON.stringify({}));
-  expect(config().all).toMatchObject({ visionChanges: "accept" });
-  expect(row()).toMatchObject({ label: "Changes to the vision file", value: "Wait for my Accept", from: "default", when: "ready" });
-  setConfig("all", "vision_changes", "merge");
-  expect(read().everywhere.tasks).toEqual({ vision_changes: "merge" });
+  // #603: Like any other change (Prototype's) is Shepherdr's default
   expect(config().all).toMatchObject({ visionChanges: "merge" });
-  expect(config().repos![0]).toMatchObject({ visionChanges: "merge", own: [] });
-  expect(row()).toMatchObject({ value: "Like any other change", from: "everywhere" });
-  // a repo of its own: its changes wait for the person's Accept, whatever Everything says
-  setConfig("repo:/r/shop", "vision_changes", "accept");
-  expect(read().repos["/r/shop"].tasks).toEqual({ vision_changes: "accept" });
-  expect(config().repos![0]).toMatchObject({ visionChanges: "accept", own: ["vision_changes"] });
-  expect(row()).toMatchObject({ value: "Wait for my Accept", from: "project" });
+  expect(row()).toMatchObject({ label: "Changes to the vision file", value: "Like any other change", from: "default", when: "ready" });
+  setConfig("all", "vision_changes", "accept");
+  expect(read().everywhere.tasks).toEqual({ vision_changes: "accept" });
+  expect(config().all).toMatchObject({ visionChanges: "accept" });
+  expect(config().repos![0]).toMatchObject({ visionChanges: "accept", own: [] });
+  expect(row()).toMatchObject({ value: "Wait for my Accept", from: "everywhere" });
+  // a repo of its own: its changes follow Merge, whatever Everything says
+  setConfig("repo:/r/shop", "vision_changes", "merge");
+  expect(read().repos["/r/shop"].tasks).toEqual({ vision_changes: "merge" });
+  expect(config().repos![0]).toMatchObject({ visionChanges: "merge", own: ["vision_changes"] });
+  expect(row()).toMatchObject({ value: "Like any other change", from: "project" });
   setConfig("repo:/r/shop", "vision_changes", null);
   expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
-  // review round 1: Everything set by hand to the default's value keeps its source, and its row its Reset
-  setConfig("all", "vision_changes", "accept");
-  expect(config().all).toMatchObject({ visionChanges: "accept", visionChangesSet: true });
-  expect(config().repos![0].visionChangesSet).toBeUndefined();
   expect(row()).toMatchObject({ value: "Wait for my Accept", from: "everywhere" });
+  setConfig("all", "vision_changes", null);
+  // review round 1: Everything set by hand to the default's value keeps its source, and its row its Reset
+  setConfig("all", "vision_changes", "merge");
+  expect(config().all).toMatchObject({ visionChanges: "merge", visionChangesSet: true });
+  expect(config().repos![0].visionChangesSet).toBeUndefined();
+  expect(row()).toMatchObject({ value: "Like any other change", from: "everywhere" });
   setConfig("all", "vision_changes", null);
   expect(config().all.visionChangesSet).toBeUndefined();
   expect(() => setConfig("all", "vision_changes", "sometimes")).toThrow("Not one of its choices.");
@@ -62,10 +65,10 @@ test("#616: a held task's own words reach What applies here, an unreadable chang
 test("#616 seam: the key, values and words shepherdr-task uses", () => {
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/vision_hold.py"), "utf8");
   expect(py).toContain(`KEY, LABEL = "vision_changes", "Vision changes"`);
-  expect(py).toContain(`DEFAULT = "accept"`);
+  expect(py).toContain(`DEFAULT = "merge"`);   // #603: Prototype's
   expect(py).toContain(`WHY = "Waits for your Accept: it changes the project's vision file"`);
   const settings = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
-  expect(settings).toContain(`"vision_changes": "accept",`);
+  expect(settings).toMatch(/"vision_changes": "merge",/);   // #603
 });
 
 // Codex's check: the Accept is for one exact pair. The card shows the pair shepherdr-task holds (vision_held), and its click

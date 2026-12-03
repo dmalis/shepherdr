@@ -10,6 +10,9 @@ export const DECIDES: readonly (readonly [Decides, string])[] = [['assistant', '
 
 export const DECIDES_DEFAULT: Decides = 'assistant'
 
+/** what a task started before the setting existed ran under: its brief said you (who_decides.OLD) */
+export const DECIDES_OLD: Decides = 'person'
+
 export const DECIDES_LABEL = 'Approvals'
 
 /** a settings value as one of the choices, as shepherdr-task reads it; anything else: null */
