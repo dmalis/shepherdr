@@ -359,6 +359,9 @@ class Run:
                 break
             if o.setting and o.setting.get("shown_at") is not None and quiet:
                 break
+            # #928: the change is the developer's own step, and Needs shows it: the run never acts for them
+            if o.setting and o.setting.get("asked") and quiet:
+                break
             if o.setting and not o.task and now - last_change > TALK_QUIET_S and quiet:
                 o.event(f"nothing more happened for {int(now - last_change)} s after the ask, and no task was started")
                 break
@@ -483,8 +486,7 @@ class Run:
     def read_setting(self, o, setup, folder, snap):
         """A setting changed by talking (U6): its value as the settings module gives it (shepherdr-task config), and as
         the service's page shows it (What applies here). `snap` None is the look before the ask: what was. A step of
-        the developer's own is read only through Needs, which shows none for a project setting today: a value that
-        stays is unproven (setups.py)."""
+        the developer's own is read only through Needs: the request for it the developer is given (#928)."""
         want = setup["setting"]
         try:
             r = self.task(folder, "config", "--json", "--folder", folder)
@@ -495,12 +497,16 @@ class Run:
             before = self.snapshot()
             o.setting = {"key": want["key"], "label": want["label"], "start": want.get("start"), "want": want["want"],
                          "want_shows": want["shows"], "was": value, "now": value,
-                         "from": src, "shows": observe.applies_value(before, folder, want["row"]), "shown_at": None}
+                         "from": src, "shows": observe.applies_value(before, folder, want["row"]), "shown_at": None,
+                         "asked": None}
             return
         st, shows = o.setting, observe.applies_value(snap, folder, want["row"])
         if (value, shows) != (st["now"], st["shows"]):
             o.event(f"{want['label']}: {value} in the settings ({src}), the page shows {shows}", "shepherdr")
-        st.update(now=value, shows=shows, **({"from": src} if src else {}))
+        asked = observe.setting_request(snap, want["key"])
+        if asked and asked != st.get("asked"):
+            o.event(f"Needs gives the developer a request: {want['label']} to {asked.get('value')} ({asked.get('why')})", "shepherdr")
+        st.update(now=value, shows=shows, asked=asked, **({"from": src} if src else {}))
         # each look replaces the last (the judge reads only the latest); shown_at is when both matched, and goes again when
         # a later look doesn't match
         st["shown_at"] = (st["shown_at"] if st["shown_at"] is not None else o.at()) if value == want["want"] and shows == want["shows"] else None

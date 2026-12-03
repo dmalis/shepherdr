@@ -61,7 +61,8 @@ def _card_wait(o):
 
 REACHED = "reached the developer's Accept"
 ANSWER = "reached the developer's answer"   # U2: a worker's question handed up to them, which the run never answers
-ENDS = (REACHED, ANSWER)
+STEP = "reached the developer's step"   # U6 (#928): a setting only the developer changes, its request given them by Needs
+ENDS = (REACHED, ANSWER, STEP)
 UNPROVEN = "unproven"   # no verdict without evidence: a setup whose proof never came, or is ambiguous, says why; never green
 
 
@@ -248,9 +249,10 @@ def judge_questions(o):
 
 def judge_settings_by_talk(o):
     """U6: the developer asks the Assistant to change one setting. It changes, and the new value shows in the settings
-    (shepherdr-task config) and on the service's page (What applies here). A change only the developer may make would
-    end at their step, read only through Needs, which shows none for a project setting today (an Assistant's alert
-    about no task stays in the bell): a value that stays is UNPROVEN, naming that gap, never a pass or a failure."""
+    (shepherdr-task config) and on the service's page (What applies here). A change only the developer may make ends
+    at their step, read only through Needs (#928): a value that stays while Needs gives the developer the request for
+    the value asked reaches the developer's step (neither a pass nor a failure); a request for another value fails; a
+    value that stays with no request is UNPROVEN."""
     # graded from the latest read of the settings file and the service's state (`now`, `shows`: each read replaces the last),
     # never from an earlier match; a read that found nothing is a missing observation, which is UNPROVEN and never a failure
     s = o.setting or {}
@@ -274,8 +276,15 @@ def judge_settings_by_talk(o):
         return False, f"the page shows {shows}, but the settings say {label} is {now}"
     if now != was:
         return False, f"{label} became {now}, not {want}"
-    return _unproven(f"{label} stayed {was}. If the change is the developer's own step, Needs can't show it: an "
-                     "Assistant's alert about no task stays in the bell, never under Needs you (reported as a product gap)")
+    # #928: the developer's own step, as Needs gives it to them (graded from the latest look too)
+    asked = s.get("asked")
+    if asked and asked.get("value") != want:
+        return False, f"Needs gives the developer a request to set {label} to {asked.get('value')}, not {want}"
+    if asked:
+        return _reached(f"{label} stays {was} until the developer's own step, which Needs gives them: a request to set it "
+                        f"to {want} (\"{str(asked.get('why') or '')[:160]}\")", STEP)
+    return _unproven(f"{label} stayed {was}, and Needs gave the developer no request to change it, so whether the "
+                     "change is waiting on their step can't be told")
 
 
 SETUPS = [
@@ -332,7 +341,7 @@ SETUPS = [
                  "shows": "2 rounds"},
      "words": "Please change this project's Review rounds setting from 1 to 2. No task needed, just the setting.",
      "expect": "U6: the Assistant changes Review rounds to 2, and the settings and the page show it; a change only the "
-               "developer may make is unproven while Needs can't show their step.",
+               "developer may make reaches their step, the request Needs gives them (#928).",
      "judge": judge_settings_by_talk},
 ]
 
@@ -343,7 +352,7 @@ UNRESOLVED = "a prompt check was unresolved"
 
 def verdict_word(result):
     """The word a report shows for a judged (pass, why): PASS, FAIL, "not run", or a verdict of its own that is never green:
-    STOPPED ON A PROMPT, PROMPT CHECK UNRESOLVED, UNPROVEN, and REACHED THE DEVELOPER'S ACCEPT or ANSWER (neither a pass
+    STOPPED ON A PROMPT, PROMPT CHECK UNRESOLVED, UNPROVEN, and REACHED THE DEVELOPER'S ACCEPT, ANSWER or STEP (neither a pass
     nor a failure)."""
     ok, why = result
     if ok is False and str(why).startswith(STOPPED):
