@@ -16,6 +16,12 @@
 //                              nothing is typed: act answers {ok: false, notSent, error}, which the page shows as Not
 //                              delivered with Send again
 //   sends.move(cid, how, o)    its mark moved, in order per message; never stops or slows the send
+//   replayOf(kept)             12d: what a send asked again under its id answers from its record alone: taken, the
+//                              first's answer (never typed again); unknown, it may have gone in (thrown); else null: go
+//   sends.starting(chat, cid, body, go, went?)   12d: a send that starts its agent first (a new Assistant, an ended
+//                              one, a stopped task's reply): recorded before it starts, held (starting) meanwhile,
+//                              typed once go() said it went in (went(answer), else it stays held: a first message
+//                              that waits for its Assistant moves on its own), failed with go()'s words
 //   sends.idle()               once the moves asked for so far are in the store
 //   causeOf(hold)              the held cause for the send gate's hold
 import { AgentState, HeldCause } from "../web/shared/protocol-gen.ts";
@@ -48,6 +54,16 @@ async function shepherdrTask(args: string[], stdin?: string): Promise<Out> {
 }
 
 const NOT_KEPT = "Not sent: Shepherdr couldn't record it. Send it again in a moment.";
+/** layer 9d: what send-state and a Send again say of one the service stopped while typing (#921) */
+export const MAY_HAVE_GONE = "It may have gone in: Shepherdr stopped while typing it. Look in the chat before you send it again as a new message.";
+
+/** 12d: the store is the lasting record of what went (sent.json keeps a send's answer an hour): one its agent took is
+ *  never typed again under its id, and one the service stopped while typing may have gone in (#921), so neither is */
+export function replayOf(kept: Kept | null): { ok: true; at: number; already: true } | null {
+  if (kept?.state === "taken") return { ok: true, at: kept.since ?? Date.now(), already: true };
+  if (kept?.state === "unknown") throw new Error(MAY_HAVE_GONE);
+  return null;
+}
 
 export class Sends {
   /** each message's moves, one after another, so the store sees them in the order the send made them */
@@ -78,6 +94,19 @@ export class Sends {
     this.queue.set(cid, next);
     void next.finally(() => { if (this.queue.get(cid) === next) this.queue.delete(cid); });
     return next;
+  }
+
+  async starting<T>(chat: unknown, cid: string | undefined, body: string, go: () => Promise<T>, went: (answer: T) => boolean = () => true): Promise<T | { ok: true; at: number; already: true }> {
+    const kept = await this.record(chat, cid, body);
+    const replay = replayOf(kept);
+    if (replay) return replay;
+    if (!kept) return go();
+    void this.move(cid, "held", { cause: HeldCause.STARTING });
+    let answer: T;
+    try { answer = await go(); }
+    catch (e) { void this.move(cid, "failed", { why: (e as Error)?.message || "Its agent didn't start." }); throw e; }
+    if (went(answer)) void this.move(cid, "typed");
+    return answer;
   }
 
   /** once every move asked for so far has reached the store (tests, and the page's read after a send) */

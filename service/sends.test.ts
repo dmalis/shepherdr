@@ -265,3 +265,90 @@ test("on, with safe delivery: one the service stopped while typing is unknown, n
   await expect(send(after, "Fix the login page", "s-10")).rejects.toThrow(MAY_HAVE_GONE);
   expect(after.sent).toEqual([]);
 });
+
+// ---- 12d: sends that start their agent first (a new Assistant, an ended one, a stopped task's reply) -----------------
+
+test("a send that starts its agent: recorded before it starts, Waiting (starting) meanwhile, then Not yet confirmed once it went in", async () => {
+  let atStart: ReturnType<typeof store> = [];
+  const r = await sends.starting("SHOP-7/worker", "st-1", "Carry on with the tests", async () => { atStart = store(); return { ok: true, started: true }; });
+  expect(r).toMatchObject({ ok: true, started: true });
+  // (its Waiting may reach the store a moment after the start began: the moves never slow the send)
+  expect(atStart).toMatchObject([{ id: "chat:st-1", body: "Carry on with the tests", seen: "not-yet-confirmed" }]);
+  expect(["pending", "held"]).toContain(atStart[0]!.state);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:st-1", state: "typed", seen: "not-yet-confirmed" }]);
+});
+
+test("a send whose agent didn't start: Not delivered, with why; Send again tries the same message afresh", async () => {
+  await expect(sends.starting("p:sp1", "st-2", "Hello", async () => { throw new Error("Its agent didn't start."); })).rejects.toThrow("Its agent didn't start.");
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:st-2", state: "failed", seen: "not-delivered" }]);
+  let started = 0;
+  await sends.starting("p:sp1", "st-2", "Hello", async () => (started++, { ok: true }));
+  expect(started).toBe(1);
+});
+
+test("a fresh Assistant hc couldn't hand its first message yet: Waiting (starting) until it goes", async () => {
+  await sends.starting("p:sp1", "st-3", "Hello", async () => ({ ok: true, waiting: true }), (r) => !r.waiting);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:st-3", state: "held", cause: "starting" }]);
+  void sends.move("st-3", "typed");
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:st-3", state: "typed" }]);
+});
+
+test("a replay of a start its agent took, or that may have gone in, never starts it again", async () => {
+  await sends.starting("p:sp1", "st-4", "Hello", async () => ({ ok: true }));
+  boxWatch.onTaken?.("st-4");
+  void sends.move("st-4", "taken");
+  await sends.idle();
+  let started = 0;
+  expect(await sends.starting("p:sp1", "st-4", "Hello", async () => (started++, { ok: true }))).toMatchObject({ ok: true, already: true });
+  await sends.starting("p:sp1", "st-5", "Hi", async () => ({ ok: true }));
+  void sends.move("st-5", "unknown", { why: MAY_HAVE_GONE });
+  await sends.idle();
+  await expect(sends.starting("p:sp1", "st-5", "Hi", async () => (started++, { ok: true }))).rejects.toThrow(MAY_HAVE_GONE);
+  expect(started).toBe(0);
+});
+
+test("off: a send that starts its agent starts it as before, with nothing recorded", async () => {
+  switchTo(false);
+  expect(await sends.starting("p:sp1", "st-6", "Hello", async () => ({ ok: true, started: true }))).toMatchObject({ ok: true, started: true });
+  expect(store()).toEqual([]);
+});
+
+/** a space whose Assistant t1 ended; revive: the Stopped card's Restart (null: it can't start again) */
+function ended(revive: ((hub: any) => Promise<string>) | null) {
+  const sent: string[] = [];
+  const hub: any = {
+    terminals: new Map<string, any>([["t1", { ...RESTING, state: "finished", status: null }]]),
+    on: () => () => {},
+    call: async (m: string) => { throw new Error(`${m}: not in this test`); },
+    send: async (_a: string, text: string) => (sent.push(text), { code: 0, stdout: "{}", stderr: "" }),
+  };
+  const { compat } = space();
+  compat.agents = { revive: async () => { if (!revive) throw new Error("no log to resume"); return revive(hub); } };
+  return { hub, compat, sent };
+}
+
+test("on: a message to an ended Assistant is recorded before it starts again, then typed to the new one", async () => {
+  let atRevive: ReturnType<typeof store> = [];
+  const w = ended(async (hub) => {
+    atRevive = store();
+    hub.terminals.set("t2", { ...RESTING, address: "t2" });
+    return "t2";
+  });
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "hello", cid: "e-1" }, w.compat)).toMatchObject({ ok: true });
+  expect(atRevive).toMatchObject([{ id: "chat:e-1", body: "hello" }]);
+  expect(w.sent).toEqual(["hello"]);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:e-1", state: "typed", seen: "not-yet-confirmed" }]);
+});
+
+test("on: an ended Assistant that couldn't start again, nor a fresh one: Not delivered, with why", async () => {
+  const w = ended(null);
+  await expect(act(w.hub, { type: "send", chat: "p:sp1", text: "hello", cid: "e-2" }, w.compat)).rejects.toThrow();
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:e-2", state: "failed", seen: "not-delivered" }]);
+  expect(w.sent).toEqual([]);
+});
