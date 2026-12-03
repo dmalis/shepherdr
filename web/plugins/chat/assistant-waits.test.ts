@@ -10,8 +10,9 @@ import { waitsOnPerson } from '@shared/needs-you.ts'
 import { newsRow } from './news.ts'
 import { rowTheirs } from './wait-owner.ts'
 
-// dmalis/shepherdr#799: a wait that is the Assistant's (not handed up; late or not, #883) is one collapsed line in its
-// chat, never its question laid out with its choices, and never under Needs you. A handed-up one stays the person's card.
+// dmalis/shepherdr#799, changed by dmalis/shepherdr#898: a wait that is the Assistant's (not handed up; late or not,
+// #883) makes no row in its chat (a review round's landing, a reply it answers: nothing there is the developer's), and is
+// never under Needs you. A handed-up one stays the person's, its words and choices on the row.
 const { person: Y, shepherdr: S } = TIER_WORDS
 const T0 = Date.now() - 60_000 // needsCount reads the clock: a minute into a 10-minute wait
 const said = (text: string, o: Record<string, unknown> = {}) => {
@@ -25,25 +26,11 @@ const LANDING = `"Doc links" is waiting: "Doc links": review isn't fully green o
   'Decide its landing: --land merge, --land merge-follow-up or --land fix, then shepherdr-task answer AGEN-11 --wait bd11 --land <it>. ' +
   'Brief: fix the links in the docs. Findings: the test name says links; the comment is stale. · Choices: Merge / Merge and file a follow-up / One targeted fix'
 
-test("the Assistant's typed ask is one line with no choices on it; its whole question opens under the fold", () => {
-  const r = newsRow(said(TYPED), 'the task Doc links')!
-  expect(r.label).toBe(`${S} · Open the pull request now, or wait for the docs review?`)
-  expect(r.label).not.toContain('Choices')
-  expect(r.body).toBe('Open the pull request now, or wait for the docs review? · Choices: Open it / Wait')
-  expect(r.one).toBe(true) // kept to one line (assistant-waits.css)
-  // a short one opens too: never a row with no chevron
-  expect(newsRow(said('"Doc links" is waiting: Merge now?'), 'the task Doc links')).toEqual({ label: `${S} · Merge now?`, body: 'Merge now?', one: true })
-})
-
-test("the Assistant's landing ask is a short gist, its title not said again; all its words open under the fold", () => {
-  const r = newsRow(said(LANDING), 'the task Doc links')!
-  expect(r.label).toBe(`${S} · Review isn't fully green on e96b609`)
-  expect(r.body).toContain('Decide its landing')
-  expect(r.body).toContain('Choices: Merge / Merge and file a follow-up / One targeted fix')
-  // a long one with no clause to cut at ends on a word, marked as cut
-  const long = newsRow(said(`"Doc links" is waiting: ${'word '.repeat(60)}`), 'the task Doc links')!
-  expect(long.label.length).toBeLessThanOrEqual(S.length + 3 + 81)
-  expect(long.label.endsWith('…')).toBe(true)
+test("the Assistant's own waits make no row: its typed ask, a review round's landing, a short one, a long one", () => {
+  for (const text of [TYPED, LANDING, '"Doc links" is waiting: Merge now?', `"Doc links" is waiting: ${'word '.repeat(60)}`])
+    expect(newsRow(said(text), 'the task Doc links')).toBeNull()
+  // a line with no kind has no known owner: it still says what it said
+  expect(newsRow(said('"Doc links" is waiting: Merge now?', { needs: undefined }), 'the task Doc links')).not.toBeNull()
 })
 
 test("a handed-up wait is the person's as today: its words and choices on the row", () => {
@@ -81,23 +68,22 @@ test('a handed-up wait is the card under Needs you, with its choices', () => {
 
 test('the seams in the chat it relies on (client.tsx)', () => {
   const src = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
-  // the news row is the person's by its own wait, and an Assistant's row is kept to one line
-  expect(src).toContain('!!m.news.live && rowTheirs(snap, t.id, m.news.needs))')
-  expect(src).toContain("import './assistant-waits.css'")
-  expect(src).toContain("kind={row.one ? 'newsone' : 'news'}")
+  // the news row is the person's by its own wait; none drawn for what newsRow leaves out
+  expect(src).toContain('!!m.news.live && rowTheirs(snap, t.id, m.news.needs), !!t?.queueUnsure)')
+  expect(src).toContain('if (!row) continue')
   // QuietRow: its label sits in .ql, its words fold behind a button with aria-expanded
   expect(src).toMatch(/function QuietRow\(\{ icon, label, meta = \[\], body, startOpen = false, kind \}: \{ icon: IconName; label: ReactNode;/)
   expect(src).toContain('<span className="ql">')
   expect(src).toContain("className={cx('fold quiet', kind)} aria-expanded={open}")
 })
 
-test("a permission elsewhere on the task keeps its own card; the Assistant's question stays its quiet line", () => {
+test("a permission elsewhere on the task keeps its own card; the Assistant's question makes no row", () => {
   // the chat's call site (client.tsx): newsRow(news, title, live && rowTheirs(snap, task, news.needs))
   const perm = { id: 'p1', task: 'AGEN-11', chat: 'AGEN-11/worker', notify: true, at: Date.now() - 1000, what: 'Allow Bash?' }
   const s = { ...snap(task({ wait: rec, typedAsk: ask })), alerts: [perm] } as unknown as Snapshot
   expect(waitsOnPerson(s, 'AGEN-11')).toBe(true) // the task waits on the person: its permission's card
   expect(rowTheirs(s, 'AGEN-11', 'reply')).toBe(false)
-  expect(newsRow(said(TYPED, { live: true }), 'the task Doc links', rowTheirs(s, 'AGEN-11', 'reply'))!.label).toBe(`${S} · Open the pull request now, or wait for the docs review?`)
+  expect(newsRow(said(TYPED, { live: true }), 'the task Doc links', rowTheirs(s, 'AGEN-11', 'reply'))).toBeNull()
   // a row of the person's own (its agent's prompt) still follows the task
   expect(rowTheirs(s, 'AGEN-11', 'asks')).toBe(true)
   // handed up, the Assistant's question is the person's again

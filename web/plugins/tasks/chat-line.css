@@ -1,0 +1,18 @@
+/* dmalis/shepherdr#898: a task's one line in a chat (TaskLine): its mark, then its name, what changed and what to do,
+   all wrapping as words do, its name too (as Slack's and GitHub's notifications do): on a phone at Larger text the
+   kind, name and state can't share one cut line (web/demo/fit-check.ts). The mark stays on the first line. */
+.chl{align-items:flex-start;max-width:100%;text-align:start}
+.chl>.kline{min-width:0}
+.chl>.kline>.knd{display:inline;white-space:normal}
+.chl>.tring{margin-top:calc((var(--chat2l) - 16px) / 2)}
+/* in the task's own chat: what changed in its name's place, then what to do, set apart the same way */
+.chlw+.kw::before{content:"·" / "";margin-inline:4px;color:var(--muted)}
+/* its one tap, a link at the line's end (ds.css .lk) */
+.chla,.chlink,.chlw{padding:0;border:0;background:none;font:inherit}
+.chla{white-space:nowrap}
+/* the pinned decision's way to the whole hand-in, under its card */
+.chlink{justify-self:start;margin-top:8px;font-size:var(--sec);line-height:var(--secl)}
+/* the task's record, folded at the top of its page: its cards under the fold, a card's gap apart */
+.trec{display:grid;gap:8px;justify-self:stretch;min-width:0;margin-top:8px}
+.trec>.fold{justify-self:start}
+.trec-c{display:grid;gap:12px}

@@ -12,6 +12,13 @@
 .qtray-down{display:flex;align-items:flex-start;gap:8px;margin:0;padding:6px 8px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
 .qtray-down>.i{flex:none;margin-top:1px;color:var(--amber)}
 .qtray-list{display:grid;margin:0;padding:4px;list-style:none;max-height:min(40svh,360px);overflow:auto;overscroll-behavior:contain}
+/* the box never goes under the tabs: when the foot outgrows its column (a picture attached, many pins on a short phone),
+   the list gives way first, down to one row it scrolls in, and the rest of the foot keeps its height
+   (web/demo/dict-check.ts) */
+:is(.chat,.pane)>.foot:has(>.qtray){display:flex;flex-direction:column;flex:0 1 auto;min-height:0}
+:is(.chat,.pane)>.foot:has(>.qtray)>*{flex:none}
+:is(.chat,.pane)>.foot>.qtray{flex:0 1 auto;min-height:0}
+.qtray-list{min-height:calc(var(--row) + 8px)}
 .qtray-list[hidden]{display:none}
 .qtray-list>li{display:grid;min-width:0;border-radius:8px}
 .qtray-list>li.on{background:var(--well)}

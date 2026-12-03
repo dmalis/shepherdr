@@ -13,23 +13,28 @@ import { mockModule } from '@client/mock-module.ts'
 await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const snap: Snapshot = snapshot()
 await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap }))
-const { ReviewCard } = await import('./client.tsx')
+const { ReviewCard, TaskLine } = await import('./client.tsx')
+const { taskLines } = await import('@shared/chat-lines.ts')
 
 const ready = { id: 'SHOP-9', name: 'Check the coupon bug', place: snap.places[0]!.id, status: 'ready', state: 'ready', created: '', age: '' } as Task
-const text = (t: Partial<Task>, ctx: 'chat' | 'thread' = 'thread') => renderToStaticMarkup(<ReviewCard t={{ ...ready, ...t }} ctx={ctx} />).replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ')
+const text = (t: Partial<Task>, ctx: 'pin' | 'thread' = 'thread') => renderToStaticMarkup(<ReviewCard t={{ ...ready, ...t }} ctx={ctx} />).replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ')
 
 test('nothing to merge: the decision is to close it, and the button says nothing changes', () => {
   const why = 'Waits for you to close it: it has nothing to merge, and in this repo tasks finish only when you say so.'
-  for (const ctx of ['thread', 'chat'] as const) {
+  for (const ctx of ['thread', 'pin'] as const) {
     const s = text({ repo: 'branch', base: 'main', nothingToMerge: true, summary: 'Already fixed upstream.', waitsWhy: why }, ctx)
-    expect(s).toContain("This task changed nothing, so there's nothing to merge. Close it?")
+    // pinned (dmalis/shepherdr#898), the question is its row's and what its agent said is in Tasks
+    if (ctx === 'pin') {
+      expect(s).not.toContain('Close it?')
+      expect(s).not.toContain('Already fixed upstream.')
+    } else expect(s).toContain("This task changed nothing, so there's nothing to merge. Close it?")
     expect(s).toContain(why)
     expect(s).toContain('Close, nothing changes')
     expect(s).toContain(LATER)
     expect(s).not.toContain('merge Not')
     expect(s).not.toContain('Merge into')
     // the decision comes before what its agent said
-    expect(s.indexOf('Close it?')).toBeLessThan(s.indexOf('Already fixed upstream.'))
+    if (ctx === 'thread') expect(s.indexOf('Close it?')).toBeLessThan(s.indexOf('Already fixed upstream.'))
   }
 })
 
@@ -54,14 +59,16 @@ test('in the folder itself, or no repo: mark it as done', () => {
 })
 
 test('closed by its Merge setting: one quiet line with what it found', () => {
-  const s = text({ status: 'done', state: 'done', repo: 'branch', nothingToMerge: true, closedAlone: true, summary: 'Already fixed upstream.' })
-  // its kind first, then its state: "Task · Check the coupon bug · Done · nothing to merge" (the · are drawn by kind.css)
+  // its one line in a chat (dmalis/shepherdr#898): its kind and name, then its state and what it found, wrapping as words do
+  const t = { ...ready, status: 'done', state: 'done', repo: 'branch', nothingToMerge: true, closedAlone: true, summary: 'Already fixed upstream.', doneAt: Date.now() } as Task
+  const html = renderToStaticMarkup(<TaskLine t={t} l={taskLines(t, false)[0]!} own={false} />)
+  const s = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  // "Task · Check the coupon bug · Done · nothing to merge" (the · are drawn by kind.css)
   expect(s).toContain('Task Check the coupon bug Done nothing to merge')
   expect(s).toContain('Already fixed upstream.')
   expect(s).not.toContain('Close, nothing changes')
   expect(doneWords({ ...ready, repo: 'branch', nothingToMerge: true })).toBe('Done · nothing to merge')
-  // Fix: phone card buttons fit: "Done" stays with the name; the rest wraps with what it found, never cut short
-  const html = renderToStaticMarkup(<ReviewCard t={{ ...ready, status: 'done', state: 'done', repo: 'branch', nothingToMerge: true, closedAlone: true, summary: 'Already fixed upstream.' }} ctx="chat" />)
+  // Fix: phone card buttons fit: "Done" stays with the name; what it found wraps after it, never cut short
   expect(html).toContain('<span class="ks">Done</span></span><span class="kw">nothing to merge · Already fixed upstream.')
   expect(html).not.toContain('class="kx"')
 })

@@ -4,12 +4,12 @@
 // its pane) those that hold it. A row opens the question in place, as Linear's Inbox opens an item to act on it and
 // Cursor keeps its clarifying questions over the input while the work goes on, and answers it the way its own place
 // does: a card's own answers (its card, as in the chat), a hand-up's card (the same one as in its task), a typed ask
-// in its task's chat (a message of yours there answers it). The tray sends nothing of its own: how an answer is
+// in its task's chat (a message of yours there answers it), a hand-in's decision by its own choices (dmalis/shepherdr#898). The tray sends nothing of its own: how an answer is
 // delivered is the card's, the hand-up's and the chat's, as before. The rows come from the snapshot
 // (web/shared/open-questions.ts), never from the messages, so scrolling, older pages, newer messages, another chat or
 // a reload leave them as they are. No motion: a row comes and goes at once.
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { openTask, useSnap, type Thread } from '@client/kernel.ts'
+import { openTask, registry, useSnap, useUI, type Thread } from '@client/kernel.ts'
 import { focusBox } from '@client/commands.ts'
 import { I } from '@client/ui.tsx'
 import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from '@shared/open-questions.ts'
@@ -40,13 +40,33 @@ export function whoOf(snap: Pick<Snapshot, 'tasks'>, q: Pick<OpenQuestion, 'task
   return q.tasks.length > 1 ? `${first} +${q.tasks.length - 1}` : first
 }
 
+/** dmalis/shepherdr#898: the pinned decision a link opens. Needs you, a push and the Glance still link to a hand-in's
+ *  card (review:<task>); its decision is now a pin, so the link opens it in the one chat it leads to: the task's own
+ *  chat while that task is open (its pane, or maximized), else its space's Assistant chat. Never two at once. */
+export function linkedDecision(qs: Pick<OpenQuestion, 'id' | 'kind' | 'tasks'>[], link: string | null | undefined,
+  here: { task?: string | null; open: (string | null)[] }): string | null {
+  if (!link?.startsWith('review:')) return null
+  const task = link.slice('review:'.length)
+  if (here.task ? here.task !== task : here.open.includes(task)) return null
+  return qs.find((q) => q.kind === 'decision' && q.tasks[0] === task)?.id ?? null
+}
+
 /** the list folded away in a chat, kept while the page is open (opening another chat and back keeps it) */
 const folded = new Set<string>()
 
 export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayParts }) {
   const snap = useSnap()
+  const scope = snap ? trayScope(snap, thread) : null
+  const qs = snap && scope ? openQuestions(snap, scope, Date.now()) : []
+  // a link to a hand-in (a fresh page's ?focus=, or a jump from Needs you) opens its decision
+  const link = useUI((u) => u.jump ?? u.chatLink?.focus ?? null)
+  const shownTask = useUI((u) => u.task)
+  const shownMax = useUI((u) => u.max)
+  // a fresh page's link names its task before the task is shown
+  const linkTask = useUI((u) => u.chatLink?.task ?? null)
+  const linked = linkedDecision(qs, link, { task: thread.task?.id, open: [shownTask, shownMax, linkTask] })
   // the open row and the fold are this chat's: the tray of another chat (React keeps the component) starts as its own
-  const [opened, setOpened] = useState<{ chat: string; id: string | null }>({ chat: thread.chat, id: null })
+  const [opened, setOpened] = useState<{ chat: string; id: string | null }>(() => ({ chat: thread.chat, id: linked }))
   const open = opened.chat === thread.chat ? opened.id : null
   const setOpen = (id: string | null) => setOpened({ chat: thread.chat, id })
   const [, setFolds] = useState(0)
@@ -56,8 +76,11 @@ export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayPar
   const focused = useRef<string | null>(null)
   const togFocused = useRef(false)
   const listId = useId()
-  const scope = snap ? trayScope(snap, thread) : null
-  const qs = snap && scope ? openQuestions(snap, scope, Date.now()) : []
+  useLayoutEffect(() => {
+    if (!linked) return
+    folded.delete(thread.chat)
+    setOpened({ chat: thread.chat, id: linked })
+  }, [linked, thread.chat])
   const ids = qs.map((q) => q.id).join('\n')
   const many = qs.length > 1
   // a row with focus that leaves (answered here or anywhere): focus goes to the row now in its place, else to the box.
@@ -160,9 +183,19 @@ export function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQues
       {q.stale ? <p className="qtray-s">{`Can’t reach ${q.stale} now. Answer here once it’s back.`}</p>
         : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} />
         : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} />
+        : q.kind === 'decision' ? <DecisionAnswer snap={snap} q={q} thread={thread} />
         : <TypedAnswer snap={snap} q={q} thread={thread} />}
     </div>
   )
+}
+
+/** dmalis/shepherdr#898: a hand-in's decision of the developer's own: its choices, as the task's record has them (the
+ *  tasks plugin's decision view), and the way to its whole hand-in; with Tasks off, answered in its task */
+function DecisionAnswer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: Thread }) {
+  const t = snap.tasks.find((x) => x.id === q.tasks[0])
+  const Decision = registry.views.decision
+  if (!t) return null
+  return Decision ? <Decision task={t} here={thread.task?.id === t.id} /> : <InChat snap={snap} task={t.id} thread={thread} />
 }
 
 /** a hand-up: its own card, the one in the task where it came up (web/plugins/alerts/hand-up.tsx), sent as it sends */

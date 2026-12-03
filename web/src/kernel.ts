@@ -109,6 +109,9 @@ export interface Registry {
     taskHead?: FC<{ task: Task; where: 'chat' | 'pane'; scrolled?: boolean }>
     /** an open task's status line, over its messages */
     taskTop?: FC<{ task: Task }>
+    /** dmalis/shepherdr#898: a hand-in's decision as its pin in a chat's tray opens it (tasks); here: the tray is in that
+     *  task's own chat */
+    decision?: FC<{ task: Task; here: boolean }>
     /** Tasks › Scheduled: the schedules of a space, or of every space (schedules) */
     scheduled?: FC<{ place: string }>
     /** a page as a picture tile: in a chat, on a review card, in the Artifacts grid (artifacts) */

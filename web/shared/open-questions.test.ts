@@ -201,3 +201,19 @@ test('a hand-up holds every task its wait records name, whatever Needs you count
   expect(handUpTasks(s, 'w-a')).toEqual(['SHOP-3', 'SHOP-4'])
   expect(openQuestions(s, { place: 'p:box:shop' }, NOW).find((q) => q.kind === 'handup')?.tasks).toEqual(handUpTasks(s, 'w-a'))
 })
+
+// dmalis/shepherdr#898: a chat shows a hand-in as one line, so a decision that is the developer's own stays pinned:
+// its question, in its space's tray and its task's, and gone once it is merged or the Assistant lands it (#882)
+test("a hand-in that waits on the developer's own decision is pinned; one being merged is not", () => {
+  const ready = task('SHOP-1', { status: 'ready', state: 'ready', needsAt: NOW - 5 * min, repo: 'branch', worktree: true, branch: 'task/x', base: 'main' })
+  const held = task('SHOP-2', { needsAt: NOW - 9 * min, settings: { onHold: 'On hold: review isn’t fully green', onHoldWhy: 'review isn’t fully green', onHoldAt: NOW - 8 * min } })
+  const s = snapOf([ready, held], [])
+  expect(openQuestions(s, { place: SHOP }, NOW)).toMatchObject([
+    { kind: 'decision', what: 'On hold: review isn’t fully green', tasks: ['SHOP-2'], chat: 'SHOP-2/worker' },
+    { kind: 'decision', what: 'Merge its changes into main?', tasks: ['SHOP-1'], chat: 'SHOP-1/worker' },
+  ])
+  expect(ids(s, { task: 'SHOP-1' })).toEqual([`review:SHOP-1:${NOW - 5 * min}`])
+  // merging (its Merge setting landed it, or the developer's Accept): nothing waits on them
+  expect(ids(snapOf([{ ...ready, status: 'merging' }], []), { place: SHOP })).toEqual([])
+  expect(ids(snapOf([{ ...ready, accepting: true }], []), { place: SHOP })).toEqual([])
+})

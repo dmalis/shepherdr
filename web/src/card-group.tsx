@@ -5,24 +5,18 @@
 // bulk action above them (`bulk`), only where answering the set at once is safe and the person's own call: never an
 // agent's own prompt (AGENTS.md: no auto-answering an agent's prompts).
 //
-// Two ways in: a plugin whose chat cards group only in the chat wraps its card function in withGroups (one call at its
-// registration); one whose grouping counts elsewhere too (Triage: one Needs you row) groups by itself and draws
-// GroupCard and GroupSheet.
+// A plugin groups its own cards and draws GroupCard and GroupSheet (Triage: one Needs you row too). dmalis/shepherdr#898:
+// a task is one line in a chat, never a card, so tasks no longer group here.
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { GROUP_OVER } from '@shared/card-group.ts'
-import type { Message, Snapshot } from '@shared/types.ts'
 import { focusBox } from './commands.ts'
-import { getState, useSnap, useUI, type Thread, type UI } from './kernel.ts'
+import { getState, useUI, type UI } from './kernel.ts'
 import { focusables } from './layer-focus.ts'
 import { openDialog } from './overlay.tsx'
 import { Btn } from './ui.tsx'
 import './card-group.css'
 
 export { GROUP_OVER }
-
-/** one chat card, as a plugin's chatCards give it (kernel.ts Registry.chatCards) */
-export type ChatCardOf = { key: string; at?: number; past?: boolean; after?: (m: Message) => boolean; node: ReactNode }
-type CardsFn = (snap: Snapshot, thread: Thread) => ChatCardOf[]
 
 /** The one card: how many wait, why, and Show them, which opens their sheet. `sheet` is drawn live (it reads the
  *  snapshot itself), so an answered card leaves it while it is open. `single` names the cards left when the group goes
@@ -134,57 +128,3 @@ export function GroupSheet({ title, note, items, bulk, head, headId, foot, actio
     </>
   )
 }
-
-/** one kind of card a plugin groups in the chat */
-export interface CardKind {
-  /** the group card's data-card */
-  id: string
-  /** is this card one of the kind (a review waiting for you, a stopped agent) */
-  is: (card: ChatCardOf, snap: Snapshot) => boolean
-  /** the group card's words for n, and the sheet's (none left: `none`) */
-  title: (n: number) => string
-  none: string
-  sub?: string
-  note?: string
-  label: string
-  /** what one is about, in a few words (its task's name): the group card names the first of them */
-  name?: (card: ChatCardOf, snap: Snapshot) => string | undefined
-  /** a single card of the kind, as a selector, for focus once the group goes */
-  single?: string
-  ask?: boolean
-}
-
-/** the cards of `kind` among a plugin's cards, oldest first */
-const ofKind = (cards: ChatCardOf[], snap: Snapshot, kind: CardKind) => cards.filter((c) => kind.is(c, snap)).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))
-
-/** a plugin's chat cards with each kind grouped: more than GROUP_OVER of it in one chat are one card, where the newest
- *  of them came up (below the newest later message any of them waits under); 3 or fewer stay as they are */
-export function groupCards(cards: ChatCardOf[], snap: Snapshot, thread: Thread, kinds: CardKind[], all: CardsFn): ChatCardOf[] {
-  let out = cards
-  for (const kind of kinds) {
-    const run = ofKind(out, snap, kind)
-    if (run.length <= GROUP_OVER) continue
-    // where its latest member was: an undated one is at the chat's end, so the group is too
-    const at = run.some((c) => c.at === undefined) ? undefined : Math.max(...run.map((c) => c.at!))
-    const one: ChatCardOf = {
-      key: kind.id,
-      ...(at !== undefined ? { at } : {}),
-      after: (m) => run.some((c) => !!c.after && (c.at === undefined || (m.at ?? 0) > c.at) && c.after(m)),
-      node: <GroupCard id={kind.id} title={kind.title(run.length)} peek={kind.name ? run.map((c) => kind.name!(c, snap)).filter((x): x is string => !!x) : undefined} sub={kind.sub} label={kind.label} single={kind.single} ask={kind.ask} sheet={(close) => <KindSheet kind={kind} thread={thread} all={all} close={close} />} />,
-    }
-    const first = out.indexOf(run[0]!)
-    out = [...out.slice(0, first).filter((c) => !run.includes(c)), one, ...out.slice(first).filter((c) => !run.includes(c))]
-  }
-  return out
-}
-
-/** a kind's sheet: the plugin's own cards of that kind, read live */
-function KindSheet({ kind, thread, all, close }: { kind: CardKind; thread: Thread; all: CardsFn; close: () => void }) {
-  const snap = useSnap()
-  const items = snap ? ofKind(all(snap, thread), snap, kind) : []
-  return <GroupSheet title={items.length ? kind.title(items.length) : kind.none} note={items.length ? kind.note : undefined} items={items} close={close} />
-}
-
-/** a plugin's card function with its kinds grouped: the one call at its registration
- *  (`reg.chatCards.push({ order, cards: withGroups(taskCards, KINDS) })`) */
-export const withGroups = (cards: CardsFn, kinds: CardKind[]): CardsFn => (snap, thread) => groupCards(cards(snap, thread), snap, thread, kinds, cards)

@@ -818,9 +818,6 @@
   "Chats.tick: [\"working\", \"blocked\"].includes(t.status?.state)": 2,
   "Chats.tick: current?.status?.state !== \"working\"": 1
  },
- "service/core-link.ts": {
-  "over.setDoc: (e as any).kind !== \"conflict\"": 1
- },
  "service/compat.ts": {
   "Compat.chat.screens: c.state === \"open\"": 1,
   "Compat.chat: [\"user\", \"agent\", \"tools\", \"sent\", \"ask\", \"artifact\"].includes(x.kind)": 1,
@@ -838,6 +835,9 @@
   "Compat.snapshot: r.section === \"working\"": 2,
   "Compat.snapshot: task?.status === \"done\"": 1,
   "Compat.workerFinished: [\"ready\", \"merging\", \"done\"].includes(r.section)": 2
+ },
+ "service/core-link.ts": {
+  "over.setDoc: (e as any).kind !== \"conflict\"": 1
  },
  "service/feedback-machines.ts": {
   "FeedbackMachines.away: l.state !== \"none\"": 1,
@@ -1279,14 +1279,13 @@
   "HoldChoices: c.id === 'close'": 2,
   "HoldChoices: c.id === 'merge'": 2,
   "HoldChoices: c.id === 'review'": 1,
-  "ReviewCard: ctx === 'chat'": 9,
   "ReviewCard: ev.checks.state !== 'none'": 1,
   "ReviewCard: ev.checks.state !== 'unknown'": 1,
   "ReviewCard: ev.checks.state === 'failed'": 1,
   "ReviewCard: ev.checks.state === 'passed'": 1,
-  "ReviewCard: s === 'done'": 1,
   "StoppedCard: t.action?.owner === 'shepherdr'": 1,
   "TaskHead: where === 'chat'": 1,
+  "TaskRecord: tstate(t) === 'ready'": 1,
   "TaskTop: t.action?.owner === 'shepherdr'": 1,
   "TaskTop: tstate(t) === 'ask'": 1,
   "TaskTop: tstate(t) === 'working'": 1,
@@ -1295,19 +1294,11 @@
   "failTone: taskGroup(t) === 'ask'": 1,
   "onHoldCard: tstate(t) === 'working'": 1,
   "ready: tstate(t) === 'ready'": 1,
-  "taskCards.halted: tstate(t) === 'ask'": 1,
-  "taskCards.heldReviewer: tstate(t) === 'ask'": 1,
-  "taskCards.heldReviewer: tstate(t) === 'working'": 1,
-  "taskCards.reviewing: tstate(t) === 'done'": 1,
-  "taskCards.reviewing: tstate(t) === 'ready'": 1,
-  "taskCards: tstate(t) === 'done'": 2,
+  "taskCards: l.kind === 'done'": 1,
   "taskCommands.when: tstate(t) === 'working'": 1,
   "taskRows: s !== 'done'": 1,
   "taskRows: s === 'working'": 1,
   "unstarted: tstate(t) === 'ask'": 1
- },
- "web/plugins/tasks/groups.ts": {
-  "is: tstate(t) === 'ready'": 1
  },
  "web/plugins/tasks/icon.tsx": {
   "StatusIcon: r.tone === 'working'": 1,
@@ -1385,6 +1376,12 @@
   "projectAttention: t.status !== 'ready'": 1,
   "projectAttention: t.status === 'ready'": 1
  },
+ "web/shared/chat-lines.ts": {
+  "ended: tstate({ ...t, archived: undefined }) === 'done'": 1,
+  "reviewerWaits: s === 'ask'": 1,
+  "reviewerWaits: s === 'working'": 1,
+  "stoppedOnItsOwn: tstate(t) === 'ask'": 1
+ },
  "web/shared/decides.ts": {
   "decidesAbout: v === 'assistant'": 1,
   "decidesOf: s === 'assistant'": 1
@@ -1435,6 +1432,7 @@
  "web/shared/open-questions.ts": {
   "allQuestions: a.kind === 'prompt'": 1,
   "allQuestions: a.kind === 'question'": 1,
+  "allQuestions: a.kind === 'review'": 1,
   "allQuestions: t.status === 'done'": 1
  },
  "web/shared/overrides.ts": {

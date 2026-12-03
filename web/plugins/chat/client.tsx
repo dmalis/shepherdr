@@ -46,7 +46,6 @@ import { useFileDrag } from './attach.tsx'
 import { holdSuggestion } from './edit-keeps.tsx'
 import './phone-bar.css'
 import './rhythm.css'
-import './assistant-waits.css'
 import { landLaunchShare, putAway, useLanded, watchLastChat } from './share.ts'
 import { openSendTo } from './sendto.tsx'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './suggest.ts'
@@ -161,7 +160,7 @@ function RecapNote({ text, at, place }: { text: string; at?: number; place: stri
 
 /** a task's news as one quiet row (news.ts newsRow); longer words wait behind its fold */
 function NewsLine({ row, at }: { row: NewsRow; at?: number }) {
-  return <QuietRow kind={row.one ? 'newsone' : 'news'} icon="note" label={row.one ? <span className="qg">{row.label}</span> : row.label} meta={at ? [{ word: clock(at) }] : []} body={row.body ? <div className="qt">{row.body}</div> : undefined} />
+  return <QuietRow kind="news" icon="note" label={row.label} meta={at ? [{ word: clock(at) }] : []} body={row.body ? <div className="qt">{row.body}</div> : undefined} />
 }
 
 /** a message between agents (SHEP-368), in the sender's chat and the receiver's: whom it went to or who sent it, when,
@@ -945,7 +944,7 @@ function Messages({ thread }: { thread: Thread }) {
       // Herdr's news of a task, never a message (SHEP-365): one quiet row under the task's line, or nothing for what
       // the app shows by itself from the task's status (its review card, its Done line)
       const t = taskOf(snap, m.news.task)
-      const row = newsRow(m.news, t ? `the ${taskKind(t).toLowerCase()} ${t.name}` : '', !!t && !!m.news.live && rowTheirs(snap, t.id, m.news.needs))   // dmalis/shepherdr#799: by its own wait
+      const row = newsRow(m.news, t ? `the ${taskKind(t).toLowerCase()} ${t.name}` : '', !!t && !!m.news.live && rowTheirs(snap, t.id, m.news.needs), !!t?.queueUnsure)   // dmalis/shepherdr#799: by its own wait
       if (!row) continue
       if (t && !thread.task && t.id !== lastRef) out.push(<TaskRef key={`r:${k}`} id={t.id} title={t.name} t={t} />)
       if (t) lastRef = t.id

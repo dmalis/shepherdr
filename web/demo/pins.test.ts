@@ -2,6 +2,7 @@
 // Shepherdr stopped, so SHOP-21's late typed ask is the person's; on ?case=pins it stays Shepherdr's), and
 // answers them as the service does: a card's answer drops its need, a typed ask goes once its task no longer keeps it
 // (answered, by its Assistant or in its chat), a hand-up taken back on each task it holds. Read through the tray's own list.
+// dmalis/shepherdr#898: SHOP-12's hand-in waits on the developer's own merge, so its decision is pinned beside them.
 import { expect, test } from 'bun:test'
 import { createServer } from 'node:net'
 import { caseCookie } from './keep-case.ts'
@@ -26,10 +27,13 @@ test('?case=pinstop: four open in #shop, each leaves every tray once its source 
     ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.type === 'snapshot') snapshots.push(m.snapshot) }
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error('demo socket failed')) })
     const act = async (body: object) => (await fetch(`${url}/api/action`, { method: 'POST', body: JSON.stringify(body) })).json()
-    const rows = (scope: any) => (snapshots.length ? openQuestions(snapshots.at(-1), scope).map((q) => q.id) : [])
+    const all = (scope: any) => (snapshots.length ? openQuestions(snapshots.at(-1), scope) : [])
+    // the four sources this day is about; a hand-in's decision (kind decision) is told apart below
+    const rows = (scope: any) => all(scope).filter((q) => q.kind !== 'decision').map((q) => q.id)
     const until = async (ok: () => boolean) => { for (let i = 0; i < 50 && !ok(); i++) await Bun.sleep(20) }
     await until(() => rows({ place: SHOP }).length === 4)
     expect(rows({ place: SHOP })).toEqual(['need:SHOP-14/worker:q-pay', `need:${SHOP}:q-ship`, 'typed:w-shop21', 'wait:w-shop25'])
+    expect(all({ place: SHOP }).filter((q) => q.kind === 'decision').map((q) => [q.tasks, q.what])).toEqual([[['SHOP-12'], 'Merge its changes into main?']])
     expect(rows({ task: 'SHOP-24' })).toEqual(['wait:w-shop25'])
     expect(rows({ task: 'SHOP-25' })).toEqual(['wait:w-shop25'])
 

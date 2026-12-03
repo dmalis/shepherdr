@@ -315,6 +315,40 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
             self.task.update(mode="here")  # worked in the folder itself: never merges
             self.assertFalse(merges())
 
+    def test_a_merged_hand_in_keeps_what_it_changed_after_a_fast_forward(self):
+        """dmalis/shepherdr#898: the task's record keeps its hand-in once merged. A fast-forward puts its tip on its
+        base, so base...tip is empty: what it did is the record its hand-in kept (proof.keep_hand_in at ready), read
+        after a fresh load, with nothing left to merge."""
+        from unittest import mock
+        import shepherdr_task.proof as proof
+        wt = self.task["worktree"]
+        with open(os.path.join(wt, "search.py"), "w") as f:
+            f.write("index = {}\n")
+        self.git(wt, "add", "search.py")
+        self.git(wt, "commit", "-q", "-m", "an index for search")
+        self.task.update(set={"proof": "off"})
+        with mock.patch.object(self.commands, "merge_policy", lambda *a: "ask"), \
+                mock.patch.object(self.commands, "github", lambda s: None), \
+                mock.patch.object(self.commands, "github_unreachable", lambda s: None):
+            self.commands.finalize(self.store, self.task)  # handed in: Ready
+        self.assertEqual(self.task["state"], "ready")
+        self.git(self.main, "merge", "-q", "--ff-only", "task/1")
+        self.task.update(state="done", merged=True)
+        # a fresh load: the list saved to disk as the store saves it, then read back
+        from shepherdr_task.store import read_list, write_list
+        saved = os.path.join(self.root, "tasks.json")
+        write_list(saved, self.store.data)
+        self.store.data = read_list(saved)
+        self.task = self.store.data["tasks"][0]
+        with mock.patch.object(proof, "artifacts_of", lambda folder: []):
+            got = proof.evidence(self.store, self.task)
+            self.assertEqual([x["path"] for x in got["diff"]["list"]], ["search.py"])
+            self.assertEqual([c["subject"] for c in got["commits"]["list"]], ["an index for search"])
+            self.assertFalse(got["merges"])
+            # merged with no record kept (handed in before this): worked out from base...tip, empty after a fast-forward
+            self.task.pop("handed_in")
+            self.assertEqual(proof.evidence(self.store, self.task)["diff"]["list"], [])
+
     def test_the_accept_card_shows_its_markdown_documents(self):
         """SHEP-273 (#1150): the evidence carries its new and changed Markdown files as they are on its branch, new
         ones first, a deleted one gone, other files never; `only` when every file it changed is Markdown."""

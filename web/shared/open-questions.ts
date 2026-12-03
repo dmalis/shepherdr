@@ -4,22 +4,26 @@
 // tasks' typed asks), never from the chat's messages, so more messages, older pages, another chat opened or a reload
 // leave the rows as they are, and a question answered anywhere leaves every tray once its source says so.
 //
-// Three kinds, each the person's by the rules that already say so (attention.ts):
+// Four kinds, each the person's by the rules that already say so (attention.ts):
 // - card: an agent's question card (a hook ask, a Codex question answered in its terminal, a queued question), the
 //   Assistant's own or a task's. Permissions, trust and sign-in prompts and start screens are not questions here;
 // - handup: a wait Shepherdr handed up (shepherdr-task alert --task), once however many tasks it holds;
 // - typed: a worker's typed ask (shepherdr-task ask) once it is the person's: no Shepherdr runs in its space. Its Late
 //   after passing never makes it theirs (#883): it is late, Shepherdr's still. A later wait holding the task's wait
-//   record meanwhile (a conflict, failing checks) hides it from Needs you, never from here: the same rule.
+//   record meanwhile (a conflict, failing checks) hides it from Needs you, never from here: the same rule;
+// - decision (dmalis/shepherdr#898): a task's hand-in that waits on the developer's own decision (Ready for their
+//   review, On hold for their Accept): the chat shows the task as one line (web/shared/chat-lines.ts), so its
+//   question and choices are pinned here. A hand-in the Assistant lands (#882) is Shepherdr's, never a row.
 import { attentionOf, holds, inScope, noShepherdr, staleOf, type Action } from './attention.ts'
 import type { HandUp, Need, Question, Snapshot, Task, TypedAsk } from './types.ts'
+import { holdWords, readyWords } from './ready-words.ts'
 
 export type QuestionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last'>>
 
 export interface OpenQuestion {
   /** stays while it is open: its action's id (need:…, wait:…), or typed:<ask id> */
   id: string
-  kind: 'card' | 'handup' | 'typed'
+  kind: 'card' | 'handup' | 'typed' | 'decision'
   /** the question, one line */
   what: string
   since: number
@@ -46,6 +50,9 @@ export function pinnable(q: Question | undefined): q is Question {
  *  task's latest report: a card read off a screen often has no title of its own) */
 const cardWhat = (q: Question, n?: Need, said?: string) =>
   q.parts?.[0]?.title || q.title || (q.kind === 'Plan' || q.plan ? 'A plan to approve' : '') || n?.text || said?.replace(/\s+/g, ' ').trim() || 'A question for you'
+
+/** a hand-in's decision in one line: an On hold's heading, else what its Accept does ("Merge its changes into main?") */
+export const decisionWhat = (t: Task) => (t.settings?.onHold && holdWords(t)?.heading) || readyWords(t).ask
 
 /** is a typed ask the person's to answer now, read live: its wait's action (web/shared/attention.ts) is the person's,
  *  never handed up (its hand-up row says it). An ask no wait holds has its own action there, the person's only with
@@ -105,6 +112,9 @@ export function allQuestions(snap: QuestionSnap, now = Date.now()): OpenQuestion
   for (const a of actions) {
     if (a.owner !== 'you') continue
     const stale = a.stale ? { stale: a.stale } : {}
+    // a hand-in that waits on the developer: its decision, in the words its card asks it (ready-words.ts)
+    const t = a.kind === 'review' && a.task ? snap.tasks.find((x) => x.id === a.task) : undefined
+    if (t) out.push({ id: a.id, kind: 'decision', what: decisionWhat(t), since: a.since, place: a.place, tasks: [t.id], chat: a.chat ?? `${t.id}/worker`, ...stale })
     if ((a.kind === 'prompt' || a.kind === 'question') && pinnable(a.need?.question) && a.need) {
       const q = a.need.question!
       const said = a.task ? snap.tasks.find((t) => t.id === a.task)?.report?.msg : undefined
