@@ -41,14 +41,14 @@ def cmd_where(args):
     say(args, {**loc, "slug": slug, "store": path, "prefix": st.prefix, "version": VERSION}, f"{loc['folder']}\n{path}")
 
 
-def left_out(archived):
+def left_out(archived, every=False):
     """Layer 5 (#844, Feedback a85f87e2ee): what a list leaves out, said in words on every list it reads, its JSON too
     (24 archived queued tasks looked gone in `list --json`) -> {"not_shown": words}, or nothing."""
     if not archived:
         return {}
     one = archived == 1
-    return {"not_shown": f"{archived} archived task{'' if one else 's'} not shown: list --archived shows "
-                         f"{'it' if one else 'them'}"}
+    return {"not_shown": f"{archived} archived task{'' if one else 's'} not shown: list {'--all ' if every else ''}"
+                         f"--archived shows {'it' if one else 'them'}"}
 
 
 def cmd_list(args):
@@ -93,7 +93,7 @@ def cmd_list(args):
             if args.archived:
                 out.sort(key=lambda v: -(v.get("archived") or 0))
             groups.append({"folder": s.loc["folder"], "name": s.loc["name"], "kind": s.loc["kind"], "tasks": out,
-                           **({} if args.archived else {"archived": archived, **left_out(archived)})})
+                           **({} if args.archived else {"archived": archived, **left_out(archived, args.all)})})
     if args.json:
         print(json.dumps(groups if args.all else groups[0]))
         return

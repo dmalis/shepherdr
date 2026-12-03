@@ -592,8 +592,24 @@ def tick_store(s, report):
         queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked after the starts, the lock let go
 
 
+def claimed(s, t):
+    """Layer 5 (#844, launch_claim.py): a start that died between its worker's launch and the list's save: its
+    worker, live, is adopted (Working, its agent recorded), else its claim marked looked at for the next start. A
+    queued one is reconciled by its own start (begin())."""
+    from . import launch_claim
+    from .start_gate import STARTING_MS
+    if t["state"] == "queued" or not launch_claim.owed(t, STARTING_MS):
+        return
+    try:
+        launch_claim.reconcile(t, s.name(t))
+    except Fail:
+        return   # herdr-core didn't answer: the claim stays for the next pass
+    s.dirty = True
+
+
 def tick_turn(s, report):
     for t in s.data["tasks"]:
+        claimed(s, t)
         with guarded(report, "github_error", s.ref(t)):
             # dmalis/shepherdr#48: a merged task stays done, what came after its merge offered (after_merge.py)
             after_merge.unstick(s, t, report) if t["state"] in ("running", "ready") else after_merge.watch(s, t, report)
