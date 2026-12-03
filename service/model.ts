@@ -474,7 +474,7 @@ export class Model {
           settings: taskFacts(task, refOf(list, task)) },
         scheduled_for: task.state === "scheduled" ? task.scheduled_for ?? null : null,
         started: task.started ?? null, ready_at: task.ready_at ?? null, done_at: task.done_at ?? null,
-        summary: task.summary ?? null, details: task.details ?? null, pr: task.pr ?? task.pr_seen ?? null, prompt: String(task.prompt ?? "").slice(0, 500), why: p.why ?? null,
+        summary: task.summary ?? null, details: task.details ?? null, unproven: task.unproven ?? null, pr: task.pr ?? task.pr_seen ?? null, prompt: String(task.prompt ?? "").slice(0, 500), why: p.why ?? null,
         worktree: task.worktree ?? list.folder, base: task.base ?? null, start: task.start ?? null, branch: task.branch ?? null,
         // its own temp folder on its machine, its terminal's TMPDIR (dmalis/shepherdr#216)
         tmp: typeof task.tmp === "string" ? task.tmp : null,

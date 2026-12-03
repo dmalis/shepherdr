@@ -20,5 +20,3 @@ export function sourceWords(source: string, mine: string): string {
   return SOURCES[source] ?? source
 }
 
-/** The review round cap a reviewed task gets with no count set (#602, #588). */
-export const roundCap = (): number => (SCHEMA.settings.find((r) => r.key === 'tasks.review_rounds') as { when_on: number }).when_on

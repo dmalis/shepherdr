@@ -39,6 +39,7 @@ import time
 from . import feedback as fbm
 from . import triage_stale as stale
 from .base import now
+from .triage_gh import pages as gh_pages
 
 GOES = ("post", "attach", "comment", "held", "maybe")
 ACTIVE = ("todo", "queued", "running", "ready")   # a task that isn't done: it is being fixed, or will be
@@ -222,18 +223,10 @@ def read_issues(repo, read, at=None):
 
 
 def pages(text):
-    out, i, dec = [], 0, json.JSONDecoder()
-    s = str(text or "")
-    while True:
-        while i < len(s) and s[i].isspace():
-            i += 1
-        if i >= len(s):
-            return out
-        try:
-            v, i = dec.raw_decode(s, i)
-        except ValueError:
-            raise OSError("GitHub's answer couldn't be read")
-        out.extend(v if isinstance(v, list) else [v])
+    try:
+        return gh_pages(text)
+    except ValueError:
+        raise OSError("GitHub's answer couldn't be read")
 
 
 def tasks_of(lists, repo):

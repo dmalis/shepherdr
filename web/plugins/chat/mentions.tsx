@@ -3,7 +3,7 @@
 // Enter or Tab pick, Escape closes, a tap picks (the box keeps the keyboard). The box shows the short "#shop" or
 // "@SHEP-4"; at send each picked one becomes the link the agent and the chat read: [#shop](space:…) or
 // [@Fix login](task:…) (core/mentions.js).
-import { useEffect, useLayoutEffect, useMemo, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import * as MN from '@core/mentions.js'
 import { go, notice, openTask, useSnap } from '@client/kernel.ts'
 import { draftOf, keepDraft } from '@client/draft.ts'
@@ -15,6 +15,7 @@ import { machineLabel, spaceName, taskRef } from '@shared/view.ts'
 import { KindWord } from './kind.tsx'
 import { taskKind } from '@shared/kinds.ts'
 import { composingKey, useListFit } from './list-fit.ts'
+import { askedList } from './asked.ts'
 import './mentions.css'
 
 const M = MN as any
@@ -26,33 +27,7 @@ type TaskPick = { ref: string; route: string; folder: string; title: string }
 
 /* ---------- what this chat's agent reaches: asked for when a list first opens, kept a minute ---------- */
 
-const asked = new Map<string, number>()
-const known = new Map<string, Got>()
-const listeners = new Set<() => void>()
-
-function load(chatKey: string) {
-  if (Date.now() - (asked.get(chatKey) ?? 0) < 60_000) return
-  asked.set(chatKey, Date.now())
-  fetch(`api/reach?chat=${encodeURIComponent(chatKey)}`, { headers: { 'x-shepherdr': '1' } })
-    .then((r) => r.json())
-    .catch(() => ({ from: null, spaces: [], checked: null }))
-    .then((g: Got) => {
-      known.set(chatKey, { ...g, spaces: g?.spaces ?? [] })
-      listeners.forEach((f) => f())
-    })
-}
-
-function useReach(chatKey: string, want: boolean): Got | null {
-  const [, tick] = useState(0)
-  useEffect(() => {
-    if (!want) return
-    const on = () => tick((n) => n + 1)
-    listeners.add(on)
-    load(chatKey)
-    return () => void listeners.delete(on)
-  }, [chatKey, want])
-  return known.get(chatKey) ?? null
-}
+const useReach = askedList<Got>('api/reach', (g) => ({ from: null, checked: null, ...g, spaces: g?.spaces ?? [] }))
 
 /* ---------- the lists ---------- */
 

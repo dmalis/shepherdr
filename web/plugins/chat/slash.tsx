@@ -3,10 +3,11 @@
 // (core/slash.js). The same popup and keys as the # and @ list (mentions.tsx): Up/Down, Enter or Tab take one into
 // the box, Escape closes, a tap takes one (the box keeps the keyboard). Whatever is sent goes to the agent as typed,
 // except /model, which opens the agent picker (modelTyped).
-import { useEffect, useLayoutEffect, useState, type KeyboardEvent, type RefObject } from 'react'
+import { useLayoutEffect, useState, type KeyboardEvent, type RefObject } from 'react'
 import * as SL from '@core/slash.js'
 import { Row } from '@client/ui.tsx'
 import { composingKey, useListFit } from './list-fit.ts'
+import { askedList } from './asked.ts'
 
 const S = SL as any
 
@@ -14,33 +15,7 @@ export type Command = { name: string; about: string }
 
 /* ---------- this chat's agent's commands: asked for when the list first opens, kept a minute ---------- */
 
-const asked = new Map<string, number>()
-const known = new Map<string, Command[]>()
-const listeners = new Set<() => void>()
-
-function load(chatKey: string) {
-  if (Date.now() - (asked.get(chatKey) ?? 0) < 60_000) return
-  asked.set(chatKey, Date.now())
-  fetch(`api/commands?chat=${encodeURIComponent(chatKey)}`, { headers: { 'x-shepherdr': '1' } })
-    .then((r) => r.json())
-    .catch(() => ({ commands: [] }))
-    .then((r: { commands?: Command[] }) => {
-      known.set(chatKey, r?.commands ?? [])
-      listeners.forEach((f) => f())
-    })
-}
-
-function useCommands(chatKey: string, want: boolean): Command[] | null {
-  const [, tick] = useState(0)
-  useEffect(() => {
-    if (!want) return
-    const on = () => tick((n) => n + 1)
-    listeners.add(on)
-    load(chatKey)
-    return () => void listeners.delete(on)
-  }, [chatKey, want])
-  return known.get(chatKey) ?? null
-}
+const useCommands = askedList<Command[]>('api/commands', (r) => r?.commands ?? [])
 
 /** the "/word" being typed while the whole message is one command so far, else null */
 export const slashWord = (text: string): string | null => S.typing(text)
