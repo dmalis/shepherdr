@@ -1581,6 +1581,9 @@ def finish(s, task, even_if_busy=False, quiet=False):
         task.pop(k, None)
     s.dirty = True
     later = False
+    if "unproven" in task:
+        from .unproven import checks
+        checks(task, done=True)
     if task.get("merged"):
         base_moved(s, task)
         from .after_merge import note_merged, record, unsaved

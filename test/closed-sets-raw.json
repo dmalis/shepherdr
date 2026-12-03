@@ -118,9 +118,6 @@
   "unstick: t.get(\"state\") not in (\"running\", \"ready\")": 1,
   "watch: t.get(\"state\") != \"done\"": 1
  },
- "mods/tasks/bin/shepherdr_task/agent_state.py": {
-  "back_to_work: t[\"state\"] != \"ready\"": 1
- },
  "mods/tasks/bin/shepherdr_task/agents.py": {
   "_bg_scan: item.get(\"status\") in (\"completed\", \"failed\", \"declined\")": 2,
   "ask_reason: d.get(\"type\") in (\"assistant\", \"user\")": 1,
@@ -426,9 +423,6 @@
   "set_base: t[\"state\"] == \"done\"": 1,
   "take_pr: o.get(\"state\") != \"done\"": 1
  },
- "mods/tasks/bin/shepherdr_task/needs.py": {
-  "cmd_status.put: t[\"state\"] not in (\"running\", \"ready\")": 1
- },
  "mods/tasks/bin/shepherdr_task/news.py": {
   "accept_failed: aa.get(\"state\") == \"failed\"": 1,
   "held_pass: f != \"other\"": 1,
@@ -630,11 +624,11 @@
  "mods/tasks/bin/shepherdr_task/start_gate.py": {
   "cmd_add: x[\"by\"] != \"task\"": 1,
   "cmd_resume: t[\"state\"] == \"done\"": 2,
-  "start_in: t[\"state\"] == \"done\"": 1,
   "cmd_switch: ((old or {}).get(\"status\") or {}).get(\"state\") in (\"working\", \"blocked\")": 1,
   "cmd_switch: t[\"state\"] == \"done\"": 1,
   "cmd_switch: t[\"state\"] in (\"todo\", \"scheduled\", \"queued\", \"done\")": 1,
-  "move_into: k not in (\"id\", \"mode\", \"after\", \"after_ext\", \"base\", \"base_set\", \"base_by\", \"branch\", \"branch_set\", \"pr\", \"agents\", \"created\", \"title\", \"prompt\")": 1
+  "move_into: k not in (\"id\", \"mode\", \"after\", \"after_ext\", \"base\", \"base_set\", \"base_by\", \"branch\", \"branch_set\", \"pr\", \"agents\", \"created\", \"title\", \"prompt\")": 1,
+  "start_in: t[\"state\"] == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/switch_offer.py": {
   "delivery: got in (\"sent\", \"held\")": 1,

@@ -76,7 +76,9 @@ export function taskLines(t: Task, theirs: boolean): ChatLine[] {
     const at = t.doneAt ?? t.needsAtWas
     if (at === undefined) return queue
     const [word, ...tail] = statusWord(t).word.split(' · ')
-    const said = [...tail, t.redMerge ? redMergeHead(t.redMerge) : '', t.closedAlone && t.summary ? t.summary : '', afterMergeNote(t.afterMerge)].filter(Boolean).join(' · ')
+    // what its hand-in left unproven, by each line's head ("Not reviewed"): its record says the whole
+    const unproven = [...new Set(t.unproven?.map((x) => x.split(':')[0]!))]
+    const said = [...tail, ...unproven, t.redMerge ? redMergeHead(t.redMerge) : '', t.closedAlone && t.summary ? t.summary : '', afterMergeNote(t.afterMerge)].filter(Boolean).join(' · ')
     const offer = offersAfterMerge(t) && !t.afterMerge?.onMain && !t.afterMerge?.followUp
     return [line('done', at, word!, said, offer ? 'follow-up' : undefined), ...queue]
   }

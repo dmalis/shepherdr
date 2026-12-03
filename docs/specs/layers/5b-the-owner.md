@@ -18,9 +18,10 @@ One task's brief splits 5b in three, each handed in when it is whole (the brief,
 
 | Part | What | State |
 |---|---|---|
-| **1, the owner and its reads** | `owner.py`: the local API on a Unix socket in the store's folder, served by the scheduler behind the switch `task-owner` (off); `tasks` and `find` answered from memory; `task_store`'s reads go through it, and fall back to the files read-only when it is down; only the same Unix user is served; the owner's start rules (always wanted when on, the rollback's fence, one start admitted at a time) | this pull request |
-| 2, writes through it | `change` and `archive` served; the CLI's task commands (`list`, `show`, `status` first: they write too, `refresh_sessions`, `back_to_work`, a status line) become its clients; a write with the owner down is refused with words, never done around it; daily backups and the tested `restore`; the "task list busy" count and `list`'s time against layer 1's | next |
-| 3, `caller()` | the caller from kernel evidence (below); person-only commands accept only `developer` through the owner | last |
+| 1, the owner and its reads | `owner.py`: the local API on a Unix socket in the store's folder, served by the scheduler behind the switch `task-owner` (off); `tasks` and `find` answered from memory; `task_store`'s reads go through it, and fall back to the files read-only when it is down; only the same Unix user is served; the owner's start rules (always wanted when on, the rollback's fence, one start admitted at a time) | merged (#945) |
+| **2, writes through it** | `change` and `archive` served as named changes; `list`, `show` and `status` its clients; a write with the owner down refused with words, never done around it; daily backups and the tested `restore` ([Writes](#writes-part-2), [Backups](#backups-part-2)) | this pull request |
+| 3, `caller()` | the caller from kernel evidence (below); person-only commands accept only `developer` through the owner | next |
+| The wiring task | the install step's pieces: the per-minute timer, `--ensure` before the health check, the fenced rollback with its down steps ([below](#left-for-the-wiring-task)) | after part 2 (the Assistant, 2026-12-03) |
 
 `list` and `show` are not part 1's: both save while they read (a refreshed session, a task back at work), so moving
 them before the writes would make the owner a second writer beside the CLI's. They move with part 2.
@@ -50,6 +51,81 @@ them before the writes would make the owner a second writer beside the CLI's. Th
   socket, every read as before (pinned). On: the scheduler serves the socket, and reads ask it.
   **Not in Settings yet:** part 1 moves no command a person runs, so there is nothing to turn on for; part 2 lists
   it in `service/next.ts` `PLUGINS` (`offByDefault`) once `list` and `show` read through it.
+
+## Writes (part 2)
+
+- **A change crosses as a name, never as code.** `task_store.change(task_id, fn)` with no storage and the switch on
+  sends the owner `POST /v1/change {"id", "change", "args", "wait"}`; `fn` must be a `task_changes.Change(name,
+  **args)`. The owner looks the name up in `task_changes.CHANGES` and runs it through the same `task_store.change`
+  on its memory (the store's writer, `store.Store`, under the list's lock). `task_changes.py` is the owner's whole
+  write vocabulary: `progress` (status), `sessions` (a read found an agent's new session), `back_to_work` (a Ready
+  task's agent at work again), `archived`. A command that moves its write into the owner adds its change there; part
+  3 gives each change the callers it accepts. A plain function with the switch on is refused with words. Turned
+  down: sending the whole command to run in the owner (stdout, cwd and module state are the process's, and the
+  owner's threads share them), and a field diff of a list read without its lock (a decision made on a stale read
+  would be saved over a newer one; a named change checks its precondition on the list as it is when saved).
+- **Archive** is the named change `archived` (`task_store.archive`); `POST /v1/restore {"name"}` is
+  `backups.restore` in the owner.
+- **Answers:** 200 `{"task": saved}`; a refusal 400 with its words; a busy list 409 (`store.Busy`, "Not saved: busy,
+  try again"); a save that failed or wasn't confirmed 500 with `"saved"` (`durable.NotSaved`, `NotConfirmed`); a
+  route an older owner doesn't know 404, said as "Not saved: the running owner is older".
+- **With the owner down, a write is refused** (`owner.WriteDown`, "Not saved: the task owner isn't running on this
+  machine, so nothing was changed. It is being started now: run this again in a moment."), and the owner is woken.
+  It is never saved here around the owner. **An answer lost after the change was sent** is `NotConfirmed`: it may
+  have been saved, so it is never said as refused ("look with shepherdr-task show before running it again").
+- **`status`** reads the list here without its lock, checks the task is at work (its words as before), and sends
+  `progress`; the owner checks again on the list as it is. A busy list (`STATUS_WAIT`) keeps the line aside as before
+  (`store.queue_progress`), and the list's next holder puts it on.
+- **`list` and `show`** open the list as a plain read (no lock, `task_records.read_here`), and what they learned
+  goes to the owner as named changes (`task_records.learned`: `sessions`, `back_to_work`), where it can: as the
+  "try" read today, a busy list or an owner down leaves it for the next read, and the read goes on.
+- **Off** (the default), every command reads and saves as before: pinned by
+  `Writes.test_with_the_switch_off_a_change_writes_the_files_as_before` and the commands' own tests.
+- **Not yet through the owner:** the ~40 other places that open `store.Store` to save (start, ready, accept, the
+  scheduler's tick, …) still save under the list's lock in their own process. Each moves as a named change with its
+  module's part or rebuild; **the switch stays off and out of Settings until they have** (one writer per record:
+  rebuild.md). `list`, `show` and `status` read the list file here, read-only: the same bytes the owner wrote, not
+  its memory; reading them from its memory is a follow-up.
+
+## Backups (part 2)
+
+- **Where:** `task-backups/` in the channel's state folder (`owner.state_path`), outside the store a rollback swaps.
+  One folder per backup, `<YYYYMMDD-HHMMSS>-<why>`, with every task list and its archive (`store.backup_files`: the
+  list read whole first, its archive after it, so the copy holds the committed part the list names) and a
+  `manifest.json` of each file's SHA-256. Written as `<name>.partial`, synced, then renamed: a copy cut short is never
+  listed. The 7 newest are kept.
+- **When:** the owner's round (`owner.keep`) takes one when the newest is a day old (`backups.daily`); one that
+  fails is said in its terminal and the round goes on. Behind the switch.
+- **Whole or refused:** a list or a named archive that can't be read fails the backup (said in the owner's
+  terminal), and nothing older is pruned: a copy missing a list never pushes the last whole one out.
+- **Restore** (`shepherdr-task restore <name>`; with no name it lists them), all or nothing refused before
+  any write:
+  - every file checked against its manifest (a damaged backup restores nothing);
+  - each list against the store now (`store.restore_lists`): a path that holds another folder's list now (a folder
+    renamed, another made at its old path), a folder's list that moved, or a key another list holds, each refuse
+    the whole restore with words;
+  - then every list's lock is taken, the store as it is then kept as a backup of its own (`before-restore`, so a
+    restore is undone by restoring that one, and nothing is saved between the two), and each list put back: its
+    archive under a new name first, synced, then the list naming it, with a revision past the one it replaces and
+    its next number never lower (a key is never given twice). The old archive file stays for a reader of the list
+    before.
+  - A list made after the backup stays as it is; `.task-keys` is never put back (a prefix claimed since stays
+    claimed). With the switch on it is the owner's write (`task_store.restore`).
+  - **The person's only** (`backups.person_only`): refused from an agent's terminal by its process ancestry
+    (`caller.agent_caller`, fail closed), in the CLI and again in the owner by its caller's pid from the kernel.
+    Part 3's `caller()` replaces it (and with it the developer's own Herdr shell counts as theirs, #844's
+    must-keep; until then a restore is run from a terminal outside Herdr).
+
+## Left for the wiring task
+
+The install step's own pieces (the Assistant, 2026-12-03), started after part 2 merges:
+- **The per-minute timer** in the install where a user manager exists (a systemd user timer, launchd
+  `StartInterval`), running `scheduler --ensure` ("Starting the owner", below).
+- **`scheduler --ensure` before the install step's health check** reads `.scheduler.json`.
+- **The fenced rollback with its down steps** (rebuild.md, "Which way"): `owner.fence` first, the channel's service
+  and owner stopped and waited for, each down step (`store.fold_archive`) staged and counted with the target tag's
+  reader, the journal, crash recovery, then `owner.unfence`. The archive's switch opens only after it lands.
+- **The owner killed comes back** on a throwaway machine (rebuild.md's proof), once the timer is in.
 
 ## Starting the owner
 
@@ -90,20 +166,29 @@ family; it says who is behind each request by slice 1's rule. A call over `--on`
 
 | Item | Where |
 |---|---|
-| Only the owner writes; a CLI write with the owner down is refused | part 2 |
+| Only the owner writes; a CLI write with the owner down is refused | `test_task_owner.Writes` (served, refused when down, only named changes, busy, not saved, not confirmed); the commands: `Commands` (a real owner process; the list never locked here). The other writers: each with its module, before the switch goes on |
 | A caller of another Unix user is refused | `test_task_owner.Socket.test_another_unix_user_is_refused` |
 | The socket only its user can open | `Socket.test_the_socket_is_its_users_only` |
-| `list`, `show`, `status` from memory; each command's load of the list deleted | reads from memory: `Memory.test_a_read_parses_only_a_list_that_changed`; the commands: part 2 |
+| `list`, `show`, `status` through the owner | their writes: `Commands`; their reads are of the file here, read-only (memory: a follow-up) |
 | Reads fall back to the files read-only with the owner down | `Client.test_with_the_owner_down_reads_come_from_the_files`, `Client.test_a_read_with_the_owner_down_asks_for_it_once` |
 | The switch off changes nothing (the old path pinned) | `Client.test_with_the_switch_off_reads_never_touch_the_socket`, `Start.test_with_the_switch_off_the_old_rule_stands` |
 | The owner always wanted when on | `Start.test_with_the_switch_on_the_owner_is_wanted_with_nothing_at_work` |
 | The fence: no start while it is up; one start admitted at a time | `Fence` |
 | The owner with no user manager and no CLI traffic; the install step starts it before its health check | settled above; wired in part 2 |
-| The owner killed comes back (timer, no client); a rollback after writes; daily backup restores | part 2 (the timer, the backup) and the rollback's wiring task |
+| A daily backup restores | `test_task_backups` (every list and its archive back, the store before it kept, a damaged backup restores nothing, one a day, the 7 newest kept, through the owner) |
+| The owner killed comes back (timer, no client); a rollback after writes | the wiring task |
 | `caller()`'s proofs (a worker's terminal is that worker, the data folder's token is never the developer, a process posing as the service is `unplaced`, a person-only command from the developer's shell and refused from an agent's) | part 3 |
-| 3d's launch claim saved before a worker starts | part 2, with `start` through the owner |
+| 3d's launch claim saved before a worker starts | with `start` through the owner (its named change), before the switch goes on |
 | The key allocation across lists | done in layer 5's second part (`store.pick_prefix`); the owner keeps it, as the store's writer |
 | The archive's down step in the fenced rollback before its switch goes on | the wiring task; `owner.fence` is the fence it uses |
+
+## #945's follow-ups, done here
+
+- `Memory` tries a list that failed to read again on the next request (it is no longer kept until its file changes).
+- `/v1/health` reports the hash taken when the owner started (`Server.hash`), never hashing the code per request.
+- `Memory.lists` and `store.store_files` share one discovery (`store.list_paths`).
+- Left: `wake()` still runs `ensure_scheduler` inline in a read that finds the owner down (once per process); moving
+  it out of the read's path is the wiring task's, with the timer.
 
 ## Numbers
 

@@ -416,6 +416,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
       {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
       {!pin && <span className="s">{where}</span>}
       {!pin && (said.summary || !ended) && <span>{said.summary || 'Ready for you to look at.'}</span>}
+      {/* VISION promise 7: on its pinned decision too, before the Accept */}
+      {!!t.unproven?.length && <span className="s">{t.unproven.join('. ')}.</span>}
       {!pin && t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
       {!pin && said.details && (
         <button type="button" className="fold" aria-expanded={more} onClick={() => setMore(!more)}>

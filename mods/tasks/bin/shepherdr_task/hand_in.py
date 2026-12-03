@@ -5,7 +5,7 @@ import os
 import shlex
 import sys
 
-from . import after_merge, brief_rounds, ghbudget, issue_link, merge_guard, pr_body_file, pre_ready, proof_hold, stack, triage_fix
+from . import after_merge, brief_rounds, ghbudget, issue_link, merge_guard, pr_body_file, pre_ready, proof_hold, stack, triage_fix, unproven
 from .agent_state import back_to_work
 from .agents import clear_stopped, fit, job_names, live_agents, own_jobs, ready_turns, summary_length, SUMMARY_MAX
 from .base import Fail, git, now, own_core_check
@@ -334,6 +334,7 @@ def cmd_ready(args):
                 t["proof"] = proof
             else:
                 t.pop("proof", None)
+            unproven.keep(s, t)
             asked = next((x["value"] for x in task_settings(s, t) if x["label"] == "Proof"), False)
             note = " ".join(str(args.agents_md or "").split())
             if note:
@@ -562,6 +563,7 @@ def finalize(s, t):
         # pull request says so
         raise Unsaid(f"{failed.rstrip()}\nIt isn't Ready until its pull request says {says}: {again_words(failed)}")
     keep_hand_in(s, t)  # dmalis/shepherdr#898: what it did, kept for its record once merged (proof.py)
+    unproven.checks(t)
     t["state"], t["ready_at"] = "ready", now()
     from .wait_record import leave_working
     leave_working(t, t["ready_at"])  # feedback 5e26511521: a hidden ask ends with Ready, never back after it

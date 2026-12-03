@@ -118,7 +118,8 @@ def news_line(s, t, v, event, words=None):
                                           # closed by its Merge setting at ready (waits.py): what it found, for the Assistant
                                           f": nothing to merge, closed by its Merge setting" + (f" · {said}" if said else "")
                                           if t.get("closed_alone") else ": nothing to merge" if t.get("nothing_to_merge")
-                                          else ": accepted" if t.get("accepted_at") else "")}[event]
+                                          else ": accepted" if t.get("accepted_at") else "")
+                    + (f" · Unproven: {'; '.join(t['unproven'])}" if t.get("unproven") else "")}[event]
     # The wait's kind (attention, reply, stopped, asks) rides along, so the chat tells the Assistant's from the person's
     # (web/shared/needs-you.ts forAssistant).
     kind = f' needs="{attr(v["needs"])}"' if event in ("waiting", "needs-you", "failed") and v.get("needs") else ""
