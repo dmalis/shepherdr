@@ -67,8 +67,23 @@ def _unsure(tip, why):
 def _put(folder, base, onto, tip):
     """tip's changes since base put onto `onto` (git merge-tree; with a base, trees are enough): (tree, clean), or
     (None, None) when git couldn't."""
-    ok, out, _ = git(folder, "merge-tree", "--write-tree", "--no-messages", *([f"--merge-base={base}"] if base else []),
-                     onto, tip)
+    ok, out, err = git(folder, "merge-tree", "--write-tree", "--no-messages", *([f"--merge-base={base}"] if base else []),
+                       onto, tip)
+    if base and not ok and "merge-base" in err and "usage:" in err:
+        # #923's must-keep 5 (layer 8): git 2.38 and 2.39 have merge-tree --write-tree but no --merge-base. The same
+        # three-way merge through throwaway commits whose one merge base holds base's tree: `onto` and `tip` as its
+        # two children (unreferenced objects, which gc drops). Turned down: a temporary index's read-tree, which only
+        # merges whole files.
+        who = {f"GIT_{r}_{k}": v for r in ("AUTHOR", "COMMITTER") for k, v in (("NAME", "Shepherdr"),
+                                                                                ("EMAIL", "shepherdr@localhost"))}
+        def made(x, *parent):
+            ok, sha, _ = git(folder, "commit-tree", *parent, "-m", "replay", f"{x}^{{tree}}", env=who)
+            return sha if ok else None
+        root = made(base)
+        sides = root and [made(x, "-p", root) for x in (onto, tip)]
+        if not (sides and all(sides)):
+            return None, None
+        ok, out, _ = git(folder, "merge-tree", "--write-tree", "--no-messages", *sides)
     tree = (out.split() or [""])[0]
     return (tree, ok) if re.fullmatch(r"[0-9a-f]{40,64}", tree) else (None, None)
 

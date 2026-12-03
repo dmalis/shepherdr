@@ -29,6 +29,7 @@ class _Gate(test_landing.Base):
     _o = test_landing.OneHeadOneDestination
     view, handed_in, accept, scheduler, pending, local, ended = _o.view, _o.handed_in, _o.accept, _o.scheduler, \
         _o.pending, _o.local, _o.ended
+    rebased_merge, extra_tree = _o.rebased_merge, _o.extra_tree
     DONE = _o.DONE
     del _o
 
@@ -179,6 +180,33 @@ class AnAcceptBindsTheCheckedCommit(_Gate):
                 self.gone()
                 self.assertRegex(self.task.get("waits_why") or "", f"your Accept was for (commit )?{a[:7]}",
                               "its card says the Accept is over, and why")
+
+    def test_a_clean_rebase_replays_on_a_git_before_2_40(self):
+        """#923's must-keep 5 (layer 8): a git whose merge-tree has no --merge-base (2.38, 2.39) still replays a clean
+        rebase, so `merge --rebased` lands the accepted commit rebased; an edit and its revert added after the Accept
+        still asks again there."""
+        from shepherdr_task import after_merge
+        real = after_merge.git
+
+        def old_git(cwd, *args, **k):   # git 2.38/2.39: merge-tree --write-tree, without --merge-base
+            if args[:1] == ("merge-tree",) and any(str(a).startswith("--merge-base") for a in args):
+                return False, "", "error: unknown option `merge-base=x'\nusage: git merge-tree [--write-tree] [<options>] <branch1> <branch2>"
+            return real(cwd, *args, **k)
+        for extra in (False, "revert"):
+            with self.subTest(extra=extra), contextlib.ExitStack() as stack:
+                self.setUp()
+                self.local(stack)
+                stack.enter_context(mock.patch.object(after_merge, "git", old_git))
+                self.settings({"merge": "ask"})
+                self.round(NONE)
+                main = self.store.loc["folder"]
+                if extra:
+                    with self.assertRaises(Fail):
+                        self.rebased_merge(extra=extra)
+                    self.assertNotEqual(self.task["state"], "done", "asks again")
+                    continue
+                self.rebased_merge(extra=False)
+                self.assertEqual(self.git(main, "rev-parse", "main"), self.git(self.wt, "rev-parse", "HEAD"), "landed")
 
     def test_an_expired_accepts_queued_merge_expires_with_it(self):
         """3. The Accept put it in GitHub's merge queue; b is pushed, GitHub drops it from the queue: the Accept ends and
