@@ -1312,14 +1312,15 @@ def checks_words(t, head):
     return f"{word} on {head[:7]}"
 
 
-def answer_refused(s, t, a, args, other):
+def answer_refused(s, t, a, args, other, person=True):
     """asks.cmd_answer, before any answer path (words, --settled, --follow-up, --review-more, --final-check, --land):
     a wait that is the person's takes only their own answer, and a landing request only --land. other: the answer is
-    one of the older decisions. -> the words, or None."""
+    one of the older decisions. person: whose it is is read here (False with settlement on: may_settle decides it, as
+    the authority keys stand when it is answered, layer 10c). -> the words, or None."""
     if not a or a.get("id") != getattr(args, "wait", None) or a.get("outcome"):
         return None
     from .vision_hold import by_person
-    if a.get("person") and new(t) and not by_person(args):   # older tasks: their path, as their briefs said
+    if person and a.get("person") and new(t) and not by_person(args):   # older tasks: their path, as their briefs said
         return (f"Wait {a['id']} on {s.name(t)} is the person's to decide (When review isn't fully green: Ask me): only "
                 "their own answer from its card or shell settles it. Nothing was answered.")
     if a.get("landing") and other:

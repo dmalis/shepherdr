@@ -237,7 +237,10 @@ def cmd_answer(args):
             w = wait_record.open_wait(t)
             a = t.get("ask") if isinstance(t.get("ask"), dict) else None
             from .landing import answer_refused
-            no = answer_refused(s, t, a, args, land is None)   # dmalis/shepherdr#730: whose, and how
+            from . import settlement
+            settling = settlement.on()
+            # dmalis/shepherdr#730: whose, and how; with settlement on, whose is may_settle's, asked by settle below
+            no = answer_refused(s, t, a, args, land is None, person=not settling)
             if no:
                 raise Fail(no)
             at = now()
@@ -254,6 +257,13 @@ def cmd_answer(args):
                     raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
                 if wait_record.answered(w):
                     raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+            if settling:
+                # layer 10c: settle decides first, asking may_settle on the store's copy of the authority keys; a
+                # refusal stops the answer here, before today's record (which carries it to its worker until 10d)
+                from .vision_hold import by_person
+                said = ("Land: " + str(land) if land is not None else "Follow-up" if follow is not None else
+                        "Review more" if more else f"Final check: {final}" if final is not None else "")
+                settlement.answer(s, t, args.wait, how, " ".join(x for x in (said, text) if x), me, by_person(args))
             notice, want = None, (None, None)
             # dmalis/shepherdr#617: the decision (a round's grant, or the cap's hand-up; Final check the person's) is
             # checked and kept before the wait is answered: a refusal leaves it open and answerable
@@ -314,9 +324,11 @@ def cmd_answer(args):
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
     from .answer_first import read_back
     read_back(lambda: open_store(args, wait=LOCK_WAIT), args.id, want)
-    # layer 9b: settle computes beside this path (safe-delivery on), every difference logged; the cutover is layer 10's
-    from .settle_shadow import answered as shadow
-    shadow(ref, args.wait, how, None if settled else text, by)
+    # layer 9b: settle computes beside this path (safe-delivery on), every difference logged; with settlement on
+    # (layer 10c) settle decided above, so there is nothing to shadow
+    if not settling:
+        from .settle_shadow import answered as shadow
+        shadow(ref, args.wait, how, None if settled else text, by)
     # layer 9d: its Assistant answered by the ask's id, so its question reached it (evidence 3, cited: outbox.confirm);
     # the person's own answer from their shell is no evidence the Assistant had it
     if me.get("shepherdr.role") == "coordinator":

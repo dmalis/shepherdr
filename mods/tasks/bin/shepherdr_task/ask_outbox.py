@@ -62,15 +62,21 @@ def record(ask_id):
     ref, t, a = got
     from .launch import default_space
     from .settings import bare
+    return outbox.deliver(**question_of(ref, a, bare(t.get("space")) if t.get("space") else default_space()))
+
+
+def question_of(ref, a, space):
+    """The ask a (a typed ask, or a wait made answerable: its id, q, choices and at) as its question message, deliver's
+    arguments: one shape for record() and settlement's migration (settlement.record_wait), so both record the same
+    bytes under its natural key."""
     q = " ".join(str(a.get("q") or "").split()) or "(no words)"
     payload = {"need": "decision", "title": q[:300]}
     choices = [str(c) for c in a.get("choices") or [] if str(c).strip()]
     if 2 <= len(choices) <= 8:
         taken = set()
         payload["options"] = [{"id": _slug(c, taken), "label": c[:40], "changes": "not said by the asker"} for c in choices]
-    space = bare(t.get("space")) if t.get("space") else default_space()
-    return outbox.deliver(message_id(ref, ask_id), Kind.QUESTION.value, [f"assistant:{space}"], q, re=f"task:{ref}",
-                          sender=f"worker:{ref}", payload=payload, made=outbox.iso(int(a.get("at") or 0)))
+    return {"id": message_id(ref, a["id"]), "kind": Kind.QUESTION.value, "to": [f"assistant:{space}"], "body": q,
+            "re": f"task:{ref}", "sender": f"worker:{ref}", "payload": payload, "made": outbox.iso(int(a.get("at") or 0))}
 
 
 def before_send(batch):

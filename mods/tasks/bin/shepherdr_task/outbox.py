@@ -686,7 +686,9 @@ def _closing(book, opener, how, words, by, pick, parts, made):
 def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, storage=None):
     """Closes the conversation id exactly once -> it, as messages_of shows it. how: How (answered, no-answer-needed,
     withdrawn, moved-on). by: the caller check's answer, never a field of the message. may_settle(conversation id,
-    caller) -> bool: Needs' answer (layer 10's rule); every caller the contract lets, without it.
+    caller, copy) -> bool: Needs' answer (layer 10's rule, settlement.py), asked inside this transaction with copy, the
+    authority keys' copy as committed now (authority_copy, on this write's connection: a revocation saved before it
+    holds, one saved after waits for this commit); every caller the contract lets, without it.
     - The same closing again (one sender, pick, words and parts) returns the first result, however late; another is
       Refused (closed), naming what won and who gave it. Anything the contract refuses is Refused before a write.
     - One write: the closing message to everyone the conversation concerns (its asker; on a hand-up each covered
@@ -698,7 +700,11 @@ def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, sto
         raise Refused(Refusal.INVALID, f"settle takes answered, no-answer-needed, withdrawn or moved-on, not {how}.")
 
     def write(db):
-        book, fam, closer = _book(db, [id], may_settle)
+        asked = None
+        if may_settle:
+            copy = authority_copy(db=db)
+            asked = lambda conversation, caller: may_settle(conversation, caller, copy)   # noqa: E731
+        book, fam, closer = _book(db, [id], asked)
         if id not in fam or id not in book.convs:
             raise Refused(Refusal.UNKNOWN_CONVERSATION, f"No question or request {id} is recorded here: nothing was "
                           "settled.")

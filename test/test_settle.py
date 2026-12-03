@@ -116,9 +116,9 @@ class Table(Base):
     def test_who_may_not_settle_is_refused(self):
         self.ask()
         with self.assertRaises(outbox.Refused) as e:
-            self.settle(pick="rename", may_settle=lambda conversation, caller: caller == DEV)
+            self.settle(pick="rename", may_settle=lambda conversation, caller, copy: caller == DEV)
         self.assertEqual(e.exception.reason, Refusal.NOT_ALLOWED)
-        self.assertEqual(self.settle(pick="rename", by=DEV, may_settle=lambda c, caller: caller == DEV)["state"], "closed")
+        self.assertEqual(self.settle(pick="rename", by=DEV, may_settle=lambda c, caller, copy: caller == DEV)["state"], "closed")
 
     def test_staff_never_settles_and_an_unknown_id_is_refused(self):
         self.ask()
