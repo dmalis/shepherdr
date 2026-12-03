@@ -126,7 +126,12 @@ class Root:
 # ---- the steps ------------------------------------------------------------------------------------
 
 def point(r, rid):
-    """current -> releases/<rid>, in one step: a new link at a temporary name renamed over it."""
+    """current -> releases/<rid>, in one step: a new link at a temporary name renamed over it. Only once both the service
+    and the scheduler are stopped and seen stopped (the real home), whoever moves it: a recovery that started a release
+    included (#846's must-keep 1)."""
+    from . import channel_run
+    if r.real and (still := channel_run.stop_both(r.root, confirm=True)):
+        raise Refused(f"current stays on {r.current_id()}: {still}: nothing was installed")
     tmp = os.path.join(r.root, f".{CURRENT}.new-{os.getpid()}")
     if os.path.lexists(tmp):
         os.remove(tmp)
@@ -309,9 +314,9 @@ def answers(r, wait=30):
     url = f"http://127.0.0.1:{r.ch['port']}/api/channel"
     why = "no answer"
     end = time.monotonic() + wait
-    while time.monotonic() < end:
+    while (left := end - time.monotonic()) > 0:
         try:
-            with urllib.request.urlopen(url, timeout=max(0.1, min(2, end - time.monotonic()))) as resp:
+            with urllib.request.urlopen(url, timeout=min(2, left)) as resp:
                 j = json.loads(resp.read().decode())
             if j.get("channel") == r.name and j.get("session") == r.ch["session"]:
                 if j.get("core") is True and j.get("jobs") is True:
@@ -358,9 +363,6 @@ def activate(r, rid):
         return True, None
     back, no = r.way_back(rid)
     if back:
-        from . import channel_run
-        if r.real and (still := channel_run.stop_both(r.root, confirm=True)):    # restarted: seen stopped first (#846)
-            raise Refused(f"{why}; current stays on {rid}: {still}: nothing was installed")
         point(r, back)
         service(r, "restart")
         return False, f"{why}: current is back on {back}"
@@ -380,7 +382,7 @@ def recover(r):
         if not r.complete(rid) and rid != cur:
             shutil.rmtree(r.release(rid), ignore_errors=True)
             notes.append(f"removed the incomplete release {rid}")
-    gone = cur in (r.record().get("failed") or [])     # a list of ids (#901 wrote one id, which `in` matches too)
+    gone = bool(cur) and cur in (r.record().get("failed") or [])     # a list of ids (#901 wrote one id, which `in` matches too)
     if cur and r.complete(cur) and not r.healthy(cur) and not gone:
         ok, why = activate(r, cur)
         notes.append(f"finished the release {cur}" if ok else f"the release {cur} didn't pass ({why})")

@@ -531,16 +531,17 @@ class Recovery(Home):
             self.assertEqual(did, [("start", "d")], "a passed install: started as it is")
             channel_install.point(self.R, "d")
             self.assertEqual(channel_run.start_safe(self.root), ["ok"])
-            self.assertEqual(did[1:], [("stop", "d", True), ("start", "a")], "a failed install: stopped, back on a")
+            self.assertEqual(did[1:], [("stop", "d", True), ("stop", "d", True), ("start", "a")],
+                             "a failed install: stopped and seen stopped, then again by `point` before current moves, back on a")
             still[0] = "its service still runs"
             channel_install.point(self.R, "d")
             said = channel_run.start_safe(self.root)
-            self.assertEqual(did[3:], [("stop", "d", True)])
+            self.assertEqual(did[4:], [("stop", "d", True)])
             self.assertEqual((said, self.R.current_id()), (["d wasn't started again, but its service still runs"], "d"))
             still[0] = None
             self.R.save(dict(self.R.record(), passed=[]))
             said = channel_run.start_safe(self.root)
-        self.assertEqual(did[4:], [("stop", "d", True)], "nothing started")
+        self.assertEqual(did[4:], [("stop", "d", True)] * 2, "nothing started")
         self.assertEqual(self.R.current_id(), "d")
         self.assertEqual(len(said), 1)
         self.assertTrue(said[0].startswith("nothing started: d didn't pass"), said)
@@ -584,8 +585,8 @@ class Recovery(Home):
         fake = os.path.join(self.home, "fakebin")
         os.makedirs(fake)
 
-        def stop(active, ls):
-            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; esac'),
+        def stop(active, ls, load="loaded"):
+            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; *LoadState*) echo {load};; esac'),
                                ("hc", f'[ "$1" = ls ] && {ls}')):
                 with open(os.path.join(fake, name), "w") as f:
                     f.write(f"#!/bin/sh\n{body}\nexit 0\n")
@@ -600,7 +601,10 @@ class Recovery(Home):
         down, none = "echo inactive; exit 3", listed('{"name": "another", "state": "live"}')
         self.assertIsNone(stop(down, none), "inactive, and no scheduler listed: stopped")
         self.assertIsNone(stop("echo failed; exit 3", listed("")))
+        # a fresh root has no unit yet (the first install): systemd's own answer that it isn't loaded is a positive one
+        self.assertIsNone(stop("echo unknown; exit 4", none, load="not-found"), "no such unit: nothing runs")
         self.assertEqual(stop("echo unknown; exit 4", none), "its service can't be seen stopped")
+        self.assertEqual(stop("echo unknown; exit 4", none, load=""), "its service can't be seen stopped")
         for active, ls, said in (("echo unknown; exit 3", none, "its service can't be seen stopped"),
                                  ("exit 3", none, "its service can't be seen stopped"),
                                  ("echo inactive; exit 4", none, "its service can't be seen stopped"),
@@ -672,22 +676,28 @@ class Recovery(Home):
         self.assertIn("nothing was installed", u["tail"])
         self.assertEqual(self.R.current_id(), "a")
 
-    def test_a_first_install_has_no_unit_to_stop_and_goes_on(self):
-        """A fresh root (no unit written yet) has nothing to be seen stopped: the stop is still done, never confirmed,
-        and the install goes on, after the boot guard is written."""
+    def test_current_moves_only_after_a_seen_stop_whoever_moves_it(self):
+        """Review round 3: `point` is the one mover of current: on the real home it stops both and sees them stopped
+        first, so a recovery that started a release can't be followed by a switch to the candidate while it runs."""
         from shepherdr_task import channel_run
-        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
-        asked = []
-        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root, "HOME": self.home}), \
-                mock.patch.object(channel_run, "stop_both", lambda r, **kw: asked.append(kw.get("confirm")) or None), \
-                mock.patch.object(channel_run, "boot", lambda r: None), \
-                mock.patch.object(channel_run, "install", return_value=(0, "done")) as ran, \
-                mock.patch.object(channel_run, "start_safe", lambda r, **kw: []):
-            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
-        ran.assert_called_once()
-        self.assertEqual(asked, [False])
-        self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["state"], "ok")
-        self.assertTrue(os.path.isfile(self.p(UNIT + ".d", "failed-release.conf")))
+        self.release("a", age=1)
+        self.release("c", age=2)
+        channel_install.point(self.R, "a")
+        self.R.real = True
+        order = []
+        with mock.patch.object(channel_run, "stop_both", lambda root, **kw: order.append(kw) or "its service still runs"):
+            with self.assertRaises(channel_install.Refused) as e:
+                channel_install.point(self.R, "c")
+        self.assertEqual((self.R.current_id(), order), ("a", [{"confirm": True}]))
+        self.assertIn("its service still runs", str(e.exception))
+        with mock.patch.object(channel_run, "stop_both", lambda root, **kw: None):
+            channel_install.point(self.R, "c")
+        self.assertEqual(self.R.current_id(), "c")
+
+    def test_a_legacy_failed_record_with_no_current_is_recovered(self):
+        """Review round 3: #901 wrote `failed` as one id; with no `current` yet, recovery doesn't crash on it."""
+        self.R.save(dict(self.R.record(), failed="abc"))
+        self.assertEqual(channel_install.recover(self.R), [])
 
     def test_one_that_fails_its_health_goes_back_to_the_last_healthy(self):
         self.release("a", age=1)

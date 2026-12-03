@@ -730,6 +730,8 @@ def service_page(s, timeout=5, deadline=None):
     none past `deadline` (on install's clock). None, or why not: a Pending while it isn't up yet (no service.json,
     which it removes when it stops and writes once it serves; a connection refused, reset or timed out), a plain why
     for a wrong answer."""
+    if deadline is not None and clock() >= deadline:
+        return Pending("no time left")       # no request, not even the discovery, starts past the check's deadline
     v = probe(s, "service", s.home, "live", timeout=60 if deadline is None else max(0.1, deadline - clock()))
     if not v or not v.get("dir"):
         return "the installed shepherdr-task can't say where the service's files are"
@@ -751,8 +753,10 @@ def service_page(s, timeout=5, deadline=None):
     auth = {"Authorization": f"Bearer {token}"}
 
     def get(path):
+        left = timeout if deadline is None else min(timeout, deadline - clock())
+        if left <= 0:       # no request starts past the check's deadline
+            raise TimeoutError("no time left")
         req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=auth)
-        left = timeout if deadline is None else min(timeout, max(0.1, deadline - clock()))
         with urllib.request.urlopen(req, timeout=left) as res:
             return res.status, res.read(200_000)
     try:

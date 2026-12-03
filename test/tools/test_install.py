@@ -625,6 +625,8 @@ class Outcomes(World):
             real(site)
         self.assertLessEqual(asked[0], 7)
         self.assertEqual(asked[1], 60)
+        with mock.patch.object(install, "probe", side_effect=AssertionError("asked past the deadline")):
+            self.assertIsInstance(real(site, deadline=install.clock() - 1), install.Pending)
 
     def test_a_service_that_never_comes_up_fails_at_its_deadline_and_rolls_back(self):
         self.set(plan=["ok", "ok"])
@@ -2822,7 +2824,9 @@ class ChannelInstall(unittest.TestCase):
         for said in ("its service at /home/someone/.local/share/x still runs",
                      "its service on /run/user/1000/herdr-core/shepherdr.sock still runs",
                      "its service on hc-1234.sock still runs",
-                     "it can't be seen stopped: herdr-core's config.toml pins every session's socket to herdr: refused"):
+                     "it can't be seen stopped: herdr-core's config.toml pins every session's socket to herdr: refused",
+                     "it can't be seen stopped (herdr-core's config.toml pins every session's socket: the channel's core "
+                     "would be Stable's: nothing was stopped)"):
             with self.subTest(said=said):
                 self.setUp()
                 self.plan("ok", doctor_fails=True, still_runs=said)
@@ -2839,6 +2843,9 @@ class ChannelInstall(unittest.TestCase):
                     self.assertNotIn("/run/", text)
                     self.assertNotIn("/home/", text)
                     self.assertIn("may still run", text)
+                    if "pins" in said:      # the cause stays, the pinned value never (round 3)
+                        self.assertIn("pins every session's socket", text)
+                        self.assertNotIn("to herdr", text)
 
     def test_a_failed_id_stays_in_the_record_after_its_release_is_pruned(self):
         """Review of 46563a1 (#846's must-keep 2): the record's `failed` kept only releases still on disk, so a pruned

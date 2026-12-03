@@ -448,8 +448,8 @@ def stop_failed(s, task, folder):
     if current_id(s) != cur or (said and said[0].startswith("nothing started")):
         return current_id(s) == cur, u, None
     who = title(s, seen_release(s, cur, {}).get("sha")) or f"the release {cur}"
-    told = "; ".join(w.replace(cur, who) for w in said)
-    if told and (public.problems(told) or re.search(r"[/\\]|\.sock\b|\bpins?\b", told)):     # a path or socket of any kind: fixed words
+    told = re.sub(r"(pins every session's socket) to [^:;]*", r"\1", "; ".join(w.replace(cur, who) for w in said))   # never its value
+    if told and (public.problems(told) or re.search(r"[/\\]|\.sock\b", told)):     # a path or socket of any kind: fixed words
         told = "its runner's words can't be shown here"
     return False, u, f"{who} failed and may still run: " + (told or "its runner didn't say it stopped")
 
