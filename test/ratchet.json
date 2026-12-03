@@ -47,8 +47,8 @@
    }
   },
   "budget": {
-   "code": 6000,
-   "duplicated": 250
+   "code": 10000,
+   "duplicated": 400
   }
  }
 }
