@@ -39,6 +39,15 @@ async function readSettingsOn(on: string | null): Promise<string | null> {
 }
 async function writeSettingsOn(text: string, on: string | null) {
   if (underTest() || throwaway()) throw new Error("A test may not write a real settings file.");
+  // layer 10b: a machine whose authority boundary is on takes its settings only through it (its .sync-tmp is fenced):
+  // the person's move goes as it is (base: its file now, so every row moves, authority keys too), under its locks
+  if ((await node(on))?.settingsFenced) {
+    const now = await readSettingsOn(on);
+    const r = await exec(["sh", "-c", 'PATH="$HOME/.local/bin:$PATH"; exec shepherdr-task _settings-save'], on,
+      JSON.stringify({ next: JSON.parse(text), base: now ? JSON.parse(now) : {}, trusted: true, writer: "serve" }));
+    if (r.code !== 0) throw new Error(`couldn't write the settings${on ? ` on ${on}` : ""}`);
+    return;
+  }
   // the person's move: the settings go as they are (all defaults too, so none of the other machine's older ones
   // linger as the truth); the copy there before is kept as .1 to .5, and a backup that fails writes nothing. Its
   // checksum after: the person's own move, as a checked write leaves it (settings-safe.ts). Through .sync-tmp:

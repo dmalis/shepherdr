@@ -14,15 +14,15 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 
 | Part | What | Builds on | State |
 |---|---|---|---|
-| **10a** (this one) | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | this pull request |
-| **10b** | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it | 5b's `caller()`, 7b's conversation store | once 5b and 7b merge |
+| **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
+| **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: this pull request; part 2 next |
 | **10c** | Settlement's cutover behind `settlement` (off): every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; the tray, voice and Radar to `needsOf`; the rollback after writes | 9b, 9c, 10b | once 9b and 9c merge |
 | **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | last |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
 and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
-either rule yet (as 9a). The layer's switch, `settlement` (off), comes with 10c, where an answer first goes through
-`may_settle`.
+either rule yet (as 9a). The layer's switch, `settlement` (off), comes with 10b, where a save first goes through the
+boundary; 10c adds the answers that go through `may_settle` to the same switch.
 
 ## The words
 
@@ -127,6 +127,96 @@ below the blocker bar, wait for the parts named:
   `needs.ts` and `may-settle.ts`) and its generated copy: who may settle a need is never worked out again by a reader.
 - `fan_out.py` is the only Python module that resolves a scope (`"everything"`) into recipients.
 - 10b extends it to every write of an authority key; 18 makes it Needs' whole guard.
+
+## Part 10b: the authority keys' boundary
+
+One module, `shepherdr_task/authority.py`: Settings' `change` for the authority keys (communication.md, "An authority
+switch and a settle share one boundary"). Behind the layer's switch, `settlement` (off), which comes here rather than
+in 10c because the boundary is the first thing that changes how a setting is saved; 10c adds the settles to the same
+switch. **Off, every writer saves as before, byte for byte** (pinned).
+
+### The words
+
+- **The authority copy:** the authority keys as the settings file held them at a revision, kept in the conversation
+  store (its `authority` table, written only through `outbox.authority_write`). 10c's `settle` reads it inside its own
+  transaction (`outbox.authority_copy(db=…)`). The table is made by its first write, not a numbered migration: a store
+  an older Shepherdr opens after a rollback keeps its version and stays writable there (it never reads the table).
+  Turned down: migration 2, which an older Shepherdr refuses as "written by a newer Shepherdr".
+- **The revision:** a counter in the settings file (`revision`, a mark like `version`: never an entry, never synced),
+  raised by every save through the boundary. The copy records the revision it was written with.
+
+### The interface (`authority.py`)
+
+- **`save(next, base=None, *, path, reset, allow, writer)`:** every settings write with the switch on. Takes the
+  store's write lock (`BEGIN IMMEDIATE`, through `outbox.DbFile.transaction`, the store's one writer), then the
+  file's own lock (`<file>.lock`), reads the file as it is now, and writes:
+  - **every other key as `next` has it** (the whole-file writers stay until layer 17);
+  - **the authority keys as the file holds them under the lock,** never from the writer's earlier copy, **plus the
+    writer's own edits:** the authority keys where `next` differs from `base`, the copy the writer started from. A
+    writer with no `base` (the settings keeper, Triage, analytics) changes no authority key;
+  - the revision one past the file's; then `settings_safe.write_whole` (the wipe check, the backups, the checksum,
+    mode 0600); then the copy at that revision; then the commit. A refusal writes nothing. A commit that fails after
+    the file was saved is `NotConfirmed`: the file stands, and `ready` refuses settles until the copy is caught up
+    (the crash case).
+- **`ready(path)`:** whether a settle may read the copy now: the file's revision and authority keys (read without
+  its lock: the file is replaced whole) against the copy's. A file that differs (a crash between the save and the
+  commit, a save made with the switch off, turning the switch on, a hand edit) is refused, "a setting is being
+  applied", and the copy is caught up under both locks (`catch_up`), so the next settle goes through. The keys are
+  compared as well as the revision because a save with the switch off keeps whatever revision its copy held. **`copy()`:** the copy, settings-shaped (only the authority keys),
+  for 10c to resolve per task with `settings.settings_for`.
+- **Who saves what (the writers):**
+  - the page's and the agent's `setting` action (`service/settings.ts`, `service/next.ts`): `base` is the file as
+    the change read it, so only the row the developer changed moves;
+  - the settings sync (`service/sync.ts`), here: `base` is this machine's file as its round read it, so only what
+    the host changed comes in; there, when the host is fenced or this machine's switch is on: through the receiving
+    machine's own boundary (`shepherdr-task _settings-save` over `machine.exec`, `base` the host's file as the round
+    read it), **never a whole-file write.** A host without the boundary (no `settingsBoundary` in its node record) is
+    too old: the round stops and says so, never falls back to the raw write. The revision is each machine's own
+    count: never merged, never sent;
+  - Serve from (`service/serve-from.ts`), the person's move of the settings to another machine: through that
+    machine's boundary when it is fenced, its whole file as `next` and its file now as `base`, so every row moves;
+  - the settings keeper (`service/settings-keeper.ts`): no `base`, so what it puts back never carries an authority
+    key from its own earlier copy;
+  - Python's whole-file writers (Triage, analytics, through `settings_safe.write`): no `base`.
+  The service reaches the boundary through `shepherdr-task _settings-save` (JSON in, the saved revision out), so
+  there is one writer of the copy and one rule, in Python, beside the store's other writer.
+- **The older peer's fence** (`service/settings-keeper.ts`): with the switch on, the receiving machine fences
+  `<file>.sync-tmp` as it fences `.host-tmp`, so a Stable or older peer's raw whole-file write fails before it
+  touches the file; switched off, the fence comes down so those peers sync again. Each node record says
+  `settingsBoundary: 1` (this Shepherdr saves a synced copy through its boundary) and `settingsFenced` (its switch is
+  on: it takes settings no other way). With the switch on, a linked peer without `settingsBoundary` is named on the
+  warnings line as too old to sync settings with. 10c keeps settlement off on a machine with such a peer linked.
+- **Lock order:** the store's write lock, then the file's (`<file>.lock`); a settle never takes the file's.
+
+### Who may set a task's Review, rounds and proof
+
+Not in this part: #920's authority cases (the Assistant may set them within the developer's settings for the task's
+folder; checked again at the destination after a move; never clearing a hold "When review isn't fully green: Ask me"
+gives the developer) change `overrides.py`'s rule and each of its paths, and land as **10b, part 2**, on the same
+`authority.py`, before 10c switches settlement on. Today every task override stays the developer's (as on main).
+
+### The guard (`AuthorityGuard`, widened)
+
+- `settings_safe.write_whole` (the file's own save) is called only by `authority.save` and by `settings_safe.write`
+  with the switch off; each caller of the two safe writers (`settings_safe.write`, `writeSettingsFile`) is named,
+  and each safe writer asks the switch first; `.sync-tmp` (the raw write on another machine) appears only in
+  `sync.ts`, `settings-keeper.ts` and `serve-from.ts`, each of which saves through the receiving boundary when it
+  is fenced.
+- The guard's spelling follow-up from 10a: `.get("receives")` and `['receives']` count as reads of the profiles too,
+  with a test that each spelling is seen.
+
+### Proof (`test/test_authority.py`, `service/authority-boundary.test.ts`)
+
+- A revocation and a settle share one lock: a save waits for a transaction holding the store's write lock, the
+  settle in it read the old value, and the copy after holds the new one (`OneLock`).
+- A crash between the save and its copy refuses settles until the revisions match (`Crash`).
+- The settings keeper saving a stale whole file while Who decides changes keeps the new value (both files).
+- The page's change moves only its own row; the sync's save here keeps a Who decides saved during its round; the
+  sync to a fenced host goes through its boundary with the host's copy as base, never the revision; a fenced host
+  that can't is too old and nothing is written; the fence; the warnings line's peers.
+- **Not proven here:** the synced revocation and the Stable peer's fence on two throwaway cores (the plan's live
+  proofs) need a core each and a channel's tag; they run with 10c's switch-on proof, where settles first read the
+  copy. Serve from's boundary path is covered by the guard only (its script needs a real core).
 
 ### Must-adds, each to its test or its part
 

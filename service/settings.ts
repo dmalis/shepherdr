@@ -107,13 +107,24 @@ export function readSettings(): any {
   try { const f = JSON.parse(text); if (f && typeof f === "object" && !Array.isArray(f)) return upgradeReactions(f); } catch {}
   throw new Error(`The settings file can't be read now (${settingsFile()} isn't valid JSON).`);
 }
+const drafts = new WeakMap<object, unknown>();
+/** A change's copy of the file as read (readSettings()), to change and hand to writeSettings, which knows it by the
+ *  copy it started from. */
+export function draftOf(file: any): any {
+  const next = structuredClone(file);
+  drafts.set(next, file);
+  return next;
+}
 const SAFE = (k: string) => !["__proto__", "constructor", "prototype"].includes(k);
 
 /** reset: the person's own action asked for Herdr's defaults, the one write that may empty the file
  *  (service/settings-safe.ts: any other that would is refused, and the file before is kept as .1 to .5). */
 export function writeSettings(next: any, { reset = false, allow = [] }: { reset?: boolean; allow?: string[] } = {}) {
   next.version = 1;
-  writeSettingsFile(writableSettings(), next, { reset, allow });
+  // the copy this change started from (draftOf): with the authority boundary on, only the rows it changed move, so a
+  // Who decides or Merge saved meanwhile is never put back (layer 10b). One made some other way: the file as it is now
+  const base = drafts.get(next) ?? (() => { try { return readSettings(); } catch { return null; } })();
+  writeSettingsFile(writableSettings(), next, { reset, allow, base, writer: "page" });
   for (const fn of written) fn(next);
 }
 const written = new Set<(file: any) => void>();
@@ -433,7 +444,7 @@ export class Settings {
     const atMachine = /^(machine\.[a-z_]+)@([\w.-]+)$/.exec(key);
     if (atMachine) { key = atMachine[1]; level = `m:${atMachine[2]}`; }
     const file = readSettings();
-    const next = structuredClone(file);
+    const next = draftOf(file);
     const machine = level.startsWith("m:") ? (level.slice(2) === this.host ? LOCAL : level.slice(2)) : null;
     const space = level !== "all" && !machine ? level : null;
     // only a machine there is (this computer, or one connected), and keys that are plain names

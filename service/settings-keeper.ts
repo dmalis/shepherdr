@@ -15,10 +15,14 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, watch
 import { basename, dirname, join } from "node:path";
 import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, writableSettings } from "./paths.ts";
-import { entries, lost, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
+import { boundaryOn, entries, lost, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
 
 /** In each node record: this Shepherdr has the guard (a peer without it is too old to sync settings with). */
 export const SETTINGS_GUARD = 1;
+/** In each node record: this Shepherdr saves a synced copy through its own authority boundary (`shepherdr-task
+ *  _settings-save`, layer 10b), and `settingsFenced`: its boundary's switch is on, so it takes settings no other way
+ *  (both temporary paths fenced). A peer without settingsBoundary is too old to sync settings with a fenced one. */
+export const SETTINGS_BOUNDARY = 1;
 /** Where every older Shepherdr writes a settings file first (its sync and its Serve from). */
 export const OLD_TMP = "host-tmp";
 /** Where a newer one does (never the fence). */
@@ -27,11 +31,19 @@ export const SYNC_TMP = "sync-tmp";
 const isObj = (o: unknown): o is Record<string, any> => !!o && typeof o === "object" && !Array.isArray(o);
 
 /** The fence beside a settings file: a folder where an older Shepherdr's copy would go, so its write fails. A file
- *  left there by a write that broke off goes first. */
-export function fence(path: string) {
-  const at = `${path}.${OLD_TMP}`;
+ *  left there by a write that broke off goes first. `tmp`: SYNC_TMP too, while the boundary is on (fenceSync). */
+export function fence(path: string, tmp = OLD_TMP) {
+  const at = `${path}.${tmp}`;
   try { if (existsSync(at) && !lstatSync(at).isDirectory()) rmSync(at, { force: true }); } catch {}
   mkdirSync(at, { recursive: true, mode: 0o700 });
+}
+/** Layer 10b: with the authority boundary on, a peer's raw whole-file write through "<file>.sync-tmp" (this
+ *  Shepherdr's own before 10b, or one whose boundary is off) fails at the fence as an older one's does; a peer with
+ *  the boundary saves through it (sync.ts saveThere). Off, the fence comes down, so those peers sync again. */
+export function fenceSync(path: string, on = boundaryOn(path)) {
+  const at = `${path}.${SYNC_TMP}`;
+  if (on) { fence(path, SYNC_TMP); return; }
+  try { if (lstatSync(at).isDirectory()) rmSync(at, { recursive: true, force: true }); } catch {}
 }
 /** Every name an older Shepherdr may write this machine's settings file by: the file, and ~/.herdr/shepherdr.json
  *  where that still is (its name on a machine not moved to Shepherdr's own folders). */
@@ -83,7 +95,7 @@ export class Keeper {
     private oldPeers: () => string[] = () => [], private settle = 2000) {}
 
   start() {
-    for (const p of fencePaths()) try { fence(p); } catch (err) { console.error(`settings keeper: no fence at ${p}: ${(err as Error).message}`); }
+    for (const p of fencePaths()) try { fence(p); fenceSync(p); } catch (err) { console.error(`settings keeper: no fence at ${p}: ${(err as Error).message}`); }
     this.check(true);
     const file = this.path();
     try { if (existsSync(dirname(file))) watch(dirname(file), (_e, name) => { if (!name || String(name).startsWith(basename(file))) this.check(); }); } catch {}
@@ -114,6 +126,7 @@ export class Keeper {
       if (stamp === this.seen && !starting && this.suspect?.stamp !== stamp) return null;
       this.seen = stamp;
     } catch { return null; }
+    try { fenceSync(path); } catch (err) { console.error(`settings keeper: no fence at ${path}: ${(err as Error).message}`); }
     let now: unknown;
     try { now = JSON.parse(text); } catch { return null; }   // half-written or hand-broken: the next change
     if (!isObj(now)) return null;
@@ -130,7 +143,9 @@ export class Keeper {
     this.suspect = null;
     const fixed = putBack(now, this.last, gone);
     try {
-      writeSettingsFile(writableSettings(path), { ...fixed, version: 1 }, { trusted: true, tmp: "keep-tmp", mode: 0o600 });
+      // no base: through the authority boundary (when on) it moves no authority key, so what it puts back never
+      // carries a Who decides or Merge from its own earlier copy (layer 10b)
+      writeSettingsFile(writableSettings(path), { ...fixed, version: 1 }, { trusted: true, tmp: "keep-tmp", mode: 0o600, writer: "keeper" });
     } catch (err) {
       console.error(`settings keeper: couldn't put back ${gone.join(", ")}: ${(err as Error).message}`);
       return null;
@@ -155,7 +170,9 @@ export function oldPeers(h = host): { name: string; version: string | null }[] {
   const nameOf = (id: string) => [...h.machines].find(([, m]) => m.id === id)?.[0] ?? null;
   if (h.serving()) {
     // the machines whose service syncs with this one: each that runs one and doesn't serve
-    return [...h.nodes.values()].filter((n) => !n.serving && !n.settingsGuard).flatMap((n) => { const name = nameOf(n.id); return name ? [{ name, version: n.version ?? null }] : []; });
+    // with this machine's boundary on, a peer that can't save through it is too old too (its raw write is fenced)
+    const fenced = boundaryOn(settingsFile());
+    return [...h.nodes.values()].filter((n) => !n.serving && (!n.settingsGuard || (fenced && !n.settingsBoundary))).flatMap((n) => { const name = nameOf(n.id); return name ? [{ name, version: n.version ?? null }] : []; });
   }
   const n = h.hostNode, name = h.hubName();
   return n && !n.settingsGuard && typeof name === "string" ? [{ name, version: n.version ?? null }] : [];

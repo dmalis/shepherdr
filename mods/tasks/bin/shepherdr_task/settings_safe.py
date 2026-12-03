@@ -160,9 +160,10 @@ def write(path, d, reset=False, allow=(), tmp="triage-tmp", storage=None):
     write_whole(path, d, reset=reset, allow=allow, tmp=tmp)
 
 
-def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp"):
+def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp", trusted=False, mode=None):
     """write()'s own save, the file whole: called by write() with the switch off, and by authority.save under its locks
-    (test_repo.AuthorityGuard: by nothing else)."""
+    (test_repo.AuthorityGuard: by nothing else). trusted: its removals come from a copy a checked write left (the
+    settings sync, the keeper: service/settings-safe.ts's), so only an unreadable file refuses. mode: the file's."""
     if throwaway() and os.path.realpath(path) in real_files():
         raise SettingsEmptied("a throwaway shepherdr-task may not write the real settings file")
     if not reset and os.path.exists(path):
@@ -171,7 +172,7 @@ def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp"):
                 before = json.load(f)
         except (OSError, ValueError):
             raise SettingsEmptied("the settings file can't be read now; nothing was changed") from None
-        if wiped(before, d, allow):
+        if not trusted and wiped(before, d, allow):
             gone = [e for e in lost(before, d) if e not in allow]
             raise SettingsEmptied(f"that would drop {', '.join(gone) if gone else 'every setting'} from the settings file; "
                                   "a reset is the person's own action")
@@ -182,5 +183,7 @@ def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp"):
     text = json.dumps(d, indent=2) + "\n"
     with open(t, "w") as f:
         f.write(text)
+    if mode is not None:
+        os.chmod(t, mode)
     durable.move(t, path)   # its own temp name (`tmp`): the service's write uses another
     stamp(path, text)

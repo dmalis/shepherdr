@@ -2355,7 +2355,17 @@ class AuthorityGuard(unittest.TestCase):
     PROFILE_READERS = {"mods/tasks/bin/shepherdr_task/protocol.py", "mods/tasks/bin/shepherdr_task/fan_out.py",
                        "service/protocol/contract.ts"}
     TABLE = re.compile(r"needs-rule\.json|needs_rule_gen")
-    RECEIVES = re.compile(r"""\["receives"\]|\.receives\b""")
+    RECEIVES = re.compile(r"""\[\s*["']receives["']\s*\]|\.receives\b|\.get\(\s*["']receives["']""")
+    # 10b: the settings file is written only by the two safe writers, which hand it to the authority boundary with its
+    # switch on; each place that calls one is named here (a new writer is added knowingly, and goes through them)
+    WRITE_WHOLE = re.compile(r"\bwrite_whole\(")
+    SAFE_WRITE = re.compile(r"\bsettings_safe\.write\(|\bwriteSettingsFile\(")
+    SAFE_WRITERS = {"mods/tasks/bin/shepherdr_task/triage.py", "mods/tasks/bin/shepherdr_task/analytics.py",
+                    "service/settings.ts", "service/sync.ts", "service/settings-keeper.ts", "service/settings-safe.ts"}
+    # a raw whole-file write of the settings file on another machine (the fenced path): only these, each of which
+    # goes through the receiving machine's boundary when it is fenced (sync.ts saveThere, serve-from.ts)
+    RAW_THERE = re.compile(r"sync-tmp|\bSYNC_TMP\b")
+    RAW_WRITERS = {"service/sync.ts", "service/settings-keeper.ts", "service/serve-from.ts"}
 
     def test_the_needs_table_is_read_only_by_its_readers(self):
         files = ClosedSets.code_files()
@@ -2367,6 +2377,34 @@ class AuthorityGuard(unittest.TestCase):
         bad = sorted(rel for rel, text in ClosedSets.code_files().items()
                      if self.RECEIVES.search(text) and rel not in self.PROFILE_READERS)
         self.assertEqual(bad, [], "recipients come from the contract's reaches or fan_out.fan_out, never a third reading")
+
+    def test_the_guard_sees_each_way_of_reading_the_profiles(self):
+        for line in ('p["receives"]', "p['receives']", "profile.receives", 'p.get("receives")', "p.get('receives', [])"):
+            self.assertTrue(self.RECEIVES.search(line), line)
+        self.assertFalse(self.RECEIVES.search("receives_from = 1"))
+
+    def test_the_settings_file_is_written_only_through_the_boundary(self):
+        files = ClosedSets.code_files()
+        whole = sorted(rel for rel, text in files.items() if self.WRITE_WHOLE.search(text))
+        self.assertEqual(whole, ["mods/tasks/bin/shepherdr_task/authority.py", "mods/tasks/bin/shepherdr_task/settings_safe.py"],
+                         "the file's own save runs only under the boundary's locks (authority.save) or with its switch off")
+        safe = sorted(rel for rel, text in files.items() if self.SAFE_WRITE.search(text))
+        self.assertEqual(sorted(set(safe) - self.SAFE_WRITERS), [], "a new settings writer goes through settings_safe.write / "
+                         "writeSettingsFile, which hand it to the boundary: name it in SAFE_WRITERS")
+        raw = sorted(rel for rel, text in files.items() if self.RAW_THERE.search(text))
+        self.assertEqual(sorted(set(raw) - self.RAW_WRITERS), [], "a raw whole-file write of the settings file passes the "
+                         "boundary: save through shepherdr-task _settings-save there")
+        with open(J("service", "settings-safe.ts"), encoding="utf-8") as fh:
+            self.assertIn("if (boundaryOn(path)) return throughBoundary(", fh.read(), "the service's one writer asks the switch first")
+        with open(J("mods", "tasks", "bin", "shepherdr_task", "settings_safe.py"), encoding="utf-8") as fh:
+            self.assertIn("if authority.on(path):\n        authority.save(", fh.read(), "shepherdr-task's asks the switch first")
+
+    def test_the_guard_sees_each_way_of_writing_the_file(self):
+        for line in ("settings_safe.write_whole(p, d)", "write_whole(path, d, reset=True)"):
+            self.assertTrue(self.WRITE_WHOLE.search(line), line)
+        for line in ("settings_safe.write(path, d)", "writeSettingsFile(writableSettings(), next)"):
+            self.assertTrue(self.SAFE_WRITE.search(line), line)
+        self.assertTrue(self.RAW_THERE.search('cat > "$f.sync-tmp"'))
 
 
 class TaskStoreGuard(unittest.TestCase):

@@ -7,9 +7,10 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Hub } from "./hub.ts";
-import { HOME, where } from "./paths.ts";
+import { HOME, settingsFile, where } from "./paths.ts";
 import { buildId } from "./build.ts";
-import { SETTINGS_GUARD } from "./settings-keeper.ts";
+import { SETTINGS_BOUNDARY, SETTINGS_GUARD } from "./settings-keeper.ts";
+import { boundaryOn } from "./settings-safe.ts";
 import { closeRun } from "./schedule-tool.ts"; // dmalis/shepherdr#563
 
 const BUILD = buildId();
@@ -21,6 +22,9 @@ export type Node = { id: string; name: string; os: string; version: string; buil
   // dmalis/shepherdr#539: this Shepherdr guards the settings file (service/settings-keeper.ts). A peer without it is too
   // old to keep settings in step with: its sync wrote the host's file unchecked
   settingsGuard?: number;
+  /** layer 10b (settings-keeper.ts SETTINGS_BOUNDARY): saves a synced copy through its boundary; fenced: takes no other */
+  settingsBoundary?: number;
+  settingsFenced?: boolean;
   // dmalis/shepherdr#563: this service process (schedule-tool.ts closeRun), so a close one opened can be proven over
   run?: string };
 export type MachineRow = { name: string; id: string | null; state: string; here?: boolean };
@@ -77,7 +81,8 @@ export class Host {
     const links: Record<string, string> = {};
     for (const [name, m] of this.machines) if (m.id) links[name] = m.id;
     return { id: this.me?.id ?? "", name: this.me?.name ?? "", os: process.platform, version: this.version, build: BUILD, link: this.link, serving: this.serving(), links,
-      remotes: this.remotes().map((n) => links[n]).filter(Boolean), settingsGuard: SETTINGS_GUARD, run: closeRun, at: Date.now() };
+      remotes: this.remotes().map((n) => links[n]).filter(Boolean), settingsGuard: SETTINGS_GUARD,
+      settingsBoundary: SETTINGS_BOUNDARY, settingsFenced: boundaryOn(settingsFile()), run: closeRun, at: Date.now() };
   }
 
   /** The machines this one's shepherdr-task has run tasks on (~/.local/share/shepherdr/tasks/.remote/<name>). */

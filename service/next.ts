@@ -10,7 +10,7 @@ import { settingsWarnings } from "./settings-keeper.ts";
 import { oldNamesLeft } from "./old-names.ts";
 import { saveWarnings } from "./saves.ts";
 import { everythingOf, sameFolder } from "../core/spaces.js";
-import { readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
+import { draftOf, readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
 import { repoKey, repoOf } from "../core/host.js";
 import { MUST_FIX, ROUNDS } from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
@@ -323,7 +323,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
  *  it sits on (scope.repo); on a repo, `scope` is a space sitting on it, if any (what a file not moved yet carries). */
 export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null) {
   // read strictly: a file that can't be read now refuses the change, never a write of {} and one setting over all of it
-  const next = structuredClone(readSettings());
+  const next = draftOf(readSettings());
   if (key.startsWith("plugin.")) {
     const id = key.slice(7);
     if (!PLUGINS.some((p) => p.id === id && !p.always)) throw new Error("That plugin is always on.");

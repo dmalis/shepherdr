@@ -20,6 +20,7 @@ Switch off: every writer saves as before (settings_safe.write), and nothing here
 
 import json
 import os
+import re
 import sys
 
 from . import durable, needs_rule, outbox, settings_safe
@@ -156,11 +157,17 @@ def _copy_of(d):
     return _revision(d), shaped(keys_of(d))
 
 
+def _tmp(writer):
+    """The temp name beside the file: the writer's word, letters only (it comes from the service's request)."""
+    return (re.sub(r"[^a-z]", "", str(writer or "").lower())[:20] or "save") + "-tmp"
+
+
 # ---- the boundary ----------------------------------------------------------------------------------------------------
-def save(next, base=None, *, path=None, reset=False, allow=(), writer="", storage=None):
+def save(next, base=None, *, path=None, reset=False, allow=(), trusted=False, writer="", storage=None):
     """Saves the settings file through the boundary -> its new revision. Refusals as settings_safe.write's
-    (SettingsEmptied), nothing written; NotConfirmed when the file was saved but its copy wasn't committed. writer:
-    who saves (page, sync, keeper, triage, analytics), for the words only."""
+    (SettingsEmptied; trusted and allow as there), nothing written; NotConfirmed when the file was saved but its copy
+    wasn't committed. writer: who saves (page, sync, keeper, triage, analytics), for the words only. The file is kept
+    private (0600), as the service's writers keep it."""
     path = path or default_path()
     saved = {}
 
@@ -169,7 +176,8 @@ def save(next, base=None, *, path=None, reset=False, allow=(), writer="", storag
             now = {} if reset else settings_safe.read_strict(path)
             out = merged(now, next, base)
             out[REVISION] = _revision(now) + 1
-            settings_safe.write_whole(path, out, reset=reset, allow=allow)
+            settings_safe.write_whole(path, out, reset=reset, allow=allow, trusted=trusted, tmp=_tmp(writer),
+                                      mode=0o600)
             saved["revision"] = out[REVISION]
             return _copy_of(out)
     try:
@@ -234,7 +242,7 @@ def cmd_save(_args):
             raise ValueError("no settings to save")
         rev = save(req["next"], req.get("base") if isinstance(req.get("base"), dict) else None,
                    path=req.get("path") or None, reset=bool(req.get("reset")), allow=tuple(req.get("allow") or ()),
-                   writer=str(req.get("writer") or ""))
+                   trusted=bool(req.get("trusted")), writer=str(req.get("writer") or "save"))
         print(json.dumps({"ok": True, "revision": rev}))
         return 0
     except NotConfirmed as e:
