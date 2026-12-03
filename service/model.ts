@@ -9,6 +9,7 @@ import { type Hub, newsOf } from "./hub.ts";
 import { readDue, type Live } from "./live.ts";
 import { where } from "./paths.ts";
 import { listCut, readTaskLists } from "../core/tasklists.js";
+import type { MachineRows } from "./alert-rows.ts";
 import { carryOver, IMPORTED } from "./carry-over.ts";
 import { CHANNEL, HOME, WORK_HOME } from "./paths.ts";
 import { legacySession } from "./channel.ts";
@@ -323,6 +324,10 @@ export class Model {
   private files = new Map<string | null, Map<string, any>>();
   /** dmalis/shepherdr#820: each machine's lists its last read couldn't read whole (readTaskLists' cut): the warnings line */
   private cut = new Map<string | null, { name: string | null; folder: string | null; why: string }[]>();
+  /** layer 7: each machine's alert rows as its last read found them (a machine away keeps its last ones) */
+  private alertRows = new Map<string | null, MachineRows>();
+  /** every machine's alert rows (service/alert-rows.ts) */
+  needRows(): MachineRows[] { return [...this.alertRows.values()]; }
   /** each machine's read now running, and whether another was asked for meanwhile: reads never overlap (#1468: on a
    *  slow link they piled up, each sending every list whole) */
   private reading = new Map<string | null, { done: Promise<void>; again: boolean }>();
@@ -345,6 +350,7 @@ export class Model {
       if (!got) { if (m) this.unread.add(m); return; }
       this.files.set(m, got.files);
       this.cut.set(m, got.cut);
+      this.alertRows.set(m, { machine: m, needs: got.needs ?? [], overflow: got.overflow ?? null });
       this.lists.set(m, got.lists.map((d: any) => ({ ...d, machine: m, prefix: d.prefix || autoPrefix(d.folder), tasks: Array.isArray(d.tasks) ? d.tasks : [] })));
       if (m) this.unread.delete(m);
     } catch { if (m) this.unread.add(m); }

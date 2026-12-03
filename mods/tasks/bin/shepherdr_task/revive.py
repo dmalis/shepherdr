@@ -266,9 +266,11 @@ def cut_alert_pass(report):
     ours = isinstance(held, dict) and held.get("id") == d.get("id")
     # still stopped: a plain shell, or one that ended at once; restarted (Restart, a message), it is gone
     still = [(a, k) for a, k in ((a, hc_json("get", a)) for a in d["left"]) if k and (k.get("state") != "live" or front(k) == "shell")]
+    from . import need_rows
     if not still:
         if ours:
             run(["hc", "label", SCHEDULER, "shepherdr.alert="])
+        need_rows.clear_if_kept(d["id"], "moved-on", "None is stopped any more.")   # layer 7: its row, if it has one
         try:
             os.remove(CUT)
         except OSError:
@@ -287,7 +289,16 @@ def cut_alert_pass(report):
              "about": True, "task": machine_name() or "This computer", "restart": [a for a, _ in still]}
     if ours and held == alert:
         return
+    if need_rows.on():
+        # layer 7: its own row, keyed by the cut's id, never the scheduler's one shared label
+        was = next((r for r in need_rows.open_needs() if r["id"] == d["id"]), None)
+        if not was or was.get("body") != alert["body"] or was.get("restart") != alert["restart"]:
+            need_rows.raise_need({"source": "machine", "id": d["id"], "why": alert["title"], "body": alert["body"],
+                                  "about": True, "task": alert["task"], "restart": alert["restart"]})
+            report["cut_alert"] = alert["body"]
+        return
     if (sched or {}).get("state") == "live" and run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))]).returncode == 0:
+        need_rows.clear_if_kept(d["id"], "moved-on", "Kept as a label again.")   # the switch off again: one notice shows
         report["cut_alert"] = alert["body"]
 
 

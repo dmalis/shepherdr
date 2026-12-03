@@ -603,6 +603,9 @@ def main():
     c.add_argument("--settled", action="store_true", help="with --task: take the hand-up back (you have the answer); with "
                                                           "--ask <id>: withdraw that question; from no agent's terminal, "
                                                           "with a title: clear this machine's alert of that title")
+    # layer 7 (shepherdr_task/need_rows.py): an alert over, by its id
+    c.add_argument("--clear", metavar="ID", help="the alert with this id is over (alert --json says its id): it leaves the "
+                                                 "bell's open alerts, kept as cleared")
     # dmalis/shepherdr#756 (shepherdr_task/person_ask.py): the Assistant's own question, a card that never holds its turn
     c.add_argument("--ask", nargs="?", const="", metavar="ID",
                    help="Assistant: ask the person your own question as a card under Needs you; returns at once, their answer "

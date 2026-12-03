@@ -166,6 +166,15 @@ def sync_dir(d):
         os.close(fd)
 
 
+def confirm_dir(d):
+    """A rename in d on disk, or OSError: sync_dir for a save someone is told is confirmed (layer 7's alert rows)."""
+    fd = os.open(d, DIR_FLAGS)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 class SaveError(BaseException):
     """A task list's save that failed (NotSaved) or couldn't be confirmed (NotConfirmed)."""
 

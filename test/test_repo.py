@@ -2146,6 +2146,32 @@ class NoHomePathsInTrackedFiles(unittest.TestCase):
         self.assertEqual(out.returncode, 0, ".review-last.md is in .gitignore")
 
 
+class NeedRowsGuard(unittest.TestCase):
+    """Layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md, part 1): alerts are durable Needs rows, raised and
+    cleared only through need_rows.py, the one writer of the machine's .need-rows.json; and the shared shepherdr.alert
+    label (four writers, last one wins: Feedback 4b5aa9627a) gains no writer. LABEL_LEFT counts each file's writes of it,
+    which stay only for the switch's off side: they only go down (part 3 takes them to none)."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+    LABEL = re.compile(r"shepherdr\.alert=|\{ALERT\}=")
+    LABEL_LEFT = {"needs.py": 2, "revive.py": 2, "tick.py": 2, "triage.py": 1}
+
+    def files(self):
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    yield f, fh.read()
+
+    def test_only_need_rows_names_its_file(self):
+        bad = [f for f, text in self.files() if ".need-rows." in text and f != "need_rows.py"]
+        self.assertEqual(bad, [], "the alert rows are raised and cleared through need_rows (raise_need, clear_need)")
+
+    def test_the_shared_label_gains_no_writer(self):
+        got = {f: n for f, text in self.files() if (n := len(self.LABEL.findall(text)))}
+        self.assertEqual(got, self.LABEL_LEFT, "a new alert is a row (need_rows.raise_need), never the shared label "
+                         "(a removal lowers its LABEL_LEFT count)")
+
+
 class TaskStoreGuard(unittest.TestCase):
     """Layer 5 (docs/specs/layers/5-the-task-store.md): every file shepherdr-task keeps is locked and replaced through
     durable.py's one lock and one write (durable.Lock, durable.write, durable.move), never with its own fcntl or

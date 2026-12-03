@@ -92,6 +92,21 @@ def _locked():
 def raise_alert(args, title, body):
     """Sets (or updates) this machine's alert titled `title` in the bell."""
     own_user()
+    from . import need_rows
+    if need_rows.on():
+        # layer 7: a durable row keyed by its title (need_rows), read by the service with this machine's task lists:
+        # no scheduler needed to show it, and no label beside it
+        was = next((r for r in need_rows.open_needs() if r["id"] == ident(title)), None)
+        if was and was.get("body") == body:
+            say(args, {**was, "updated": False, "same": True}, "Already in the bell, in these words.")
+            return
+        row = need_rows.raise_need({"source": "machine", "id": ident(title), "why": title, "body": body, "about": True,
+                                    "ops": True, "task": machine_name() or "This computer"})
+        say(args, {**row, "title": title, "updated": bool(was)},
+            "Updated in the bell (a machine's alert never buzzes)." if was else "Kept in the bell (a machine's alert never buzzes).")
+        return
+    # the switch off again: its row from when it was on gives way to the label (one writer: the newest words show)
+    need_rows.clear_if_kept(ident(title), "moved-on", "Kept as a label again.")
     with _locked():
         alerts = held()
         was = next((a for a in alerts if a["title"] == title), None)
@@ -119,10 +134,16 @@ def raise_alert(args, title, body):
 def settle(args, title):
     """--settled "<title>": this machine's alert with that title cleared (its bell row says Resolved); others stay."""
     own_user()
+    from . import need_rows
+    # layer 7: its row, raised while the switch was on, clears whatever the switch says now
+    row = need_rows.clear_if_kept(ident(title), "settled")
     with _locked():
         alerts = held()
         was = next((a for a in alerts if a["title"] == title), None)
         if not was:
+            if row:
+                say(args, {"settled": True, "id": row["id"], "title": title}, f"Cleared: \"{title}\".")
+                return
             say(args, {"settled": False, "title": title}, f"Nothing to clear: no machine alert \"{title}\" in the bell.")
             return
         alerts = [a for a in alerts if a["title"] != title]

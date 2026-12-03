@@ -822,6 +822,7 @@ def quiet_hc(verb, k):
 
 
 _guard_label_checked = False
+MEMORY_NEED = "memory"   # the memory guard's row's key (need_rows): one per machine
 
 
 def clear_memory_alert():
@@ -834,6 +835,8 @@ def clear_memory_alert():
         return
     if isinstance(a, dict) and a.get("about") and str(a.get("title", "")).startswith("Memory at "):
         run(["hc", "label", SCHEDULER, "shepherdr.alert="])
+    from . import need_rows   # layer 7: its row, raised while the switch was on
+    need_rows.clear_if_kept(MEMORY_NEED, "moved-on", "Memory is back under the limit.")
 
 
 def memory_guard(report):
@@ -871,8 +874,10 @@ def memory_guard(report):
         stop_note("memory-guard", memory=h["memory"], terminals=ended)
     if h["memory"] <= GUARD_MEMORY or now() - (g.get("alerted") or 0) < GUARD_ALERT_EVERY_MS:
         return
-    k = hc_json("get", SCHEDULER)
-    if not k or k.get("state") != "live":
+    from . import need_rows
+    rows = need_rows.on()
+    k = None if rows else hc_json("get", SCHEDULER)
+    if not rows and (not k or k.get("state") != "live"):
         return
     agents = sum(1 for x in (hc_json("ls") or {}).get("terminals", []) if "/" not in x.get("address", "/")
                  and x.get("agent") and x.get("agent") not in SHELLS)
@@ -880,7 +885,15 @@ def memory_guard(report):
              "body": (f"Ended {len(ended)} finished agent{'s' if len(ended) != 1 else ''}. " if ended else "")
              + f"{agents} agents still run here. New tasks wait. Close apps or finish tasks before the system ends them all.",
              "about": True, "task": machine_name() or "This computer"}
-    if run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))]).returncode == 0:
+    if rows:
+        # layer 7: one row the guard keeps by its key (raised again, its words and count move on), never a label the
+        # scheduler's other writers share
+        need_rows.raise_need({"source": "machine", "id": MEMORY_NEED, "why": alert["title"], "body": alert["body"],
+                              "about": True, "memory": True, "task": alert["task"]})
+        g["alerted"] = now()
+        report["memory_guard"]["alert"] = alert["title"]
+    elif run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))]).returncode == 0:
+        need_rows.clear_if_kept(MEMORY_NEED, "moved-on", "Kept as a label again.")   # the switch off again: the label's words show
         g["alerted"] = now()
         report["memory_guard"]["alert"] = alert["title"]
     durable.write_json(GUARD_FILE, g)

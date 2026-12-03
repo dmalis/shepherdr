@@ -1,0 +1,197 @@
+"""Alerts as durable Needs rows (core rebuild layer 7, docs/specs/layers/7-alerts-then-the-outbox.md, part 1).
+
+Three calls over a storage port with two adapters: NeedsFile, the real one (STORE/.need-rows.json, written whole and
+confirmed under its own lock, only here), and MemoryNeeds (test/memory_ports.py).
+
+- raise_need(need) records that something needs someone: a new row, or, raised again under the same id, that row with
+  the new words and one more in its count. Never a second row for one id, never a row lost to another writer: the read
+  and the write are under the lock.
+- clear_need(id, how) closes a row: it stays, with its outcome. Only this closes a row: no clock, no terminal ending
+  and no task's state does (#642, #663; decision 4 on #774). The one bound is a count (OPEN_MAX), and what it sets
+  aside is counted and said (`overflow`).
+- open_needs() reads the open rows, newest first, with no lock.
+
+The service reads the file with the machine's task lists (core/tasklists.js) and shows each open row as an alert.
+Whether the writers raise rows at all is the `alert-rows` switch (on()); the reader is never switched."""
+
+import copy
+import json
+import os
+import secrets
+
+from . import durable
+from .base import Fail, now, plugin_on, STORE
+
+FILE = ".need-rows.json"
+SOURCES = ("alert", "machine", "triage")
+HOWS = ("answered", "settled", "moved-on", "gone", "cleared")
+OPEN_MAX = 100      # open rows on one machine; past it the oldest one-off is set aside, counted (overflow)
+CLOSED_KEEP = 200   # closed rows kept, newest first: by count, never by age
+SWITCH = "alert-rows"
+# a need's own fields beside its words: what the reader needs to show it as today's label alert showed it
+EXTRA = ("task", "tasks", "terminal", "role", "about", "waits", "restart", "ops", "memory")
+
+
+def on():
+    """The writers raise rows instead of labels (Settings › Plugins: Alerts as rows, off until switched on)."""
+    return plugin_on(SWITCH)
+
+
+def _empty():
+    return {"v": 1, "needs": []}
+
+
+class NeedsFile:
+    """The rows on disk: STORE/.need-rows.json, replaced whole and synced (a confirmed save) under STORE/.need-rows.lock."""
+
+    def __init__(self, folder=None):
+        self.folder = folder or STORE
+
+    @property
+    def path(self):
+        return os.path.join(self.folder, FILE)
+
+    def load(self, strict=False):
+        """The file's data as read now (no lock); an empty file's when it is missing. One that can't be read or isn't
+        a rows file reads as empty, or, strict (a writer's read), is refused: a write never starts from an empty file
+        over saved rows it couldn't read."""
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+        except FileNotFoundError:
+            return _empty()
+        except (OSError, ValueError) as e:
+            if strict:
+                raise durable.NotSaved(f"Not saved: the alerts file here can't be read ({getattr(e, 'strerror', None) or e}), "
+                                       "so nothing was written over it.")
+            return _empty()
+        if isinstance(d, dict) and isinstance(d.get("needs"), list):
+            return d
+        if strict:
+            raise durable.NotSaved("Not saved: the alerts file here isn't an alerts file, so nothing was written over it.")
+        return _empty()
+
+    def edit(self, fn, wait=30):
+        """fn(data) under the lock, then the file saved whole and synced -> what fn returned. fn raising, or
+        returning None (it changed nothing), saves nothing; a lock not had within `wait` seconds or a save that fails
+        is refused with words."""
+        with durable.Lock(os.path.join(self.folder, ".need-rows.lock"), wait=wait) as lock:
+            if not lock.held:
+                raise Fail("Not saved: the alerts here are busy, try again in a moment. Nothing was changed.")
+            d = self.load(strict=True)
+            out = fn(d)
+            if out is None:
+                return None
+            try:
+                durable.write_json(self.path, d, sync=True, ensure_ascii=False, separators=(",", ":"))
+            except OSError as e:
+                raise durable.NotSaved(f"Not saved: the alerts file couldn't be written ({e.strerror or e}).")
+            try:
+                durable.confirm_dir(self.folder)
+            except OSError as e:
+                raise durable.NotConfirmed(f"Save not confirmed: the alerts file was written, but its folder couldn't be "
+                                           f"synced ({e.strerror or e}); a crash may still lose it.")
+            return out
+
+
+def _mint():
+    return "n" + secrets.token_hex(6)
+
+
+def _words(need):
+    why = " ".join(str(need.get("why") or "").split())
+    if not why:
+        raise Fail("A need says why in a line: its `why` is empty.")
+    return why, str(need.get("body") or "")
+
+
+def _set_aside(d, at, new):
+    """Past OPEN_MAX open rows: the oldest one-off (no key of its own: an agent's or Triage's alert) closed as
+    overflow, and counted in the file, so the reader says how many and why. Never `new`, the row just raised: with no
+    other one-off to set aside, the bound is passed rather than a new alert lost."""
+    while True:
+        rows = [r for r in d["needs"] if not r.get("outcome")]
+        if len(rows) <= OPEN_MAX:
+            return
+        spare = [r for r in rows if not r.get("keyed") and r is not new]
+        if not spare:
+            return
+        oldest = min(spare, key=lambda r: r.get("since") or 0)
+        oldest["outcome"] = {"how": "overflow", "at": at}
+        o = d.setdefault("overflow", {"count": 0, "since": at})
+        o["count"] = int(o.get("count") or 0) + 1
+        o["why"] = f"More than {OPEN_MAX} alerts were open here: the oldest were set aside."
+
+
+def _trim(d):
+    closed = sorted((r for r in d["needs"] if r.get("outcome")), key=lambda r: r["outcome"].get("at") or 0, reverse=True)
+    keep = {id(r) for r in closed[:CLOSED_KEEP]}
+    d["needs"] = [r for r in d["needs"] if not r.get("outcome") or id(r) in keep]
+
+
+def raise_need(need, storage=None):
+    """Records need -> the row as saved. need: source (SOURCES), why (one line), body, and optionally id (the source's
+    own key: raised again, that row takes the new words and counts one more), and EXTRA's fields."""
+    source = need.get("source")
+    if source not in SOURCES:
+        raise Fail(f"A need's source is one of {', '.join(SOURCES)}, not {source!r}.")
+    why, body = _words(need)
+    key = need.get("id")
+
+    def edit(d):
+        at = now()
+        row = next((r for r in d["needs"] if key and r.get("id") == key and not r.get("outcome")), None)
+        if row is None:
+            row = {"id": key or _mint(), "source": source, "since": at, "count": 0}
+            if key:
+                row["keyed"] = True
+            d["needs"].append(row)
+        row.update(why=why, body=body, at=at, count=int(row.get("count") or 0) + 1)
+        for k in EXTRA:
+            if need.get(k) not in (None, "", [], False):
+                row[k] = copy.deepcopy(need[k])
+            else:
+                row.pop(k, None)
+        _set_aside(d, at, row)
+        _trim(d)
+        return copy.deepcopy(row)
+    return (storage or NeedsFile()).edit(edit)
+
+
+def clear_need(need_id, how, note="", storage=None):
+    """Closes the open row need_id, saying how -> the row as saved, or None when no open row has that id (cleared
+    already, or never raised here)."""
+    if how not in HOWS:
+        raise Fail(f"A need is cleared as one of {', '.join(HOWS)}, not {how!r}.")
+
+    def edit(d):
+        row = next((r for r in d["needs"] if r.get("id") == need_id and not r.get("outcome")), None)
+        if row is None:
+            return None
+        row["outcome"] = {"how": how, "at": now(), **({"note": str(note)} if note else {})}
+        _trim(d)
+        return copy.deepcopy(row)
+    return (storage or NeedsFile()).edit(edit)
+
+
+def kept():
+    """Whether this machine keeps any rows (a clear path asks first, so it writes no file where none was ever raised)."""
+    return os.path.exists(NeedsFile().path)
+
+
+def clear_if_kept(need_id, how, note=""):
+    """clear_need where rows are kept here, whatever the switch says now (a row raised while it was on still clears
+    after it is turned off) -> the row, or None."""
+    return clear_need(need_id, how, note) if kept() else None
+
+
+def open_needs(storage=None):
+    """Every open row, newest first, as read now (no lock)."""
+    rows = [r for r in (storage or NeedsFile()).load()["needs"] if isinstance(r, dict) and r.get("id") and not r.get("outcome")]
+    return sorted(rows, key=lambda r: r.get("at") or 0, reverse=True)
+
+
+def overflow(storage=None):
+    """How many rows the bound set aside, since when and why, or None."""
+    o = (storage or NeedsFile()).load().get("overflow")
+    return o if isinstance(o, dict) and o.get("count") else None

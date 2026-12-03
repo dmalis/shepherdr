@@ -126,6 +126,19 @@ def plugin_opted_in(name):
 addon_off = plugin_off
 
 
+def plugin_on(name):
+    """An opt-in plugin (service/next.ts PLUGINS, offByDefault) switched on: in Everywhere's "plugins_on" and not in its
+    "plugins_off". A settings file that can't be read leaves it off."""
+    path = os.environ.get("SHEPHERDR_TASK_SETTINGS") or WHERE.path("settings")
+    try:
+        with open(path) as f:
+            e = json.load(f).get("everywhere") or {}
+        on, off = e.get("plugins_on"), e.get("plugins_off")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(on, list) and name in on and not (isinstance(off, list) and name in off)
+
+
 def now():
     return int(time.time() * 1000)
 

@@ -76,6 +76,7 @@ import { Agents } from "./agents.ts";
 import { Updates } from "./agent-update.ts";
 import { Machines } from "./machines.ts";
 import { Push, alertsOf, agentAlerts, pushChanges, waitingTags } from "./push.ts";
+import { readRowsFrom, rowTerminals } from "./alert-rows.ts";
 import { Inbox } from "./inbox.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { attend, wakeForHandUp } from "./attention.ts";
@@ -229,7 +230,9 @@ const ledger = new AlertLedger();
 const chatOfAddress = (a: string) => { for (const [k, v] of ((compat as any).chats ?? new Map()) as Map<string, string>) if (v === a) return k; return null; };
 // fork Needs you 5/6: every open action, worked out once (service/attention.ts), with the alerts it reads: what the pages,
 // the badge, the glance feed and push all count
-const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); handUpAnswer.stamp(snap, sendState); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
+// layer 7: each machine's alert rows, shown beside the labels (service/alert-rows.ts)
+readRowsFrom(() => model.needRows());
+const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts([...hub.terminals.values(), ...rowTerminals(hub.terminals)], snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); handUpAnswer.stamp(snap, sendState); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
 // what waits on you now, as the last alerts said it: the app icon's count and the tags of the alerts that may stay (the
 // service worker asks after a notification's button did something: GET /api/waiting)
 let waitingNow = { count: 0, tags: [] as string[] };

@@ -652,6 +652,11 @@ def alert(title, body):
     from .scheduler import SCHEDULER
     a = {"id": hashlib.sha1(f"{title}{now()}".encode()).hexdigest()[:8], "at": now(), "title": title, "body": body,
          "about": True, "task": TITLE}
+    from . import need_rows
+    if need_rows.on():
+        # layer 7: a durable row beside every other alert, never the scheduler's one shared label
+        need_rows.raise_need({"source": "triage", "why": title, "body": body, "about": True, "task": TITLE})
+        return True
     k = hc_json("get", SCHEDULER)
     if (k or {}).get("state") == "live":
         return run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(a, ensure_ascii=False, separators=(",", ":"))]).returncode == 0

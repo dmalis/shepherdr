@@ -111,6 +111,14 @@ export function panelLists(stdout, files = new Map()) {
 // (Model.prompts), and a list of many small tasks passes the cap too. A file it can't read (cut, not JSON, can't be
 // opened) comes back named: listCut(). readTaskLists(run, files) -> { lists, files, cut } (null: couldn't be read).
 export const CHANGES_DROP = ["agents_md", "pr_note"];
+// Layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): the machine's alerts as durable rows (shepherdr_task/need_rows.py)
+// come with its lists, whole (they are few: at most 100 open and 200 closed), "=" when unchanged. needsOf(files): its rows.
+export const NEEDS_FILE = ".need-rows.json";
+export const isNeeds = (d) => !!d && typeof d === "object" && !Array.isArray(d) && Array.isArray(d.needs);
+export function needsOf(files) {
+  const d = files?.get(NEEDS_FILE)?.data;
+  return isNeeds(d) ? { needs: d.needs.filter((r) => r && typeof r === "object" && typeof r.id === "string"), overflow: d.overflow && typeof d.overflow === "object" ? d.overflow : null } : { needs: [], overflow: null };
+}
 export const CHANGES_BUDGET = 4 * 1024 * 1024;   // bytes of whole tasks per read: half herdr-core's 8 MiB, base64 or not
 export const CHANGES_MAX = 7 * 1024 * 1024;      // all of one read's output, whatever it holds
 const TEXT_CUT = 64 * 1024;                      // a task too big to come whole keeps this much of each text
@@ -121,6 +129,7 @@ for a in sys.stdin.buffer.read().decode("utf-8", "replace").split("\\n"):
     if len(p) == 3:
         known[p[0]] = (p[1], set(p[2].split(",")) if p[2] else set())
 drop = set(${JSON.stringify(CHANGES_DROP)})
+NEEDS = ${JSON.stringify(NEEDS_FILE)}
 budget, most, cut = ${CHANGES_BUDGET}, ${CHANGES_MAX}, ${TEXT_CUT}
 used, whole, written = 0, 0, 0
 def dump(t):
@@ -165,6 +174,9 @@ for n in sorted(os.listdir(".")):
             with open(n, "rb") as f:
                 raw = f.read()
             d = json.loads(raw.decode("utf-8"))
+            if n == NEEDS and isinstance(d, dict) and isinstance(d.get("needs"), list):
+                out.write((n + "\\t" + stamp + "\\n" + json.dumps(d, ensure_ascii=False, separators=(",", ":")) + "\\n@@shepherdr-task-list@@\\n").encode("utf-8", "replace"))
+                continue
             if not (isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)):
                 continue
             a, alen = d.get("archive"), d.get("archive_len")
@@ -252,6 +264,10 @@ export function changedLists(stdout, files = new Map(), { truncated = false } = 
       if (files.has(name)) next.set(name, files.get(name));
       return;
     }
+    if (name === NEEDS_FILE && isNeeds(d)) {
+      next.set(name, { stamp: stamp ?? "", data: d, hashes: [], byHash: new Map() });
+      return;
+    }
     if (!isTaskList(d)) return;
     const had = files.get(name)?.byHash ?? new Map(), hadBig = files.get(name)?.big ?? new Set();
     const byHash = new Map(), hashes = [], tasks = [], big = new Set();
@@ -293,7 +309,7 @@ export const READS_MAX = 64;
 // run(script, args, input) runs `sh -c script ...args` there with input on its stdin -> { code, stdout, truncated }.
 // files: what the last call returned (none: read all). -> { lists, files, cut } (cut: as changedLists says; a list
 // still in part after READS_MAX reads is "cut" too, one with a task cut down "task"), or null when the machine couldn't
-// be read (keep what you had).
+// be read (keep what you had). needs, overflow: the machine's alert rows (needsOf).
 export async function readTaskLists(run, files = new Map()) {
   let fresh = false;
   for (let reads = 1; ; reads++) {
@@ -309,7 +325,7 @@ export async function readTaskLists(run, files = new Map()) {
     const named = new Set(got.cut.map((c) => c.name));
     const left = [...got.files].filter(([n, f]) => !named.has(n) && (f.part || f.big))
       .map(([name, f]) => ({ name, folder: f.data?.folder ?? null, why: f.part ? "cut" : "task" }));
-    return { lists: got.lists, files: got.files, cut: [...got.cut, ...left] };
+    return { lists: got.lists, files: got.files, cut: [...got.cut, ...left], ...needsOf(got.files) };
   }
 }
 

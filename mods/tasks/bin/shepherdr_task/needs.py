@@ -98,6 +98,8 @@ def cmd_alert(args):
     if getattr(args, "ask", None) is not None:
         from .person_ask import cmd_ask_person  # dmalis/shepherdr#756: the Assistant's own question card
         return cmd_ask_person(args)
+    if getattr(args, "clear", None) is not None:
+        return clear_alert(args)
     refs = [str(r).strip() for r in (args.task or []) if str(r or "").strip()]
     choices = getattr(args, "choice", None) or []
     from . import machine_alert   # dmalis/shepherdr#783: from no agent's terminal (a timer), the machine's own alert
@@ -152,15 +154,47 @@ def cmd_alert(args):
              **({"task": ref} if ref else {}), **({"about": True} if refs else {}),
              # a hand-up: its waits say it (their one action and alert), so the service lets this label go quiet
              **({"tasks": named} if len(named) > 1 else {}), **({"waits": handed} if handed else {})}
-    r = run(["hc", "label", me, f"{ALERT}={json.dumps(alert, ensure_ascii=False, separators=(',', ':'))}"])
-    if r.returncode != 0 and not handed:
-        raise Fail((r.stderr or r.stdout).strip() or "hc label failed")
+    from . import need_rows
+    if need_rows.on():
+        # layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): a durable row, its words whole, beside every other
+        # alert; never a label two writers share. The switch moves the writer: no label is written beside it.
+        row = need_rows.raise_need({"source": "alert", "why": title, "body": body if refs else alert["body"],
+                                    "terminal": me, "role": labels.get("shepherdr.role"),
+                                    **{k: alert[k] for k in ("task", "about", "tasks", "waits") if k in alert}})
+        alert = {**alert, "id": row["id"], "at": row["at"]}
+    else:
+        r = run(["hc", "label", me, f"{ALERT}={json.dumps(alert, ensure_ascii=False, separators=(',', ':'))}"])
+        if r.returncode != 0 and not handed:
+            raise Fail((r.stderr or r.stdout).strip() or "hc label failed")
     if handed:
         say(args, {**alert, "handed_up": handed},
             f"Handed up: {', '.join(named)} needs the person now (one card, one alert). Its other news stays quiet.")
     else:
         say(args, alert, "Alert sent." if refs or ref or labels.get("shepherdr.role") != "coordinator" else
             "Kept in the bell (an alert about no task never buzzes: name its task with --task to hand it up).")
+
+
+def clear_alert(args):
+    """--clear <id>: the alert with that id is over. Its row closed (kept, with how), and, from the agent's terminal
+    that set it as a label (the switch off), that label taken off: a row written while the switch was on still
+    clears after it is turned off."""
+    from . import need_rows
+    rid = str(args.clear or "").strip()
+    if not rid:
+        raise Fail("Name the alert to clear by its id: shepherdr-task alert --clear <id> (alert --json says its id).")
+    row = need_rows.clear_need(rid, "cleared")
+    me, label = os.environ.get("HC_TERMINAL_ID"), False
+    if me:
+        try:
+            held = json.loads(caller_labels().get(ALERT) or "null")
+        except ValueError:
+            held = None
+        if isinstance(held, dict) and held.get("id") == rid:
+            label = run(["hc", "label", me, f"{ALERT}="]).returncode == 0
+    if row or label:
+        say(args, {"cleared": True, "id": rid}, f"Cleared: \"{row['why'] if row else held.get('title')}\".")
+    else:
+        say(args, {"cleared": False, "id": rid}, "Nothing to clear: no open alert here has that id.")
 
 
 BUSY = "Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment."
