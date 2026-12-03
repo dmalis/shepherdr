@@ -754,9 +754,9 @@ def cmd_accept(args):
         # dmalis/shepherdr#882: the record checked again under the lock it is saved under, with a pull request found
         # since on record first (as above)
         wt and not t.get("pr") and own_open_pr(s, t, anywhere=True)
-        if landing.card_moved(t, args):
+        if stale := landing.card_moved(t, args) or landing.red_main_moved(s, t, args):
             from .overrides import Stale
-            raise Stale(f"{s.name(t)} isn't accepted. {landing.card_moved(t, args)}")
+            raise Stale(f"{s.name(t)} isn't accepted. {stale}")
         t.pop("attention", None)
         t["accepted_at"] = now()
         s.dirty = True
@@ -766,8 +766,10 @@ def cmd_accept(args):
         # #882: the one approval record its card shows (landing.card: its commit, and the branch it merges into), the
         # one its Accept sent when it named one (landing.card_moved: never another)
         # (#923: a vision pair's --head is that commit too, never another)
+        # layer 8: a red base's Accept (--red-main) passes that red base only; every other hold reads as for Herdr's own
+        red = bool(getattr(args, "red_main", None))
         if t["merge_by"] == "person" and (head := landing.card(t)["head"]):
-            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"]}
+            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"], **({"only": landing.RED_MAIN} if red else {})}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)
@@ -776,7 +778,7 @@ def cmd_accept(args):
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
             vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))
             # SD-576: the person's Accept passes their own holds; an agent's meets them all, read now at the merge
-            error = merge_now(s, t, accept=t["merge_by"] == "person")
+            error = merge_now(s, t, accept=t["merge_by"] == "person" and not red)
             if error == IN_QUEUE:
                 how, error = "queue", None
             elif error in (CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP):

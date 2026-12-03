@@ -10,7 +10,7 @@
 import { attempt } from '@client/kernel.ts'
 import { ActBtn, ActError, cx, I, useCardActs } from '@client/ui.tsx'
 import type { Task } from '@shared/types.ts'
-import { redAccept, redMergeHead } from '@shared/main-breaks.ts'
+import { redAccept, redAcceptAction, redMergeHead } from '@shared/main-breaks.ts'
 import './base-wait.css'
 
 /** the head, without the row's "Waits: " (the card itself says it waits) */
@@ -48,7 +48,7 @@ export function BaseWaitCard({ t, pin }: { t: Task; pin?: boolean }) {
       )}
       {/* the person's own Accept of the commit this card shows, into the branch it names: refused, nothing merged, when
           the task has moved on since (service/actions.ts accept, landing.card_moved) */}
-      {a && <div className="acts"><ActBtn acts={acts} id="accept" kind="pri" busy="Merging…" run={() => attempt({ type: 'accept', task: t.id, commit: a.head, into: w.base })}>Merge into {w.base}</ActBtn></div>}
+      {a && <div className="acts"><ActBtn acts={acts} id="accept" kind="pri" busy="Merging…" run={() => attempt(redAcceptAction(t, a))}>Merge into {w.base}</ActBtn></div>}
       {a && <ActError acts={acts} />}
     </div>
   )

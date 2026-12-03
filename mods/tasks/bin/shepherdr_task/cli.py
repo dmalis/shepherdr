@@ -709,6 +709,7 @@ def main():
     c.add_argument("--commit", metavar="COMMIT", help="the commit its card showed: accepted only while it is the task's now")
     c.add_argument("--into", metavar="BRANCH", help="the branch its card showed it merging into: accepted only while it is that one now")
     c.add_argument("--card", action="store_true", help="sent from a card (the app): accepted only with its --commit and --into")
+    c.add_argument("--red-main", metavar="COMMIT", help="the commit a red base's Accept offered: accepted only for that commit and branch, while nothing else holds it, and it passes only that red base")
     agent_opts(c)
     c.add_argument("--space")
     cmd("reopen", lambda a: cmd_state(a, "reopen"), "undo done or ready; a queued or scheduled task goes back to to do")

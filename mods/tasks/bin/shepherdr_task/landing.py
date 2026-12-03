@@ -1553,11 +1553,37 @@ def proof_missing(s, t):
     return proof_hold.WHY if not t.get("proof") and proof_hold.asked(s, t) else None
 
 
-def accepted(t, head, into=None):
+def accepted(t, head, into=None, red=False):
     """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now:
-    into, the branch GitHub shows (view_hold), else the one its card shows (shown)."""
+    into, the branch GitHub shows (view_hold), else the one its card shows (shown). A red base's Accept (RED_MAIN) is
+    an Accept of that red base only (red: main_breaks.bypass asks), never of a hold it wasn't given for."""
     a = t.get("landing_accepted")
-    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == (into or shown(t))
+    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == (into or shown(t)) \
+        and (red or a.get("only") != RED_MAIN)
+
+
+# layer 8 (#832, #934): the Accept a red base offers (main_breaks.hold's base_wait.accept, while only that red base holds
+# a task whose own checks pass), kept as landing_accepted's "only": it passes that hold, and every other still holds
+RED_MAIN = "main-red"
+
+
+def red_main_moved(s, t, args):
+    """merge_gate.cmd_accept, under each lock it holds: a red base's Accept (accept --red-main <commit>) is recorded
+    only for the commit and branch its offer names now (the card's), and only while nothing else holds it for the
+    developer (persons(), read now): a click never clears a hold its card didn't show. -> the words, or None."""
+    named = str(getattr(args, "red_main", None) or "")
+    if not named:
+        return None
+    w = t.get("base_wait") if isinstance(t.get("base_wait"), dict) else {}
+    offer, now = str((w.get("accept") or {}).get("head") or ""), card(t)
+    if not (len(named) >= 7 and offer.startswith(named) and offer == now["head"] and w.get("base") == now["into"]):
+        shown = f"commit {named[:7]}" + (f" into {w['base']}" if w.get("base") else "")
+        return (f"Its card offered a merge while its base is red for {shown}; " +
+                (f"it is commit {now['head'][:7]} into {now['into']} now" if offer else "that isn't offered now") +
+                ": nothing accepted. Look at its card again and decide there.")
+    why = persons(s, t)
+    return (f"Its card offered a merge while its base is red, and it waits for you for another reason now: "
+            f"{why.rstrip('.')}. Nothing accepted. Look at its card again and decide there.") if why else None
 
 
 BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into another branch than the one Shepherdr "
@@ -1825,9 +1851,10 @@ def ask_again(s, t, head):
     Merge: Your Assistant decides asks through its checks (checks_done), its wait its Assistant's (MERGE_UNBOUND).
     -> the hold's words (a wait), or None: the developer's Accept, as before (UNBOUND)."""
     from .overrides import routes
+    from .who_decides import ASSISTANT
     d = this_run(t)
-    if not (d and d.get("by") != "person" and d.get("answer") in LANDS) or routes(s, t) != "assistant" \
-            or t.get("state") != "ready" or ban_flags(s, t) or not_green(s, t)[0] != SHEPHERDR_DECIDES \
+    if not (d and d.get("by") != "person" and d.get("answer") in LANDS) or routes(s, t) != ASSISTANT \
+            or not DECIDING_STATES.get(t.get("state")) or ban_flags(s, t) or not_green(s, t)[0] != SHEPHERDR_DECIDES \
             or person_hold(s, t, head):
         return None
     if merge_decides(s, t):
@@ -1894,7 +1921,7 @@ def refused(s, t, args):
     """merge_gate.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
     the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
     from .vision_hold import by_person
-    stale = held_moved(t, getattr(args, "on_hold", None)) or card_moved(t, args)
+    stale = held_moved(t, getattr(args, "on_hold", None)) or card_moved(t, args) or red_main_moved(s, t, args)
     if stale:
         return stale
     if by_person(args):

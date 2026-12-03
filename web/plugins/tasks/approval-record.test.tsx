@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { acceptCard, cardArgs, cardOf } from '@shared/landing.ts'
+import { redAcceptAction } from '@shared/main-breaks.ts'
 import { readyWords } from '@shared/ready-words.ts'
 import { snapshot } from '../../demo/data.ts'
 import { mockModule } from '@client/mock-module.ts'
@@ -59,6 +60,15 @@ test('the flags it becomes: always from a card, the record only when whole, neve
   expect(cardArgs(null)).toEqual(['--card'])
   expect(cardOf({ head, into: 'main' })).toEqual({ head, into: 'main' })
   expect(cardOf({ head: 7, into: 'main' })).toBeNull()
+})
+
+test('layer 8: the red-main card\'s Merge is its own kind, so shepherdr-task reads its commit, branch and holds again', () => {
+  const t = { id: 'SHEP-1', baseWait: { line: 'Waits: main is red', base: 'main', state: 'red' as const, accept: { head, words: 'Merges while main is red' } } }
+  const sent = redAcceptAction(t, t.baseWait.accept)
+  expect(sent).toEqual({ type: 'accept', task: 'SHEP-1', commit: head, into: 'main', redMain: head })
+  expect(cardArgs(sent)).toEqual(['--card', '--commit', head, '--into', 'main', '--red-main', head])
+  expect(cardArgs({ commit: head, into: 'main', redMain: '--folder' })).toEqual(['--card', '--commit', head, '--into', 'main'])
+  expect(cardArgs({ commit: head, into: 'main' })).toEqual(['--card', '--commit', head, '--into', 'main'])   // any other Accept: no red kind
 })
 
 test('#882 seam: the key shepherdr-task keeps the record under', () => {

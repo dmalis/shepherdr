@@ -368,7 +368,7 @@ def bypass(t, head):
     dmalis/shepherdr#934 (layer 8): that Accept alone, whatever the Merge setting: who merges it in the end (merge_by:
     Shepherdr's own retry under On its own) never takes the person's Accept back."""
     from .landing import accepted
-    return accepted(t, head)
+    return accepted(t, head, red=True)   # layer 8: a red base's own Accept (--red-main) passes it too
 
 
 def _drop(s, t, *keys):
