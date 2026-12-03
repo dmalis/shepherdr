@@ -23,7 +23,11 @@
     "about": "may_settle (docs/specs/layers/10-authority-fan-out-and-wakeups.md): who may settle a need its row decides, the same rows read for a second column. Row 2 has none: moving up changes who is shown a need, never who may settle it, so the row it would have without its up decides.",
     "1": ["developer"],
     "3": ["developer"],
-    "4": ["assistant", "developer"]
+    "4": ["assistant", "developer"],
+    "sources": {
+      "about": "A source whose own kind says who may answer it, whatever row it reads: a hand-up's card is the developer's (kinds.json's hand-up resolves only by the developer), while each question it covers keeps its own right (layer 10c). The Assistant takes its card back; it never answers it.",
+      "hand-up": ["developer"]
+    }
   },
   "authority": ["tasks.decides", "tasks.merge", "tasks.ban_risk", "tasks.review_not_green", "tasks.vision_changes", "tasks.ask_first_for"],
   "switches": {

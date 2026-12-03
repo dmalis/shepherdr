@@ -81,6 +81,18 @@
       "expect": {"may": false, "who": ["developer"], "because": "staff"}},
     {"note": "Shepherdr clears a need when its closes fact holds; it never settles a decision.",
       "need": {"source": "wait", "decision": true, "space": "sp1"}, "caller": {"position": "shepherdr"}, "authority": {"tasks.decides": "assistant"},
-      "expect": {"may": false, "who": ["assistant", "developer"], "because": "shepherdr"}}
+      "expect": {"may": false, "who": ["assistant", "developer"], "because": "shepherdr"}},
+    {"note": "A hand-up's own card is the developer's to answer, even where Who decides lets the Assistant settle the questions it covers (10a's review follow-up, kinds.json's hand-up). The Assistant takes it back instead.",
+      "need": {"source": "hand-up", "space": "sp1"}, "caller": {"position": "assistant", "space": "sp1"}, "authority": {"tasks.decides": "assistant"},
+      "expect": {"may": false, "who": ["developer"], "because": "developer-only"}},
+    {"note": "The developer answers a hand-up's card.",
+      "need": {"source": "hand-up", "space": "sp1"}, "caller": {"position": "developer"}, "authority": {"tasks.decides": "assistant"},
+      "expect": {"may": true, "who": ["developer"], "because": null}},
+    {"note": "A question the hand-up covers keeps its own right: with Who decides the Assistant, the Assistant may still settle it (its take-back).",
+      "need": {"source": "wait", "decision": true, "up": "asked", "space": "sp1"}, "caller": {"position": "assistant", "space": "sp1"}, "authority": {"tasks.decides": "assistant"},
+      "expect": {"may": true, "who": ["assistant", "developer"], "because": null}},
+    {"note": "A worker's typed ask that is no decision is the Assistant's, whatever Who decides says.",
+      "need": {"source": "wait", "space": "sp1"}, "caller": {"position": "assistant", "space": "sp1"}, "authority": {"tasks.decides": "person"},
+      "expect": {"may": true, "who": ["assistant", "developer"], "because": null}}
   ]
 }

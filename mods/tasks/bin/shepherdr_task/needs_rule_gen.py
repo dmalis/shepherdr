@@ -81,7 +81,13 @@ DATA = json.loads(r'''{
   "4": [
    "assistant",
    "developer"
-  ]
+  ],
+  "sources": {
+   "about": "A source whose own kind says who may answer it, whatever row it reads: a hand-up's card is the developer's (kinds.json's hand-up resolves only by the developer), while each question it covers keeps its own right (layer 10c). The Assistant takes its card back; it never answers it.",
+   "hand-up": [
+    "developer"
+   ]
+  }
  },
  "authority": [
   "tasks.decides",
