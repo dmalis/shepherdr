@@ -331,3 +331,21 @@ def cmd_rm(args):
         s.dirty = True
     note = f" {kept}" if kept else ""
     say(args, {"id": t["id"], "removed": True, "ended": ended}, f"{s.name(t)} removed.{note}")
+
+
+def cmd_backups(args):
+    """The task store's backups kept (layer 5b: the owner takes one a day), newest first."""
+    from . import backups
+    kept = backups.listing()
+    say(args, {"backups": kept}, "\n".join(
+        f"{b['name']}  {time.strftime('%Y-%m-%d %H:%M', time.localtime((b['at'] or 0) / 1000))}  {b['lists']} lists"
+        for b in kept) or "No backups yet: the task owner takes one a day while it runs.")
+
+
+def cmd_restore(args):
+    """Every task list put back as a backup kept it (shepherdr-task backups lists them). The store as it is now is kept
+    as a backup first, so a restore can be undone by restoring that one."""
+    from .task_store import restore
+    got = restore(args.name)
+    say(args, got, f"Restored {len(got['restored'])} task lists from {args.name}. The lists as they were just before "
+                   f"are kept as backup {got['kept']} (shepherdr-task restore {got['kept']} puts them back).")

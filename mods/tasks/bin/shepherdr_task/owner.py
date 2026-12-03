@@ -1,7 +1,7 @@
 """The owner (layer 5b, docs/specs/layers/5b-the-owner.md): the one long-running process per machine that answers
 the task store's calls over a local API, JSON over HTTP on a Unix socket in the store's folder. It is the scheduler
-(shepherdr-automations), behind the switch `task-owner` (off). Part 1 serves the reads, tasks and find, from memory;
-the store's writer (store.Store) moves in with part 2, and caller() with part 3.
+(shepherdr-automations), behind the switch `task-owner` (off). It serves the reads, tasks and find, from memory (part
+1), and the writes a change names (task_changes), archive and restore (part 2); caller() comes with part 3.
 
 - serve() / keep(): the API on its socket, mode 0600; each connection's peer is read from the kernel, and another
   Unix user, or a peer the kernel can't name, is refused.
@@ -9,6 +9,8 @@ the store's writer (store.Store) moves in with part 2, and caller() with part 3.
   each list parsed once, again only when its file changed.
 - call(): the client. Down when nobody answers (task_store then reads the files, read-only); Refused, or Fail with
   the owner's words, for an answer that refuses.
+- write(): a write's client. Refused with words when the owner is down (WriteDown), never saved around it;
+  NotConfirmed when its answer was lost after the change went.
 - fence() / unfence() / admitted(): the rollback's mark, and the one lock that admits a start of the owner
   (scheduler.ensure_scheduler) one at a time with it."""
 
@@ -178,6 +180,9 @@ def answer(srv, method, target, body=None):
             wait = body.get("wait")
             return 200, {"task": task_store.change(str(body.get("id") or ""), fn, storage=memory,
                                                    wait=task_store.CHANGE_WAIT if wait is None else float(wait))}
+        if method == "POST" and url.path == "/v1/restore":
+            from . import backups
+            return 200, backups.restore(str(body.get("name") or ""))
         if method == "POST" and url.path == "/v1/archive":
             return 200, {"task": task_store.archive(str(body.get("id") or ""), storage=memory,
                                                     by=body.get("by") or "you")}
@@ -313,6 +318,7 @@ def keep(srv, say=print):
         SERVING = None
         return None
     if srv:
+        _backup(say)
         return srv
     try:
         srv = serve()
@@ -321,7 +327,21 @@ def keep(srv, say=print):
         return None
     SERVING = srv.memory
     say(f"owner: serving {srv.path}")
+    _backup(say)
     return srv
+
+
+def _backup(say):
+    """The store's daily backup (backups.daily), from the owner's round: one that fails is said, and the round goes
+    on."""
+    from . import backups
+    try:
+        name = backups.daily()
+    except (Exception, durable.SaveError) as e:
+        say(f"owner: the daily backup failed: {e}")
+        return
+    if name:
+        say(f"owner: backed up the task store ({name})")
 
 
 # ---- the client -----------------------------------------------------------------------------

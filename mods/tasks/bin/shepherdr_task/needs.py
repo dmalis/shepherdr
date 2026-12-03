@@ -12,7 +12,7 @@ from .agents import detail, fit, LINE_MAX, live_agents, STATUSES
 from .base import Fail, now, own_core_check, run, STORE
 from .launch import caller_labels
 from .output import minutes, say, view
-from .store import Busy, open_store, queue_progress
+from .store import Busy, open_store, queue_progress, TaskState
 
 
 def parse_left(text):
@@ -48,7 +48,7 @@ def cmd_status(args):
 
     def at_work(s):
         t = s.find(args.id)
-        if t["state"] not in ("running", "ready"):
+        if t["state"] not in (TaskState.RUNNING, TaskState.READY):
             raise Fail(f"{s.name(t)} isn't being worked on ({STATUSES.get(t['state'], t['state'])}); nothing to report.")
         return t
 

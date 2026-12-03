@@ -150,6 +150,16 @@ def change(task_id, fn, storage=None, wait=CHANGE_WAIT):
     return (storage or JsonFiles()).edit(pre, edit, wait=wait, bring=n)
 
 
+def restore(name):
+    """The task store put back as its backup `name` was (backups.restore) -> what was restored. The owner does it when
+    its switch is on (a write: refused with words while it is down)."""
+    from . import owner
+    if owner.client():
+        return owner.write("/v1/restore", {"name": name})
+    from . import backups
+    return backups.restore(name)
+
+
 def archive(task_id, storage=None, by="you"):
     """The task set aside (set_archived) -> the task as saved. Through the owner when its switch is on (change)."""
     if storage is None:

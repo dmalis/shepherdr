@@ -19,9 +19,10 @@ def back_to_work(s, t, why, said=WORKING_AGAIN, auto=False):
 def back_to_work_task(t, why, said=WORKING_AGAIN, auto=False):
     """back_to_work on the task alone (also the owner's named change, task_changes.back_to_work) -> whether it
     changed."""
-    if t["state"] != "ready":
+    from .store import TaskState
+    if t["state"] != TaskState.READY:
         return False
-    t["state"] = "running"
+    t["state"] = TaskState.RUNNING.value
     for k in ("ready_turns", "merge_requested", "waits_why"):
         t.pop(k, None)
     t["back"] = {"at": now(), "why": why, **({"auto": True, "progress": t.get("progress")} if auto else {})}

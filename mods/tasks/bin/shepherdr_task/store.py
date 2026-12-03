@@ -530,6 +530,58 @@ def fold_archive(path):
     return len(back)
 
 
+def backup_files():
+    """[(name, bytes)] of every task list in STORE and its archive (backups.take): each list read whole first, its
+    archive after it, so the copy holds at least the archive's committed part the list names (what lies past it is
+    never read)."""
+    out = []
+    for p in list_paths():
+        try:
+            with open(p, "rb") as f:
+                raw = f.read()
+            d = json.loads(raw)
+        except (OSError, ValueError):
+            continue
+        if not is_task_list(d):
+            continue
+        out.append((os.path.basename(p), raw))
+        a = archive_file(p, d)
+        if a:
+            try:
+                with open(a, "rb") as f:
+                    out.append((os.path.basename(a), f.read()))
+            except FileNotFoundError:
+                pass
+    return out
+
+
+def restore_list(name, raw, archive=None):
+    """One task list put back from a backup (backups.restore), under its lock: the list first, with a revision past
+    the one it replaces (a revision never goes back), saved and confirmed; then its archive, (name, bytes). The
+    archive only grows past what a list names, so between the two a reader reads the archive's part the restored list
+    names, whole."""
+    d = json.loads(raw)
+    if not is_task_list(d):
+        raise Fail(f"{name} in the backup isn't a task list. Nothing was restored from it.")
+    path = os.path.join(STORE, name)
+    with durable.Lock(lock_path(path)):
+        now_d = read_list(path)
+        revs = [x.get("revision") for x in (d, now_d) if isinstance(x, dict)]
+        d["revision"] = max([r for r in revs if type(r) is int] or [0]) + 1
+        d["operation_id"] = uuid.uuid4().hex
+        try:
+            durable.replace(path, json.dumps(d, separators=(",", ":")) + "\n", sync_top(path))
+        except durable.Failed as e:
+            why = e.err.strerror or str(e.err)
+            if e.replaced:
+                raise durable.NotConfirmed(f"Restore not confirmed: the task list {name} was put back but couldn't be "
+                                           f"confirmed on disk ({why}).", d["revision"], d["operation_id"])
+            raise durable.NotSaved(f"Not restored: the task list {name} couldn't be written ({why}). It is as it was.")
+        if archive:
+            durable.write(os.path.join(STORE, archive[0]), archive[1].decode("utf-8"), sync=True)
+    return d
+
+
 def sync_top(path):
     """Where the folders that lead to a list stop being confirmed: the person's home folder (there long before
     shepherdr-task) when the list is inside it; else None, the root of its file system (a store set elsewhere:

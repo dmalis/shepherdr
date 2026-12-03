@@ -57,6 +57,10 @@ class Scratch(unittest.TestCase):
         e.start()
         self.addCleanup(e.stop)
         self.addCleanup(lambda: os.chmod(self.tasks_dir, 0o755))
+        for name, value in (("SERVING", None), ("_woken", False)):   # what one test's owner leaves never reaches the next
+            p = mock.patch.object(owner, name, value)
+            p.start()
+            self.addCleanup(p.stop)
 
     def switch(self, on):
         with open(self.settings, "w") as f:
