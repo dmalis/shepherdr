@@ -8,7 +8,7 @@ import { afterLoad, mayRetry, OWN_VERSION, readMark, safeNow, writeMark, type No
 import type { Action, Chat, Message, ReplyQuote, ServerEvent, Snapshot, Task, UpdateStatus } from '@shared/types.ts'
 import { everything, placeOf, taskChat, taskOf, type ListFilter, type Space } from '@shared/view.ts'
 import { clean, NO_FILTER, type TaskFilter } from '@shared/task-filter.ts'
-import { apply, chatApply } from '@shared/patch.ts'
+import { apply, chatApply, follow } from '@shared/patch.ts'
 import type { IconName } from './icons.ts'
 import { catchLink } from './applink.ts'
 import { BASE_WITHIN, heartbeatDue, OPEN_WITHIN, PONG_LATE, PONG_WITHIN, retryIn } from './link.ts'
@@ -703,6 +703,10 @@ export function takeEarlyWake() {
   wokeEarly = false
   return was
 }
+/** layer 12 (docs/specs/layers/12-the-page.md), behind its switch: the revision of the snapshot this page has, as the
+ *  service named it. A link opened again names it (?rev=) and gets only the steps since, which make what shows live
+ *  again as a whole snapshot does: they build exactly the service's snapshot of now. null: the service sends none. */
+let rev: string | null = null
 /** each chat as the service last sent it (its patches build on that, not on what the screen made of it) */
 const sentChats = new Map<string, Chat>()
 /** when the link last heard from the server */
@@ -736,6 +740,7 @@ export function connect() {
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return
   const url = new URL('api/ws', location.href)
   url.protocol = url.protocol.replace('http', 'ws')
+  if (rev && state.snap) url.searchParams.set('rev', rev)
   const sock = new WebSocket(url)
   ws = sock
   tried = Date.now()
@@ -776,11 +781,22 @@ export function connect() {
       return emit()
     }
     // fork #596: only a whole snapshot from this link makes what shows live again
-    const whole = msg.type === 'snapshot'
+    let whole = msg.type === 'snapshot'
+    if (msg.type === 'snapshot') rev = msg.rev ?? null
     if (msg.type === 'patch') {
       // fork #596: a patch builds on this link's own snapshot, never on one kept from a link before
       if (!based || !state.snap) return sock.send(JSON.stringify({ type: 'resync' }))
       msg = { type: 'snapshot', snapshot: apply(state.snap, msg.patch) }
+      rev = null
+    } else if (msg.type === 'patches') {
+      // layer 12: steps from the revision this page has. On a link opened again they resume it: built on that
+      // revision they are the service's snapshot of now, so what shows is live again as with a whole one. One that
+      // can't build (a lost step, a stale base, a patch that won't apply) keeps what shows and asks for it whole.
+      const next = follow({ rev, snap: state.snap }, msg)
+      if (!next) return sock.send(JSON.stringify({ type: 'resync' }))
+      rev = next.rev
+      whole = true
+      msg = { type: 'snapshot', snapshot: next.snap }
     } else if (msg.type === 'chatp') {
       const chat = chatApply(sentChats.get(msg.key), msg)
       if (!chat) return sock.send(JSON.stringify({ type: 'resync' }))

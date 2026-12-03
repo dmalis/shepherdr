@@ -57,5 +57,5 @@ test("main.ts makes the snapshot once, through buildSnapshot and the stages it h
   expect(main).toContain("live.setSnapshot(buildSnapshot(compat.snapshot({");
   expect(main).toContain("}), STAGES, b));");
   expect(main.match(/live\.setSnapshot\(/g)?.length).toBe(1);
-  expect(main).toContain("stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback })");
+  expect(main).toContain("stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, conversations: withConversations, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback })");
 });

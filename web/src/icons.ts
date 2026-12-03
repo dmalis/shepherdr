@@ -49,6 +49,7 @@ export const IC = {
   "pulse": "<path d=\"M2.5 10.5H6l2-5 3.5 9.5 2-4.5h4\"/>",
   "warn": "<path d=\"M10 3.5 17 16H3l7-12.5ZM10 8.5V12M10 14v.2\"/>",
   "check": "<path d=\"m5 10.5 3.5 3.5L15 6.5\"/>",
+  "checks": "<path d=\"m2 10.5 3.5 3.5L12 6.5M9 14l6.5-7.5\"/>",
   "clock": "<circle cx=\"10\" cy=\"10\" r=\"6.5\"/><path d=\"M10 6.5V10l2.5 1.5\"/>",
   "ask": "<circle cx=\"10\" cy=\"10\" r=\"6.5\"/><path d=\"M10 3.5a6.5 6.5 0 0 1 0 13Z\" fill=\"currentColor\" stroke=\"none\"/>",
   "ready": "<circle cx=\"10\" cy=\"10\" r=\"6.5\"/><path d=\"m7 10.2 2 2 4-4.4\"/>",

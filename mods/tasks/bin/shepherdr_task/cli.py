@@ -1043,6 +1043,12 @@ def main():
     c.add_argument("--here", action="store_true", help="this machine only, not your other machines too")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=analytics.cmd_analytics)
+    # layer 12b: the page's read of this machine's conversation store (outbox.page_read), for the service; read only
+    c = sub.add_parser("messages", help="every conversation in this machine's message store, with each recipient's "
+                                        "delivery mark, as JSON (the web app's read)")
+    c.add_argument("--after", type=int, default=0, help="the cursor a last read gave: says only whether anything moved")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.outbox", fromlist=["cmd_messages"]).cmd_messages(a))
     # dmalis/shepherdr#581: the Project vision plugin (vision.py)
     c = sub.add_parser("vision", help="a project's vision file: its path, where that comes from and its state, with its text "
                                       "when used; with a task, the copy it kept from its start")

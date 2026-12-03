@@ -2368,6 +2368,43 @@ class ReviewLedgerGuard(unittest.TestCase):
             self.assertFalse(self.WRITE.search(line), line)
 
 
+class PageGuard(unittest.TestCase):
+    """Layer 12 (docs/specs/layers/12-the-page.md): the page over revisioned patches and Delivery's record. A page's
+    revision and its steps go through patch.ts's Feed (the service's one feed, live.ts) and follow() (the page's one
+    adapter, kernel.ts): no second resume. And the page draws a message's delivery state only from what Delivery says
+    its sender sees (a mark's `seen`), through web/shared/marks.ts and the plugin that draws it: no page file outside
+    them reads `Seen` or a mark's `seen`, so none works a delivery state out of its own. Layer 12b:
+    the service reads the conversation store only through service/conversations.ts (shepherdr-task messages, read
+    only): no service file opens the store or reads it another way."""
+
+    FEED = re.compile(r"\bnew Feed\(|\bfollow\(\{")
+    FEED_HOMES = {"service/live.ts", "web/src/kernel.ts"}
+    SEEN = re.compile(r"\bSeen\.[A-Z]|\.seen\s*[!=]==")
+    STORE = re.compile(r"conversations\.db|\"messages\", \"--json\"")
+    STORE_HOMES = {"service/conversations.ts", "service/main.ts"}
+    SEEN_HOMES = {"web/shared/marks.ts", "web/plugins/conversations/views.tsx"}
+
+    def page_files(self):
+        return {rel: s for rel, s in ClosedSets.code_files().items() if rel.startswith("web" + os.sep) or rel.startswith("web/")}
+
+    def test_one_feed_and_one_follower(self):
+        bad = sorted(rel for rel, s in ClosedSets.code_files().items()
+                     if self.FEED.search(s) and rel.replace(os.sep, "/") not in self.FEED_HOMES)
+        self.assertEqual(bad, [], "a page's revision is served by live.ts's Feed and followed by kernel.ts's follow()")
+
+    def test_the_page_reads_delivery_only_through_marks(self):
+        bad = sorted(rel for rel, s in self.page_files().items()
+                     if self.SEEN.search(s) and rel.replace(os.sep, "/") not in self.SEEN_HOMES)
+        self.assertEqual(bad, [], "the page draws a mark from Delivery's seen, through web/shared/marks.ts")
+        self.assertEqual(sorted(h for h in self.SEEN_HOMES if not os.path.exists(J(h))), [])
+
+    def test_the_service_reads_conversations_through_one_reader(self):
+        bad = sorted(rel for rel, s in ClosedSets.code_files().items()
+                     if rel.replace(os.sep, "/").startswith("service/") and self.STORE.search(s)
+                     and rel.replace(os.sep, "/") not in self.STORE_HOMES)
+        self.assertEqual(bad, [], "the service reads the conversation store through service/conversations.ts")
+
+
 class DeliveryEvidenceGuard(unittest.TestCase):
     """Layer 9 (docs/specs/layers/9-safe-delivery-and-settlement.md, part 9a): Delivered only from evidence. Whether a
     mark may turn taken, and whether a message may be typed again on its own, is decided by one rule per language

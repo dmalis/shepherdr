@@ -140,3 +140,115 @@ export function chatApply<C extends { messages: unknown[] }>(old: C | undefined,
   if (!old || old.messages.length < p.keep) return null
   return { ...(p.chat as unknown as C), messages: [...old.messages.slice(0, p.keep), ...p.add] }
 }
+
+// ---- Revisioned patches (core rebuild layer 12, docs/specs/layers/12-the-page.md) -------------------------------------
+// The interface: subscribe(rev) -> patches | snapshot. Each snapshot the service publishes gets a revision,
+// "<epoch>.<n>": the epoch is this run of the service, so a revision from before a restart is never taken for one of
+// now. Each step names the revision it builds on (base) and the one it makes (rev). A page that comes back with the
+// revision it has gets the steps since, or the snapshot whole when that base is gone (another run, no longer kept, or
+// steps that would weigh more than the snapshot: a slow tab). The page and the phone screen are its adapters: follow().
+
+/** one step: the patch that turns revision `base` into `rev` */
+export interface FeedStep {
+  base: string
+  rev: string
+  patch: SnapPatch
+}
+/** what a page is sent: the steps since its revision (none: it is current), or the snapshot whole (its JSON) */
+export type Feeding = { type: 'patches'; rev: string; steps: FeedStep[] } | { type: 'snapshot'; rev: string; json: string }
+
+/** how many steps, and how many bytes of them, a feed keeps for pages coming back */
+export const FEED_KEEP = 64
+export const FEED_BYTES = 1 << 20
+
+export class Feed {
+  private now: Cut | null = null
+  private n = 0
+  private steps: { step: FeedStep; bytes: number }[] = []
+  private bytes = 0
+  readonly epoch: string
+  private keep: number
+  private most: number
+
+  constructor(o: { epoch?: string; keep?: number; bytes?: number } = {}) {
+    this.epoch = o.epoch ?? `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    this.keep = o.keep ?? FEED_KEEP
+    this.most = o.bytes ?? FEED_BYTES
+  }
+
+  /** the revision of the snapshot published last (null: none yet) */
+  get rev(): string | null {
+    return this.now ? `${this.epoch}.${this.n}` : null
+  }
+
+  /** the snapshot as last published, cut up */
+  get cut(): Cut | null {
+    return this.now
+  }
+
+  /** what the feed keeps now, for its bound's tests and numbers */
+  kept(): { steps: number; bytes: number } {
+    return { steps: this.steps.length, bytes: this.bytes }
+  }
+
+  /** A new snapshot: its step from the one before (null: the first, or nothing changed). */
+  publish(snapshot: unknown): FeedStep | null {
+    const next = cut(snapshot)
+    const was = this.now
+    if (was && was.json === next.json) return null
+    const base = this.rev
+    this.now = next
+    this.n++
+    if (!was || !base) return null
+    const step: FeedStep = { base, rev: this.rev!, patch: diff(was, next) ?? {} }
+    const bytes = JSON.stringify(step).length
+    this.steps.push({ step, bytes })
+    this.bytes += bytes
+    while (this.steps.length && (this.steps.length > this.keep || this.bytes > this.most)) this.bytes -= this.steps.shift()!.bytes
+    return step
+  }
+
+  /** What a page at revision `rev` is sent (null: nothing published yet). */
+  subscribe(rev: string | null | undefined): Feeding | null {
+    const now = this.now, cur = this.rev
+    if (!now || !cur) return null
+    if (rev === cur) return { type: 'patches', rev: cur, steps: [] }
+    const whole: Feeding = { type: 'snapshot', rev: cur, json: now.json }
+    const from = rev ? this.steps.findIndex((s) => s.step.base === rev) : -1
+    if (from < 0) return whole
+    const since = this.steps.slice(from)
+    // a slow tab far behind: the snapshot is cheaper than the steps
+    if (since.reduce((n, s) => n + s.bytes, 0) >= now.json.length) return whole
+    return { type: 'patches', rev: cur, steps: since.map((s) => s.step) }
+  }
+}
+
+/** the message a Feeding goes as on the page's socket */
+export function feedText(f: Feeding): string {
+  return f.type === 'snapshot' ? `{"type":"snapshot","rev":${JSON.stringify(f.rev)},"snapshot":${f.json}}` : JSON.stringify(f)
+}
+
+/** What a page has after `f`: its revision and snapshot, or null when it can't build on what it has (a step whose base
+ *  isn't its revision, a gap, a patch that won't apply): it keeps what it shows and asks for the snapshot whole. */
+export function follow<T>(have: { rev: string | null; snap: T | null }, f: Feeding): { rev: string; snap: T } | null {
+  if (f.type === 'snapshot') {
+    try {
+      return { rev: f.rev, snap: JSON.parse(f.json) as T }
+    } catch {
+      return null
+    }
+  }
+  if (have.snap === null || have.rev === null) return null
+  if (!f.steps.length) return f.rev === have.rev ? { rev: have.rev, snap: have.snap } : null
+  let rev = have.rev, snap = have.snap
+  try {
+    for (const s of f.steps) {
+      if (s.base !== rev) return null
+      snap = apply(snap, s.patch)
+      rev = s.rev
+    }
+  } catch {
+    return null
+  }
+  return rev === f.rev ? { rev, snap } : null
+}

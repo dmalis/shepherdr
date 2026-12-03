@@ -31,6 +31,9 @@ import { repoApplies, type Layers } from "../web/shared/applies.ts";
 import * as SC from "../core/settings.js";
 import { sourcesOf, type Read as EffectiveRead } from "./effective.ts";  // layer 3c, behind rebuild.effective_settings
 
+/** core rebuild layer 12's switch (docs/specs/layers/12-the-page.md): the page plugin web/plugins/conversations and the
+ *  socket's revisioned patches (live.ts) */
+export const LAYER_12 = "conversations";
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
  *  (web/demo) shows it, a prototype: always off here, and not in Settings › Plugins, so it can't be switched on */
@@ -61,6 +64,10 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "alert-rows", name: "Alerts kept as records", offByDefault: true, about: "Keeps each alert as a record on its machine, so two alerts at once both stay and an alert from a timer needs no agent. Off, alerts work as before; ones kept while it was on still show until they’re cleared." },
   // core rebuild layer 7, part 2: the outbox's writer switch (a worker's question to its Assistant recorded as a message
   // with its delivery marks); its reader, wait-for, is always on
+  // core rebuild layer 12 (docs/specs/layers/12-the-page.md): the page over revisioned patches (a page back after a drop
+  // resumes from its revision), and the conversations' quiet lines, pinned answered cards and message marks, read from
+  // Delivery's record. Off until its Insiders proof; its last pull request deletes the off path and the switch.
+  { id: LAYER_12, name: "Conversations and marks", offByDefault: true, about: "A page that lost its link catches up from where it was instead of loading everything again. It also shows each conversation kept in the message store as one quiet line with its delivery marks (a clock until it goes out, with why and for whom; one check once sent; two once its recipient has it; its own mark when it couldn’t be delivered), and your answered question pinned until its asker has it. Marks on your own chat messages come once those are sent through the store, in a later update. Off, a page loads everything again after a drop, and none of these show." },
   { id: "outbox", name: "Messages kept as records", offByDefault: true, about: "Keeps each question a task asks its Assistant as a record with its delivery state, so its worker sees whether it reached the Assistant, or why not yet. Off, questions are told as before; ones kept while it was on still show their state." },
 ];
 

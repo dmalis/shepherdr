@@ -38,7 +38,9 @@ import { watchOldNames } from "./old-names.ts";
 import { keepBefore } from "./settings-before.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { buildSnapshot, stagesOf } from "./snapshot.ts";
-import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
+import { ConversationReads, CONVERSATIONS_EVERY } from "./conversations.ts";
+import { THERE } from "./feedback-machines.ts";
+import { catalogOf, configOf, enrich, LAYER_12, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
 import { act, bindBox, findMachines, hc as hcRun, restoreFirsts, resumeHeld, sendState } from "./actions.ts";
@@ -178,7 +180,8 @@ let saidPeer = "";
 let hp = httpsPort();
 g.httpsPort = hp;
 const ownLink = () => (me ? webLink(me.dns, hp) : null);
-const live = new Live(hub, store, () => me, VERSION, ownLink);
+// layer 12 (docs/specs/layers/12-the-page.md): revisioned patches and resume behind the Conversations and marks switch
+const live = new Live(hub, store, () => me, VERSION, ownLink, () => pluginOn(LAYER_12));
 live.web = webBuild(WEB);
 const compat = new Compat();
 const model = new Model(hub, live);
@@ -660,9 +663,25 @@ const stalls = new Stalls(() => pluginOn("stalls"), () => live.anyone(), (m, arg
 stalls.changed = () => model.rebuild();
 stalls.start();
 live.onFirstPage(() => void stalls.read());
+// layer 12b (docs/specs/layers/12-the-page.md): each machine's conversation store, read from its cursor every few
+// seconds while the Conversations and marks switch is on and a page is open (service/conversations.ts); another
+// machine's through herdr-core's exec, read only, as the Feedback page reads it
+const answerOf = (r: { code: number; stdout: string }) => { if (r.code !== 0) return null; try { return JSON.parse(r.stdout.trim().split("\n").pop() ?? ""); } catch { return null; } };
+const conversations = new ConversationReads(async (m, after) => answerOf(await exec(hub,
+  [...(m ? ["sh", "-c", THERE, "shepherdr-task"] : [ownCommand("shepherdr-task")]), "messages", "--json", "--after", String(after)], m, 20)), () => model.rebuild());
+let conversationMachines: string[] = [], readingConversations = false;
+setInterval(async () => {
+  if (readingConversations || !pluginOn(LAYER_12) || !live.anyone()) return;
+  readingConversations = true;
+  try { await conversations.read([null, ...conversationMachines]); } finally { readingConversations = false; }
+}, CONVERSATIONS_EVERY);
+const withConversations = (snap: Snapshot, b: { machines: string[] }): Snapshot => {
+  conversationMachines = b.machines;
+  return pluginOn(LAYER_12) ? { ...snap, conversations: conversations.page(snap.tasks) } : snap;
+};
 // what each module adds to the snapshot, in this order: Triage's cards and the open questions reach Needs you before alertNewAnd
 // counts the alerts; the stall view goes on after them so it never counts or pushes; Feedback last (service/snapshot.ts)
-const STAGES = stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback });
+const STAGES = stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, conversations: withConversations, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback });
 const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(buildSnapshot(compat.snapshot({
   host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
   settings: [...settings.sections(webNow ?? ownLink(), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null, repo: spaceRepo(s) })), b.machines, me?.host ?? "this machine"),
@@ -1309,7 +1328,9 @@ const server = Bun.serve<{ who: string }>({
     if (socket) {
       // the device a page is on (a wake word reaches only its own device's pages, SHEP-240)
       const from = await deviceFrom(req, pass.via);
-      return srv.upgrade(req, { data: { who: pass.who, from } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
+      // layer 12: a page coming back names the revision it has, and resumes from it (live.ts sendFeed)
+      const rev = path === "/api/ws" ? (url.searchParams.get("rev") ?? "").slice(0, 80) || null : null;
+      return srv.upgrade(req, { data: { who: pass.who, from, ...(rev ? { rev } : {}) } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
     }
     if (path === "/api/me") return json({ login: pass.who, via: pass.via, machine: me?.host ?? null, link: ownLink(), version: VERSION, off: offPlugins() });
     if (path === "/api/state" && req.method === "GET") return json(store.doc.version ? store.doc : await store.load());
@@ -1577,6 +1598,8 @@ const server = Bun.serve<{ who: string }>({
       else live.join(ws);
     },
     message(ws, msg) { const d: any = ws.data; if (d.voice || d.desktop) d.bridge?.message(msg); else if (d.bridge) d.bridge.message(String(msg)); else live.message(ws, String(msg)); },
+    // layer 12: a page skipped while its buffer was full catches up as it drains (live.ts drain)
+    drain(ws) { const d: any = ws.data; if (!d.voice && !d.desktop && !d.bridge) live.drain(ws); },
     // a call's page that went without ending it holds the call for it to come back (SHEP-102)
     close(ws) { const d: any = ws.data; if (d.voice) d.bridge?.detach(d.page); else if (d.bridge) d.bridge.end(); else live.leave(ws); },
     // SHEP-173: a muted call sends nothing for minutes (Bun's default closes a quiet socket after 120 s); pages ping too
