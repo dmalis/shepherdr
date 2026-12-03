@@ -1,0 +1,3 @@
+{
+  "start.sends.0.labels.shepherdr.launch": "#844 (layer 5): a worker's terminal carries its saved launch claim, so a retried start after a lost save finds the worker it launched"
+}
