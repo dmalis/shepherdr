@@ -421,3 +421,33 @@ Each send through the harness adapter's type-in (the guard's `LEFT` list, with e
 `confirm` asked after each try); `close`, `merge`, `accept`, `ask`, `answer` under `--re`; a note to a held task
 delivered without resuming it; a plain-text question is not a question call; decision 10's lost-message repro; 9b's
 review follow-ups. The page shows `stalledSince` and may-have-gone-in under a held bubble with layer 12.
+
+## Words left in the box (#965)
+
+The developer's message from the app sat unsent in an Assistant's box for an hour, twice ("whats the status?",
+"Switch now, I'll reconnect later"), and every later delivery waited behind it or glued onto it. Diagnosed on a
+throwaway core (Claude Code 2.1.335, Codex 0.172): a message queued while Claude Code works, then a cut turn (two Esc,
+the app's Stop) goes back into its box while its log keeps it as a user item with nothing after it, so the chat said
+Read. `hc send` had answered `started: true` for the queued message. The send watched the box only 16 s (`settleBox`)
+and never Codex's composer. A later `hc send` pasted after the words: "whats the status?a later delivery".
+
+- **The module:** `service/box-watch.ts` (Words left in the box) owns the app's sends until their agent took them in.
+  Interface: `watch(addr, kind, send)` from the send paths (`sendNow`, the held line), `pass()` (on the Hub's word
+  events and a slow timer), `leftOf(addr)` for the chat view, `blocks(addr)` for later sends, `again(cid)` and
+  `discard(cid)` for the page's `unsent` action. The rule is `judge()`; the box is read by core/send.js's `boxText`
+  and compared by `inBox` (exact, marked, edited).
+- **Taken** only when the agent's log has something of the agent's after the message (`repliedIn`), never on the
+  user item alone, nor on `hc send`'s `started`.
+- **Found:** the words in its box on two looks `STEADY` (4 s) apart (Codex shows a message in its composer while it
+  steers it in). Exactly the message, the agent resting, no dialog: its Enter, once per message. Else Not sent.
+- **Never over other words:** Send again presses Enter only on exactly the message (or its markers) and types it
+  afresh only when the box no longer holds it; changed there, it presses nothing and says so. Discard clears only
+  exactly the message (Ctrl+U a line at a time, the Assistant's answer, 2026-12-03). A new send waits behind words
+  left in the box (held for the turn), then goes alone.
+- **The word:** "Not sent: your words are still in the Assistant's box since 13:42" (", changed there"), with Send
+  again and Discard, under the message (iMessage's "Not Delivered", Slack's "Not sent"); a discarded one "Not sent ·
+  Discarded". Never Read. `Message.unsent`.
+- **Kept** in `box-watch.json` a day, across a restart. Turned down: Enter on any words in the box (they may be the
+  person's own); clearing a changed box; a separate store for the mark (the chat view reads the watch).
+- **Beside it:** #965's other task marks a space held while unsent words hold its news (`shepherdr.held`, the Held
+  card); this one marks the message itself.
