@@ -155,6 +155,49 @@ describe("the hub's word per terminal", () => {
     expect(told.at(-1)).toEqual(["t1", expect.objectContaining({ state: "working", known: true, cause: null })]);
   });
 
+  // layer 6c (review round 1 of 6b): a lost stream that comes back with a missed event's snapshot tells each word from
+  // the snapshot, never the stale word as known first (a subscriber heard working, then resting)
+  test("a recovery snapshot is applied before any word is told as known again", () => {
+    const { hub, told, snap, at } = heard();
+    snap([live("t1", { state: "working" })]);
+    at.t += 50_000;
+    hub.sweep();
+    expect(hub.word("t1")).toMatchObject({ state: "working", known: false });
+    told.length = 0;
+    // meanwhile its turn ended: the stream comes back with the snapshot that says so
+    snap([live("t1", { state: "done" }, 2)]);
+    expect(told).toEqual([["t1", expect.objectContaining({ state: "resting", known: true, cause: null })]]);
+    // and an event that ends a silence: its own change first, so its old word is never told as known
+    at.t += 50_000;
+    hub.sweep();
+    told.length = 0;
+    (hub as any).event({ method: "event", params: { type: "status", terminal: "t1", data: { status: { state: "working" }, status_ms: 99 } } });
+    expect(told).toEqual([["t1", expect.objectContaining({ state: "working", known: true })]]);
+  });
+
+  // layer 6c (review round 1 of 6b): the Hub's word reads the prompts its program doesn't report from the terminal's open
+  // screen card, as the engine's word does: Codex's trust screen asks as trust, not starting
+  test("a screen-only prompt is in the Hub's word: Codex's trust screen asks as trust, told when the card opens and closes", () => {
+    const { hub, told, snap } = heard();
+    const screens = new Map<string, any>();
+    hub.screenOf = (a: string) => screens.get(a) ?? null;
+    const codex = { address: "t5", state: "live", status: null, turn: 0, labels: { "shepherdr.agent": "codex" }, foreground: { name: "codex", argv: ["codex"] } };
+    snap([codex]);
+    expect(told.at(-1)).toEqual(["t5", expect.objectContaining({ state: "starting" })]);
+    screens.set("t5", { all: "  Trust this folder? Codex can read, edit, and run files here.\n› 1. Trust and continue\n  2. Quit", choices: [{ label: "Trust and continue" }, { label: "Quit" }] });
+    hub.retell(["t5"]);
+    expect(hub.word("t5")).toMatchObject({ state: "asking", asks: "trust", cause: "Asks to trust this folder" });
+    expect(told.at(-1)).toEqual(["t5", expect.objectContaining({ state: "asking", asks: "trust" })]);
+    // and Claude Code's Auto mode screen on an Assistant that reported idle: its own menu
+    screens.set("t6", "  Make auto mode your default permission mode?\n\n  ❯ Yes, set auto mode as my default permission mode\n    No, keep Default");
+    snap([codex, { address: "t6", state: "live", status: { app: "claude-code", state: "idle" }, turn: 0, labels: { "shepherdr.agent": "claude" }, foreground: { name: "claude", argv: ["claude"] } }]);
+    expect(hub.word("t6")).toMatchObject({ state: "asking", asks: "menu", cause: "its Auto mode screen" });
+    // answered in its terminal: the card closes, the word is told again
+    screens.delete("t5");
+    hub.retell();
+    expect(told.at(-1)).toEqual(["t5", expect.objectContaining({ state: "starting" })]);
+  });
+
   test("a word is news for nobody else: the task list's and the jobs' rebuilds don't run twice for it", () => {
     expect(newsOf({ type: "agent", terminal: "t1" })).toBe(false);
     expect(newsOf({ type: "status", terminal: "t1" })).toBe(true);

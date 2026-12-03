@@ -32,7 +32,11 @@ export class AgentWatch {
     loginWatches?: () => string[]; alreadyCarded?: (addr: string) => boolean;
     log?: (addr: string) => { id: string; kind: string; text?: string }[]; }) {
     this.login = new SignInWatch(hub, o.changed, o.log);
-    this.screens = new ScreenWatch({ hc: (a: string[]) => this.hc(a), cards: (a: string) => this.own.get(a) ?? [], save: (a: string, list: any[]) => { this.own.set(a, list); this.o.changed(); } }, () => this.o.changed());
+    // layer 6c: the Hub's word reads a terminal's open screen card for a prompt its program doesn't report (a start
+    // screen, its own menu), and hears when one opens or closes
+    this.screens = new ScreenWatch({ hc: (a: string[]) => this.hc(a), cards: (a: string) => this.own.get(a) ?? [],
+      save: (a: string, list: any[]) => { this.own.set(a, list); hub.retell?.([a]); this.o.changed(); } }, () => this.o.changed());
+    hub.screenOf = (a: string) => this.openCard(a);
   }
 
   start() { setInterval(() => void this.tick(), 2500); }
