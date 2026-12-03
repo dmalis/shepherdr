@@ -380,7 +380,8 @@ class Walk(unittest.TestCase):
                             ("C0: reviewer socket split (#514)", "Reviewer socket split"),
                             ("Main is red: the machine card loads later", "Main is red: the machine card loads later"),
                             ("Review: risk line, final check", "Review: risk line, final check"),
-                            ("Shepherdr 3.2.31", "Shepherdr 3.2.31"), (None, None)):
+                            ("Shepherdr 3.2.31", "Shepherdr 3.2.31"), ("v3.2.31", "v3.2.31"),
+                            ("fix the dock (#5)", "fix the dock"), (None, None)):
             self.assertEqual(merged.name(title), name, title)
 
     def test_a_summary_with_code_is_told_by_its_name(self):

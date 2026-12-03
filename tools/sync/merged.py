@@ -364,8 +364,8 @@ def name(title):
     if not title:
         return title
     t = re.sub(r"\s*\(#\d+\)\s*$", "", " ".join(str(title).split()))
-    t = LABEL.sub("", t, count=1)
-    return t[:1].upper() + t[1:]
+    bare = LABEL.sub("", t, count=1)
+    return bare[:1].upper() + bare[1:] if bare != t else t     # only a sentence its label began is capitalized
 
 
 def merge_of(repo, sha):
