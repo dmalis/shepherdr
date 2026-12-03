@@ -1539,10 +1539,13 @@ def keep_cards(tasks):
 
 def expire(t):
     """#882, #923: the person's Accept (its record) and every merge it asked for (merge_asked; dequeued: back in
-    GitHub's queue; auto_merge: a retry once its checks pass; merge_requested: its agent's merge here) end together,
-    never one without the other: whatever comes next asks for its own Accept."""
-    for k in ("landing_accepted", "merge_asked", "dequeued", "auto_merge", "merge_requested"):
+    GitHub's queue; merge_queued: its entry there, which the scheduler would queue again; auto_merge: a retry once its
+    checks pass; merge_requested: its agent's merge here) end together, never one without the other: whatever comes
+    next asks for its own Accept."""
+    for k in ("landing_accepted", "merge_asked", "dequeued", "merge_queued", "auto_merge", "merge_requested"):
         t.pop(k, None)
+    if isinstance(t.get("base_hold"), dict):
+        t["base_hold"].pop("dropped", None)   # layer 8 review: the queue retry a red base set aside (systemic.let_go)
 
 
 def unbound(t, head, into, same=None, s=None):
@@ -2023,14 +2026,14 @@ def _put(rec, pr, run=None):
     return None, True
 
 
-def local_record(s, t, accept=False, exact=False):
+def local_record(s, t, accept=False, exact=False, tip=None):
     """A merge here, with no pull request (Accept's fast-forward, or its agent asked to merge it): the record on the
     task only, for the branch's tip now (what merges), before the merge. accept: the person's own Accept or ask.
     exact: Accept's fast-forward, which merges only the commit it was handed in at (or Herdr's restack of it), an older
-    task's too (#923)."""
+    task's too (#923). tip: the commit its caller checked (layer 8: the one it lands), else read now."""
     from .merge_gate import branch_tip
     from .review_ledger import moved_reviewed
-    tip = branch_tip(s, t)
+    tip = tip or branch_tip(s, t)
     head = t.get("head")
     if exact and head and tip and tip != head and tip not in moved_reviewed(t, {head}):
         raise Fail(f"{s.name(t)} isn't merged: its branch is at {tip[:7]}, not {head[:7]}, the commit it was handed in "

@@ -359,7 +359,8 @@ console.log(JSON.stringify(out));"""
             # layer 3b: the call itself is the GitHub port's (GhCli.merge), asked only by merge_guard.pr_merge
             if f not in ("merge_guard.py", "github_port.py") and re.search(r"\.merge\(", src) and re.search(r"\bGhCli\b|\bgithub_port\b", src):
                 bad.append(f"{f}: GhCli.merge (merge_guard.pr_merge asks it)")
-            if f not in ("merge_guard.py", "triage_fix.py") and re.search(r"\bqueue_hold\s*\(", src):
+            # layer 8: and in the Merge gate's one list of holds (merge_gate.HOLDS), which pr_merge asks
+            if f not in ("merge_guard.py", "merge_gate.py", "triage_fix.py") and re.search(r"\bqueue_hold\s*\(", src):
                 bad.append(f"{f}: queue_hold (merge_guard.hold asks it)")
         self.assertEqual(bad, [])
 
@@ -401,7 +402,8 @@ console.log(JSON.stringify(out));"""
         # merge call (merge_guard.pr_merge through view_hold; every other caller of GitHub's merge goes through it),
         # ready's hand-in; and every function that moves a base to a task's branch here asks unbound_here
         for (f, name), check in (("merge_gate.py", "_merge_now"), "unbound_hold"), (("landing.py", "view_hold"), "unbound_hold"), \
-                (("merge_guard.py", "pr_merge"), "view_hold"), (("hand_in.py", "finalize"), "unbound"):
+                (("merge_guard.py", "pr_merge"), "decide"), (("merge_gate.py", "_checks"), "view_hold"), \
+                (("hand_in.py", "finalize"), "unbound"):   # layer 8: pr_merge's holds are merge_gate.HOLDS (decide)
             if check not in calls.get((f, name), ()):
                 bad.append(f"{f}: {name} asks landing.{check} (#923)")
         # ff_merge: its callers ask; update_main: its base catching up with the remote's, no task's branch
@@ -2228,6 +2230,33 @@ class OutboxGuard(unittest.TestCase):
                             if ".conversations.db" in fh.read():
                                 bad.append(os.path.join(d, n))
         self.assertEqual(bad, [], "Bun never writes the conversation store (rebuild.md, the bridge rule)")
+
+
+class MergeGateGuard(unittest.TestCase):
+    """Layer 8b (docs/specs/layers/8-the-review-ledger.md, "The gate's foundations"): the holds a merge asks are one
+    ordered list, merge_gate.HOLDS, asked through merge_gate.decide by the one merge call (merge_guard.pr_merge). No other
+    file asks the base's holds itself (When main breaks, the issue lines, an earlier queue entry, the repo's pre-ready
+    checks at the merge), so their order has one home. A hold's own file may call itself."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+    ASK = re.compile(r"""\b(main_breaks\.hold|issue_link\.merge_hold|pre_ready\.hold|queue_owed\.hold)\(|from \.(?:main_breaks|issue_link|pre_ready|queue_owed) import [^\n]*\b(?:hold|merge_hold)\b""")
+
+    def test_only_the_gate_asks_the_holds(self):
+        found = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f != "merge_gate.py":
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    found += [f"{f}: {m.group(0)}" for m in self.ASK.finditer(fh.read())]
+        self.assertEqual(found, [], "a merge's holds are merge_gate.HOLDS, asked through decide")
+        with open(os.path.join(self.FOLDER, "merge_guard.py"), encoding="utf-8") as fh:
+            self.assertIn("decide(s, t, head, v, accept, call)", fh.read(), "the one merge call asks decide")
+
+    def test_the_guard_sees_each_way_of_asking(self):
+        for line in ("main_breaks.hold(s, t)", "issue_link.merge_hold(t, gh, True)", "from .queue_owed import hold as h",
+                     "from .pre_ready import waits, hold"):
+            self.assertTrue(self.ASK.search(line), line)
+        for line in ("main_breaks.waits(err)", "from .pre_ready import run_owed", "landing.merge_hold(s, t, a)"):
+            self.assertFalse(self.ASK.search(line), line)
 
 
 class ReviewLedgerGuard(unittest.TestCase):

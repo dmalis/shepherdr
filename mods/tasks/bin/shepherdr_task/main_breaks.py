@@ -141,15 +141,18 @@ def rows_of(commit):
 
 
 def verdict(rows, sha, missing=False):
-    """One commit's rows as the base's state: red, else running, else missing (or a check neither green nor red),
-    else green."""
+    """One commit's rows as the base's state: red, else missing (a check it must report has no run at all, #913: never
+    "still being checked" because another one runs), else running (with the runs, each with its link), else missing (a
+    check neither green nor red), else green."""
     out = {"ci": True, "sha": sha}
     failed = [r for r in rows if r["state"] == "red"]
     if failed:
         return {**out, "state": "red", "failed": [{k: r[k] for k in ("name", "url", "at", "cancelled") if k in r} for r in failed]}
-    if any(r["state"] == "running" for r in rows):
-        return {**out, "state": "running"}
-    if missing or any(r["state"] != "green" for r in rows):
+    if missing:
+        return {**out, "state": "missing"}
+    if running := [{k: r[k] for k in ("name", "url") if r.get(k)} for r in rows if r["state"] == "running"]:
+        return {**out, "state": "running", "running": running}
+    if any(r["state"] != "green" for r in rows):
         return {**out, "state": "missing"}
     return {**out, "state": "green"}
 
@@ -361,9 +364,11 @@ def waits(err):
 def bypass(t, head):
     """Whether task t merges while its base holds (GitHub's admin bypass): only on the person's own Accept of head, the
     commit being merged (landing.accepted: merge_gate.cmd_accept keeps landing_accepted only for an Accept from the
-    person, never from an agent's terminal, and drops it when the task is handed in again). Their Merge is no Accept."""
+    person, never from an agent's terminal, and drops it when the task is handed in again). Their Merge is no Accept.
+    dmalis/shepherdr#934 (layer 8): that Accept alone, whatever the Merge setting: who merges it in the end (merge_by:
+    Shepherdr's own retry under On its own) never takes the person's Accept back."""
     from .landing import accepted
-    return t.get("merge_by") == "person" and accepted(t, head)
+    return accepted(t, head)
 
 
 def _drop(s, t, *keys):
@@ -383,11 +388,19 @@ def end_wait(s, t):
         s.dirty = True
 
 
-def hold(s, t, base=None, head=None):
+def accept_words(base):
+    """dmalis/shepherdr#934: what the record offers the person while only its red base holds a task whose own checks pass."""
+    return f"Merges while {base} is red, on your Accept: its own checks pass"
+
+
+def hold(s, t, base=None, head=None, own_green=False):
     """Why task t's merge waits for its base now, or None. Read fresh (once per pass); kept on the task as base_wait
     ({line, base, state, check, url}) for its row and card. Nothing without a task list, a pull request or with the
     setting off. A merge bypass() lets through is kept as red_merge ({by, base, state, check, url, since}): the state
-    its base was in at the merge, for its card."""
+    its base was in at the merge, for its card.
+    dmalis/shepherdr#934 (layer 8): own_green, the Merge gate says nothing else holds it and its own checks at head
+    pass: the record names the person's Accept, which passes the hold (bypass()): base_wait.accept = {head, words}, the
+    commit an Accept lands and the words its card and Needs you show (their own task renders them)."""
     pr = t.get("pr") or {}
     base = base or t.get("base") or "main"
     if s is None or not pr.get("repo") or mode(s, t) == "off":
@@ -399,7 +412,7 @@ def hold(s, t, base=None, head=None):
     if not why:
         _drop(s, t, "base_wait", "red_merge")
         return None
-    first = (lk.get("failed") or [{}])[0]
+    first = (lk.get("failed") or lk.get("running") or [{}])[0]   # #913: a run that exists carries its link
     kept = {"line": why, "base": base, "state": lk["state"],
             **({"check": first.get("name"), "url": first.get("url")} if first.get("url") or first.get("name") else {}),
             **({"since": lk["since"]} if lk.get("since") else {})}
@@ -413,6 +426,8 @@ def hold(s, t, base=None, head=None):
     from .landing import WAIT_FROM
     if not isinstance(t.get(WAIT_FROM), (int, float)):
         t[WAIT_FROM], s.dirty = now(), True   # its wait begins (slice 4: how long it waited, end_wait)
+    if own_green and head:
+        kept["accept"] = {"head": head, "words": accept_words(base)}
     if t.get("base_wait") != kept:
         t["base_wait"], s.dirty = kept, True
     return why

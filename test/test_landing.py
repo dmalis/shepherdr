@@ -3277,7 +3277,8 @@ class AtEveryMergePoint(Base):
         from shepherdr_task import ghbatch, github
         self.assertIn("baseRefOid", ghbatch.PR)
         self.assertIn("baseRefOid", github.VIEW)
-        self.assertIn("view_hold(t, v, accept, s)", open(merge_guard.__file__).read())
+        from shepherdr_task import merge_gate   # layer 8: the one merge call asks the gate's list, whose checks hold asks it
+        self.assertIn("view_hold(t, v, accept, s)", open(merge_gate.__file__).read())
 
     def test_the_persons_merge_anyway_binds_to_the_base_it_was_asked_on(self):
         """Review round 1: When review isn't fully green: Ask me. The person's card keeps the base it was asked on; main
