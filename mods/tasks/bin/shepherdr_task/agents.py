@@ -546,6 +546,12 @@ def startup_asked(live, task=None):
             screen = run(["hc", "read", address]).stdout or ""
             seen = _startup_seen[address] = (now(), startup_reason(cli, screen), screen)
         if seen[1]:
+            # feedback 6782222e63, 09c962e817: a reviewer's prompt is named as its own, so its task's card and its
+            # Assistant never read it as its worker's line or a reviewer at work
+            if (k.get("labels") or {}).get("shepherdr.role") == "reviewer":
+                said = seen[1]
+                return address, fit(f"Its reviewer {said[0].lower()}{said[1:]}" if said.startswith("Asks ")
+                                    else f"Its reviewer: {said}", 100)
             return address, seen[1]
         why = not_begun(task, k, seen[2]) if task else None
         if why:
