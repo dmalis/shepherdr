@@ -727,7 +727,8 @@ test("12e final check: a send restored as unknown isn't Delivered by an older me
   boxWatch.forget(true);
   copyFileSync(atTyping, HELD());
   const again = space();
-  const went = Date.now();
+  // when it went, as the held line kept it (a slow machine's clock moves on a lot since)
+  const went: number = JSON.parse(readFileSync(atTyping, "utf8")).find((h: any) => h.cid === "fc-5").going;
   // the earlier one, typed a second before this went and answered: not this one (review: within any slack)
   again.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [{ kind: "user", id: "u0", text: "Fix the login page", at: went - 1_000 }, { kind: "agent", id: "a0", text: "On it", at: went - 999 }] } } : null);
   await act(again.hub, { type: "send-state", cid: "fc-5" }, again.compat);
