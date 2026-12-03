@@ -23,6 +23,9 @@ export function taskChatId(chat: string) { const at = chat.lastIndexOf('/'); ret
  *  stays; with other machines it has a ~ space of its own beside Everything too (3.2.8).
  *  Spaces are the only places with a chat. */
 export interface Place {
+  /** #965: since when (ms) its Assistant's messages wait behind words typed into its message box and not sent
+   *  (shepherdr-task's news held_marks): its chat says so until they're sent or cleared */
+  held?: number
   /** 3.2: archived: out of the list (the filter shows it again), its schedules stopped, nothing deleted */
   archived?: boolean
   /** 3.2: its chat's own agent needs the person (it asks, waits at a prompt, or stopped): counts for the space */

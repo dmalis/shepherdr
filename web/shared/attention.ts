@@ -20,7 +20,7 @@ import { GROUP_OVER } from './card-group.ts'
 import { asksYou } from './plain-ask.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 import { askWords } from './overrides.ts'
-import { NOT_RUNNING } from './needs-words.ts'
+import { NOT_RUNNING, stalledBy } from './needs-words.ts'
 import { redAccept } from './main-breaks.ts'
 
 export type Alert = NonNullable<Snapshot['alerts']>[number]
@@ -332,7 +332,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // #965: stalled once its delivery check sent its question again and still no answer came, or found it can't go
     // (no Shepherdr to reach, someone's unsent words in its box): its cause is what the check found
     const chk = late && due ? rec?.check : undefined
-    const stalled = chk && (chk.resent || chk.found === 'no-assistant' || chk.found === 'developer-typing') ? chk : undefined
+    const stalled = stalledBy(chk)
     // one question over several tasks is one action (its lead wait's id), holding each of them
     const id = ask ? `wait:${ask.lead}` : rec ? `wait:${rec.id}` : `wait:${t.id}:${since}`
     const had = out.get(id)

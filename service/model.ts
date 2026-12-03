@@ -529,6 +529,8 @@ export class Model {
         assistant: k?.address ?? null, turn: (k as any)?.turn ?? 0, assistantStatus: k && (k.state !== "live" || (k as any)?.status?.state === "error" || inFront(k) === "shell") ? "stopped" : (k as any)?.status?.state ?? null,
         git: this.gitOf(s),
         unread: isUnread(k),
+        // #965: since when its messages wait behind unsent words in its box (shepherdr_task/news.py held_marks), while live
+        held: k?.state === "live" ? Number((k as any)?.labels?.["shepherdr.held"]) || 0 : 0,
         red: here.filter((r) => r.section === "needs").length + ((k as any)?.status?.state === "blocked" ? 1 : 0),
         green: here.filter((r) => r.section === "ready").length,
       };

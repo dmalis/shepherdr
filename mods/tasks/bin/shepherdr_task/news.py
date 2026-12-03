@@ -241,6 +241,49 @@ def late_wait(t):
     return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
 
 
+# #965: the developer's own words, typed into an Assistant's message box and never sent, held every message to it for
+# hours, and nothing said so. Each pass notes the agents whose messages wait behind such words (typing() says "input":
+# its CLI's input line; "chat": the window's chat box), and held_marks keeps a label on each while it lasts, which its
+# chat shows ("Held since 13:50 …", web/plugins/chat/held.tsx). Shown only: nothing is typed over the words or cleared.
+HELD_LABEL = "shepherdr.held"
+TYPED_WORDS = ("input", "chat")
+_behind = set()
+
+
+def behind(address):
+    """This pass found messages to address waiting behind words someone typed there and didn't send."""
+    _behind.add(address)
+
+
+def _label(address, value):
+    run(["hc", "label", address, f"{HELD_LABEL}={value}"])
+
+
+def held_marks(state, at=None):
+    """#965: the label set on each agent found held behind typed words this pass (its value: since when, ms, kept while
+    it lasts) and taken off once its words are gone (one marked before and not tried this pass is read again, so its
+    since never restarts while nothing was sent). state: the news state, which keeps {address: since}."""
+    was = state["behind"] if isinstance(state.get("behind"), dict) else {}
+    state["behind"] = was
+    found, at = set(_behind), now() if at is None else at
+    _behind.clear()
+    for addr in set(was) - found:
+        if typing(addr) in TYPED_WORDS:
+            found.add(addr)
+    for addr in sorted(found - set(was)):
+        try:
+            _label(addr, at)
+            was[addr] = at
+        except Exception:  # never stops the news: told again next pass
+            pass
+    for addr in sorted(set(was) - found):
+        try:
+            _label(addr, "")
+        except Exception:  # never stops the news
+            continue
+        was.pop(addr, None)
+
+
 def respace(s, t, key, outbox, told_in):
     """#965: a task kept with a space that names none ("null": its Assistant's SPACE line found no label) is told
     nowhere: no Assistant has that space. Its space is read again from the Assistant that started it, kept, and its
@@ -658,6 +701,10 @@ def news_pass(report, folder=None):
     # held queue's own work, which may fail: never sent again from the outbox
     _save_news(state)
     held_pass(report)
+    try:
+        held_marks(state)  # #965: messages held behind typed words, said in that agent's chat
+    except Exception as e:  # never stops the news
+        report["held_marks_error"] = str(e)
     _save_news(state)
     # dmalis/shepherdr#488: the stalls found this pass, for the app's quiet stall view (stalls.py). Last, once the news
     # and its outbox are saved: slow or failing, it never holds up or undoes what was sent
@@ -722,7 +769,10 @@ def news_send(address, text, check=True, unheld=(), mark=None, for_task=None):
         return "restarted" if str(got or "").startswith("restarted:") else "held" if got else False
     if f != "agent":
         return False
-    if check and typing(address, k):
+    why = typing(address, k) if check else None
+    if why:
+        if why in TYPED_WORDS:
+            behind(address)  # #965: said in its chat while it lasts (held_marks)
         return False
     if waits_for_news(k):
         return False
@@ -1251,6 +1301,8 @@ def held_pass(report, only=None):
                 blocked = "answer"
             from .overdue import saw
             saw(addr, k, blocked)  # dmalis/shepherdr#597: what holds them, for the overdue list
+            if why in TYPED_WORDS:
+                behind(addr)  # #965: said in its chat while it lasts (held_marks)
             if blocked:
                 continue
             seen = {}

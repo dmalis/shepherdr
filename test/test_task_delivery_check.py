@@ -160,5 +160,49 @@ class OverdueAskToAnIdleAssistant(unittest.TestCase):
         self.assertEqual(self.sent[0][0], "asst-1")
 
 
+class HeldBehindTypedWords(unittest.TestCase):
+    """#965's second live case: the developer's own "whats the status?" sat unsent in an Assistant's message box, and
+    every message to it waited behind it, unseen. Each pass now marks such an agent (its label, since when, which its
+    chat shows) and unmarks it once the words are gone. Nothing is typed into it or cleared. hc is never run."""
+
+    def setUp(self):
+        from unittest import mock
+        import shepherdr_task.news as news
+        self.news, self.mock = news, mock
+        self.labels = []
+        self.box = {}
+        for name, value in (("_label", lambda a, v: self.labels.append((a, v))),
+                            ("typing", lambda a, k=None, there=None: self.box.get(a))):
+            p = mock.patch.object(news, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        news._behind.clear()
+
+    def test_a_send_refused_for_typed_words_marks_it_once_and_unmarks_it_after(self):
+        news, state = self.news, {}
+        self.box["asst-1"] = "input"
+        with self.mock.patch.object(news, "hc_json", lambda *a: {"state": "live"}), \
+                self.mock.patch.object(news, "front", lambda k: "agent"):
+            self.assertFalse(news.news_send("asst-1", "news"))
+        news.held_marks(state, at=100)
+        self.assertEqual((self.labels, state["behind"]), ([("asst-1", 100)], {"asst-1": 100}))
+        # a later pass that sent it nothing reads its box again: still there, still marked, its since kept
+        news.held_marks(state, at=200)
+        self.assertEqual((self.labels, state["behind"]), ([("asst-1", 100)], {"asst-1": 100}))
+        # the words sent or cleared: the mark goes
+        self.box.pop("asst-1")
+        news.held_marks(state, at=300)
+        self.assertEqual((self.labels[-1], state["behind"]), (("asst-1", ""), {}))
+
+    def test_a_dialog_or_a_question_is_no_typed_words(self):
+        news = self.news
+        self.box["asst-1"] = "dialog"
+        with self.mock.patch.object(news, "hc_json", lambda *a: {"state": "live"}), \
+                self.mock.patch.object(news, "front", lambda k: "agent"):
+            self.assertFalse(news.news_send("asst-1", "news"))
+        news.held_marks({}, at=1)
+        self.assertEqual(self.labels, [])
+
+
 if __name__ == "__main__":
     unittest.main()

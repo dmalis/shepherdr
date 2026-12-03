@@ -1,6 +1,7 @@
 // The words of Needs you (docs/specs/needs-you.md's words table), in one place, so every view says the same thing
 // and a change of words is a change of one line here. Which actions are whose is web/shared/attention.ts's rule; these
 // are only its words. The app says Shepherdr, never Assistant (docs/develop.md).
+import { HeldCause, Mark } from './protocol-gen.ts'
 
 export const TIER_WORDS = {
   /** the person has a next action: red, the only tier that notifies */
@@ -38,12 +39,27 @@ export const lateWords = (since: string) => `${WAITING_ON} since ${since}`
 export const STALLED = 'Stalled'
 export const stalledWords = (since: string, cause: string) => `${STALLED} · Shepherdr hasn't answered since ${since} · ${cause}`
 
+/** #965: a space's chat while its Shepherdr's messages wait behind words typed into its message box and not sent (the
+ *  developer's own "whats the status?", left there): what holds them and the one thing that frees them */
+export const heldWords = (since: string) => ({
+  title: `Held since ${since}`,
+  body: "Unsent words in Shepherdr's message box hold its messages. Send or clear them in its terminal.",
+})
+
+/** #965: a late wait is stalled once its delivery check sent the question again, or found it can't go: no Shepherdr to
+ *  reach, or unsent words in its box holding it. Checked and not yet sent again: only late (Waiting on Shepherdr) */
+export function stalledBy<C extends DeliveryFound>(c: C | undefined): C | undefined {
+  return c && (c.resent || c.found === 'no-assistant' || c.found === HeldCause.DEVELOPER_TYPING) ? c : undefined
+}
+
+type DeliveryFound = { found: 'no-assistant' | 'developer-typing' | 'typed' | 'not-typed'; since: number; resent?: number }
+
 /** #965: what its delivery check found, as the cause of the stall (shepherdr_task/delivery_check.py). at: a time's words */
-export function stallCause(c: { found: 'no-assistant' | 'developer-typing' | 'typed' | 'not-typed'; since: number; resent?: number }, at: (ms: number) => string): string {
-  if (c.found === 'developer-typing') return `unsent words in its message box since ${at(c.since)} hold its messages: send or clear them in its chat`
+export function stallCause(c: DeliveryFound, at: (ms: number) => string): string {
+  if (c.found === HeldCause.DEVELOPER_TYPING) return `unsent words in its message box since ${at(c.since)} hold its messages: send or clear them in its terminal`
   if (c.found === 'no-assistant') return 'no Shepherdr could be reached for its space'
   const again = c.resent ? at(c.resent) : ''
-  return c.found === 'typed' ? `it is idle: the question reached it and was sent again at ${again}` : `the question never reached it; sent again at ${again}`
+  return c.found === Mark.TYPED ? `it is idle: the question reached it and was sent again at ${again}` : `the question never reached it; sent again at ${again}`
 }
 
 /** a machine its last known row comes from, that can't be read now */

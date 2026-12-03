@@ -79,7 +79,7 @@ describe('a late wait whose question was sent again, or cannot be sent, is stall
 
   test("behind the developer's own unsent words: stalled at once, naming the one thing that's theirs", () => {
     expect(taskLine(rowOf(one(check({ found: 'developer-typing', since: NOW - 8 * MIN })), 'BD-201')))
-      .toBe(`Stalled · Shepherdr hasn't answered since ${day(first)} · unsent words in its message box since ${day(NOW - 8 * MIN)} hold its messages: send or clear them in its chat`)
+      .toBe(`Stalled · Shepherdr hasn't answered since ${day(first)} · unsent words in its message box since ${day(NOW - 8 * MIN)} hold its messages: send or clear them in its terminal`)
   })
 
   test('no Shepherdr reachable for its space: stalled at once', () => {
