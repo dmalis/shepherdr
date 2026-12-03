@@ -548,6 +548,8 @@ function PasteChips({ pastes, onRemove, onEdit }: { pastes: Paste[]; onRemove: (
 /** A task's brief, the first message of its chat (SHEP-330): from its space's Assistant, the task's title and the prompt
  *  as written, a few lines with Show all when long, its Settings folded away, and under it whether its agent has it. */
 export function BriefMessage({ msg, b, space }: { msg: Message; b: TaskBrief; space?: string }) {
+  // 12d: with Conversations and marks on (the snapshot carries its conversations), never Sent before it is confirmed
+  const marks = !!useSnap()?.conversations
   const [all, setAll] = useState(false)
   const [settings, setSettings] = useState(false)
   const [long, setLong] = useState(() => looksLong(b.text))
@@ -585,7 +587,7 @@ export function BriefMessage({ msg, b, space }: { msg: Message; b: TaskBrief; sp
         )}
       </div>
       {/* SHEP-329's Sent / Read under a sent message */}
-      <div className="seen" role="status">{deliveryWord(b.state)}</div>
+      <div className="seen" role="status">{deliveryWord(b.state, marks)}</div>
     </>
   )
 }

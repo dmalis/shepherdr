@@ -146,6 +146,19 @@ export function markWords(t: Ticks): string {
 }
 /** 12c: one check's words. Gone out, its receipt not here yet: never "Sent", which reads as done */
 const GONE_OUT = 'Not yet confirmed'
+/** 12d: past this, a message that went out and isn't confirmed says since when and its cause (promise 1; communication.md:
+ *  "held or typed without evidence, reads Not yet confirmed with its cause and since when"): never Sent, and never Not
+ *  sent, which only box-watch's sight of the words left in its box says (#965) */
+export const LATE_MS = 5 * 60_000
+/** an overdue one check: since when (its oldest recipient's), and why, or that it isn't known; null while it isn't */
+export function lateOf(t: Ticks, now: number): { since: number; why: string } | null {
+  if (t.tick !== SENT) return null
+  const out = t.each.filter((e) => e.seen === Seen.NOT_YET_CONFIRMED && e.state !== MarkState.PENDING && e.state !== MarkState.HELD)
+  if (!out.length) return null
+  const since = Math.min(...out.map((e) => e.since))
+  if (now - since < LATE_MS) return null
+  return { since, why: out.some((e) => e.state === MarkState.UNKNOWN) ? 'Shepherdr stopped while typing it' : 'cause unknown' }
+}
 
 
 export function recipientWords(e: Each, name: (address: string) => string): string {

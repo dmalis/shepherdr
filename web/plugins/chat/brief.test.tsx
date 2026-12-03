@@ -29,6 +29,8 @@ test('the brief once its agent started: sent, then read', () => {
   expect(draw(brief({ state: 'sent' }))).toContain('Sent')
   expect(draw(brief({ state: 'read' }))).toContain('Read')
   expect([deliveryWord('waiting'), deliveryWord('sent'), deliveryWord('read')]).toEqual(['Not sent yet', 'Sent', 'Read'])
+  // 12d, Conversations and marks on: a brief in its agent's terminal and not yet read is never "Sent", which reads as done
+  expect([deliveryWord('waiting', true), deliveryWord('sent', true), deliveryWord('read', true)]).toEqual(['Not sent yet', 'Not yet confirmed', 'Read'])
   expect(briefFrom('shop')).toBe('From the Assistant in #shop')
 })
 
