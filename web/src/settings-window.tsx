@@ -1,10 +1,8 @@
-// The settings window (dmalis/shepherdr#995, docs/specs/layers/17b-settings-in-sections.md): sections on the left with
-// search over them, the page on the right; on a phone a list of sections that each push in, the search over the list.
-// Tasks, Review and Merge and landing share one scope at their top: Everywhere, or one project. The pages and their
-// rows are settings.tsx's (Section), unchanged; this file only finds and opens them.
-//
-// PROTOTYPE (the demo's ?case=settings): three directions behind the prototype bar, A, B and C, to compare. The one
-// picked stays; the others go before this layer merges.
+// The settings window (dmalis/shepherdr#995, docs/specs/layers/17b-settings-in-sections.md), as macOS System Settings
+// and iOS Settings lay theirs out: the sections on the left with search over them, the page on the right; on a phone a
+// list of sections with the search over it, each section pushed in. Tasks, Review and Merge and landing share one
+// scope at their top (Everywhere or one project, ui.settings.repo), with a line under it of what that scope sets. The
+// pages and their rows are settings.tsx's (Section), unchanged: this file only finds them and opens them.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as KE, type ReactNode, type RefObject } from 'react'
 import type { Snapshot } from '@shared/types.ts'
 import { isEverything, placeOf, spaceLabel } from '@shared/view.ts'
@@ -12,62 +10,64 @@ import type { IconName } from './icons.ts'
 import { registry, setUI, useUI } from './kernel.ts'
 import { calm } from './motion.ts'
 import { ALL } from './settings-rows.tsx'
-import { PARTS, Section } from './settings.tsx'
+import { Section } from './settings.tsx'
 import { changedAt } from './settings-source.tsx'
-import { findSettings, INDEX, PROJECT_SECTIONS, type Entry } from './settings-index.ts'
-import { AppliesTo, RepoPicker } from './applies-to.tsx'
-import { openDialog } from './overlay.tsx'
+import { findSettings, INDEX, isPart, type Entry } from './settings-index.ts'
+import { AppliesTo } from './applies-to.tsx'
 import { cx, I, IB, Row } from './ui.tsx'
 import './settings-window.css'
 
+/** a space's own window: its four pages (SHEP-335), then a plugin's for spaces */
 const SPACE: [string, IconName][] = [['Space', 'hash'], ['Agents', 'agent'], ['Tasks', 'tasks'], ['Secrets', 'key']]
-/** where a gap goes in the sidebar: after these sections */
-const BREAKS = new Set(['Notifications', 'Secrets', 'Channels', 'Usage'])
+/** the sidebar's groups, with a gap between them as macOS System Settings spaces its own: how work goes, this device
+ *  and you, what Shepherdr runs on, then the plugins' (any section not named here) and About */
+const GROUPS: Record<string, number> = { Tasks: 0, Review: 0, 'Merge and landing': 0, 'Agents and models': 0, General: 1, Notifications: 1, Secrets: 2, Machines: 2, Usage: 2, Channels: 2, About: 4 }
+const groupOf = (n: string) => GROUPS[n] ?? 3
 
-type Look = 'a' | 'b' | 'c'
-let lookNow: Look = 'a'
-const lookSubs = new Set<() => void>()
-function useLook(): [Look, (l: Look) => void] {
-  const [, tick] = useState(0)
-  useEffect(() => { const f = () => tick((n) => n + 1); lookSubs.add(f); return () => void lookSubs.delete(f) }, [])
-  return [lookNow, (l) => { lookNow = l; lookSubs.forEach((f) => f()) }]
-}
-
-/* ---------- opening a row: its section, then the row in the middle, marked for a moment (macOS System Settings) ---------- */
-
-let spot: string | null = null
-/** open `sec` and, once its page is drawn, point at the row labelled `label` */
 type Win = { scope: string; sec: string | null; repo?: string | null }
-function go(s: Win, sec: string, label?: string) {
-  spot = label ?? null
-  setUI({ settings: { ...s, sec } })
+
+/* ---------- opening a row: its page, then the row in the middle, ringed for a moment, its control focused ---------- */
+
+let spot: Pick<Entry, 'label' | 'under'> | null = null
+/** open a result's section and, once its page is drawn, point at its row; a result that is the page itself (Secrets,
+ *  Usage) only opens it */
+function open(s: Win, e: Entry) {
+  spot = e.label === e.sec ? null : e
+  setUI({ settings: { ...s, sec: e.sec } })
 }
+
 /** a row's label as it shows: its own words, without the small print under them */
 export function labelOf(row: Element): string {
   const n = row.querySelector(':scope > .n, .agr-n')
   if (!n) return ''
   if (n.classList.contains('agr-n')) return n.textContent?.trim() ?? ''
-  return [...n.childNodes].filter((x) => x.nodeType === 3 || (x as Element).tagName === 'B').map((x) => x.textContent).join('').trim()
+  return [...n.childNodes].filter((x) => x.nodeType === 3).map((x) => x.textContent).join('').trim()
 }
+
+/** on a new page: back to its top, or to the row search opened. A page that comes later (laterView) draws its rows a
+ *  moment after, so the row is looked for again on the next frames, a second at most; a row that a switch above it
+ *  hides (Review's while review is off) is pointed at by that switch, once the page has drawn without it. */
 function useSpot(pg: RefObject<HTMLElement | null>, cur: string | null) {
   useLayoutEffect(() => {
     const want = spot
     spot = null
     const el = pg.current
     if (!el) return
-    if (!want) { el.scrollTop = 0; return }
-    // a page that comes later (laterView) may draw its rows a moment after: look again on the next frames
+    // a phone's window scrolls as a whole, a computer's page on its own
+    const scroller = el.scrollHeight > el.clientHeight ? el : (el.closest('.win') as HTMLElement | null)
+    if (!want) { if (scroller) scroller.scrollTop = 0; return }
     let tries = 0, raf = 0
     const look = () => {
-      const row = [...el.querySelectorAll('.srow')].find((r) => labelOf(r) === want)
-      if (!row) { if (++tries < 20) raf = requestAnimationFrame(look); return }
-      const unit = row.closest('.kset') ?? row
+      const rows = [...el.querySelectorAll('.srow')]
+      const row = rows.find((r) => labelOf(r) === want.label) ?? (tries >= 10 ? rows.find((r) => labelOf(r) === want.under) : undefined)
+      if (!row) { if (++tries < 60) raf = requestAnimationFrame(look); return }
+      const unit = (row.closest('.kset') ?? row) as HTMLElement
       unit.scrollIntoView({ block: 'center', behavior: calm() ? 'auto' : 'smooth' })
       unit.classList.remove('st-spot')
-      void (unit as HTMLElement).offsetWidth
+      void unit.offsetWidth
       unit.classList.add('st-spot')
-      const ctl = unit.querySelector<HTMLElement>('button, input, textarea, [tabindex="0"]')
-      ctl?.focus({ preventScroll: true })
+      unit.addEventListener('animationend', () => unit.classList.remove('st-spot'), { once: true })
+      unit.querySelector<HTMLElement>('button:not(:disabled), input, textarea, [role="button"][tabindex="0"]')?.focus({ preventScroll: true })
     }
     look()
     return () => cancelAnimationFrame(raf)
@@ -76,48 +76,44 @@ function useSpot(pg: RefObject<HTMLElement | null>, cur: string | null) {
 
 /* ---------- what the window holds ---------- */
 
-function useSections(snap: Snapshot, space: boolean): [string, IconName][] {
+export function sectionsOf(snap: Snapshot, space: boolean): [string, IconName][] {
   const own = registry.settings.filter((x) => (space ? x.scope !== 'all' : x.scope !== 'space')).map((x) => [x.name, x.icon] as [string, IconName])
   if (space) return [...SPACE, ...own]
+  // Channels (Insiders beside Stable) after Usage; a plugin's own pages after Plugins, before About
+  const at = ALL.findIndex(([x]) => x === 'Usage') + 1
   const channels: [string, IconName][] = snap.stableMoves ? [['Channels', 'branch']] : []
-  return [...ALL.slice(0, -2), ...channels, ALL.at(-2)!, ...own, ALL.at(-1)!]
+  return [...ALL.slice(0, at), ...channels, ...ALL.slice(at, -1), ...own, ALL.at(-1)!]
 }
 
-/** every row search can find in this window, at this scope */
-function entriesOf(snap: Snapshot, secs: string[], project: boolean): Entry[] {
-  const plugins: Entry[] = registry.settings.flatMap((x) => [{ label: x.name, sec: x.name }, ...(x.rows ?? []).map((label) => ({ label, sec: x.name }))])
-  const named: Entry[] = (snap.config?.plugins ?? []).map((p) => ({ label: p.name, sec: 'Plugins', words: 'plugin feature on off' }))
+/** every row search can find in this window, at this scope: the built-in index, each plugin's switch and own page */
+export function entriesOf(snap: Snapshot, secs: string[], project: boolean): Entry[] {
+  const pages: Entry[] = registry.settings.flatMap((x) => (x.rows ?? []).map((label) => ({ label, sec: x.name })))
+  const plugins: Entry[] = (snap.config?.plugins ?? []).map((p) => ({ label: p.name, sec: 'Plugins', words: 'plugin feature switch on off' }))
   const channels: Entry[] = snap.stableMoves ? [{ label: 'Stable moves up after', sec: 'Channels', words: 'insiders promote hours' }, { label: 'End-to-end run first', sec: 'Channels', words: 'insiders e2e promote' }] : []
-  return [...INDEX, ...named, ...channels, ...plugins].filter((e) => secs.includes(e.sec) && !(project ? e.everywhere : e.project))
+  return [...INDEX, ...plugins, ...channels, ...pages].filter((e) => secs.includes(e.sec) && !(project ? e.everywhere : e.project) && (!e.shown || e.shown()))
 }
 
-/* ---------- the parts every direction shares ---------- */
-
-/** the search field: Cmd/Ctrl K or F reach it from anywhere in Settings (VS Code, macOS), Esc empties it first */
-function SearchBox({ q, setQ, box, onKey, label = 'Search settings', wide }: { q: string; setQ: (q: string) => void; box: RefObject<HTMLInputElement | null>; onKey?: (e: KE<HTMLInputElement>) => void; label?: string; wide?: boolean }) {
-  const ph = useUI((u) => u.phone)
-  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
-  return (
-    <div className={cx('st-q', wide && 'wide')} role="search">
-      <I n="search" />
-      <input ref={box} className="inp" type="search" name="settings-q" value={q} placeholder={label} aria-label={label} autoComplete="off" spellCheck={false}
-        role="combobox" aria-expanded={!!q} aria-controls="st-results" aria-autocomplete="list"
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && q) { e.preventDefault(); e.stopPropagation(); setQ('') }
-          onKey?.(e)
-        }} />
-      {q ? <IB icon="x" label="Clear search" onClick={() => { setQ(''); box.current?.focus() }} /> : !ph && <kbd className="st-k" aria-hidden="true">{mac ? '⌘K' : 'Ctrl K'}</kbd>}
-    </div>
-  )
+/** the rows this scope sets itself, each once: a project's on its three pages, Everywhere's on any page; null when it
+ *  can't be told (Everywhere without the sources' read) */
+export function changedList(snap: Snapshot, entries: Entry[], place: string): Entry[] | null {
+  if (place === 'all' && !snap.config?.all?.from) return null
+  const seen = new Set<string>()
+  return entries.filter((e) => e.k && (place === 'all' || isPart(e.sec)) && changedAt(snap.config, place, e.k) && !seen.has(e.k) && !!seen.add(e.k))
 }
-function useFindKey(box: RefObject<HTMLInputElement | null>) {
+
+/* ---------- the search field, its results and its keys ---------- */
+
+const mac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
+/** Cmd/Ctrl K or F reach the search from anywhere in Settings, as VS Code's and macOS's; by the character the key types,
+ *  so every keyboard layout gets it. A menu or dialog over Settings keeps its own keys. */
+function useFindKey(box: RefObject<HTMLInputElement | null>, on: boolean) {
   useEffect(() => {
+    if (!on) return
     const key = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
       const c = e.key.toLowerCase()
-      if (c !== 'k' && c !== 'f') return
-      if (document.querySelector('.layer')) return
+      if ((c !== 'k' && c !== 'f') || document.querySelector('.layer')) return
       e.preventDefault()
       e.stopPropagation()
       box.current?.focus()
@@ -125,120 +121,131 @@ function useFindKey(box: RefObject<HTMLInputElement | null>) {
     }
     addEventListener('keydown', key, true)
     return () => removeEventListener('keydown', key, true)
-  }, [box])
+  }, [box, on])
 }
 
-/** search's results as a list: the arrow keys move from the field, Enter opens one */
-function Results({ list, active, onPick, empty, icons }: { list: Entry[]; active: number; onPick: (e: Entry) => void; empty: ReactNode; icons: Map<string, IconName> }) {
-  if (!list.length) return <div className="st-none" role="status">{empty}</div>
+function SearchBox({ q, setQ, box, onKey, list }: { q: string; setQ: (q: string) => void; box: RefObject<HTMLInputElement | null>; onKey: (e: KE<HTMLInputElement>) => void; list: boolean }) {
+  const ph = useUI((u) => u.phone)
   return (
-    <div className="st-res" id="st-results" role="listbox" aria-label="Settings found">
+    <div className="st-q" role="search">
+      <I n="search" />
+      <input ref={box} className="inp" type="search" name="settings-q" value={q} placeholder="Search settings" aria-label="Search settings" autoComplete="off" spellCheck={false}
+        role="combobox" aria-expanded={list} aria-controls="st-results" aria-autocomplete="list" enterKeyHint="go"
+        onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} />
+      {q ? <IB icon="x" label="Clear search" onClick={() => { setQ(''); box.current?.focus() }} /> : !ph && <kbd className="st-k" aria-hidden="true">{mac() ? '⌘K' : 'Ctrl K'}</kbd>}
+    </div>
+  )
+}
+
+/** results: a row per setting with its page under it; the one the arrow keys are on is lit (aria-activedescendant) */
+function Results({ list, active, icons, onPick, label }: { list: Entry[]; active: number; icons: Map<string, IconName>; onPick: (e: Entry) => void; label: string }) {
+  return (
+    <div className="st-res" id="st-results" role="listbox" aria-label={label}>
       {list.map((e, i) => (
-        <Row key={`${e.sec}\n${e.label}`} id={`st-r${i}`} role="option" aria-selected={i === active} className={cx('st-r', i === active && 'on')} icon={icons.get(e.sec) ?? 'gear'}
-          label={e.label} sub={e.sec} tabIndex={-1} onClick={() => onPick(e)} />
+        <Row key={`${e.sec}\n${e.label}`} id={`st-r${i}`} role="option" aria-selected={i === active} tabIndex={-1} className={cx('st-r', i === active && 'on')}
+          icon={icons.get(e.sec) ?? 'gear'} label={e.label} sub={e.sec} onClick={() => onPick(e)} />
       ))}
     </div>
   )
 }
-function useActive(list: Entry[], onPick: (e: Entry) => void) {
-  const [active, setActive] = useState(0)
-  useEffect(() => setActive(0), [list.length, list[0]?.label])
-  const onKey = (e: KE<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(list.length - 1, a + 1)) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(0, a - 1)) }
-    else if (e.key === 'Enter' && list[active]) { e.preventDefault(); onPick(list[active]!) }
-  }
-  useEffect(() => { document.getElementById(`st-r${active}`)?.scrollIntoView({ block: 'nearest' }) }, [active])
-  return { active, onKey }
+
+/* ---------- the scope over a project's pages, and what it sets ---------- */
+
+/** the words under the scope: how many rows this scope sets, with Show; or that none are, or that it can't be told */
+export function scopeWords(count: number | null, project: boolean): { words: string; show: boolean } {
+  if (count === null) return { words: 'Which values are set Everywhere shows once Shepherdr reads where each comes from.', show: false }
+  if (!count) return { words: project ? 'Nothing is set for this project: every value is Everywhere’s.' : 'Nothing is set Everywhere: every value is Shepherdr’s default.', show: false }
+  return { words: `${count} ${count === 1 ? 'setting is' : 'settings are'} set ${project ? 'for this project' : 'Everywhere'}.`, show: true }
 }
 
-/** the scope of the project pages: Everywhere, or one project (Applies to's searchable picker) */
-function Scope({ snap }: { snap: Snapshot }) {
+function Scope({ snap, count, onShow }: { snap: Snapshot; count: number | null; onShow: () => void }) {
   const key = useUI((u) => u.settings?.repo)
   const repo = key ? snap.config?.repos?.find((r) => r.key === key) : undefined
-  return <div className="st-scope"><AppliesTo snap={snap} repo={repo} /></div>
-}
-const placeOfScope = (repo: string | null | undefined) => (repo ? `repo:${repo}` : 'all')
-
-/** the rows changed at this scope, each once (a row on two pages: on this scope's) */
-function changedList(snap: Snapshot, entries: Entry[], place: string): Entry[] {
-  const c = snap.config
-  const seen = new Set<string>()
-  return entries.filter((e) => e.k && (PROJECT_SECTIONS.includes(e.sec) || place === 'all') && changedAt(c, place, e.k) && !seen.has(e.k) && !!seen.add(e.k))
-}
-
-function ProtoBar() {
-  const [look, setLook] = useLook()
-  const L: [Look, string][] = [['a', 'A · Sidebar search'], ['b', 'B · One bar on top'], ['c', 'C · How work runs']]
+  const { words, show } = scopeWords(count, !!repo)
   return (
-    <div className="st-proto" role="group" aria-label="Prototype: pick a direction">
-      <span>Prototype</span>
-      <span className="seg">{L.map(([l, w]) => <button key={l} type="button" aria-pressed={look === l} onClick={() => setLook(l)}>{w}</button>)}</span>
+    <div className="st-scope">
+      <AppliesTo snap={snap} repo={repo} />
+      <p className="st-sum">{words}{show && <> <button type="button" className="lk" onClick={onShow}>Show {count === 1 ? 'it' : 'them'}</button></>}</p>
     </div>
   )
 }
 
+/* ---------- the window ---------- */
+
 export function SettingsWindow({ snap }: { snap: Snapshot }) {
-  const [look] = useLook()
-  const s = useUI((u) => u.settings)!
-  const space = s.scope !== 'all' && !isEverything(snap, s.scope) ? placeOf(snap, s.scope) : undefined
-  const proto = !!snap.settingsProto && !space
-  return (
-    <>
-      {proto && look === 'b' ? <WindowB snap={snap} /> : proto && look === 'c' ? <WindowC snap={snap} /> : <WindowA snap={snap} />}
-      {proto && <ProtoBar />}
-    </>
-  )
-}
-
-/* ---------- A · Sidebar search (macOS System Settings, iOS Settings) ---------- */
-
-function WindowA({ snap }: { snap: Snapshot }) {
   const s = useUI((u) => u.settings)!
   const ph = useUI((u) => u.phone)
   const space = s.scope !== 'all' && !isEverything(snap, s.scope) ? placeOf(snap, s.scope) : undefined
   const place = space ? space.id : 'all'
-  const L = useSections(snap, !!space)
+  const L = useMemo(() => sectionsOf(snap, !!space), [snap.stableMoves, space?.id])
   const icons = useMemo(() => new Map(L), [L])
   const title = space ? `Settings for ${spaceLabel(snap, space.id)}` : 'Settings'
   const cur = s.sec ?? (ph ? null : L[0]![0])
   const [q, setQ] = useState('')
-  const [changed, setChanged] = useState(false)
+  // the rows this scope sets, listed in the sidebar (the scope line's Show)
+  const [shown, setShown] = useState(false)
+  const [active, setActive] = useState(0)
   const box = useRef<HTMLInputElement>(null)
   const pg = useRef<HTMLDivElement>(null)
-  useFindKey(box)
+  useFindKey(box, !space)
   useSpot(pg, cur)
-  const scopePlace = placeOfScope(s.repo)
-  const entries = useMemo(() => entriesOf(snap, L.map((x) => x[0]), !!s.repo), [snap, L, s.repo])
-  const found = q.trim() ? findSettings(q, entries) : changed ? changedList(snap, entries, scopePlace) : []
-  const listing = !!q.trim() || changed
-  const pick = (e: Entry) => { go(s, e.sec, e.label); if (!ph) box.current?.focus() }
-  const { active, onKey } = useActive(found, pick)
+  const scope = s.repo ? `repo:${s.repo}` : 'all'
+  const repoName = s.repo ? snap.config?.repos?.find((r) => r.key === s.repo)?.name ?? 'this project' : null
+  const entries = useMemo(() => (space ? [] : entriesOf(snap, L.map((x) => x[0]), !!s.repo)), [snap, L, s.repo, space])
+  const sets = useMemo(() => changedList(snap, entries, scope), [snap, entries, scope])
+  const query = q.trim()
+  const list = query ? findSettings(query, entries) : shown ? sets ?? [] : null
+  useEffect(() => setActive(0), [query, shown])
+  useEffect(() => setShown(false), [s.repo])
+  useEffect(() => { document.getElementById(`st-r${active}`)?.scrollIntoView({ block: 'nearest' }) }, [active])
+  const pick = (e: Entry) => open(s, e)
+  const onKey = (e: KE<HTMLInputElement>) => {
+    if (e.key === 'Escape' && (q || shown)) { e.preventDefault(); e.stopPropagation(); setQ(''); setShown(false) }
+    else if (!list?.length) return
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(list.length - 1, a + 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(0, a - 1)) }
+    else if (e.key === 'Enter') { e.preventDefault(); const it = list[active]; if (it) { pick(it); if (ph) box.current?.blur() } }
+  }
+  const showSets = () => {
+    setQ('')
+    setShown(true)
+    if (ph) setUI({ settings: { ...s, sec: null } })
+    else requestAnimationFrame(() => box.current?.focus())
+  }
   const close = () => setUI({ settings: null })
   const X = <IB icon="x" label="Close settings" onClick={close} />
-  const nav = L.map(([n, ic]) => (
-    <div key={n} className={cx('st-ni', BREAKS.has(n) && 'brk')}>
-      <Row icon={ic} label={n} current={!ph && n === cur && !listing} end={ph ? <I n="right" c="s16" /> : undefined} onClick={() => { spot = null; setUI({ settings: { ...s, sec: n } }) }} />
+  const nav = (
+    <div className="st-nav">
+      {L.map(([n, ic], i) => (
+        <Row key={n} icon={ic} label={n} current={!ph && n === cur} className={cx(!space && i < L.length - 1 && groupOf(L[i + 1]![0]) !== groupOf(n) && 'st-brk')} end={ph ? <I n="right" c="s16" /> : undefined}
+          onClick={() => { spot = null; setUI({ settings: { ...s, sec: n } }) }} />
+      ))}
     </div>
-  ))
-  const filter = !space && (
-    <button type="button" className={cx('st-chg', changed && 'on')} aria-pressed={changed} onClick={() => setChanged((v) => !v)}>
-      <I n="filter" />Changed {s.repo ? 'in this project' : 'Everywhere'}
-    </button>
   )
-  const listed = listing && (
-    <Results list={found} active={active} onPick={pick} icons={icons}
-      empty={q.trim() ? <>No setting matches “{q.trim()}”.<button type="button" className="lk" onClick={() => setQ('')}>Clear search</button></> : <>Nothing is changed {s.repo ? 'in this project' : 'Everywhere'}: every value is Shepherdr’s default.</>} />
+  const listHead: ReactNode = !query && (
+    <div className="st-lh">
+      <span>{repoName ? `Set for ${repoName}` : 'Set Everywhere'}</span>
+      <button type="button" className="lk" onClick={() => setShown(false)}>Done</button>
+    </div>
   )
+  const side = list ? (
+    <>
+      {listHead}
+      {list.length
+        ? <Results list={list} active={active} icons={icons} onPick={pick} label={query ? 'Settings found' : repoName ? `Set for ${repoName}` : 'Set Everywhere'} />
+        : <div className="st-none" role="status">{query ? <>No setting matches “{query}”. <button type="button" className="lk" onClick={() => { setQ(''); box.current?.focus() }}>Clear search</button></> : 'Nothing is set here.'}</div>}
+    </>
+  ) : nav
   const page = cur && (
     <>
-      {!space && PARTS[cur] && <Scope snap={snap} />}
+      {!space && isPart(cur) && <Scope snap={snap} count={sets ? sets.length : null} onShow={showSets} />}
       <Section snap={snap} place={place} sec={cur} />
     </>
   )
+  const search = !space && <SearchBox q={q} setQ={(v) => { setQ(v); if (v) setShown(false) }} box={box} onKey={onKey} list={!!list} />
   if (ph)
     return (
-      <div className="win in st st-a" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="win in st" role="dialog" aria-modal="true" aria-label={title}>
         {cur ? (
           <>
             <div className="hd">
@@ -251,230 +258,28 @@ function WindowA({ snap }: { snap: Snapshot }) {
         ) : (
           <>
             <div className="hd">
-              <div className="ttl" style={{ paddingLeft: 12 }}><span className="t1">{title}</span></div>
+              <div className="ttl st-pt"><h2 className="t1">{title}</h2></div>
               {X}
             </div>
             <div className="nav">
-              {!space && <SearchBox q={q} setQ={setQ} box={box} onKey={onKey} />}
-              {filter}
-              {listed || nav}
+              {search}
+              {side}
             </div>
           </>
         )}
       </div>
     )
   return (
-    <div className="win in st st-a" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="win in st" role="dialog" aria-modal="true" aria-label={title}>
       <div className="nav">
-        <div className="lab st-t">{title}</div>
-        {!space && <SearchBox q={q} setQ={setQ} box={box} onKey={onKey} />}
-        {filter}
-        {listed || nav}
+        <h2 className="st-t">{title}</h2>
+        {search}
+        {side}
       </div>
       <div className="pg" ref={pg}>
         <span className="x">{X}</span>
         <h2 className="ptl">{cur}</h2>
         {page}
-      </div>
-    </div>
-  )
-}
-
-/* ---------- B · One bar on top, live results (VS Code's Settings editor) ---------- */
-
-/** a page's rows filtered in place: only the units whose label is in `keep` stay; the page's code still draws and
- *  writes every one of them (VS Code's search shows the real, editable rows) */
-function Filtered({ keep, children }: { keep: Set<string>; children: ReactNode }) {
-  const at = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const el = at.current
-    if (!el) return
-    const apply = () => {
-      const units = [...el.querySelectorAll('.srow')].map((r) => ({ r, unit: (r.closest('.kset') ?? r) as HTMLElement, on: keep.has(labelOf(r)) }))
-      for (const ch of [...el.children] as HTMLElement[]) ch.hidden = !units.some((u) => u.on && ch.contains(u.unit))
-      for (const u of units) u.unit.hidden = !u.on
-      let prev: HTMLElement | null = null
-      for (const u of units) { u.unit.classList.toggle('st-first', u.on && (!prev || prev.nextElementSibling !== u.unit)); if (u.on) prev = u.unit }
-    }
-    apply()
-    const mo = new MutationObserver(apply)
-    mo.observe(el, { childList: true, subtree: true })
-    return () => mo.disconnect()
-  })
-  return <div className="st-live" ref={at}>{children}</div>
-}
-
-function WindowB({ snap }: { snap: Snapshot }) {
-  const s = useUI((u) => u.settings)!
-  const ph = useUI((u) => u.phone)
-  const L = useSections(snap, false)
-  const cur = s.sec ?? (ph ? null : L[0]![0])
-  const [q, setQ] = useState('')
-  const [changed, setChanged] = useState(false)
-  const box = useRef<HTMLInputElement>(null)
-  const pg = useRef<HTMLDivElement>(null)
-  useFindKey(box)
-  useSpot(pg, cur)
-  const scopePlace = placeOfScope(s.repo)
-  const entries = useMemo(() => entriesOf(snap, L.map((x) => x[0]), !!s.repo), [snap, L, s.repo])
-  let found = q.trim() ? findSettings(q, entries) : entries
-  if (changed) { const ch = new Set(changedList(snap, entries, scopePlace).map((e) => e.k)); found = found.filter((e) => e.k && ch.has(e.k) && (PROJECT_SECTIONS.includes(e.sec) || !s.repo)) }
-  const listing = !!q.trim() || changed
-  const bySec = L.map(([n]) => [n, found.filter((e) => e.sec === n)] as const).filter(([, l]) => l.length)
-  const close = () => setUI({ settings: null })
-  const repo = s.repo ? snap.config?.repos?.find((r) => r.key === s.repo) : undefined
-  const pickRepo = () => openDialog((c) => <RepoPicker snap={snap} repos={snap.config?.repos ?? []} value={repo?.key ?? null} close={c} onPick={(key) => setUI({ settings: { ...s, repo: key } })} />, { wide: true, bare: true, label: 'Applies to' })
-  const bar = (
-    <div className="st-bar">
-      {!ph && <h2 className="st-bt">Settings</h2>}
-      <SearchBox q={q} setQ={setQ} box={box} label="Search every setting" wide />
-      <button type="button" className={cx('st-chg', changed && 'on')} aria-pressed={changed} onClick={() => setChanged((v) => !v)}><I n="filter" />Changed</button>
-      <span className="seg st-tabs" role="group" aria-label="Settings for">
-        <button type="button" aria-pressed={!repo} onClick={() => setUI({ settings: { ...s, repo: null } })}>Everywhere</button>
-        <button type="button" aria-pressed={!!repo} onClick={pickRepo}>{repo ? repo.name : 'A project'}<I n="down" c="s16" /></button>
-      </span>
-      {!ph && <IB icon="x" label="Close settings" onClick={close} />}
-    </div>
-  )
-  const live = listing && (
-    <div className="st-found">
-      {bySec.length ? bySec.map(([n, l]) => (
-        <section key={n} aria-label={n}>
-          <h2 className="st-sh">{n}</h2>
-          {PARTS[n] && repo && <p className="hint">For {repo.name}</p>}
-          <Filtered keep={new Set(l.map((e) => e.label))}><Section snap={snap} place="all" sec={n} /></Filtered>
-        </section>
-      )) : <div className="st-none" role="status">{q.trim() ? <>No setting matches “{q.trim()}”.</> : <>Nothing is changed here.</>}</div>}
-    </div>
-  )
-  const nav = L.map(([n, ic]) => {
-    const hits = listing ? found.filter((e) => e.sec === n).length : 0
-    return (
-      <div key={n} className={cx('st-ni', BREAKS.has(n) && 'brk')}>
-        <Row icon={ic} label={n} current={!ph && n === cur && !listing} className={cx(listing && !hits && 'st-dim')}
-          end={listing && hits ? <span className="cnt">{hits}</span> : ph ? <I n="right" c="s16" /> : undefined} onClick={() => { setQ(''); setChanged(false); spot = null; setUI({ settings: { ...s, sec: n } }) }} />
-      </div>
-    )
-  })
-  if (ph)
-    return (
-      <div className="win in st st-b" role="dialog" aria-modal="true" aria-label="Settings">
-        <div className="hd">
-          {cur && !listing ? <IB icon="back" label="Back" onClick={() => setUI({ settings: { ...s, sec: null } })} /> : null}
-          <div className="ttl" style={{ paddingLeft: cur && !listing ? 0 : 12 }}><span className="t1">{cur && !listing ? cur : 'Settings'}</span></div>
-          <IB icon="x" label="Close settings" onClick={close} />
-        </div>
-        {bar}
-        <div className="pg" ref={pg}>{live || (cur ? <Section snap={snap} place="all" sec={cur} /> : <div className="nav">{nav}</div>)}</div>
-      </div>
-    )
-  return (
-    <div className="win in st st-b" role="dialog" aria-modal="true" aria-label="Settings">
-      {bar}
-      <div className="nav">{nav}</div>
-      <div className="pg" ref={pg}>
-        {live || (cur && <><h2 className="ptl">{cur}</h2><Section snap={snap} place="all" sec={cur} /></>)}
-      </div>
-    </div>
-  )
-}
-
-/* ---------- C · How work runs (Codex's sketch: fewer sections, the project picker on top) ---------- */
-
-/** Codex's six sections, each one or more of today's pages */
-const C_SECTIONS: [string, IconName, string[]][] = [
-  ['How work runs', 'tasks', ['Tasks', 'Review', 'Merge and landing']],
-  ['Agents', 'agent', ['Agents and models']],
-  ['Notifications', 'bell', ['Notifications']],
-  ['Appearance and input', 'gear', ['General', 'Shortcuts', 'Voice']],
-  ['Automations and integrations', 'filter', ['Triage', 'Secrets']],
-  ['Machines and app', 'server', ['Machines', 'Usage', 'Channels', 'Plugins', 'Personal analytics', 'About']],
-]
-
-function WindowC({ snap }: { snap: Snapshot }) {
-  const s = useUI((u) => u.settings)!
-  const ph = useUI((u) => u.phone)
-  const L = useSections(snap, false)
-  const have = new Set(L.map((x) => x[0]))
-  const secs = C_SECTIONS.map(([n, ic, parts]) => [n, ic, parts.filter((p) => have.has(p))] as const).filter(([, , p]) => p.length)
-  const big = (fine: string) => secs.find(([, , p]) => p.includes(fine))?.[0] ?? fine
-  const cur = s.sec ? big(s.sec) : ph ? null : secs[0]![0]
-  const [q, setQ] = useState('')
-  const box = useRef<HTMLInputElement>(null)
-  const pg = useRef<HTMLDivElement>(null)
-  useFindKey(box)
-  useSpot(pg, s.sec)
-  const entries = useMemo(() => entriesOf(snap, L.map((x) => x[0]), !!s.repo).map((e) => ({ ...e, sec: big(e.sec), fine: e.sec })), [snap, L, s.repo])
-  const found = q.trim() ? findSettings(q, entries) : []
-  const icons = new Map(secs.map(([n, ic]) => [n, ic] as [string, IconName]))
-  const pick = (e: Entry & { fine?: string }) => { setQ(''); spot = e.label; setUI({ settings: { ...s, sec: e.fine ?? e.sec } }) }
-  const { active, onKey } = useActive(found, pick)
-  const repo = s.repo ? snap.config?.repos?.find((r) => r.key === s.repo) : undefined
-  const changedN = changedList(snap, entriesOf(snap, L.map((x) => x[0]), !!s.repo), placeOfScope(s.repo)).length
-  const close = () => setUI({ settings: null })
-  const page = (n: string) => {
-    const parts = secs.find(([x]) => x === n)?.[2] ?? []
-    return (
-      <>
-        {n === 'How work runs' && (
-          <>
-            <p className="hint st-sum">{changedN ? `${changedN} ${changedN === 1 ? 'setting differs' : 'settings differ'} from ${repo ? 'Everywhere' : 'Shepherdr’s defaults'} here.` : `Every value here is ${repo ? 'Everywhere’s' : 'Shepherdr’s default'}.`}</p>
-          </>
-        )}
-        {parts.map((p) => (
-          <section key={p} className="st-part" aria-label={p}>
-            {parts.length > 1 && <h2 className="st-sh">{p}</h2>}
-            <Section snap={snap} place="all" sec={p} />
-          </section>
-        ))}
-      </>
-    )
-  }
-  const nav = secs.map(([n, ic]) => <Row key={n} icon={ic} label={n} current={!ph && n === cur && !q} end={ph ? <I n="right" c="s16" /> : undefined} onClick={() => { spot = null; setUI({ settings: { ...s, sec: secs.find(([x]) => x === n)![2][0]! } }) }} />)
-  const head = (
-    <>
-      <SearchBox q={q} setQ={setQ} box={box} onKey={onKey} label="Search, e.g. “stop asking”" />
-      <div className="st-proj">
-        <button type="button" className="st-pj" onClick={() => openDialog((c) => <RepoPicker snap={snap} repos={snap.config?.repos ?? []} value={repo?.key ?? null} close={c} onPick={(key) => setUI({ settings: { ...s, repo: key } })} />, { wide: true, bare: true, label: 'Applies to' })}>
-          <I n={repo ? 'folder' : 'layers'} />
-          <span className="n"><span className="l1">{repo ? repo.name : 'Everywhere'}</span><span className="l2">{repo ? 'This project' : 'Every project'}</span></span>
-          <I n="down" c="s16" />
-        </button>
-      </div>
-    </>
-  )
-  const listed = q.trim() && <Results list={found} active={active} onPick={pick} icons={icons} empty={<>No setting matches “{q.trim()}”.</>} />
-  if (ph)
-    return (
-      <div className="win in st st-c" role="dialog" aria-modal="true" aria-label="Settings">
-        {cur ? (
-          <>
-            <div className="hd">
-              <IB icon="back" label="Back" onClick={() => setUI({ settings: { ...s, sec: null } })} />
-              <div className="ttl"><span className="t1">{cur}</span></div>
-              <IB icon="x" label="Close settings" onClick={close} />
-            </div>
-            <div className="pg" ref={pg}>{page(cur)}</div>
-          </>
-        ) : (
-          <>
-            <div className="hd"><div className="ttl" style={{ paddingLeft: 12 }}><span className="t1">Settings</span></div><IB icon="x" label="Close settings" onClick={close} /></div>
-            <div className="nav">{head}{listed || nav}</div>
-          </>
-        )}
-      </div>
-    )
-  return (
-    <div className="win in st st-c" role="dialog" aria-modal="true" aria-label="Settings">
-      <div className="nav">
-        <div className="lab st-t">Settings</div>
-        {head}
-        {listed || nav}
-      </div>
-      <div className="pg" ref={pg}>
-        <span className="x"><IB icon="x" label="Close settings" onClick={close} /></span>
-        <h2 className="ptl">{cur}</h2>
-        {cur && page(cur)}
       </div>
     </div>
   )

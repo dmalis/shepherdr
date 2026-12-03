@@ -2,7 +2,7 @@
 // lets the Assistant decide (Approvals: Auto) and merges when checks pass; shop has its own review (two reviewers, two
 // rounds, Blockers), merge and landing rules; blog its own Ban risk and vision changes; notes its own Proof and Build to
 // last. Every row says where its value comes from (layer 3c's sources, as rebuild.effective_settings on gives them),
-// so Changed only has something to keep, and Insiders runs beside Stable (Channels' rows).
+// so the scope's line has something to count, and Insiders runs beside Stable (Channels' rows).
 import type { Config, LevelConfig, Snapshot } from '../shared/types.ts'
 
 /** each row id the window shows a source for */
@@ -22,7 +22,6 @@ export function settingsDay(s: Snapshot): Snapshot {
   const repos = (c.repos ?? []).map((r) => ({ ...r, decides: r.own.includes('decides') ? r.decides : all.decides, merge: r.own.includes('merge') ? r.merge : all.merge, dailyNote: all.dailyNote, from: fromOf(r.own, 'project') }))
   return {
     ...s,
-    settingsProto: true,
     stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default' },
     config: { ...c, all, spaces, repos },
   }

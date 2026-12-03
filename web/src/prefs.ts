@@ -112,7 +112,7 @@ const subscribe = (l: () => void) => {
   listeners.add(l)
   return () => void listeners.delete(l)
 }
-export const usePrefs = () => useSyncExternalStore(subscribe, () => prefs)
+export const usePrefs = () => useSyncExternalStore(subscribe, () => prefs, () => prefs)
 export const getPrefs = () => prefs
 
 /**
@@ -144,4 +144,4 @@ export function widthUpTo(px: number): Pick<MediaQueryList, 'matches'> & { addEv
   })
   return { get matches() { return mq.matches }, addEventListener: (_type, f) => void fns.add(f) }
 }
-export const useDark = () => useSyncExternalStore(subscribe, isDark)
+export const useDark = () => useSyncExternalStore(subscribe, isDark, isDark)

@@ -1,7 +1,13 @@
 // Settings' search (dmalis/shepherdr#995): what a query finds, in what order, and that every indexed row is really on
 // its section's page.
 import { expect, test } from 'bun:test'
-import { findSettings, INDEX, scoreOf, type Entry } from './settings-index.ts'
+import { renderToStaticMarkup } from 'react-dom/server'
+import type { Snapshot } from '@shared/types.ts'
+import { snapshot } from '../demo/data.ts'
+import { getState, setUI, type Registry, type SettingsSection } from './kernel.ts'
+import { warmLater } from './later.tsx'
+import { Section } from './settings.tsx'
+import { findSettings, INDEX, isPart, scoreOf, type Entry } from './settings-index.ts'
 
 const labels = (q: string, entries: Entry[] = INDEX) => findSettings(q, entries).map((e) => `${e.sec} › ${e.label}`)
 
@@ -34,4 +40,60 @@ test('nothing typed finds nothing', () => {
 
 test('a row on two pages is a result on each, never twice on one', () => {
   expect(labels('late after')).toEqual(['Notifications › Late after', 'Tasks › Late after'])
+})
+
+// The index points at rows by their label: a row renamed or moved to another page fails here, never in the person's
+// search. Every section is drawn as the window draws it, on the demo's Settings day, Everywhere's and shop's.
+const text = (html: string) => html.replace(/<wbr\/?>/g, '').replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;|&#x2019;/g, '’').replace(/&amp;/g, '&').replace(/\s+/g, ' ')
+const same = (s: string) => s.replace(/'/g, '’')
+
+test('every indexed row is on its section’s page, at the scope it is indexed for', async () => {
+  const snap = snapshot('settings') as Snapshot
+  Object.assign(getState(), { snap })
+  // the pages' parts that come later (laterView), here before the pages are drawn
+  warmLater([], 0)
+  await new Promise((r) => setTimeout(r, 1500))
+  const shop = snap.config!.repos!.find((r) => r.name === 'shop')!.key
+  const draw = (sec: string, repo: string | null) => {
+    setUI({ settings: { scope: 'all', sec, repo } })
+    return text(renderToStaticMarkup(<Section snap={snap} place="all" sec={sec} />))
+  }
+  const missing: string[] = []
+  // a result that is the page itself only opens it; a row this device never shows is no result
+  for (const e of INDEX.filter((e) => e.label !== e.sec && (!e.shown || e.shown()))) {
+    const at = e.project ? [shop] : e.everywhere || !isPart(e.sec) ? [null] : [null, shop]
+    for (const repo of at) {
+      const page = same(draw(e.sec, repo))
+      // a row its switch hides is found by that switch (Review's rows while review is off)
+      if (!page.includes(same(e.label)) && !(e.under && page.includes(same(e.under)))) missing.push(`${e.sec} › ${e.label}${repo ? ' (shop)' : ''}`)
+    }
+  }
+  expect(missing).toEqual([])
+  setUI({ settings: null })
+  Object.assign(getState(), { snap: null })
+})
+
+test('every row a plugin page names for search is on that page, Everywhere’s or a project’s', async () => {
+  const pages: SettingsSection[] = []
+  // each plugin's setup, into a registry that keeps only its settings pages
+  const reg = new Proxy({ settings: pages }, { get: (t, k) => (k === 'settings' ? t.settings : []) }) as unknown as Registry
+  for (const name of ['triage', 'shortcuts', 'voice', 'analytics']) (await import(`../plugins/${name}/client.tsx`)).default.setup(reg)
+  const snap = snapshot('triage') as Snapshot
+  Object.assign(getState(), { snap })
+  warmLater([], 0)
+  await new Promise((r) => setTimeout(r, 1500))
+  const shop = snap.config!.repos!.find((r) => r.name === 'shop')!.key
+  const missing: string[] = []
+  expect(pages.map((p) => p.name)).toEqual(['Triage', 'Shortcuts', 'Voice', 'Personal analytics'])
+  for (const p of pages) {
+    expect(p.rows?.length).toBeGreaterThan(0)
+    const drawn = [null, shop].map((repo) => {
+      setUI({ settings: { scope: 'all', sec: p.name, repo } })
+      return same(text(renderToStaticMarkup(<p.View place="all" />)))
+    }).join(' ')
+    for (const r of p.rows ?? []) if (!drawn.includes(same(r))) missing.push(`${p.name} › ${r}`)
+  }
+  expect(missing).toEqual([])
+  setUI({ settings: null })
+  Object.assign(getState(), { snap: null })
 })

@@ -243,7 +243,7 @@ export function triageCards(snap: Snapshot, thread: { place: string; task?: unkn
 export default definePlugin({
   name: 'triage',
   setup(reg) {
-    reg.settings.push({ name: PAGE, icon: 'filter', order: 35, scope: 'all', View: TriageSettings })
+    reg.settings.push({ name: PAGE, icon: 'filter', order: 35, scope: 'all', View: TriageSettings, rows: ['Triage', 'Fix from', 'Fixes a day', 'Ask me before merging its fixes', 'Schedule'] })
     reg.chatCards.push({ order: 40, cards: triageCards })
   },
 })

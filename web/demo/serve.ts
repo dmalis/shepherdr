@@ -36,7 +36,7 @@
 // the same with #shop's Shepherdr stopped, so it is yours.
 // `?case=saves` (dmalis/shepherdr#599): the warnings line names a save of the person's settings the service couldn't
 // make, and when they were last saved.
-// `?case=settings` (dmalis/shepherdr#995): Settings' day, every row with its source, and the prototype's bar.
+// `?case=settings` (dmalis/shepherdr#995): Settings' day, every row with its source, shop, blog and notes with their own.
 // `?case=slowfiles` makes Files answer after 4 s (loading); #notes' folder is empty and #blog's can't be read (UI 18).
 // `?case=design` (dmalis/shepherdr#996) is the design pass's gallery of directions for the chat, tasks and cards, still
 // prototypes drawn with the app's tokens, not the app; `&d=<scene>` opens one (design/serve.ts, docs/specs/ui-rebuild.md).

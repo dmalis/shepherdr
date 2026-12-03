@@ -1548,8 +1548,6 @@ export interface Snapshot {
   off?: string[]
   /** a source like demo marks its data as fictional */
   demo?: boolean
-  /** dmalis/shepherdr#995: the demo's ?case=settings, Settings' prototype bar (three directions to compare) */
-  settingsProto?: boolean
   /** dmalis/shepherdr#848: the channel this Shepherdr is, when it isn't Stable ("Insiders"): its chip and About row */
   channel?: { name: string; label: string }
   /** dmalis/shepherdr#848 phase 2: Moving Stable up's two gates and their sources, on Stable with Insiders beside it:

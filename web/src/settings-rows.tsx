@@ -5,9 +5,9 @@ import type { ReactNode } from 'react'
 import type { IconName } from './icons.ts'
 import { cx } from './ui.tsx'
 
-/** dmalis/shepherdr#995: how work goes first after this device's own (Tasks, Review, Merge and landing share a
- *  project's scope), then what Shepherdr runs on; a plugin's own sections go before About */
-export const ALL: [string, IconName][] = [['General', 'gear'], ['Notifications', 'bell'], ['Tasks', 'tasks'], ['Review', 'checks'], ['Merge and landing', 'merged'], ['Agents and models', 'agent'], ['Secrets', 'key'], ['Machines', 'server'], ['Usage', 'gauge'], ['Plugins', 'plug'], ['About', 'info']]
+/** dmalis/shepherdr#995: how work goes first (Tasks, Review, Merge and landing share a project's scope; Settings opens
+ *  on Tasks), then this device and you, then what Shepherdr runs on; a plugin's own sections go before About */
+export const ALL: [string, IconName][] = [['Tasks', 'tasks'], ['Review', 'checks'], ['Merge and landing', 'merged'], ['Agents and models', 'agent'], ['General', 'gear'], ['Notifications', 'bell'], ['Secrets', 'key'], ['Machines', 'server'], ['Usage', 'gauge'], ['Plugins', 'plug'], ['About', 'info']]
 
 /** a settings row: a label and a control */
 export function SRow({ label, wrap, children }: { label: ReactNode; wrap?: boolean; children?: ReactNode }) {

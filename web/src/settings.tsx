@@ -34,7 +34,8 @@ import { IconButton } from './space-icon.tsx'
 import { Btn, I, IB, Meter, Row, Tgl } from './ui.tsx'
 import { ALL, SRow } from './settings-rows.tsx'
 import { Own } from './settings-source.tsx'
-import { AppliesTo, repoMachine, tilde } from './applies-to.tsx'
+import { repoMachine, tilde } from './applies-to.tsx'
+import { isPart, type Part } from './settings-index.ts'
 import { AgentRow } from './agent-rows.tsx'
 import { CodexTrustRow } from './codex-trust-row.tsx'
 
@@ -149,9 +150,6 @@ export const nothingWords = (merge: LevelConfig['merge']) =>
 // fork #576: built in, never a setting: a failed hand-in's old merge queue entry comes out before the next queue or merge
 export const QUEUE_OUT_WORDS = "If a failed hand-in couldn't take its pull request out of GitHub's merge queue, it comes out before it's queued again."
 
-/** dmalis/shepherdr#995: the three pages that set how work goes, each a part of a task's life (TaskRows) */
-export type Part = 'tasks' | 'review' | 'landing'
-export const PARTS: Record<string, Part> = { Tasks: 'tasks', Review: 'review', 'Merge and landing': 'landing' }
 
 /** Tasks, Review or Merge and landing: Everywhere's or one project's (ui.settings.repo, the scope the window shows at
  *  their top). A space's own window lists the repos its tasks work in instead (SHEP-335). */
@@ -162,7 +160,7 @@ function ProjectPage({ snap, place, part }: { snap: Snapshot; place: string; par
   return (
     <>
       {/* dmalis/shepherdr#602: each value its tasks get, its source and timing, read only */}
-      {repo && part === 'tasks' && <AppliesRowButton repo={repo} />}
+      {repo && part === 'Tasks' && <AppliesRowButton repo={repo} />}
       <TaskRows snap={snap} place={repo ? `repo:${repo.key}` : 'all'} part={part} />
     </>
   )
@@ -187,7 +185,10 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
           {read.stale.since ? `Settings last read at ${new Date(read.stale.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${read.stale.why}` : `Settings couldn’t be read: ${read.stale.why}`}
         </p>
       )}
-      {part === 'tasks' && <>
+      {part === 'Tasks' && <>
+      {/* fork #551, dmalis/shepherdr#603: who answers a task's questions, you or your Assistant: first on Settings, the
+          switch that decides how much reaches you (#995) */}
+      <DecidesRow place={place} lv={lv} own={own} />
       {title('starting')}
       <Agents snap={snap} place={place} only={['Tasks']} />
       <StartRows place={place} lv={lv} own={own} />
@@ -195,8 +196,6 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
       <VisionRow snap={snap} place={place} lv={lv} own={own} />
 
       {title('working')}
-      {/* fork #551: who answers a task's questions, you or Shepherdr */}
-      <DecidesRow place={place} lv={lv} own={own} />
       <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /><small>Each task shows real proof of its work in one artifact, linked from Accept.</small></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
       {/* fork #794: advice, so its hint says Shepherdr doesn't check it (as the start notes') */}
       <SRow label={<>{BUILD_TO_LAST_LABEL}<Own place={place} own={own(BUILD_TO_LAST_KEY)} k={BUILD_TO_LAST_KEY} /><small>{BUILD_TO_LAST_HINT} {BUILD_TO_LAST_ADVICE}</small></>}>
@@ -204,8 +203,8 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
       </SRow>
       </>}
 
-      {part === 'review' && <>
-      {title('review')}
+      {/* #995: Review and Merge and landing are their own pages: the page's title is the group's */}
+      {part === 'Review' && <>
       <SRow label={<>{REVIEWERS_LABEL}<Own place={place} own={own('review') || own('reviewBoth')} k={REVIEWERS_KEY} /><small>{REVIEWERS_HINT[rv]}</small></>} wrap>
         <Seg label={REVIEWERS_LABEL} values={REVIEWERS.map((r) => r[1])} value={reviewersWords(rv)} onChange={(v) => void set(place, REVIEWERS_KEY, REVIEWERS.find((r) => r[1] === v)![0])} />
       </SRow>
@@ -213,8 +212,7 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
       <ReviewRows place={place} lv={lv} own={own} />
       </>}
 
-      {part === 'landing' && <>
-      {title('landing')}
+      {part === 'Merge and landing' && <>
       <SRow label={<>Merge<Source place={place} own={own('merge')} other={!!lv.mergeSet} k="merge" /><small>{lv.merge === 'now' ? MERGE_OLD_NOW : MERGE_HINT[merge]} {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
         <Seg label="Merge" values={MERGE_CHOICES.map((m) => m[1])} value={MERGE_CHOICES.find((m) => m[0] === merge)![1]}
           onChange={(v) => { const to = MERGE_CHOICES.find((m) => m[1] === v)![0]; if (to !== lv.merge || (repo && !own('merge'))) void set(place, 'merge', to) }} />
@@ -227,7 +225,7 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
       <VisionChangesHere snap={snap} place={place} lv={lv} own={own} />
       </>}
 
-      {part === 'tasks' && <>
+      {part === 'Tasks' && <>
       {title('telling')}
       <SRow label={<>{DAILY_NOTE_LABEL}<Own place={place} own={own(DAILY_NOTE_KEY)} k={DAILY_NOTE_KEY} /><small>{DAILY_NOTE_HINT}</small></>}>
         <Tgl label={DAILY_NOTE_LABEL} on={lv.dailyNote !== false} onChange={(v) => void set(place, DAILY_NOTE_KEY, v)} />
@@ -539,7 +537,7 @@ export function Section({ snap, place, sec }: { snap: Snapshot; place: string; s
   if (sec === 'Space') return <><IconRow snap={snap} id={place} /><SpaceAlertsRow snap={snap} place={place} /></>
   // a space's Agents: its own Assistant only (its tasks' agents are its repos', SHEP-335)
   if (sec === 'Agents' || sec === 'Agents and models') return <Agents snap={snap} place={place} only={place === 'all' ? undefined : ['Chats']} />
-  if (PARTS[sec]) return <ProjectPage snap={snap} place={place} part={PARTS[sec]!} />
+  if (isPart(sec)) return <ProjectPage snap={snap} place={place} part={sec} />
   if (sec === 'Secrets') return <Secrets snap={snap} place={place} />
   if (sec === 'Machines') return <Machines snap={snap} />
   if (sec === 'Usage') return <Usage snap={snap} />

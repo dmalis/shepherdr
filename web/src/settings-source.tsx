@@ -65,6 +65,9 @@ export function Own({ place, own, k }: { place: string; own: boolean; k: string 
         </>
       ) : older ? (
         'From this machine’s older setting'
+      ) : place.startsWith('repo:') ? (
+        // dmalis/shepherdr#995: a project's level above is Everywhere (Applies to's word); a space's, the Everything space's
+        'Same as Everywhere'
       ) : (
         'Same as Everything'
       )}

@@ -33,11 +33,12 @@ test('Settings › Tasks keeps its Applies to picker, now shared with Settings �
   const snap = snapshot('normal') as Snapshot
   Object.assign(getState(), { snap })
   setUI({ settings: { scope: 'all', sec: 'Tasks', repo: null } })
-  const settings = src('../../src/settings.tsx')
-  expect(settings).toContain("import { AppliesTo, repoMachine, tilde } from './applies-to.tsx'")
+  // #995: the window holds it, over Tasks, Review and Merge and landing alike
+  const settings = src('../../src/settings-window.tsx')
+  expect(settings).toContain("import { AppliesTo } from './applies-to.tsx'")
   expect(settings).toContain('<AppliesTo snap={snap} repo={repo} />')
   expect(settings).not.toContain('function RepoPicker')
-  expect(text(renderToStaticMarkup(<AppliesTo snap={snap} repo={undefined} />))).toContain('Applies to Everything')
+  expect(text(renderToStaticMarkup(<AppliesTo snap={snap} repo={undefined} />))).toContain('Applies to Everywhere')
   const shop = snap.config!.repos!.find((r) => r.key === SHOP)!
   expect(renderToStaticMarkup(<AppliesTo snap={snap} repo={shop} />)).toContain('aria-label="Applies to shop. Change"')
   // every repo on Tasks' picker, each machine's under its name; Triage's lists only this machine's
@@ -52,12 +53,12 @@ test('Settings › Triage: Everything sets the shared keys, a repo its level and
   const snap = snapshot('triage') as Snapshot
   const all = page(snap, null)
   expect(all).toContain('Each repo is switched on by itself')
-  expect(all).not.toContain('Same as Everything')
+  expect(all).not.toContain('Same as Everywhere')
   for (const w of ['Fix from', 'Fixes a day', 'Ask me before merging its fixes']) expect(all).toContain(w)
   const shop = page(snap, SHOP)
   expect(shop).toContain('Score only')
   expect(shop).not.toContain('Set here · Reset') // the level is the repo's own: Off is its reset
-  expect(shop).toContain('Same as Everything')
+  expect(shop).toContain('Same as Everywhere')
   expect(shop).toContain('in example/shop')
   expect(shop).toContain('Checks every hour, next in 24 min.')
   expect(shop).toContain('Pause')

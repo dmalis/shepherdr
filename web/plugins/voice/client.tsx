@@ -239,7 +239,7 @@ export default definePlugin({
       { id: 'voice.dictate', title: 'Dictate', area: 'Voice', icon: 'mic', keys: ['Mod+Shift+Space'], words: 'speech microphone voice typing', when: () => !!boxPart('[data-slot=mic]'), run: () => { const m = boxPart('[data-slot=mic]'); if (!m) return; const box = m.closest('.cbox')?.querySelector('textarea'); box?.focus(); m.click() } },
     )
     reg.overlays.push(CallWhere)
-    reg.settings.push({ name: VOICE_PAGE, icon: 'mic', order: 80, scope: 'all', View: VoiceSettings })
+    reg.settings.push({ name: VOICE_PAGE, icon: 'mic', order: 80, scope: 'all', View: VoiceSettings, rows: ['ElevenLabs key'] })
     reg.views.boxEnd = BoxEnd
     reg.voiceWake = () => !getState().ui.call && toggleCall()
     // opened from the home screen's "Talk" shortcut (?voice=1): straight into a call

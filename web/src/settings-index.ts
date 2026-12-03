@@ -1,10 +1,11 @@
 // Settings' search (dmalis/shepherdr#995, docs/specs/layers/17b-settings-in-sections.md): one index of every row the
 // window shows, by the label on screen, the section it is on and the words people look for it by. It reads nothing and
 // writes nothing: a result only opens its section and points at the row, whose own code reads and writes its value.
-// A declared setting's label is the declaration's (web/shared/settings-schema.json), so a row and its result never
+// A declared setting's label is the declaration's (read through web/shared/settings-schema.ts), so a row and its result never
 // say two names; settings-index.test.tsx renders every section and fails on a label that isn't on its page.
 // Comes with Settings (later.tsx), never on the first screen.
-import SCHEMA from '../shared/settings-schema.json'
+import { declaredRow } from '../shared/settings-schema.ts'
+import { canKeepAwake } from './awake.ts'
 
 /** one row of the window: its label as shown, its section, and what else finds it */
 export interface Entry {
@@ -18,17 +19,26 @@ export interface Entry {
   project?: true
   /** only on Everywhere's page */
   everywhere?: true
+  /** the row that shows this one: while it is off, a result rings that row instead (macOS points at the switch) */
+  under?: string
+  /** whether this device shows the row at all; a row it never shows is no result */
+  shown?: () => boolean
 }
 
 const declared = (key: string) => {
-  const row = SCHEMA.settings.find((r) => r.key === key)
+  const row = declaredRow(key)
   if (!row) throw new Error(`settings-index: ${key} isn't declared`)
   return row.label
 }
 const d = (key: string, sec: string, more: Omit<Entry, 'label' | 'sec'> = {}): Entry => ({ label: declared(key), sec, ...more })
 
-/** The sections that hold how work goes, Everywhere or one project: they share the scope at their top. */
-export const PROJECT_SECTIONS = ['Tasks', 'Review', 'Merge and landing']
+const REVIEWERS = declaredRow('reviewer.agents')!.label
+
+/** The sections that hold how work goes, Everywhere or one project: they share the scope at their top. Each is a part
+ *  of a task's life, today's Tasks page cut at its group titles (settings.tsx TaskRows). */
+export const PROJECT_SECTIONS = ['Tasks', 'Review', 'Merge and landing'] as const
+export type Part = (typeof PROJECT_SECTIONS)[number]
+export const isPart = (sec: string | null): sec is Part => (PROJECT_SECTIONS as readonly (string | null)[]).includes(sec)
 
 /** Every built-in row, in each section's order. A plugin's own section adds its rows (SettingsSection.rows). */
 export const INDEX: Entry[] = [
@@ -40,7 +50,7 @@ export const INDEX: Entry[] = [
   { label: 'Sides', sec: 'General', words: 'left right chat pane layout' },
   { label: 'Motion', sec: 'General', words: 'animation reduced reduce' },
   { label: 'Haptics and sounds', sec: 'General', words: 'vibration vibrate sound tick' },
-  { label: 'Keep the screen on', sec: 'General', words: 'awake sleep lock display' },
+  { label: 'Keep the screen on', sec: 'General', words: 'awake sleep lock display', shown: canKeepAwake },
   { label: 'Icon', sec: 'General', words: 'emoji everything' },
   // Notifications
   { label: 'Alerts on this device', sec: 'Notifications', words: 'push notify notification buzz phone' },
@@ -59,11 +69,12 @@ export const INDEX: Entry[] = [
   d('tasks.daily_note', 'Tasks', { words: 'summary digest morning landed', k: 'daily_note' }),
   { label: 'Late after', sec: 'Tasks', words: 'wait waiting stall minutes', k: 'ask_after', project: true },
   // Review
+  // the rest of Review shows while review is on: Reviewers is its switch
   d('reviewer.agents', 'Review', { words: 'review second agent codex claude off two', k: 'reviewers' }),
-  { label: 'Reviewer agent', sec: 'Review', words: 'model effort reviews run on', k: 'agents.Reviews' },
-  d('tasks.review_rounds', 'Review', { words: 'rounds how many', k: 'review_rounds' }),
-  d('tasks.must_fix', 'Review', { words: 'blocker major minor findings', k: 'must_fix' }),
-  d('tasks.review_not_green', 'Review', { words: 'green red merge anyway ask', k: 'review_not_green' }),
+  { label: 'Reviewer agent', sec: 'Review', words: 'model effort reviews run on', k: 'agents.Reviews', under: REVIEWERS },
+  d('tasks.review_rounds', 'Review', { words: 'rounds how many', k: 'review_rounds', under: REVIEWERS }),
+  d('tasks.must_fix', 'Review', { words: 'blocker major minor findings', k: 'must_fix', under: REVIEWERS }),
+  d('tasks.review_not_green', 'Review', { words: 'green red merge anyway ask', k: 'review_not_green', under: REVIEWERS }),
   // Merge and landing
   d('tasks.merge', 'Merge and landing', { words: 'land landing auto checks pass accept', k: 'merge' }),
   d('tasks.main_breaks', 'Merge and landing', { words: 'red ci failing hold', k: 'main_breaks' }),

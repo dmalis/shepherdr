@@ -139,6 +139,54 @@ The scope is the sidebar's first control, as Slack's workspace and Linear's team
 overview: every project section as one row of its few key values, changed ones marked, each opening its page. Phone:
 the root list carries the scope on top and each section's key value on the right, as iOS shows Wi-Fi's network.
 
-## The pick
+## What the prototypes showed
 
-(After the screenshots.)
+Each direction was built on the real window and its real rows (commit "Settings prototype, three directions") and
+shot at 390 px and 1280 px, light and dark: its Review page, a search for "merge", shop's Review, and Changed.
+
+- **A works on both sizes with nothing new to learn.** The sidebar's results list is short and scannable ("Merge ·
+  Merge and landing"), the page beside it stays still while you type, and on a phone it is iOS Settings exactly. Its
+  one confusion: a Changed chip in the sidebar follows the project pages' scope even while General is open.
+- **B's live rows are long.** Each row brings its two or three lines of small print, so "merge" fills two screens; a
+  row that hides itself (Review's rows while review is off) leaves an empty title; and the rows are hidden by
+  matching their labels on the page, which breaks quietly when a row changes. The bar takes three lines on a phone
+  before any setting, and its Everywhere / project tabs show on General, where they mean nothing.
+- **C brings the long sheet back.** "How work runs" is today's Tasks page and more, the complaint this layer answers.
+  Its project picker on top of the sidebar is the best place for the scope on a desktop, but on a phone it sits on the
+  first list only and is gone once a page is open. Its summary line ("8 settings differ from Everywhere here") is the
+  clearest way to see what a project changed.
+
+## The pick: A, with C's summary
+
+**A**, for its search and its phone layout, which are the industry's own (macOS System Settings, iOS Settings), and for
+pages short enough to read without scrolling. From C it takes the line that says what this scope changed, which
+replaces A's Changed chip: the line sits under the scope, where its scope is plain, and its Show opens the list in the
+sidebar. From B nothing ships; a live, editable result list waits until every row's help is one line (below).
+
+### What it is now
+
+- **The sidebar** (232 px): Settings, the search field, then the sections in groups with a gap between them: how work
+  goes (Tasks, Review, Merge and landing, Agents and models), this device and you (General, Notifications), what
+  Shepherdr runs on (Secrets, Machines, Usage, Channels), plugins (Plugins, then each plugin's own) and About.
+- **Settings opens on Tasks**, whose first row is Approvals (#603), then the preset (17a), so the two switches that
+  decide how much reaches the developer are the first thing they see.
+- **Search:** typing turns the sidebar into the results; the first is lit, the arrow keys move, Enter opens. The page
+  scrolls the row to the middle and rings it for two seconds (a fade only), and focus moves to its control. Esc
+  empties the field, a second Esc closes Settings. Cmd/Ctrl K or F focuses it from anywhere in Settings.
+- **The scope** sits at the top of Tasks, Review and Merge and landing: Applies to, Everywhere or a project. Under it,
+  one line: "3 set here" or "Nothing set here: every value is Everywhere's", with Show, which lists those rows in the
+  sidebar, each opening as a search result does. Without the sources' read (`rebuild.effective_settings` off),
+  Everywhere's line says it can't tell, rather than guess.
+- **The pages** are today's rows, unchanged. Review and Merge and landing lose their one group title, which only
+  repeated the page's.
+- **The phone:** the list with the search over it; a result or a section pushes its page in, with Back.
+
+### Cut from this pull request, named on #995
+
+- **One line of help per row.** Most rows carry two to four sentences (Merge has five). Shortening them touches every
+  row's own file and 17a's; it is its own pull request, and B's live results can follow it.
+- **Advanced:** the declared settings that have no row yet (branch names, worktree folder, flags, archive after). They
+  need rows, so they belong with layer 17's writer.
+- **The app's own search** (Cmd/Ctrl K outside Settings) finding single settings, not only pages: the index would
+  have to move into the first screen's budget.
+- **A space's own Settings** (Space, Agents, Tasks, Secrets) keeps its four pages, without search.
