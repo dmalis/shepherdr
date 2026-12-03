@@ -1603,7 +1603,7 @@ export interface PersonAsk {
 
 /** #928: the project setting a request names, as its Settings row says it */
 export interface SettingAsk {
-  /** its declared key (web/shared/settings-schema.json), "tasks.review_rounds" */
+  /** its declared key, "tasks.review_rounds" */
   key: string
   /** its Settings row's label, "Review rounds" */
   label: string

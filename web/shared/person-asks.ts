@@ -34,13 +34,14 @@ export const askingPlaces = (snap: Snap) => new Set(listed(snap).map((a) => a.pl
 // next.ts setConfig, the same as Settings › Tasks), then their answer; Keep is their answer alone. The service reads the
 // list's saved request into the snapshot's words (service/person-asks.ts settingAskOf): no settings declaration here,
 // which would ride on the first screen.
-/** the Settings page's own Merge values (LevelConfig.merge) for the settings file's (service/next.ts MERGE_BACK, read back) */
-const MERGE_PAGE: Record<string, string> = { decides: 'decides', ask: 'done', checks: 'checks', auto: 'now' }
+/** the config action's own value where the page's differs from the settings file's: Merge's (LevelConfig.merge, service/
+ *  next.ts MERGE_BACK read back) */
+const PAGE_VALUE: Record<string, Record<string, string>> = { merge: { decides: 'decides', ask: 'done', checks: 'checks', auto: 'now' } }
 
 /** the card's Set: Settings' own write of the recommended value, for that project (Settings › Tasks › <repo>) */
 export function settingAct(s: SettingAsk): { type: 'config'; place: string; key: string; value: unknown } {
   const key = s.key.replace(/^tasks\./, '')
-  return { type: 'config', place: `repo:${s.repo}`, key, value: key === 'merge' ? MERGE_PAGE[String(s.value)] ?? s.value : s.value }
+  return { type: 'config', place: `repo:${s.repo}`, key, value: PAGE_VALUE[key]?.[String(s.value)] ?? s.value }
 }
 
 /** the words each answer sends its Assistant */
