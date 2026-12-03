@@ -3,7 +3,7 @@
 import os
 import re
 
-from . import brief_rounds, sandbox, triage_fix, urgent
+from . import brief_rounds, launch_claim, sandbox, triage_fix, urgent
 from .agent_state import back_to_work
 from .agents import agent_running, clear_stopped, detail, live_agents, STATUSES
 from .archive import unarchive
@@ -306,14 +306,19 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
         s.dirty = True
         raise Held(why)
     from .launch_gate import Refused
+    # layer 5 (#844, 3d's must-keep): the task, its worktree and this launch's claim saved and confirmed before its
+    # worker starts; a save that fails raises here, and nothing starts (launch_claim.py)
+    launch_claim.claim(s, t)
     try:
         # dmalis/shepherdr#754: the gate reads the stop again inside launch(), after the brief is written
         text = brief(s, t, parent, space, argv)
         _conversation(s, t, space, text)   # layer 10d: its conversation recorded before its agent gets the brief
         a = launch(s, t, argv, space, text, parent=parent, setup=setup, by=by, pressed=pressed)
+        launch_claim.done(t)
         _conversation(s, t, space, text, a)
         return a
     except Refused as e:
+        launch_claim.done(t)
         said = {k: t[k] for k in ("attention", "attention_at") if k in t}
         put_back(t, before)
         if plan:
@@ -324,6 +329,9 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
         held = Held(str(e))
         held.save_store = True  # a command's store keeps the refusal on its row (Store.__exit__)
         raise held
+    except Exception:
+        launch_claim.undo(s, t, before)   # nothing started: the task as it was, its new worktree kept
+        raise
 
 
 def tilde(p):
@@ -392,8 +400,14 @@ def start_in(s, t, args, first=False):
     add's, which keeps the tasks it comes after, never going past them). Returns told()'s (v, reason, a, anyway,
     argv, space); refusals raise before anything is begun."""
     live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
+    # layer 5 (#844): a start whose save was lost after its launch: the worker it claimed is recorded, or its claim
+    # dropped and this start goes on in the saved worktree (launch_claim.py)
+    if launch_claim.adopt(t, live):
+        s.dirty = True
     if live:
-        raise Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
+        e = Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
+        e.save_store = s.dirty   # an adopted worker stays recorded
+        raise e
     if t["state"] == "done":
         raise Fail(f"{s.name(t)} is done. Reopen it first.")
     unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)
