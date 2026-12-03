@@ -77,7 +77,11 @@ What a row, a card or a header shows. Leave out what doesn't help the person dec
   alert's kind first), then where it works. How long it has waited (or since it finished) at the end. Where it works
   names the machine only where it tells two apart (a project or a space of the same name on another machine). The
   agent's model, the branch and the pull request belong in the task's header and thread, never in a row
-  (`web/plugins/tasks/rows.test.tsx`).
+  (`web/plugins/tasks/rows.test.tsx`). Target ([ui-rebuild.md](specs/ui-rebuild.md), slice 4): the list groups rows by
+  who acts (Needs you, Working with what is with Shepherdr, Up next, Done today), a row is one line with a mouse and
+  two on a phone, its second line never repeats its state under its mark, and where it works comes after the name.
+- **A space's header:** Target (ui-rebuild.md, slice 3): its second line says what is underway ("2 working · 1
+  next") and opens Tasks; the model is the box's agent picker's alone.
 - **A task's header:** the name, then the status in words, then its pull request and the agent. A status beats a
   model: when the line runs short, the model leaves first, then the pull request, each whole or not at all, and the
   status stays whole (`rows.css`).
@@ -97,6 +101,9 @@ and pressing it shows exactly those. What is in it, how its items are told apart
 Needs you work (`web/shared/needs-open.ts`, `web/src/needs-count.tsx`); a change elsewhere doesn't count them its own
 way. The Tasks list's **Needs you** view shows the same items as the group and its red count; the filter sheet has no
 Needs you of its own. Target: what blocks an agent (a question, a permission) comes before what waits for a review.
+Target (ui-rebuild.md, slice 2): in a chat, every open item of its scope is in one pinned bar under the header, the
+chat's one red ("For you · 3 · Which provider should I switch to?"), opening a sheet on a phone and a panel under the
+bar on a desktop; nothing that needs the person stacks over the box.
 
 ### Views for the day
 
@@ -219,6 +226,8 @@ has the exceptions (a header while the phone's keyboard is up, a sheet's rows).
   own air, never into it, since a chip's touch area reaches past its edge), and what comes next starts a row's padding
   further than the usual air, so an answer never reads as the next message's. A question that takes several answers
   keeps its chips and Send in a card: that card is the same group. A new speaker's gap gives way to a day's line.
+  Target (ui-rebuild.md, slice 1): a question's choices are the decision card's rows, each with what it changes;
+  chips are only suggested replies.
 - **A task in a chat is one line** (dmalis/shepherdr#898, `web/shared/chat-lines.ts`): only when something changed that
   matters to the developer, its mark, then what changed and what to do, wrapping as words do, as Slack's app messages
   and GitHub's and Linear's notifications link to the item that holds the detail. In the space's chat the line opens
@@ -316,7 +325,14 @@ Use these before making anything new; each has its states in `ds.css`.
   you to merge it: in this repo, tasks merge only when you say so"), never a setting's name and value. On a phone, and
   in a narrow card (a task's pane), the review card's two buttons share its width, the primary last, as a sheet's do:
   side by side when both fit, else each the card's whole width (`web/plugins/tasks/review-card.css`). Target: every
-  card's buttons do.
+  card's buttons do. Target (ui-rebuild.md, slices 1 and 6): one decision card for whatever is the person's (a
+  question, a hand-up, a landing, a proposal, a held command, a prompt only they may answer; each keeps its own
+  actions and answer route), drawn from its open item: who and
+  since when, the question, one sentence why it waits and for whom, each choice as a row with what it changes
+  (the contract's `changes`) and the recommendation marked, then room for their own words; its folded form is a row.
+  The Start card is one too.
+- **Marks:** Target (ui-rebuild.md, slice 3): a message's marks sit inside its bubble at its end, in a fixed box (a
+  clock, one check, two), and words come under a bubble only when it needs a look, under the last one it concerns.
 - **Chips** (`.chip`): suggested replies and choices.
 - **Counts** (`.cnt`): quiet; `.needs` is red.
 - **Banners** (`.banner`): its words first, one button. On a phone the words wrap to two lines and the button goes
@@ -324,7 +340,8 @@ Use these before making anything new; each has its states in `ds.css`.
   before a name ("Waiting at a prompt · <task>"), so a long name is cut, never the why. Several of one kind fold
   into one banner that counts them and whose button lists each (Everything's warnings, "2 things need a look"; a
   chat's prompts, "2 tasks are waiting at a prompt", `web/plugins/terminal/stuck.ts`), so banners never stack over the
-  message box.
+  message box. Target (ui-rebuild.md, slice 2): a prompt's banner joins the chat's pinned bar as a row that opens its
+  terminal.
 - **Menus, sheets and dialogs:** one system (above, Making a change). Esc and a tap outside close them.
 - **Empty, loading, offline:** one layout for all of them, centred (`.empty`, `ui.tsx`): what it is (a title), one
   quiet line on why or what to do, and the one thing to do as a small button. `Empty` for an empty place ("No tasks

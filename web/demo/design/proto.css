@@ -1,0 +1,197 @@
+/* The design pass's prototypes (?case=design, #996): their own layout only. Every colour, size and radius is a token or
+   class of web/src/ds.css, as a built screen would use; dz- names so nothing here is taken for the app's own classes. */
+.dz{--dz-run:calc(var(--chatl) / 6);--dz-air:calc(var(--chatl) / 2);--pane-w:400px;display:grid;grid-template-columns:var(--side) minmax(0,1fr);height:100dvh;background:var(--canvas);color:var(--fg)}
+.dz.withpane{grid-template-columns:var(--side) minmax(0,1fr) var(--pane-w)}
+.app.phone.dz{grid-template-columns:minmax(0,1fr)}
+
+/* the space list, drawn still: only what places the scene */
+.dz-side{display:flex;flex-direction:column;gap:2px;padding:8px;border-right:1px solid var(--line);overflow:hidden}
+.dz-side .lab{padding-top:16px}
+.dz-brand{display:flex;align-items:center;gap:8px;height:40px;padding:0 8px;font-weight:600}
+
+/* a column: header, what scrolls, what sits at its foot */
+.dz-main,.dz-pane{display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);min-width:0;min-height:0}
+.dz-pane{border-left:1px solid var(--line)}
+.dz-hd{display:flex;align-items:center;gap:8px;min-height:var(--hd);padding:0 8px 0 var(--gut);border-bottom:1px solid var(--line)}
+.dz-hd .t{font-weight:600}.dz-hd .s{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-hd .grow{flex:1;min-width:0}.dz-hd .l1{font-weight:600}
+.dz-scroll{overflow:auto;overscroll-behavior:contain}
+.dz-foot{padding:8px var(--gut) 12px}
+.app.phone .dz-foot{padding-bottom:8px}
+
+/* the chat's column and its rhythm */
+.dz-col{display:grid;gap:var(--dz-air);width:100%;max-width:720px;margin:0 auto;padding:16px var(--gut);font-size:var(--chat);line-height:var(--chatl)}
+.dz-pane .dz-col{max-width:none}
+.dz-run{display:grid;gap:var(--dz-run)}
+.dz-day{justify-self:center;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-col .b{max-width:min(82%,560px)}.dz-pane .dz-col .b{max-width:92%}
+.dz-col .b.mine{justify-self:end}
+
+/* a message's marks inside its bubble, a fixed box at its end (WhatsApp): a check turning two never moves a word */
+.dz-tk{display:inline-flex;gap:2px;align-items:center;float:right;height:var(--chatl);margin:0 -4px 0 8px;color:var(--muted)}
+.dz-tk .i{width:16px;height:16px}.dz-tk .ok{color:var(--blue)}
+.dz-under{justify-self:end;display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-under.warn{color:var(--amber)}.dz-under .i{width:var(--ic-sm);height:var(--ic-sm)}
+.dz-under button{color:var(--fg);font-weight:500;text-decoration:underline;text-underline-offset:2px}
+
+/* a quiet line: one change that matters, a link to where its detail lives (#898; Slack's app messages, Linear's inbox) */
+.dz-ql{display:flex;align-items:flex-start;gap:8px;color:var(--muted);font-size:var(--chat2);line-height:var(--chat2l)}
+.dz-ql>.i{width:var(--ic-chat);height:var(--ic-chat);margin-top:calc((var(--chat2l) - var(--ic-chat)) / 2);flex:none}
+.dz-ql b{color:var(--fg);font-weight:500}.dz-ql .go{color:var(--fg);font-weight:500;text-decoration:underline;text-underline-offset:2px;text-decoration-color:var(--line2)}
+.dz-ql .w{color:var(--amber)}
+.dz-qls{display:grid;gap:4px}
+
+/* the box, drawn still */
+.dz-box{display:grid;gap:8px;padding:10px 8px 8px 14px;border-radius:16px;background:var(--well);box-shadow:inset 0 0 0 1px var(--line2)}
+.dz-box .ph{color:var(--muted)}.dz-box .bar{display:flex;align-items:center;gap:4px}.dz-box .bar .grow{flex:1}
+.dz-send{display:grid;place-items:center;width:var(--send);height:var(--send);border-radius:50%;background:var(--fg);color:var(--canvas)}
+.dz-sugs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.dz-ans{display:flex;align-items:center;gap:6px;padding:0 0 0 2px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-ans b{color:var(--fg);font-weight:500}
+
+/* the phone's tab bar */
+.dz-tabs{display:flex;justify-content:space-around;padding:6px 8px calc(6px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.dz-tabs span{position:relative;display:grid;justify-items:center;gap:2px;min-width:56px;color:var(--muted);font-size:12px;line-height:16px;font-weight:500}
+.dz-tabs span.on{color:var(--fg)}.dz-tabs .cnt{position:absolute;top:-4px;left:calc(50% + 4px)}
+
+/* --- Chat A: the stack above the box (iOS's notification stack) --- */
+.dz-stack{position:relative;margin-bottom:12px}
+.dz-stack::before,.dz-stack::after{content:"";position:absolute;left:12px;right:12px;bottom:-5px;height:12px;border-radius:0 0 12px 12px;box-shadow:inset 0 -1px 0 var(--line2),inset 1px 0 0 var(--line2),inset -1px 0 0 var(--line2);background:var(--canvas)}
+.dz-stack::after{left:24px;right:24px;bottom:-10px;z-index:-1}
+.dz-stack>.in{position:relative;z-index:1;display:grid;gap:8px;padding:10px 12px;border-radius:12px;background:var(--canvas);box-shadow:inset 0 0 0 1px var(--line2)}
+.dz-stack .top{display:flex;align-items:center;gap:8px;min-width:0}
+.dz-stack .top .grow{flex:1;min-width:0}.dz-stack .q{font-weight:600}
+.dz-stack .who{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-pager{display:flex;align-items:center;gap:2px;color:var(--muted);font-size:var(--sec);font-variant-numeric:tabular-nums}
+
+/* --- Chat B: the pinned bar under the header (Telegram's and Slack's pinned bar) --- */
+.dz-pin{width:100%;text-align:left;display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 8px 6px var(--gut);border-bottom:1px solid var(--line);background:var(--canvas)}
+.dz-pin .ticks{display:grid;gap:2px;align-self:stretch;padding:2px 0}.dz-pin .ticks i{display:block;width:2px;flex:1;border-radius:1px;background:var(--line2)}.dz-pin .ticks i.on{background:var(--needs-fill)}
+.dz-pin .grow{flex:1;min-width:0}.dz-pin .l1{font-weight:600}.dz-pin .l2{color:var(--muted)}
+.dz-pin .kind{color:var(--red)}
+.dz-sheet{overscroll-behavior:contain;position:absolute;inset:auto 0 0 0;display:grid;gap:12px;max-height:85%;padding:8px var(--gut) calc(16px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;background:var(--overlay);box-shadow:var(--shadow),inset 0 1px 0 var(--line2);z-index:var(--z-layer);overflow:auto}
+.dz-sheet .grab{justify-self:center;width:36px;height:5px;border-radius:3px;background:var(--control2)}
+.dz-scrim{position:absolute;inset:0;background:var(--scrim);z-index:var(--z-layer)}
+.dz-pop{position:absolute;top:calc(var(--hd) + 52px);left:var(--gut);right:var(--gut);max-width:640px;margin:0 auto;display:grid;gap:4px;padding:8px;border-radius:12px;background:var(--overlay);box-shadow:var(--shadow),inset 0 0 0 1px var(--line2);z-index:var(--z-layer)}
+.dz-rel{position:relative;min-height:0;display:grid;grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+
+/* --- Chat C: in the flow, with a jump pill (GitHub's and Linear's timelines) --- */
+.dz-jump{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;height:36px;padding:0 14px 0 10px;border-radius:999px;background:var(--overlay);box-shadow:var(--shadow),inset 0 0 0 1px var(--line2);font-size:var(--sec);font-weight:500;white-space:nowrap;z-index:var(--z-float)}
+.dz-jump .dot{width:8px;height:8px;border-radius:50%;background:var(--needs-fill)}
+
+/* --- cards --- */
+.dz-card{display:grid;gap:12px;padding:12px 16px 16px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2);background:var(--canvas);font-size:var(--ui);line-height:var(--uil)}
+.dz-col>.dz-card,.dz-col>.dz-specimen{width:min(100%,560px)}
+.dz-card .kicker{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-card .kicker .i{width:var(--ic-sm);height:var(--ic-sm)}.dz-card .kicker .needs{color:var(--red)}
+.dz-card .q{font-size:16px;line-height:24px;font-weight:600;text-wrap:pretty}
+.dz-card .why{color:var(--muted);font-size:var(--sec);line-height:var(--secl);text-wrap:pretty}
+.dz-card .acts{justify-content:flex-end}
+.app.phone .dz-card .acts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+.dz-opts{display:grid;gap:0;margin:0 -8px}
+.dz-opt{display:grid;grid-template-columns:var(--ic) minmax(0,1fr);gap:4px 10px;align-items:start;padding:8px;border-radius:8px;text-align:left;width:100%}
+@media(hover:hover){.dz-opt:hover{background:var(--control)}}
+.dz-opt:active{background-image:linear-gradient(var(--control2),var(--control2))}
+.dz-opt .rad{width:var(--ic);height:var(--ic);margin-top:calc((var(--uil) - var(--ic)) / 2);border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--edge)}
+.dz-opt .n{font-weight:500}.dz-opt>.s{grid-column:2;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-rec{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--control);color:var(--sub);font-size:12px;line-height:18px;font-weight:500;vertical-align:1px}
+.dz-own{display:flex;align-items:center;gap:8px;height:var(--field);padding:0 12px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--edge);color:var(--muted)}
+.dz-sec{display:grid;gap:4px}
+.dz-sec>.h{color:var(--muted);font-size:var(--sec);line-height:var(--secl);font-weight:500}
+.dz-sec ul{margin:0;padding-left:18px}.dz-sec li{padding-left:2px}
+.dz-kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:var(--sec);line-height:var(--secl)}
+.dz-kv dt{color:var(--muted)}.dz-kv dd{margin:0}.dz-kv .src{color:var(--muted)}
+.dz-mini{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:var(--sec);line-height:var(--secl)}
+.dz-mini span{display:inline-flex;align-items:center;gap:4px}.dz-mini .i{width:var(--ic-sm);height:var(--ic-sm)}
+.dz-thumbs{display:flex;gap:8px}
+.dz-thumb{width:112px;aspect-ratio:16/10;border-radius:8px;background:var(--raised);box-shadow:inset 0 0 0 1px var(--line2);display:grid;align-content:start;gap:6px;padding:10px}
+.dz-thumb i{display:block;height:4px;border-radius:2px;background:var(--control2)}.dz-thumb i.g{width:50%;background:var(--green)}
+
+/* a decision's row, folded (the pinned bar's list, Needs you, a notification row) */
+.dz-nrow{display:grid;grid-template-columns:var(--ic) minmax(0,1fr) auto;gap:2px 10px;align-items:start;padding:8px;border-radius:8px;width:100%;text-align:left}
+@media(hover:hover){.dz-nrow:hover{background:var(--control)}}
+.dz-nrow>.i{margin-top:calc((var(--uil) - var(--ic)) / 2)}
+.dz-nrow .n{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dz-nrow>.s{grid-column:2;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-nrow .v{grid-row:1;grid-column:3;color:var(--muted);font-size:var(--sec);line-height:var(--uil);font-variant-numeric:tabular-nums}
+.dz-nrow .acts{grid-column:2 / 4;justify-content:flex-start;margin-top:6px}
+.dz-nrow.open{background:var(--control)}
+
+/* chips with a recommendation (Cards B) */
+.dz-chips{display:flex;flex-wrap:wrap;gap:8px}
+.dz-chips .chip.rec{box-shadow:inset 0 0 0 1px var(--fg)}
+.dz-why{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-why button{color:var(--fg);font-weight:500;text-decoration:underline;text-underline-offset:2px}
+
+/* --- tasks --- */
+.dz-tl{display:grid;padding:4px 8px 16px}
+.dz-grp{display:flex;align-items:center;gap:6px;padding:16px 8px 4px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);font-weight:500}
+.dz-grp .cnt{font-weight:600}
+.dz-trow{display:grid;grid-template-columns:var(--ic) minmax(0,1fr) auto;gap:0 10px;align-items:center;min-height:var(--row);padding:4px 8px;border-radius:8px;width:100%;text-align:left}
+@media(hover:hover){.dz-trow:hover{background:var(--control)}}
+.dz-trow[aria-current="true"]{background:var(--control)}
+.dz-trow .n{min-width:0;display:flex;align-items:baseline;gap:8px}
+.dz-trow .n>b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.dz-trow .n>span{color:var(--muted);font-size:var(--sec);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 0;min-width:0}
+.dz-trow .n>span.needs{color:var(--fg)}
+.dz-trow .v{color:var(--muted);font-size:var(--sec);font-variant-numeric:tabular-nums;white-space:nowrap}
+.dz-trow.two{align-items:start;padding:8px}
+.dz-trow.two>.i{margin-top:calc((var(--uil) - var(--ic)) / 2)}
+.dz-trow.two .n{display:grid;gap:0}.dz-trow.two .n>span{line-height:var(--secl)}
+.dz-trow .act{grid-column:2 / 4;display:flex;gap:8px;margin-top:8px}
+.dz-where{color:var(--muted);font-size:var(--sec)}
+
+/* the board */
+.dz-board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(220px,1fr);gap:12px;padding:12px var(--gut);overflow:auto;align-items:start}
+.dz-colm{display:grid;gap:8px;padding:8px;border-radius:12px;background:var(--well)}
+.dz-colm>.h{display:flex;align-items:center;gap:6px;padding:4px;font-size:var(--sec);font-weight:500;color:var(--sub)}
+.dz-tile{display:grid;gap:4px;padding:10px 12px;border-radius:8px;background:var(--canvas);box-shadow:inset 0 0 0 1px var(--line2)}
+.dz-tile .t{font-weight:500}.dz-tile .s{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-tile .f{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;line-height:16px}
+
+/* the task page */
+.dz-th{display:grid;gap:2px;padding:12px var(--gut) 12px;border-bottom:1px solid var(--line)}
+.dz-th .t{font-size:18px;line-height:24px;font-weight:600}
+.dz-th .st{display:flex;align-items:center;gap:6px;font-size:var(--sec);line-height:var(--secl);color:var(--sub)}
+.dz-th .st .i{width:var(--ic-sm);height:var(--ic-sm)}
+.dz-th .where{color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-th .row1{display:flex;align-items:flex-start;gap:8px}.dz-th .row1 .grow{flex:1;min-width:0}
+.dz-ptabs{display:flex;gap:4px;padding:8px var(--gut) 0;border-bottom:1px solid var(--line)}
+.dz-ptabs span{padding:6px 10px 8px;color:var(--muted);font-size:var(--sec);font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px}
+.dz-ptabs span.on{color:var(--fg);border-bottom-color:var(--fg)}
+.dz-props{display:grid;gap:12px;padding:16px;border-left:1px solid var(--line);font-size:var(--sec);line-height:var(--secl);align-content:start}
+.dz-props .h{color:var(--muted)}
+.dz-split{display:grid;grid-template-columns:minmax(0,1fr) 240px;min-height:0}
+.dz-fold{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);font-weight:500}
+.dz-fold .i{width:var(--ic-sm);height:var(--ic-sm)}
+.dz-desc{display:grid;gap:8px;padding:12px 16px;border-radius:12px;background:var(--raised)}
+.dz-desc .h{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-tlx{display:grid;gap:var(--dz-air);position:relative}
+.dz-tev{display:flex;align-items:flex-start;gap:8px;color:var(--muted);font-size:var(--chat2);line-height:var(--chat2l)}
+.dz-tev>.i{width:var(--ic-chat);height:var(--ic-chat);margin-top:calc((var(--chat2l) - var(--ic-chat)) / 2);flex:none}
+.dz-tev b{color:var(--fg);font-weight:500}
+.dz-merge{display:grid;gap:0;border-radius:12px;box-shadow:inset 0 0 0 1px var(--line2);overflow:hidden;font-size:var(--ui);line-height:var(--uil)}
+.dz-merge>div{display:grid;grid-template-columns:var(--ic) minmax(0,1fr) auto;gap:2px 10px;align-items:start;padding:10px 12px}
+.dz-merge>div+div{border-top:1px solid var(--line)}
+.dz-merge>div>.i{margin-top:calc((var(--uil) - var(--ic)) / 2)}
+.dz-merge .n{font-weight:500}.dz-merge>div>.s{grid-column:2 / 4;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dz-merge .v{color:var(--muted);font-size:var(--sec)}
+.dz-merge .last{display:grid;gap:8px;grid-template-columns:none;background:var(--well)}
+.dz-merge .last .acts{display:flex;gap:8px;justify-content:flex-end}
+.app.phone .dz-merge .last .acts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr}
+
+/* the gallery */
+.dz-gal{max-width:880px;margin:0 auto;padding:32px var(--gut) 64px;display:grid;gap:24px}
+.dz-gal h1{margin:0;font-size:24px;line-height:32px;font-weight:600}
+.dz-gal h2{margin:0;font-size:18px;line-height:24px;font-weight:600}
+.dz-gal p{color:var(--sub);max-width:68ch}
+.dz-gal ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}
+.dz-gal a{color:var(--link);text-underline-offset:2px}
+.dz-gal .s{color:var(--muted);font-size:var(--sec)}
+.dz-gal .pick{color:var(--green);font-size:var(--sec);font-weight:500}
+.dz .ib{position:relative}
+.dz-pin>.in{display:flex;align-items:center;gap:10px;width:100%;max-width:720px;margin:0 auto}
+.app.phone .dz-sheet,.app.phone .dz-scrim{position:fixed}
+.dz-card.flat{padding:0;box-shadow:none;background:none}
+.dz.tall{height:auto;min-height:100dvh}.dz.tall .dz-scroll{overflow:visible}
+.dz-pop{max-width:760px}
+.dz-card .kicker .needs{white-space:nowrap}
