@@ -108,6 +108,7 @@ import { iconValue, isPicture } from "../core/space-icon.js";
 import * as MN from "../core/mentions.js";
 const { REACH_FILE, reachable } = MN as any;
 import { knownFrom } from "./known-spaces.ts";
+import { log } from "./logs.ts";
 
 // A machine's reach map, as its spaces: kept a minute (its scheduler redraws it every 5)
 const reaches = new Map<string, { at: number; got: Promise<{ from: string | null; spaces: any[]; checked: number | null }> }>();
@@ -147,7 +148,7 @@ const release = await holdLock(SOCK, OTHER_SOCKS);
 watchOldNames();   // 3.2.27: any old herdr- name left here goes on the warnings line (service/old-names.ts)
 if (!process.env.SHEPHERDR_TASK_STORE && !process.env.SHEPHERDR_NO_MIGRATE) keepBefore();   // #730: the settings file as it was before the grouping, once
 if (!release) {
-  console.log("Shepherdr's service is already running.");
+  log.info("Shepherdr's service is already running.");
   process.exit(0);
 }
 
@@ -240,7 +241,7 @@ const chatOfAddress = (a: string) => { for (const [k, v] of ((compat as any).cha
 // the badge, the glance feed and push all count
 // layer 7: each machine's alert rows, shown beside the labels (service/alert-rows.ts)
 readRowsFrom(() => model.needRows());
-const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts([...hub.terminals.values(), ...rowTerminals(hub.terminals)], snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); handUpAnswer.stamp(snap, sendState); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
+const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts([...hub.terminals.values(), ...rowTerminals(hub.terminals)], snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); handUpAnswer.stamp(snap, sendState); } catch (err) { log.error("attention failed", { cause: err }); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
 // what waits on you now, as the last alerts said it: the app icon's count and the tags of the alerts that may stay (the
 // service worker asks after a notification's button did something: GET /api/waiting)
 let waitingNow = { count: 0, tags: [] as string[] };
@@ -317,7 +318,7 @@ function alertNew(snap: any) {
   if (!ledger.save()) { ledger.unsend(out.map((a) => a.key)); out = []; }
   push.made = new Set([...now.values()].map((a) => a.tag).filter(Boolean) as string[]);
   // the phone's and watch's glance, with these same words (service/glance.ts)
-  try { readNews(snap); glance.set(glanceOf(snap, now, Date.now(), newsOf)); } catch (err) { console.error(`glance: ${(err as Error).message}`); }
+  try { readNews(snap); glance.set(glanceOf(snap, now, Date.now(), newsOf)); } catch (err) { log.error("glance failed", { cause: err }); }
   // a device with the app on screen hears it there, as a notice of the app's own (none when its card is on screen);
   // every other device by push
   // the bell's row first, kept on disk: nothing goes before it (owed, it goes on a later tick once the list is saved)
@@ -408,7 +409,7 @@ let followTried = 0;
 setInterval(() => {
   if (!home.shouldFollow() || (secretsMoving && !secretsMoving.error) || Date.now() - followTried < 10 * 60_000) return;
   followTried = Date.now();
-  console.error("secrets: following Serve from: moving them here");
+  log.info("secrets: moving them here", { cause: "following Serve from" });
   void moveSecrets(null).catch(() => {});
 }, 30_000);
 const settings = new Settings();
@@ -758,7 +759,7 @@ async function tailnet() {
   const was = JSON.stringify(webNow);
   webNow = { on, link, why, qr: picture, serve };
   if (JSON.stringify(webNow) !== was) model.rebuild();
-  if (why) console.error(why);
+  if (why) log.warn("the web app's link isn't as asked", { cause: why });
 }
 
 /** Settings › Web's Serve from: every machine with its words, which one serves, and a move under way. */
@@ -1288,7 +1289,7 @@ const server = Bun.serve<{ who: string }>({
     const pass = gate(req, g, socket, trusted, path === "/api/glance" || path === "/api/chat");
     if (!pass.ok) {
       const why = refusedWhy(pass.why);
-      if (why !== pass.why && why !== saidPeer) console.error(`web: ${(saidPeer = why)}`);
+      if (why !== pass.why && why !== saidPeer) log.warn("web: a request was refused", { cause: (saidPeer = why) });
       return new Response(why, { status: pass.status });
     }
     if (path === "/api/screen" || path === "/api/desktop") {
@@ -1443,7 +1444,7 @@ const server = Bun.serve<{ who: string }>({
         const name = typeof b?.name === "string" && b.name.trim() ? b.name.trim().slice(0, 80) : undefined;
         const picked = pickFrom(b?.agent);
         const made = await newSpace(hub, { machine, path: String(b?.path ?? ""), ...(name ? { name } : {}), makeRepo: !!b?.makeRepo, icon, others: model.hasOthers(), store: compat.shared!, pick: picked ? () => picked : compat.assistantPick, keepPick: !!picked });
-        if (made.error) console.error(`new space ${made.place}: ${made.error}`);
+        if (made.error) log.error("a new space failed", { cause: made.error, place: made.place });
         // the page opens it once the sidebar has it: in the snapshot before the answer
         await model.waitSpace(made.place);
         // its agent didn't start: made, not a plain ok; the page opens it and says why (warning)
@@ -1607,7 +1608,7 @@ const server = Bun.serve<{ who: string }>({
   },
 });
 
-console.log(`Shepherdr ${VERSION} on http://127.0.0.1:${server.port} (data ${DATA})${me && webOn() ? `, ${ownLink()}` : ""}`);
+log.info(`Shepherdr ${VERSION} on http://127.0.0.1:${server.port} (data ${DATA})${me && webOn() ? `, ${ownLink()}` : ""}`);
 
 // the port is ours now: say where and this start's id (only this user can read it)
 writeFileSync(SERVICE_FILE, JSON.stringify({ port: server.port, id: SERVICE_ID, pid: process.pid, version: VERSION }) + "\n", { mode: 0o600 });
@@ -1619,7 +1620,7 @@ const RESTART_WHEN_FREE = join(DATA, "restart-when-free");
 try { rmSync(RESTART_WHEN_FREE); } catch {}
 setInterval(() => {
   if (callsOn() || !existsSync(RESTART_WHEN_FREE)) return;
-  console.log("Starting again on the update that waited for a call to end.");
+  log.info("Starting again on the update that waited for a call to end.");
   try { rmSync(RESTART_WHEN_FREE); } catch {}
   server.stop(true); try { rmSync(SERVICE_FILE); } catch {} release(); process.exit(0);
 }, 5000);

@@ -3,6 +3,7 @@ through info, warn and error. One JSON line each, the same format as the service
 test/fixtures/log-line.json): at, level, proc, pid, task, cause, msg, then the caller's own fields.
 
 - task: the task the line is about, or null. cause: why it happened (an error, a schedule's reason, who stopped it).
+- Secrets are redacted: a field named like one, and a text shaped like one.
 - The file is tasks.jsonl in the state folder's logs/ (beside a test's own SHEPHERDR_TASK_STORE). It is bounded: at
   MAX_BYTES it moves to .1 (and .1 to .2, KEEP older files in all). Several processes write at once, so each line is
   opened, rotated if needed and appended under the file's lock.
@@ -15,6 +16,7 @@ import functools
 import json
 import logging
 import os
+import re
 import sys
 import time
 import traceback
@@ -26,6 +28,16 @@ MAX_BYTES = 2 * 1024 * 1024
 KEEP = 2
 TEXT = 8000          # a longer text is cut, so one line can't be the whole bound
 LOCK_S = 2           # a writer that can't take the lock still appends; it only doesn't rotate
+DEPTH = 6            # a field nested deeper is left out (a value that holds itself ends here)
+
+# the same rules as service/logs.ts's; test/fixtures/log-line.json's cases hold both to them
+SECRET_NAME = re.compile(r"(token|secret|password|passwd|authorization|cookie|api[-_]?key|private[-_]?key)$", re.I)
+SECRET_TEXT = (
+    (re.compile(r"\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}", re.I), r"\1 [redacted]"),
+    (re.compile(r"""((?:token|secret|password|passwd|api[-_]?key|private[-_]?key)=)(?!\[redacted\])[^&\s"']+""", re.I), r"\1[redacted]"),
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|sk_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})"), "[redacted]"),
+    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1[redacted]@"),
+)
 
 _LEVELS = {logging.INFO: "info", logging.WARNING: "warn", logging.ERROR: "error"}
 _proc, _echo = "shepherdr-task", False
@@ -80,8 +92,21 @@ def error(msg, task=None, cause=None, folder=None, **fields):
     _write(logging.ERROR, msg, task, cause, folder, fields)
 
 
-def _cut(v):
-    return v[:TEXT] + "…" if isinstance(v, str) and len(v) > TEXT else v
+def _clean(v, depth=0):
+    """A value as it may be logged: secrets redacted, a long text cut."""
+    if isinstance(v, str):
+        for shape, to in SECRET_TEXT:
+            v = shape.sub(to, v)
+        return v[:TEXT] + "…" if len(v) > TEXT else v
+    if v is None or isinstance(v, (bool, int, float)):
+        return v
+    if depth >= DEPTH:
+        return "…"
+    if isinstance(v, dict):
+        return {str(k): "[redacted]" if SECRET_NAME.search(str(k)) else _clean(x, depth + 1) for k, x in v.items()}
+    if isinstance(v, (list, tuple, set)):
+        return [_clean(x, depth + 1) for x in v]
+    return _clean(str(v), depth + 1)
 
 
 class _Json(logging.Formatter):
@@ -91,11 +116,11 @@ class _Json(logging.Formatter):
             cause = f"{type(cause).__name__}: {cause}"
         t = record.created
         out = {"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".%03dZ" % (int(t * 1000) % 1000),
-               "level": _LEVELS[record.levelno], "proc": _proc, "pid": record.process, "task": task,
-               "cause": _cut(cause if cause is None or isinstance(cause, str) else str(cause)), "msg": _cut(record.getMessage())}
-        for k, v in fields.items():
-            out.setdefault(k, _cut(v))
-        return json.dumps(out, ensure_ascii=False, default=str)
+               "level": _LEVELS[record.levelno], "proc": _proc, "pid": record.process, "task": _clean(task),
+               "cause": _clean(cause), "msg": _clean(record.getMessage())}
+        for k, v in _clean(fields).items():
+            out.setdefault(k, v)
+        return json.dumps(out, ensure_ascii=False)
 
 
 class _File(logging.Handler):

@@ -11,6 +11,7 @@ import { spawn } from "./spawn.ts";
 import { midTurn } from "./agent-state.ts";
 import { CodexQueue, type QueuedQuestion } from "./codex-queue.ts";
 import { boxWatch } from "./box-watch.ts";
+import { log } from "./logs.ts";
 
 /** A page following a chat: told the reader (and the terminal now) each time the conversation changes. */
 export type Watcher = (reader: ChatReader, terminal: any) => void;
@@ -208,7 +209,7 @@ export class Chats {
       if (kids !== (f.kids ?? "")) { f.kids = kids; changed = true; }
       if (changed || !f.ready) this.publish(addr, f);
     } catch (err) {
-      console.error(`chat ${addr}: ${(err as Error).message}`);
+      log.error("a chat's reading failed", { cause: err, chat: addr });
     } finally {
       f.busy = false;
       if (f.again) this.nudge(addr);

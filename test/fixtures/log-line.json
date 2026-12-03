@@ -2,5 +2,19 @@
   "about": "The one log line both languages write (docs/specs/layers/4-install-health.md, 4b): test_task_logs.py and service/logs.test.ts hold their modules to it.",
   "keys": ["at", "level", "proc", "pid", "task", "cause", "msg"],
   "levels": ["info", "warn", "error"],
-  "at": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+  "at": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$",
+  "redacted_text": [
+    ["sent Authorization: Bearer abc123.def-456 to it", "sent Authorization: Bearer [redacted] to it"],
+    ["GET /api/x?token=abc123&page=2 failed", "GET /api/x?token=[redacted]&page=2 failed"],
+    ["password=hunter2 given", "password=[redacted] given"],
+    ["ELEVENLABS_API_KEY=sk_0123456789abcdef0123456789 set", "ELEVENLABS_API_KEY=[redacted] set"],
+    ["the key sk-ant-api03-AAAABBBBCCCCDDDDEEEE was refused", "the key [redacted] was refused"],
+    ["ghp_abcdefghijklmnopqrstuvwxyz0123 expired", "[redacted] expired"],
+    ["cloning https://user:pw123@example.com/a.git", "cloning https://[redacted]@example.com/a.git"],
+    ["SHOP-2 used 3 tokens for the secret page", "SHOP-2 used 3 tokens for the secret page"]
+  ],
+  "redacted_fields": {
+    "in": {"token": "abc", "client_secret": "s3", "Authorization": "Basic x", "tokens": 42, "key": "dev-shop#1", "nested": [{"apiKey": "k1", "note": "password=p1"}]},
+    "out": {"token": "[redacted]", "client_secret": "[redacted]", "Authorization": "[redacted]", "tokens": 42, "key": "dev-shop#1", "nested": [{"apiKey": "[redacted]", "note": "password=[redacted]"}]}
+  }
 }

@@ -15,6 +15,7 @@ import { closeRun } from "./schedule-tool.ts"; // dmalis/shepherdr#563
 
 const BUILD = buildId();
 import * as HC from "../core/host.js";
+import { log } from "./logs.ts";
 
 const { HOST_DOC, NODE_DOC, WEB_DOC, newestHost, nodeAlive, renamer } = HC as any;
 
@@ -130,7 +131,7 @@ export class Host {
     ];
   }
 
-  private emit() { for (const fn of this.listeners) try { fn(); } catch (err) { console.error(err); } }
+  private emit() { for (const fn of this.listeners) try { fn(); } catch (err) { log.error("a listener failed", { cause: err, trace: (err as Error)?.stack }); } }
 
   private async get(name: string, on: string | null) {
     return this.hub.call<{ value: any; version: number }>("doc.get", { name, ...(on ? { on } : {}) }, 8000);
@@ -189,7 +190,7 @@ export class Host {
         this.wrote = { text, at: Date.now() };
       }
     } catch (err) {
-      console.error(`serve from: ${(err as Error).message}`);
+      log.error("serve from failed", { cause: err });
     } finally {
       this.busy = false;
     }

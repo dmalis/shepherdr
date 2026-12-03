@@ -16,6 +16,7 @@ import { HOME, appHome, where, writable, command } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 import { feedback } from "./feedback.ts";
 import { Publisher, triageRun } from "./triage.ts";
+import { log } from "./logs.ts";
 
 const asksDir = () => join(appHome(), "data", "chat-asks", "open");
 
@@ -64,8 +65,8 @@ export class Jobs {
   constructor(private hub: Hub, private host: Host | null = null) {}
 
   start() {
-    if (!this.on) { console.log("background work: off (SHEPHERDR_JOBS=off)"); return; }
-    console.log("background work: here");
+    if (!this.on) { log.info("background work: off", { cause: "SHEPHERDR_JOBS=off" }); return; }
+    log.info("background work: here");
     setInterval(() => void this.tick(), 15_000);
     void this.tick();
     this.hub.on((e) => {

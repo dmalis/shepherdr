@@ -54,6 +54,15 @@ class OneLog(unittest.TestCase):
         self.assertRegex(line["at"], FORMAT["at"])
         self.assertLess(len(line["msg"]), 10000)
 
+    def test_secrets_are_redacted_in_a_field_by_its_name_and_in_any_text_by_its_shape(self):
+        for said, _ in FORMAT["redacted_text"]:
+            logs.error(said, cause=ValueError(said), folder=self.dir, detail=said)
+        logs.info("fields", folder=self.dir, **FORMAT["redacted_fields"]["in"])
+        *lines, fields = read(self.path)
+        for (_, kept), line in zip(FORMAT["redacted_text"], lines):
+            self.assertEqual((line["msg"], line["cause"], line["detail"]), (kept, "ValueError: " + kept, kept))
+        self.assertEqual({k: v for k, v in fields.items() if k not in FORMAT["keys"]}, FORMAT["redacted_fields"]["out"])
+
     def test_the_log_is_bounded_and_the_newest_lines_are_kept(self):
         with mock.patch.object(logs, "MAX_BYTES", 1000), mock.patch.object(logs, "KEEP", 2):
             for n in range(200):

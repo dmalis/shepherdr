@@ -16,6 +16,7 @@ import { settle } from "../core/pending.js";
 import * as SC from "../core/settings.js";
 import { spawn } from "./spawn.ts";
 import { readSettings } from "./settings.ts";
+import { log } from "./logs.ts";
 
 /** Settings' Codex permission (SHEP-565): what a Codex with no mode picked starts in */
 const codexPerm = (): string => { try { return (SC as any).codexPermOf(readSettings()); } catch { return "auto"; } };
@@ -95,7 +96,7 @@ export class Agents {
     try {
       mkdirSync(writable(this.settingsDir), { recursive: true, mode: 0o700 });
       appendFileSync(writable(this.eventFile(chat)), JSON.stringify(event) + "\n", { mode: 0o600 });
-    } catch (e) { console.error("Could not keep chat settings event:", (e as Error).message); }
+    } catch (e) { log.error("couldn't keep a chat settings event", { cause: e }); }
   }
 
   private progress(chat: string, phase: Phase) {

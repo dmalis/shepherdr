@@ -10,6 +10,7 @@ import { agentMenuOf, dialogOpen, MENU_HISTORY } from "../core/screens.js";
 import { DIALOG_FIRST } from "../core/asking.js";
 import { agentState, type Screen, type Word } from "./agent-state.ts";
 import { lastLook } from "./send-gate.ts";
+import { log } from "./logs.ts";
 
 const MENU_OPEN = "It waits on its own menu: answer that in its terminal first.";
 // herdr-core sends a heartbeat every 15 s: three missed and the stream is lost, every word "not known since"
@@ -103,7 +104,7 @@ export class Hub {
     this.retell();
   }
 
-  private emit(e: Parameters<Listener>[0]) { for (const fn of this.listeners) try { fn(e); } catch (err) { console.error(err); } }
+  private emit(e: Parameters<Listener>[0]) { for (const fn of this.listeners) try { fn(e); } catch (err) { log.error("a listener failed", { cause: err, trace: (err as Error)?.stack }); } }
 
   /** The connected client, connecting (and subscribing) first when needed. */
   core(): Promise<CoreClient> {
@@ -187,7 +188,7 @@ export class Hub {
         this.emit({ type: "reset" });
         return c;
       } catch (err) {
-        console.error(`herdr-core: ${(err as Error).message}`);
+        log.error("herdr-core failed", { cause: err });
         await Bun.sleep(delay);
         delay = Math.min(delay * 2, 5000);
       }

@@ -20,6 +20,7 @@ import { DATA } from "./paths.ts";
 import type { Attention } from "../web/shared/attention.ts";
 import type { Outcome } from "../web/shared/action-link.ts";
 import type { AlertEvent } from "../web/shared/types.ts";
+import { log } from "./logs.ts";
 
 /** an alert gone this long is gone: a new one under its key is new */
 export const GONE_GRACE_MS = 10 * 60_000;
@@ -268,7 +269,7 @@ export class AlertLedger {
       this.dirty = false;
       return true;
     } catch (err) {
-      console.error(`alerts: couldn't keep what was sent: ${(err as Error).message}`);
+      log.error("alerts: couldn't keep what was sent", { cause: err });
       return false;
     }
   }
