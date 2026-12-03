@@ -35,9 +35,9 @@ def skipped(folder, base, oid, fetched=None):
     return bool(skips(folder, base, oid, fetched))
 
 
-def push_ci(folder, base, oid, fetched=None):
+def push_ci(folder, base, oid, fetched=None, only=None):
     """False only when sure no workflow at commit oid runs on pushes to branch base; True when one does; None when it
-    can't tell (read as CI)."""
+    can't tell (read as CI). only: the workflow files that count (those active on GitHub); None: every one."""
     try:
         if not _ready(folder, base, oid, fetched):
             return None
@@ -47,6 +47,8 @@ def push_ci(folder, base, oid, fetched=None):
             return False if not ok else None   # no workflows folder at all: no Actions on any push
         unsure = False
         for path, text in _workflows(folder, oid, out):
+            if only is not None and path not in only:
+                continue
             runs = push_runs(text, base)
             if runs:
                 return True

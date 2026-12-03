@@ -345,8 +345,22 @@ class ReadyReadsOnlyAVerdictAsAClaim(unittest.TestCase):
                 "Fixed what Codex found: the flag is now passed through.", "The review would pass a stale card.",
                 "The tests passed\nReview: Codex found a must-fix.", "The reviewer passed along two findings.",
                 "The reviewer passed it on to me.", "Codex read the key and passed it to the test.",
-                "The security scan reported no findings.", "The linter finished with no findings."):
+                "The security scan reported no findings.", "The linter finished with no findings.",
+                # 2026-12-03's refused hand-ins (Feedback rows 3bc2f29bdf, 9bedd4deb0, 47df54dcf7, c5df41a020 …)
+                "No review has approved this change.", "No reviewer passed it.",
+                "- web-design-guidelines as the review pass", "The reviewer pass found one more.",
+                "- Setup: 09, 10 and 12 pass, dry and real, before and after the review",
+                "- Review as recorded: Codex found what must be fixed\n- tests (203 pass)",
+                "Review as recorded: Codex found what must be fixed.\ntests (203 pass)",
+                "- Codex found what must be fixed\n- bootstrap-test 1274 passed\n- codex-review.sh passes -m",
+                "- Review: Codex found what must be fixed\n- 48 passed, make gate PASS",
+                "- the developer's Codex-written sketch drove the navigation pass",
+                "- Codex found 5 blockers, all fixed; the test suites pass"):
             self.assertEqual(review_slots.false_claims(t, said), [], said)
+        # a bare "pass" after a singular review is a noun, but still a verdict after a reviewer's name or a colon
+        for said in ("Codex pass.", "Review: pass.", "Reviews pass.", "No blockers: Codex passed.",
+                     "No problems left, the review passed."):
+            self.assertEqual(review_slots.false_claims(t, said), ["codex"], said)
 
 
 class BriefSaysWhichCommit(unittest.TestCase):

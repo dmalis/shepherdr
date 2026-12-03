@@ -52,19 +52,26 @@ class FakeGH:
     def __init__(self, test):
         self.test, self.checks, self.required, self.queue, self.refuse, self.down, self.calls = test, {}, ["check"], {}, set(), False, []
         self.into = "main"   # the branch its pull request merges into, as the merge call reads it right before (#882)
+        # layer 8: the repo's Actions switch (True on, False off) and its workflows on GitHub ({path: state});
+        # None: GitHub doesn't answer that read
+        self.actions, self.workflows = None, None
 
     def __call__(self, *a, cwd=None):
         self.calls.append(a)
         if self.down:
             return False, "", "HTTP 502"
         if a[:2] == ("pr", "merge"):
-            return True, "", ""
+            return (False, "", self.merge_err) if getattr(self, "merge_err", None) else (True, "", "")
         if a[:2] == ("pr", "view"):
             return True, json.dumps({"baseRefName": self.into}), ""   # --json baseRefName
         if a[0] == "api" and a[1] == "repos/o/r/rules/branches/main":
             return True, json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [
                 {"context": n} if isinstance(n, str) else {"context": n[0], "integration_id": n[1]}
                 for n in self.required]}}]), ""
+        if a[0] == "api" and a[1] == "repos/o/r/actions/permissions" and self.actions is not None:
+            return True, json.dumps({"enabled": self.actions, "allowed_actions": "all"}), ""
+        if a[:3] == ("api", "--paginate", "repos/o/r/actions/workflows?per_page=100") and self.workflows is not None:
+            return True, "".join(f"{p}\t{st}\n" for p, st in self.workflows.items()), ""
         if a[0] == "api" and a[1] == "repos/o/r/branches/main":
             return True, json.dumps({"name": "main", "protected": False}), ""
         query = next((x for x in a if x.startswith("query=")), "")
@@ -111,6 +118,9 @@ class Base(unittest.TestCase):
         self.clock = [main_breaks.ms_of("2026-12-01T10:20:00Z")]  # the same day as the runs below
         self.gh = FakeGH(self)
         self.patch(github, "gh", self.gh)
+        for kept in (github._WORKFLOW_STATES, github._ACTIONS_ON):   # one repo's GitHub reads, kept across tests
+            kept.clear()
+            self.addCleanup(kept.clear)
         self.patch(main_breaks, "now", lambda: self.clock[0])
         self.settings({})
         self.task.update(state="ready", pr={"number": 7, "repo": "o/r", "url": "u7"}, auto_merge="checks")
@@ -741,6 +751,169 @@ class LeftOut(Base):
             self.main_commit(f"pushed {i}")
         ok, err, held = self.merge()
         self.assertTrue(ok, err)
+
+
+class CITurnedOff(Base):
+    """Layer 8 (#832, the developer's "merges never wait on me"): a repo whose CI is turned off on GitHub (Actions
+    disabled, no workflow listed, or every one switched off) never counts "no checks" as a broken main; a check its
+    rules require, a failed one and an unreadable read still hold."""
+
+    def setUp(self):
+        super().setUp()
+        self.gh.required = []
+        self.main_commit("green, back when CI ran", run("check", "SUCCESS", 5))
+        self.main_commit("pushed after CI was turned off")   # no rollup at all
+
+    def test_ci_on_still_holds_a_newest_commit_with_no_checks(self):
+        """The pinned old behaviour: Actions on and a workflow active that runs on pushes to main"""
+        self.gh.actions, self.gh.workflows = True, {".github/workflows/check.yml": "active"}
+        os.makedirs(os.path.join(self.main, ".github", "workflows"), exist_ok=True)
+        self.commit(self.main,"on:\n  push:\n    branches: [main]\njobs: {}", ".github/workflows/check.yml")
+        self.gh.checks[self.git(self.main, "rev-parse", "HEAD")] = None
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit has no checks on GitHub yet"))
+
+    def test_actions_disabled_for_the_repo_merges(self):
+        self.gh.actions = False
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+        self.assertFalse(held)
+        self.assertNotIn("base_wait", self.task)
+
+    def test_no_workflow_listed_or_every_one_switched_off_merges(self):
+        for listed in ({}, {".github/workflows/check.yml": "disabled_manually",
+                            ".github/workflows/nightly.yml": "disabled_inactivity"}):
+            github._WORKFLOW_STATES.clear()
+            self.next_pass()
+            self.gh.actions, self.gh.workflows = True, listed
+            ok, err, held = self.merge()
+            self.assertTrue(ok, (listed, err))
+
+    def test_an_active_workflow_whose_file_is_gone_from_main_merges(self):
+        """GitHub keeps listing a deleted workflow as active for a while: no file at main's newest commit runs on it"""
+        self.gh.actions, self.gh.workflows = True, {".github/workflows/check.yml": "active"}
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+
+    def test_a_required_check_a_failed_one_and_an_unreadable_read_still_hold(self):
+        self.gh.actions = False
+        self.gh.required = ["check"]
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+        self.gh.required = []
+        self.next_pass()
+        self.main_commit("an outside CI reports red", {"__typename": "StatusContext", "context": "ci/outside",
+                                                       "state": "FAILURE", "targetUrl": "https://ci.example/1",
+                                                       "createdAt": "2026-12-01T10:00:00Z"})
+        self.assertRegex(self.merge()[1], r"^Waits: main is red since \d\d:\d\d \(ci/outside\)$")
+        # Actions' switch and the workflows can't be read: as before, no answer is never "CI off"
+        self.next_pass()
+        self.gh.actions, self.gh.workflows = None, None
+        github._WORKFLOW_STATES.clear()
+        github._ACTIONS_ON.clear()
+        self.main_commit("pushed, nothing reported")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
+    def test_an_outside_ci_still_holds_with_actions_off(self):
+        """Review round 1: Actions off says nothing of another CI: one seen on the base's recent commits must report
+        on the newest too"""
+        self.gh.actions = False
+        self.next_pass()
+        self.main_commit("an outside CI reports red", {"__typename": "StatusContext", "context": "ci/outside",
+                                                       "state": "FAILURE", "targetUrl": "https://ci.example/1",
+                                                       "createdAt": "2026-12-01T10:00:00Z"})
+        self.main_commit("pushed, the outside CI hasn't reported yet")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
+    def test_its_own_pull_request_expects_no_checks_while_actions_is_off(self):
+        """The pull request's side: workflow files that run on it count for nothing while Actions is off"""
+        wt = self.task["worktree"]
+        os.makedirs(os.path.join(wt, ".github", "workflows"), exist_ok=True)
+        sha = self.commit(wt, "on: [pull_request]\njobs: {}", ".github/workflows/check.yml")
+        self.gh.workflows = {".github/workflows/check.yml": "active"}
+        self.gh.actions = True
+        self.assertEqual(github.expected_checks(self.store, self.task, sha), "yes")
+        self.task["pr"].pop("expects", None)
+        github._ACTIONS_ON.clear()
+        self.gh.actions = False
+        self.assertIsNone(github.expected_checks(self.store, self.task, sha))
+
+
+class APassingGitHubError(Base):
+    """Layer 8 (#832; Feedback 55b8129382): GitHub's own passing failure at the merge (a 5xx, no server, a dropped
+    link) is a wait the merge retries, never a fix-it sent to its worker; GitHub's no (a 4xx, a conflict) still is."""
+
+    def test_a_5xx_at_the_merge_waits_and_is_retried(self):
+        self.gh.required = []
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        for said in ("HTTP 503: No server is currently available to service your request.",
+                     "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+                     "Post \"https://api.github.com/graphql\": read tcp: connection reset by peer",
+                     "error connecting to api.github.com"):
+            with self.subTest(said):
+                self.gh.merge_err = said
+                self.next_pass()
+                ok, err, held = self.merge()
+                self.assertFalse(ok)
+                self.assertTrue(commands.merge_waits(err), err)
+        for said in ("HTTP 422: Pull Request is not mergeable", "HTTP 405: Required status check \"check\" is failing"):
+            self.assertFalse(commands.merge_waits(said), said)
+
+
+class StopWithdrawsAMerge(Base):
+    """Layer 8 (#832): the person's Stop on a Ready task whose merge is on its way withdraws that merge, here and from
+    GitHub's merge queue, and says whether GitHub confirmed it; with no agent at work too."""
+
+    def stop(self):
+        import argparse
+        p = mock.patch.object(self.store, "save", lambda: None, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+        commands.cmd_stop(argparse.Namespace(id="SHEP-1", json=False, folder=None))
+        return self.said[-1]
+
+    def test_a_queued_merge_is_taken_out_and_github_confirms(self):
+        self.task.update(merge_queued=1, merge_asked=1)
+        self.gh.queue[7] = {"in": True, "auto": False}
+        said = self.stop()
+        self.assertEqual(self.gh.taken_out(), [7])
+        for k in ("auto_merge", "merge_queued", "merge_asked"):
+            self.assertNotIn(k, self.task)
+        self.assertIn("Its merge is withdrawn: GitHub confirmed it left the merge queue and auto-merge.", said)
+        self.assertTrue(self.task["merge_withdrawn"]["confirmed"])
+        self.assertEqual(self.task["state"], "ready", "a pause, nothing more")
+
+    def test_queued_and_set_to_auto_merge_both_go_before_it_is_confirmed(self):
+        """Review round 1: GitHub keeps auto-merge on a pull request it takes out of its queue: confirmed only once
+        both are off"""
+        self.task.update(merge_queued=1)
+        self.gh.queue[7] = {"in": True, "auto": True}
+        said = self.stop()
+        self.assertEqual(self.gh.queue[7], {"in": False, "auto": False})
+        self.assertIn("GitHub confirmed it left the merge queue and auto-merge.", said)
+
+    def test_a_refusal_says_github_didn_t_confirm(self):
+        self.task.update(merge_queued=1)
+        self.gh.queue[7] = {"in": True, "auto": False}
+        self.gh.refuse = {"dequeue"}
+        said = self.stop()
+        self.assertIn("Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue and auto-merge (HTTP 502:"
+                      " Bad Gateway): it may still merge there", said)
+        self.assertNotIn("auto_merge", self.task)
+        self.assertEqual(self.task["merge_withdrawn"]["confirmed"], False)
+        self.assertEqual(list(self.task["dequeue_owed"]), ["o/r#7"], "owed: the scheduler and the merge guard settle it")
+
+    def test_merging_by_itself_with_nothing_on_github_is_withdrawn_here(self):
+        self.gh.queue[7] = {"in": False, "auto": False}
+        said = self.stop()
+        self.assertEqual(self.gh.taken_out(), [])
+        self.assertIn("Its merge is withdrawn: Shepherdr won't merge it, and GitHub confirmed it isn't queued there.", said)
+        self.assertNotIn("auto_merge", self.task)
+
+    def test_nothing_on_its_way_and_no_agent_still_has_nothing_to_stop(self):
+        self.task.pop("auto_merge")
+        with self.assertRaisesRegex(commands.Fail, "has no agent at work; there is nothing to stop"):
+            self.stop()
+        self.assertEqual([c for c in self.gh.calls if c[:1] == ("api",)], [], "GitHub isn't asked")
 
 
 class TheQueue(Base):

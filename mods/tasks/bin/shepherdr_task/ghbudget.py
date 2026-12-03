@@ -8,6 +8,7 @@ and the GraphQL rateLimit field of Herdr's own batched read (github.pr_views()).
 
 import json
 import os
+import re
 import time
 
 from .base import now, run, json_dict
@@ -44,6 +45,20 @@ def limited(err):
     """gh's error says GitHub refused for the request limit (primary or secondary), or it holds Herdr's own wait for it."""
     e = (err or "").lower()
     return LIMIT.lower() in e or any(w in e for w in WORDS)
+
+
+# layer 8 (#832; Feedback 55b8129382): GitHub's own passing failure, which the same call a minute later gets past: its
+# 5xx, no server for the request, a dropped or refused link. A 4xx is GitHub's no, never one of these.
+PASSING = re.compile(r"\bhttp 5\d\d\b|\b50[0-4] (?:internal server error|bad gateway|service unavailable|gateway timeout)"
+                     r"|no server is currently available|bad gateway|service unavailable|gateway time-?out"
+                     r"|connection reset by peer|connection refused|i/o timeout|tls handshake timeout|unexpected eof"
+                     r"|error connecting to api\.github\.com|could not resolve host|timed out waiting", re.I)
+
+
+def transient(err):
+    """gh's error is GitHub's passing failure (PASSING), not its no: the same call later goes through."""
+    e = str(err or "")
+    return bool(PASSING.search(e)) and not re.search(r"\bhttp 4\d\d\b", e, re.I)
 
 
 def resource(args):

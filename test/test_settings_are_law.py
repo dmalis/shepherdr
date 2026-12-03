@@ -369,6 +369,48 @@ class Overrides(unittest.TestCase):
         from shepherdr_task.overrides import asks_of
         self.assertEqual(len(asks_of(t)), 2)
 
+    def test_an_agent_withdraws_its_own_request_and_a_put_back_asks_nothing(self):
+        """Layer 8 (#832; Feedback d62ca0d99d, 4a5ba37d72, b0afcaae10): an agent takes back a request it made
+        (override --withdraw, from its own terminal); a later --set that leaves the task's settings as they are now
+        asks nothing and withdraws the open request for that setting; the request is never a second card."""
+        self.me = ASSISTANT
+        self.asked(set=["review=off"])
+        [r] = self.stored()["override_asks"]
+        # putting it back to what is in force now: no second request, the first withdrawn
+        msg = self.asked(set=["review=on"])
+        self.assertIn("already", msg)
+        self.assertIn(f"withdrew request {r['id']}", msg)
+        self.assertFalse(self.stored().get("override_asks"))
+        # a request for the value already in force asks nothing at all
+        msg = self.asked(set=["review.rounds=" + str(self.rounds_now())])
+        self.assertIn("nothing to ask", msg)
+        self.assertFalse(self.stored().get("override_asks"))
+        # its own withdrawal, from its terminal
+        self.asked(set=["merge=auto"])
+        [r] = self.stored()["override_asks"]
+        # review round 1: another agent (its worker) takes neither path to it
+        self.me = WORKER
+        self.assertIn("only the agent that asked takes it back", self.refused_override(request=r["id"], withdraw=True))
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            merge_now = self.overrides.in_force(s, s.find(self.ref), ["merge"])["merge"]
+        from shepherdr_task.overrides import Asked
+        try:
+            self.edit_cmd(set=[f"merge={merge_now}"])   # its worker puts Merge "back": the Assistant's request isn't its own
+        except Asked:
+            pass
+        self.assertEqual([x["id"] for x in self.stored()["override_asks"]], [r["id"]], "the Assistant's request stays")
+        self.me = ASSISTANT
+        before = self.stored().get("set")
+        said = self.say(self.overrides.cmd_override, request=r["id"], yes=False, no=False, withdraw=True)
+        self.assertFalse(self.stored().get("override_asks"))
+        self.assertEqual(self.stored().get("set"), before, "a withdrawal changes no setting")
+        self.assertIn("withdrawn", said)
+
+    def rounds_now(self):
+        """The Review rounds its Settings line shows now"""
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            return self.overrides.in_force(s, s.find(self.ref), ["review_rounds"])["review_rounds"]
+
     def test_aliases_are_guarded_too(self):
         self.me = WORKER
         for pair in ("review=off", "review.final_check=off", "final-check=off", "who_decides=person", "merge=auto"):

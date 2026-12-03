@@ -607,6 +607,8 @@ def main():
     c.add_argument("--request", required=True, help="the request's id, as its card has it")
     c.add_argument("--yes", action="store_true", help="apply exactly that change")
     c.add_argument("--no", action="store_true", help="drop the request: the settings stay")
+    c.add_argument("--withdraw", action="store_true", help="the agent that asked takes its own request back (from its "
+                                                           "terminal too): its card closes, the settings stay")
     c = cmd("status", cmd_status, "a task's agent says what it's doing now, at the start, each natural step and at least every 5 minutes: status 4 \"Fixing the two failing tests\" --done 40 --left 5m")
     c.add_argument("text", help=f"what it is doing, at most {ROW_MAX} characters to show uncut on a phone, a few plain words "
                                     f"(longer than {LINE_MAX} is cut at a word)")

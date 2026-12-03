@@ -127,6 +127,22 @@ def worker_of(s, t):
     return (mine or live or [{}])[-1].get("address")
 
 
+def rounds_words(s, t):
+    """"Review rounds as Shepherdr counts them: 1 of 1 used, none left", or None while Review is off."""
+    from .review_ledger import rounds_used
+    from .settings import review_limits
+    try:
+        on, allowed = review_limits(s, t)
+    except Exception:  # noqa: BLE001: a count it can't read is never told
+        return None
+    if not on:
+        return None
+    used = rounds_used(t)
+    left = max(0, allowed - used)
+    return (f"Review rounds as Shepherdr counts them: {used} of {allowed} used, "
+            + ("none left" if not left else f"{left} left"))
+
+
 def cmd_ask(args):
     """A task's worker asks its Assistant, typed: the question and its wait id are kept on the task, its wait opens at
     once, and the answer comes back as a <shepherdr-answer> line with the same id."""
@@ -159,6 +175,9 @@ def cmd_ask(args):
             if wrong:
                 raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))
             told = review_slots.ask_words(t) if review_slots.REVIEW.search(q) else None
+            # layer 8 (#832): the rounds as ready counts them, so the Assistant never promises one that isn't there
+            left = rounds_words(s, t) if review_slots.REVIEW.search(q) or "round" in q.casefold() else None
+            told = "; ".join(x for x in (told, left) if x) or None
             if told:
                 ask["q"] = f"{q} ({told})"
             had = wait_record.open_ask(t)

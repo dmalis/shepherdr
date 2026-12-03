@@ -1687,7 +1687,8 @@ class TheLedger(unittest.TestCase):
         self.assertFalse(self.ledger(_ledger_task(review_launches=[{"id": "L1", "state": "recorded"}])).launch_live)
 
     def test_beside_todays_result(self):
-        """Slice 1: covers_head agrees with landing.result for every shape, but the two the must-adds change."""
+        """Slice 1: covers_head agrees with landing.result for every shape (a round with no verdict too, since layer
+        8's feedback fixes: it passes nothing in either)."""
         from shepherdr_task import landing
         shapes = {
             "none": ([], {}), "pass": ([_round("h2", "clear")], {}), "must fix": ([_round("h2", "must_fix")], {}),
@@ -1702,7 +1703,7 @@ class TheLedger(unittest.TestCase):
             "off": ([_round("h2", "clear")], {"set": {"review": "off"}}),
             "no verdict": ([_round("h2", None)], {}),
         }
-        differ = {"no verdict": ("passed", "unreviewed")}   # #832: no verdict is no result
+        differ = {}   # #832: no verdict is no result; layer 8's review round 1 made today's result agree
         for name, (reviews, kw) in shapes.items():
             t = _ledger_task(reviews=reviews, **kw)
             today = landing.result(Store([t]), t, "h2")

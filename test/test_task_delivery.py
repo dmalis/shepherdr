@@ -2191,11 +2191,12 @@ class ExpectedChecks(unittest.TestCase):
         from unittest import mock
         sha = self.commit({"ci.yml": "on: pull_request\n", "docs.yml": "on: [push]\n"})
         asked, answer = [], [True, ".github/workflows/ci.yml\tdisabled_manually\n.github/workflows/docs.yml\tactive", ""]
-        gh = lambda *a, cwd=None: asked.append(a) or tuple(answer)
+        # the workflows' lookup counted (layer 8 asks the repo's Actions switch too, answered here as unreadable)
+        gh = lambda *a, cwd=None: (asked.append(a) if any("actions/workflows" in str(x) for x in a) else None) or tuple(answer)
         task = lambda: {"pr": {"number": 1, "repo": "o/r"}, "base": "main", "branch": "main"}
         clock = [10_000_000]
         with mock.patch.object(self.github, "gh", gh), mock.patch.object(self.github, "now", lambda: clock[0]), \
-                mock.patch.dict(self.github._WORKFLOW_STATES, clear=True):
+                mock.patch.dict(self.github._WORKFLOW_STATES, clear=True), mock.patch.dict(self.github._ACTIONS_ON, clear=True):
             self.assertEqual(self.expect(sha, task()), "maybe")  # only the push one is left
             self.assertEqual(self.expect(sha, task()), "maybe")
             self.assertEqual(len(asked), 1)  # asked once
@@ -3542,9 +3543,19 @@ class RebasedPush(unittest.TestCase):
         with self.assertRaises(self.commands.Fail) as e:
             github.pr_push(self.store, self.task, "o/r")
         said = str(e.exception)
-        self.assertIn("GitHub refused the push without giving a reason, twice, a few seconds apart", said)
+        self.assertIn("GitHub refused the push without giving a reason, 3 times, seconds apart", said)
         self.assertIn("(failed)", said)
-        self.assertEqual((self.at(remote), len(seen)), (there, 2))
+        self.assertEqual((self.at(remote), len(seen)), (there, 3))
+
+    def test_githubs_bare_failed_twice_then_the_third_push_goes_through(self):
+        """Layer 8 (#832; Feedback 6b5ddcd986, d07ad2d82c): one retry wasn't always enough; a second, after a longer
+        pause, pushes it without the agent running ready again"""
+        import shepherdr_task.github as github
+        remote, there, tip = self.rebased()
+        seen = self.pushes(refused=2)
+        github.pr_push(self.store, self.task, "o/r")
+        self.assertEqual((self.at(remote), len(seen)), (tip, 3))
+        self.assertEqual(self.task["pushed"]["sha"], tip)
 
     def test_a_refusal_with_githubs_reason_says_it_and_is_not_tried_again(self):
         import shepherdr_task.github as github

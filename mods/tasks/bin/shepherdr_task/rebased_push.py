@@ -18,6 +18,9 @@ def git(cwd, *args):
 
 
 RETRY_S = 3  # GitHub's passing refusal was gone a few seconds later
+# layer 8 (#832; Feedback 6b5ddcd986, d07ad2d82c): one retry wasn't always enough: a second, after a longer pause
+def pauses():
+    return (RETRY_S, 4 * RETRY_S)
 # What a push refused only for now says: the remote's word for a ref it didn't update (GitHub's bare "failed", a ref it
 # couldn't lock), or the link's (a dropped connection, a 5xx).
 REFUSED = ("(failed)", "(failure)", "failed to lock", "cannot lock ref", "failed to update ref")
@@ -78,17 +81,20 @@ def push(wt, remote, ref, br, tip, args):
     while its branch is still at tip (a commit made meanwhile is never pushed in its place): (ok, out, err, retried).
     A remote that has tip after all (the first push went through) is a push done."""
     ok, out, err = git(wt, "push", *args)
-    if ok or not passing(out, err):
-        return ok, out, err, False
-    git(wt, "fetch", "-q", remote, ref)
-    time.sleep(RETRY_S)
-    seen, there, _ = git(wt, "ls-remote", remote, ref)
-    if seen and there.split()[:1] == [tip]:
-        return True, "", "", True
-    if git(wt, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")[1] != tip:
-        return ok, out, err, False
-    ok, out, err = git(wt, "push", *args)
-    return ok, out, err, True
+    retried = False
+    for pause in pauses():
+        if ok or not passing(out, err):
+            return ok, out, err, retried
+        git(wt, "fetch", "-q", remote, ref)
+        time.sleep(pause)
+        seen, there, _ = git(wt, "ls-remote", remote, ref)
+        if seen and there.split()[:1] == [tip]:
+            return True, "", "", True
+        if git(wt, "rev-parse", "--verify", "--quiet", f"refs/heads/{br}")[1] != tip:
+            return ok, out, err, retried
+        ok, out, err = git(wt, "push", *args)
+        retried = True
+    return ok, out, err, retried
 
 
 def said(out, err, retried, lines):
@@ -102,7 +108,7 @@ def said(out, err, retried, lines):
         return ("its branch on GitHub is at a commit this task never had (someone else pushed to it). Fetch it and look "
                 "before pushing again; nothing was pushed.\n" + raw)
     if passing(out, err) and not why:
-        return ("GitHub refused the push without giving a reason" + (", twice, a few seconds apart" if retried else "") +
+        return ("GitHub refused the push without giving a reason" + (f", {len(pauses()) + 1} times, seconds apart" if retried else "") +
                 ". Nothing was pushed: run ready again in a minute.\n" + raw)
     if why and why[0] not in raw:
         return "\n".join(why[:15]) + "\n" + "\n".join(x for x in raw.splitlines() if x.strip() not in why)

@@ -850,6 +850,16 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertEqual(len(self.w.got), 1, "never twice")
         self.assertEqual(self.task(self.ref)["ask"]["prev"]["id"], WAIT, "the new ask keeps the answered one's")
 
+    def test_a_review_question_carries_the_rounds_left(self):
+        """Layer 8 (#832; Feedback 5436948293, 39014cd4bc): a worker's question about its review tells the Assistant
+        the rounds used and left as ready counts them, so its answer never promises a round that isn't there"""
+        self.me = {"shepherdr.task": self.key(), "shepherdr.role": "worker"}
+        self.say(self.asks.cmd_ask, question="Run one more review round on the fix?", choice=None)
+        q = self.task(self.ref)["ask"]["q"]
+        self.assertRegex(q, r"Review rounds as Shepherdr counts them: \d+ of \d+ used")
+        self.say(self.asks.cmd_ask, question="Rebase now or after the fix?", choice=None)
+        self.assertNotIn("Review rounds", self.task(self.ref)["ask"]["q"], "only a question about its review")
+
     def test_a_notice_joined_to_an_unsaved_answer_goes_on_its_own_once_it_is_dropped(self):
         """Round 1's finding: the answer's save failed and its wait closed; edit --set then joined the held answer
         ("told right after your answer"). The answer never took: the notice goes on its own, not with it."""

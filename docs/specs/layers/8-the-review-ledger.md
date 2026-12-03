@@ -140,6 +140,37 @@ landing record, its save and the merge call stay `pr_merge`'s, after `decide`.
 - **#908:** main's "a base move asks again" stays: Shepherdr rebases nothing itself. A move the worker rebased over
   with its own change the same carries by the range-diff rule (`ADecisionSurvivesARebase`), and any other asks again.
 
+## The Feedback page's fixes, merges that never wait (2026-12-03)
+
+The developer's night ask: every foundation fix that can land before Stable's switch, and merges that never wait on
+them. Each through the module that owns it; a test of what the caller sees for each.
+
+- **Ready's claim check** (`review_slots.false_claims`): main already read details bullets as their own sentences and
+  quoted the one it refused; the two honest sentences it still refused now pass: "No review has approved this" (`no`
+  negates) and "the review pass" (a bare "pass" right after a singular review word is a noun). "Codex pass" and
+  "Review: pass" still claim.
+- **CI turned off is no broken main** (`main_breaks.judge`'s `ci_off`, `github.ci_turned_off`): with nothing required
+  and no check on the newest commit, GitHub saying Actions is off for the repo, no workflow listed, every one switched
+  off, or none active running on pushes to the base, reads `none`. A required check, a failed or running one, and a
+  read GitHub didn't answer still hold. A pull request expects no checks from workflow files while Actions is off
+  (`github.expected_checks`). Turned down: reading only the git tree, which can't see Actions switched off.
+- **Stop withdraws a merge** (`landing.withdraw`, from `cmd_stop`): a Ready task's Accept and every merge it asked for
+  end (`expire`), it leaves GitHub's queue and auto-merge, and the reply says whether GitHub confirmed
+  (`merge_withdrawn = {at, confirmed, why?}`). It works with no agent at work too.
+- **A task with no commit has nothing to review:** `reviewed` (Herdr starts the reviewer) says so in one line and records
+  nothing; `--proof` keeps #423's artifact round. Ready already takes it unreviewed; it closes as Merge says (Merge
+  "when I mark it as done" still waits: the developer's switch).
+- **An agent withdraws its own settings request** (`override --request <id> --withdraw`), and a `--set` that leaves a
+  value the task holds as its Settings line shows it now asks nothing and withdraws its open request
+  (`overrides.request`). Turned down: matching a folder's own value, which would take a pin away from the developer.
+- **GitHub's passing errors** (`ghbudget.transient`: a 5xx, no server, a dropped link) at a merge are a wait the next
+  pass retries, never a fix-it; ready's push GitHub refuses bare is tried twice more (`rebased_push.pauses`).
+- **A no-verdict round passes nothing** (review round 1; `review_records.passed_for`): a round from a reviewer's own log
+  with no verdict line no longer reads as passed, so When review isn't fully green holds it; `landing.result` now agrees
+  with the ledger's `covers_head` there. A worker's own `--report` round still counts as before.
+- **Rounds told as counted:** a worker's question about its review carries "Review rounds as Shepherdr counts them: n of
+  m used" to its Assistant (`asks.rounds_words`).
+
 ## The guard
 
 `test/test_repo.py`'s `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns

@@ -1669,6 +1669,40 @@ def expire(t):
         t["base_hold"].pop("dropped", None)   # layer 8 review: the queue retry a red base set aside (systemic.let_go)
 
 
+MERGE_ON_ITS_WAY = ("landing_accepted", "merge_asked", "dequeued", "merge_queued", "auto_merge", "merge_requested")
+
+
+def withdraw(t):
+    """Layer 8 (#832): the person's Stop on a Ready task whose merge is on its way. Its Accept and every merge it asked
+    for end (expire), and it leaves GitHub's merge queue and auto-merge (github.unqueue) when it is there. Kept as
+    merge_withdrawn = {at, confirmed, why?}. -> the words for the person, saying whether GitHub confirmed, or None
+    when no merge was on its way."""
+    if t.get("merged") or not any(t.get(k) for k in MERGE_ON_ITS_WAY):
+        return None
+    expire(t)
+    t.pop("merge_by", None)
+    pr = t.get("pr") or {}
+    if not (pr.get("repo") and pr.get("number")):
+        t["merge_withdrawn"] = {"at": now(), "confirmed": True}
+        return "Its merge is withdrawn: Shepherdr won't merge it."
+    # review round 1: the one settling of a queue entry (queue_owed.settle): out of the queue, then off auto-merge
+    # (GitHub keeps that on a pull request it takes out of its queue), confirmed only on GitHub's word that both are off;
+    # one it didn't confirm stays owed (dequeue_owed), settled by the scheduler (owed_pass) and before any merge
+    from . import queue_owed
+    try:
+        err, took = queue_owed.settle(t, pr["number"], pr["repo"])
+    except Exception as e:  # noqa: BLE001: an answer GitHub didn't give is said as such, never a crash in the Stop
+        err, took = str(e) or "GitHub didn't answer", False
+    if err is None:
+        t["merge_withdrawn"] = {"at": now(), "confirmed": True}
+        return ("Its merge is withdrawn: GitHub confirmed it left the merge queue and auto-merge." if took else
+                "Its merge is withdrawn: Shepherdr won't merge it, and GitHub confirmed it isn't queued there.")
+    queue_owed.owe(t, pr["number"], pr["repo"])
+    t["merge_withdrawn"] = {"at": now(), "confirmed": False, "why": str(err)[:300]}
+    return (f"Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue and auto-merge ({str(err).strip()}):"
+            " it may still merge there; Shepherdr keeps taking it out until GitHub confirms.")
+
+
 def unbound(t, head, into, same=None, s=None):
     """dmalis/shepherdr#923, the one check every merge path makes right before it acts: GitHub's merge, its scheduled
     retries and the queue's (merge_gate._merge_now, before any wait; merge_guard.pr_merge through view_hold), Accept's

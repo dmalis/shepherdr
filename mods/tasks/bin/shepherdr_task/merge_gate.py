@@ -301,7 +301,7 @@ def merge_waits(err):
                    landing.HELD) \
         or str(err).startswith("Couldn't reach") or str(err).startswith(landing.RECORD_WAITS) \
         or str(err).startswith(landing.CHECKS_WAIT) \
-        or ghbudget.limited(err) \
+        or ghbudget.limited(err) or ghbudget.transient(err) \
         or issue_link.waits(err) \
         or pre_ready.waits(err) \
         or main_breaks.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once
@@ -637,7 +637,7 @@ def cmd_merge(args):
                 error += " Merge again when they pass."
             elif error == WAITS_APPROVAL:
                 error += " Merge again once it's approved."
-            elif error and ghbudget.limited(error) and t["state"] == "ready":
+            elif error and (ghbudget.limited(error) or ghbudget.transient(error)) and t["state"] == "ready":
                 # dmalis/shepherdr#201: asked to merge, it merges by itself once GitHub's limit resets
                 t["auto_merge"] = t.get("auto_merge") or "checks"
                 how, error = "limit", None
@@ -802,8 +802,9 @@ def cmd_accept(args):
             elif error == triage_fix.RISK:
                 # dmalis/shepherdr#721: accepted while its issue is held for a ban risk: it merges once the hold is lifted
                 t["auto_merge"], how, error = "checks", "risk", None
-            elif error and ghbudget.limited(error):
-                # dmalis/shepherdr#201: accepted, it merges by itself once GitHub's request limit resets
+            elif error and (ghbudget.limited(error) or ghbudget.transient(error)):
+                # dmalis/shepherdr#201: accepted, it merges by itself once GitHub's request limit resets (layer 8: or
+                # once GitHub's passing failure is gone)
                 t["auto_merge"] = t.get("auto_merge") or "checks"
                 how, error = "limit", None
             elif error and not merge_waits(error):

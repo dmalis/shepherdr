@@ -627,10 +627,23 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.assertIn("started your reviewer", text)
         self.assertEqual(starts(), 2)
 
-    def test_a_research_task_keeps_its_artifact_round(self):
-        with mock.patch("shepherdr_task.research_review.round_on", lambda *a: {"no_commit": True, "artifact": {"id": "p1"}}):
-            self.assertFalse(review_records.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None,
-                                                                            report="x", commit=None, proof=None)))
+    def test_a_research_task_keeps_its_artifact_round_when_it_names_one(self):
+        """--proof names the artifact its own reviewer read: that round keeps its own path (#423)"""
+        self.assertFalse(review_records.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None,
+                                                                        report="x", commit=None, proof="p1")))
+
+    def test_a_task_with_no_commit_has_nothing_to_review(self):
+        """Layer 8 (#832; Feedback 26c5d9b252, d97d03d2c9): reviewed on a task with no commit of its own never records a
+        round no reviewer ran: one line says Review skips it and ready closes it"""
+        from shepherdr_task.base import Fail
+        before = list(self.task.get("reviews") or [])
+        with self.assertRaises(Fail) as e:
+            self.reviewed()
+        said = str(e.exception)
+        self.assertIn("has no commit of its own, so there is nothing to review", said)
+        self.assertIn("ready", said)
+        self.assertEqual(self.task.get("reviews") or [], before, "no round recorded")
+        self.assertEqual([c for c in self.hc.calls if c[:3] == ["hc", "run", "--bg"]], [], "no reviewer started")
 
     def test_show_prints_the_whole_launch(self):
         self.commit("fixed")
