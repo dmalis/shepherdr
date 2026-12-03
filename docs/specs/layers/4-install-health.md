@@ -212,7 +212,7 @@ Guards: `test_repo.OneLogPerLanguage`.
   draws is a page an agent wrote. Where Chrome refuses its sandbox there is no picture, and publish says why.
 - **The PipeWire lookups go:** `pw-record` and `pw-play` were looked up for the service's `PATH` (Stable's and a
   channel's) after the code that ran them was gone.
-- **`emojibase-data` is no dependency:** `bun tools/emoji-data.ts` fetches the pinned release, checks its checksum and
+- **`emojibase-data` is no dependency:** `bun tools/emoji/data.ts` fetches the pinned release, checks its checksum and
   writes the picker's data and its license, which the notices carry from there. At 17.0.0 it writes the same data as
   was committed.
 - **The Python floor stays 3.8** until the fleet is checked.

@@ -38,7 +38,7 @@ GHSA = re.compile(r"^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$")
 ACCEPTED = re.compile(r"^(\d{4}-\d{2}-\d{2}): \S")
 LICENSE_FILE = re.compile(r"^(licen[sc]e|copying|notice)([-._].*)?$", re.I)
 # Data committed into the tree from a package that is no dependency of the repo (web/plugins/reactions/emoji-data.ts,
-# from emojibase-data): its license travels with what ships, from the file its refresh command (tools/emoji-data.ts) keeps
+# from emojibase-data): its license travels with what ships, from the file its refresh command (tools/emoji/data.ts) keeps
 # beside it: "<name> <version>", the license's name, a blank line, the license.
 DATA_LICENSES = ("web/plugins/reactions/emoji-data.license.txt",)
 

@@ -1,11 +1,13 @@
-// tools/emoji-data.ts: refreshes the emoji the picker offers (layer 4b). emojibase-data is not a dependency of the repo:
+// tools/emoji/data.ts: refreshes the emoji the picker offers (layer 4b). emojibase-data is not a dependency of the repo:
 // this command fetches the pinned release, checks it against its checksum, packs its English data into
 // web/plugins/reactions/emoji-data.ts (every emoji the picker offers, with the words a search finds it by, grouped like
 // Slack's picker) and keeps its license beside it, which tools/supply-chain puts in THIRD_PARTY_NOTICES.txt.
 //
-//   bun tools/emoji-data.ts                    write both files from the pinned release
-//   bun tools/emoji-data.ts --from <folder>    from an unpacked emojibase-data instead of fetching one
+//   bun tools/emoji/data.ts                    write both files from the pinned release
+//   bun tools/emoji/data.ts --from <folder>    from an unpacked emojibase-data instead of fetching one
 //   --out <folder>                             write them there instead of beside the picker
+//
+// In a folder of its own: the fork check compiles every file directly in tools/ as Python.
 //
 // A newer release: change VERSION and SHA512 (npm view emojibase-data@<version> dist.integrity), run it, commit both
 // files, then `tools/supply-chain notices --write`.
@@ -13,7 +15,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { fq, withTone } from '../web/plugins/reactions/emoji.ts'
+import { fq, withTone } from '../../web/plugins/reactions/emoji.ts'
 
 const VERSION = '17.0.0'
 const SHA512 = 'Yvgb5AWoHViHV/gq1qr5ZAarcBip+B27/ZLRsUJkbgAEaLlZ/fof9g882LTpmEpyhBNEC0m2SEmItljHsTygjA=='
@@ -84,7 +86,7 @@ const arg = (name: string) => {
   return i < 0 ? null : resolve(process.argv[i + 1] ?? '')
 }
 const from = arg('--from')
-const out = arg('--out') ?? join(import.meta.dir, '..', 'web', 'plugins', 'reactions')
+const out = arg('--out') ?? join(import.meta.dir, '..', '..', 'web', 'plugins', 'reactions')
 const source = from ? { folder: from, done: () => {} } : await fetched()
 try {
   const json = (f: string) => JSON.parse(readFileSync(join(source.folder, f), 'utf8'))
@@ -93,7 +95,7 @@ try {
   if (!license) throw new Error('the package carries no license file')
   writeFileSync(
     join(out, 'emoji-data.ts'),
-    `// Written by tools/emoji-data.ts from emojibase-data ${meta.version}. Do not edit.\n// Per group: its name, its tab's emoji, and one line per emoji: the emoji (~ when it takes a skin tone) | its name | its Slack shortcodes | more words it's found by\nexport default ${JSON.stringify(pack(json('en/data.json'), json('en/shortcodes/iamcal.json')), null, 0)} as [string, string, string][]\n`,
+    `// Written by tools/emoji/data.ts from emojibase-data ${meta.version}. Do not edit.\n// Per group: its name, its tab's emoji, and one line per emoji: the emoji (~ when it takes a skin tone) | its name | its Slack shortcodes | more words it's found by\nexport default ${JSON.stringify(pack(json('en/data.json'), json('en/shortcodes/iamcal.json')), null, 0)} as [string, string, string][]\n`,
   )
   writeFileSync(join(out, 'emoji-data.license.txt'), `emojibase-data ${meta.version}\n${meta.license}\n\n${readFileSync(license, 'utf8').trimEnd()}\n`)
 } finally {

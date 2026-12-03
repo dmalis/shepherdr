@@ -1,4 +1,4 @@
-"""tools/emoji-data.ts (layer 4b): the one way the emoji the picker offers are refreshed. emojibase-data is no
+"""tools/emoji/data.ts (layer 4b): the one way the emoji the picker offers are refreshed. emojibase-data is no
 dependency of the repo, so what is committed is what this command wrote."""
 import json
 import os
@@ -42,7 +42,7 @@ class EmojiData(unittest.TestCase):
                 json.dump(value, f)
         with open(os.path.join(src, "LICENSE"), "w") as f:
             f.write("The data's license.\n")
-        r = subprocess.run(["bun", os.path.join(ROOT, "tools", "emoji-data.ts"), "--from", src, "--out", out],
+        r = subprocess.run(["bun", os.path.join(ROOT, "tools", "emoji", "data.ts"), "--from", src, "--out", out],
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         head, _, body = read(out, "emoji-data.ts").partition("export default ")
@@ -55,7 +55,7 @@ class EmojiData(unittest.TestCase):
     def test_the_package_is_no_dependency_and_the_committed_files_name_the_pinned_release(self):
         pkg = json.loads(read(ROOT, "package.json"))
         self.assertNotIn("emojibase-data", {**pkg["dependencies"], **pkg["devDependencies"]})
-        pinned = re.search(r"const VERSION = '([\d.]+)'", read(ROOT, "tools", "emoji-data.ts")).group(1)
+        pinned = re.search(r"const VERSION = '([\d.]+)'", read(ROOT, "tools", "emoji", "data.ts")).group(1)
         self.assertIn(f"from emojibase-data {pinned}. Do not edit.", read(REACTIONS, "emoji-data.ts").splitlines()[0])
         self.assertTrue(read(REACTIONS, "emoji-data.license.txt").startswith(f"emojibase-data {pinned}\nMIT\n\n"))
 

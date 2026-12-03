@@ -306,7 +306,7 @@ to whoever last changed the schedule; it files nothing yet.
   installer's check doesn't reach that.
 - **Inventory:** `sbom.spdx.json` (SPDX 2.3: every package in `bun.lock`, with its checksum and what depends on what) and
   `THIRD_PARTY_NOTICES.txt` (the license texts of what ships: the production packages and what they need, and
-  `emojibase-data`, whose data is committed into the tree). `emojibase-data` is no dependency: `bun tools/emoji-data.ts`
+  `emojibase-data`, whose data is committed into the tree). `emojibase-data` is no dependency: `bun tools/emoji/data.ts`
   fetches the pinned release, checks it, and writes `web/plugins/reactions/emoji-data.ts` and its license beside it
   (a newer release: change the version and checksum at its head). After a lockfile change run `tools/supply-chain sbom --write` and,
   with the packages installed (`bun install --frozen-lockfile`), `tools/supply-chain notices --write`; `--check` is what CI runs.
