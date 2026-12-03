@@ -77,8 +77,8 @@ const ON = (v: unknown) => (v ? "on" : "off");
 // dmalis/shepherdr#599: a synced temp file renamed in (exit 1 when it can't be), then its folder synced (exit 5: in
 // place, not confirmed). A machine that keeps its own file had nothing written (exit 6); one already holding this copy
 // has it confirmed again, so a warning from an earlier push clears only once it is.
-export const PUSH = `${SH}f="$SHEP_SETTINGS"; mkdir -p "$(dirname "$f")" || exit 1
-${CONFIRM_SH}if [ -f "$f" ] && ! grep -q '"pushed_from"' "$f"; then echo own; exit 6; fi
+export const PUSH = `${SH}f="$SHEP_SETTINGS"; ${CONFIRM_SH}made "$(dirname "$f")" || exit 1
+if [ -f "$f" ] && ! grep -q '"pushed_from"' "$f"; then echo own; exit 6; fi
 if [ -d "$f.sync-tmp" ]; then echo fenced; exit 6; fi
 if [ -f "$f" ] && [ "$(cat "$f")" = "$1" ]; then confirm "$f" "$(dirname "$f")"; exit 0; fi
 umask 077; ${BACKUP_SH}${putSh("$f", "printf '%s\\n' \"$1\"", "tmp")}

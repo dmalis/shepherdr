@@ -38,7 +38,7 @@ export const writeThere = (rel: string) => {
     + `{ [ -n "$was" ] && grep -qx "$was" "$f.sum" 2>/dev/null; } || was=; `
     + `${putSh("$f.sum", "printf '%s\\n' $was \"$2\"", "host-tmp")}; ${file}; `
     + `{ printf '%s\\n' "$2" > "$f.sum.host-tmp" && synced "$f.sum.host-tmp" && mv -f "$f.sum.host-tmp" "$f.sum"; } || rm -f "$f.sum.host-tmp"`;
-  return `${to}${CONFIRM_SH}mkdir -p "$(dirname "$f")" || exit 1; umask 077; ${body}; confirm "$(dirname "$f")"`;
+  return `${to}${CONFIRM_SH}made "$(dirname "$f")" || exit 1; umask 077; ${body}; confirm "$(dirname "$f")"`;
 };
 const BASE = join(DATA, "host-base.json");
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

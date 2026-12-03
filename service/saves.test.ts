@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { CONFIRM_SH, failAt, forget, keepRetry, listsSh, noted, onChange, putSh, ranThere, SAVES_THERE, save, savedBy, saveOrThrow, saveWarnings, storesFor, useStore, useThere, write } from "./saves.ts";
 import { Keeper } from "./settings-keeper.ts";
 import { PUSH } from "./settings.ts";
+import { ANSWER } from "./asks.ts";
 import { sum, sumHolds, vouched, writeSettingsFile } from "./settings-safe.ts";
 import { Sync, writeThere } from "./sync.ts";
 import { DATA } from "./paths.ts";
@@ -322,30 +323,62 @@ test("on another machine: each temp file is synced before its rename; one that c
   expect(readFileSync(f, "utf8")).toBe("new");
 });
 
-test("on another machine: confirm fsyncs the record and its folder and nothing else, never the whole disk", () => {
-  const d = dir(), f = join(d, "settings.json"), bin = join(d, "bin"), log = join(d, "calls");
-  writeFileSync(f, "{}");
+/** Runs a script for another machine, recording what it syncs. PATH's `sync` may flush the whole disk (uutils' does
+ *  for a named file, macOS's always): any run of it is logged. python3 is the real one, each fsync it makes logged as
+ *  the file it was on (EIO when FSYNC_FAILS). */
+function traced() {
+  const d = dir(), bin = join(d, "bin"), log = join(d, "calls");
   mkdirSync(bin);
-  // PATH's `sync` may flush the whole disk (uutils' does for a named file, macOS's always): any run of it is logged.
-  // python3 is the real one, each fsync it makes logged as the file it was on (EIO when FSYNC_FAILS).
   writeFileSync(join(bin, "sync"), `#!/bin/sh\necho "sync $*" >> '${log}'\n`, { mode: 0o755 });
   writeFileSync(join(bin, "python3"), [`#!${Bun.which("python3")}`, "import os, sys", "real = os.fsync", "def fsync(fd):",
     "    st = os.fstat(fd)", `    open(${JSON.stringify(log)}, 'a').write('fsync %d:%d\\n' % (st.st_dev, st.st_ino))`,
     "    if os.environ.get('FSYNC_FAILS'): raise OSError(5, 'EIO')", "    real(fd)", "os.fsync = fsync",
     "at = sys.argv.index('-c')", "code, sys.argv = sys.argv[at + 1], ['-c', *sys.argv[at + 2:]]", "exec(code, {})", ""].join("\n"), { mode: 0o755 });
-  const run = (paths: string[], env: Record<string, string> = {}) => {
+  return (script: string, args: string[], env: Record<string, string> = {}, stdin = "") => {
     rmSync(log, { force: true });
-    const code = Bun.spawnSync(["sh", "-c", `${CONFIRM_SH}confirm "$@"; exit 0`, "sh", ...paths], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env } }).exitCode;
+    const code = Bun.spawnSync(["sh", "-c", script, "sh", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env }, stdin: Buffer.from(stdin) }).exitCode;
     return { code, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
   };
-  const fsynced = (p: string) => `fsync ${statSync(p).dev}:${statSync(p).ino}`;
-  expect(run([f, d])).toEqual({ code: 0, calls: [fsynced(f), fsynced(d)] });
-  expect(run([f, d], { FSYNC_FAILS: "1" }).code).toBe(5);
-  expect(run([join(d, "gone"), d]).code).toBe(5);
+}
+const fsynced = (p: string) => `fsync ${statSync(p).dev}:${statSync(p).ino}`;
+
+test("on another machine: confirm fsyncs the record and its folder and nothing else, never the whole disk", () => {
+  const d = dir(), f = join(d, "settings.json"), run = traced();
+  writeFileSync(f, "{}");
+  const confirm = (paths: string[], env?: Record<string, string>) => run(`${CONFIRM_SH}confirm "$@"; exit 0`, paths, env);
+  expect(confirm([f, d])).toEqual({ code: 0, calls: [fsynced(f), fsynced(d)] });
+  expect(confirm([f, d], { FSYNC_FAILS: "1" }).code).toBe(5);
+  expect(confirm([join(d, "gone"), d]).code).toBe(5);
   if (process.getuid?.() !== 0) {   // root opens anything
     chmodSync(f, 0o000);
-    expect(run([f, d]).code).toBe(5);
+    expect(confirm([f, d]).code).toBe(5);
   }
+});
+
+test("on another machine: a first save syncs each folder it had to make too, so a crash can't drop the new record", () => {
+  const run = traced();
+  const push = `f="$F"; ${PUSH.split('f="$SHEP_SETTINGS"; ')[1]}`;
+  // each of the two writers of a record there, into two folders neither of which is there yet
+  const writers: [string, (f: string, body: string, env?: Record<string, string>) => ReturnType<typeof run>][] = [
+    ["settings push", (f, body, env) => run(push, [body], { F: f, ...env })],
+    ["host write", (f, body, env) => run(writeThere("notes"), [f, ""], env, body)],
+  ];
+  for (const [name, write] of writers) {
+    const d = dir(), a = join(d, "a"), b = join(a, "b"), f = join(b, "record");
+    // a new folder that can't be synced: not saved, and none left for the next try to take as already on disk
+    expect([name, write(f, "one", { FSYNC_FAILS: "1" }).code, existsSync(a)]).toEqual([name, 1, false]);
+    const first = write(f, "one");
+    expect([name, first]).toEqual([name, { code: 0, calls: [fsynced(d), fsynced(a), fsynced(f), fsynced(b)] }]);
+    // folders already there: the record and its folder alone
+    writeFileSync(f, JSON.stringify({ pushed_from: "herdr-app" }));   // the push writes only over a copy of its own
+    const next = write(f, "two");
+    expect([name, next]).toEqual([name, { code: 0, calls: [fsynced(f), fsynced(b)] }]);
+  }
+  // an answer there makes the folders it is linked into: their parent is synced for each
+  const home = dir(), asks = join(home, "data", "chat-asks");
+  mkdirSync(asks, { recursive: true });
+  const answer = run(ANSWER, ["s1", ""], { HERDR_APP_HOME: home });
+  expect(answer).toEqual({ code: 3, calls: [fsynced(asks), fsynced(asks)] });   // 3: no request waits
 });
 
 test("the push there: a machine that keeps its own file had nothing written; one already holding the copy is confirmed again", () => {
