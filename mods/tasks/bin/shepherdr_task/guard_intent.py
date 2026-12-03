@@ -98,18 +98,13 @@ def commands(line):
     for t in _tokens(line):
         if skip:
             skip = False
-            continue
-        if t in OPS or (t and set(t) <= set("();|&")):
-            if cur:
-                out.append(cur)
-            cur = []
+        elif t in OPS or (t and set(t) <= set("();|&")):
+            out, cur = out + [cur] * bool(cur), []
         elif t and set(t) <= set("<>&") and ("<" in t or ">" in t):
             skip = True
         else:
             cur.append(t)
-    if cur:
-        out.append(cur)
-    return out
+    return out + [cur] * bool(cur)
 
 
 def _unwrap(words, env):
@@ -125,27 +120,17 @@ def _unwrap(words, env):
         rest = words[1:]
         if name == "env":
             i = 0
-            while i < len(rest):
-                w = rest[i]
-                if w == "--":
-                    i += 1
-                    break
-                if w in ("-i", "--ignore-environment", "-"):
+            while i < len(rest) and (rest[i].startswith("-") or _assign(rest[i])) and rest[i - 1:i] != ["--"]:
+                w, a, nxt = rest[i], _assign(rest[i]), rest[i + 1] if i + 1 < len(rest) else ""
+                if a:
+                    env[a[0]] = a[1]
+                elif w in ("-i", "--ignore-environment", "-"):
                     env.clear()
-                elif w in ("-u", "--unset") and i + 1 < len(rest):
-                    env.pop(rest[i + 1], None)
+                elif w in ("-S", "--split-string"):
+                    return ("line", " ".join([nxt, *map(shlex.quote, rest[i + 2:])])), env
+                elif w in ("-u", "--unset", "-C", "--chdir"):   # their value is the next word
+                    env.pop(nxt, None) if w in ("-u", "--unset") else None
                     i += 1
-                elif w.startswith("--unset="):
-                    env.pop(w.split("=", 1)[1], None)
-                elif w in ("-C", "--chdir"):
-                    i += 1
-                elif w in ("-S", "--split-string") and i + 1 < len(rest):
-                    return ("line", " ".join([rest[i + 1], *map(shlex.quote, rest[i + 2:])])), env
-                elif _assign(w):
-                    k, v = _assign(w)
-                    env[k] = v
-                elif not w.startswith("-"):
-                    break
                 i += 1
             words = rest[i:]
             continue
@@ -176,15 +161,11 @@ def _unwrap(words, env):
 # ---- the rules --------------------------------------------------------------------------------------------------
 
 def _refusal(why, own, assistant, command):
-    lines = [f"Shepherdr refused: {why}.",
-             f"An agent's terminal can't stop, restart, update or reconfigure the live session it runs in ({own}), nor",
-             "Shepherdr's own services. Tests use a throwaway session named on the same command, every time:",
-             "  HC_SESSION=<throwaway> hc server stop     (an export from an earlier shell call is gone)"]
-    if assistant:
-        lines.append(f"If the developer asked for exactly this, tell them so: they run `{command}` from their own terminal.")
-    else:
-        lines.append("If the developer wants the live one changed, they do it from their own terminal.")
-    return "\n".join(lines)
+    last = (f"If the developer asked for exactly this, tell them so: they run `{command}` from their own terminal."
+            if assistant else "If the developer wants the live one changed, they do it from their own terminal.")
+    return (f"Shepherdr refused: {why}.\nAn agent's terminal can't stop, restart, update or reconfigure the live session "
+            f"it runs in ({own}), nor\nShepherdr's own services. Tests use a throwaway session named on the same command, "
+            "every time:\n  HC_SESSION=<throwaway> hc server stop     (an export from an earlier shell call is gone)\n" + last)
 
 
 def _hc(args, env, look):
@@ -277,47 +258,23 @@ def _typed_into(cmd, rest, look):
     return None
 
 
-def _systemctl(args, env, look):
-    verb = next((a for a in args if a in SYSTEMCTL_VERBS), None)
-    unit = next((a for a in args if not a.startswith("-") and any(fnmatch.fnmatchcase(a, p) for p in SYSTEMCTL_UNITS)), None)
-    if verb and unit:
-        return REFUSE, f"`systemctl {verb} {unit}` would touch the live herdr-core or Shepherdr", None
-    return None
-
-
-def _launchctl(args, env, look):
-    verb = next((a for a in args if a in LAUNCHCTL_VERBS), None)
-    hit = next((a for a in args if not a.startswith("-") and any(n in a for n in LAUNCHCTL_NAMES)), None)
-    if verb and hit:
-        return REFUSE, f"`launchctl {verb} {hit}` would touch the live herdr-core or Shepherdr", None
-    return None
-
-
-def _pkill(args, env, look):
-    for a in args:
-        if a == "hc" or any(fnmatch.fnmatchcase(a, p) for p in KILL_NAMES):
-            return REFUSE, f"`pkill {a}` would end the live herdr-core or Shepherdr", None
-    return None
+def _verb_on(program, verbs, names):
+    """A rule: one of `verbs` (None: any call) and a word `names` matches, in any order, is refused."""
+    def rule(args, env, look):
+        verb = next((a for a in args if a in verbs), None) if verbs else ""
+        hit = next((a for a in args if not a.startswith("-") and names(a)), None)
+        if verb is not None and hit:
+            return REFUSE, f"`{program} {verb} {hit}`".replace("  ", " ") + " would end or change the live herdr-core or Shepherdr", None
+    return rule
 
 
 def _shepherdr(args, env, look):
-    cmd = root = None
-    dry = False
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a in ("-h", "--help"):
-            return None
-        if a == "--root" and i + 1 < len(args):
-            root = args[i + 1]
-            i += 1
-        elif a.startswith("--root="):
-            root = a.split("=", 1)[1]
-        elif a == "--dry-run":
-            dry = True
-        elif not a.startswith("-") and cmd is None:
-            cmd = a
-        i += 1
+    if {"-h", "--help"} & set(args):
+        return None
+    dry = "--dry-run" in args
+    root = next((b for a, b in zip(args, args[1:]) if a == "--root"), None) or next(
+        (a.split("=", 1)[1] for a in args if a.startswith("--root=")), None)
+    cmd = next((a for a, before in zip(args, ["", *args]) if not a.startswith("-") and before != "--root"), None)
     home = env.get("HOME") or os.environ.get("HOME") or ""
     if root and home and os.path.realpath(os.path.expanduser(root)) == os.path.realpath(home):
         root = None   # a --root that is the real home is the live install all the same
@@ -331,9 +288,9 @@ def _shepherdr(args, env, look):
 # One row per intent: the programs it reads, and the rule over the unwrapped words after the program's name.
 RULES = (
     (("hc", "herdr-core"), _hc),
-    (("systemctl",), _systemctl),
-    (("launchctl",), _launchctl),
-    (("pkill", "killall"), _pkill),
+    (("systemctl",), _verb_on("systemctl", SYSTEMCTL_VERBS, lambda a: any(fnmatch.fnmatchcase(a, p) for p in SYSTEMCTL_UNITS))),
+    (("launchctl",), _verb_on("launchctl", LAUNCHCTL_VERBS, lambda a: any(n in a for n in LAUNCHCTL_NAMES))),
+    (("pkill", "killall"), _verb_on("pkill", None, lambda a: a == "hc" or any(fnmatch.fnmatchcase(a, p) for p in KILL_NAMES))),
     (("shepherdr",), _shepherdr),
 )
 
@@ -344,13 +301,9 @@ def _judge(words, env, caller, look, shown, depth=0):
         return OK
     if isinstance(words, tuple):   # a shell's -c line
         return _line(words[1], env, caller, look, shown, depth + 1) if depth < 8 else OK
-    name = os.path.basename(words[0])
-    for programs, rule in RULES:
-        if name in programs:
-            hit = rule(words[1:], env, look)
-            if hit:
-                return _verdict(hit, env, caller, shown)
-    return OK
+    rule = next((r for programs, r in RULES if os.path.basename(words[0]) in programs), None)
+    hit = rule and rule(words[1:], env, look)
+    return _verdict(hit, env, caller, shown) if hit else OK
 
 
 def _verdict(hit, env, caller, shown):
@@ -371,15 +324,10 @@ def _verdict(hit, env, caller, shown):
 
 def _line(line, env, caller, look, shown, depth=0):
     for words in commands(line):
-        if words[0] == "export":
+        if words[0] in ("export", "unset"):
             for w in words[1:]:
                 a = _assign(w)
-                if a:
-                    env[a[0]] = a[1]
-            continue
-        if words[0] == "unset":
-            for w in words[1:]:
-                env.pop(w, None)
+                env.update([a] if a else []) if words[0] == "export" else env.pop(w, None)
             continue
         v = _judge(words, dict(env), caller, look, shown, depth)
         if v.kind != RUN:
@@ -407,9 +355,9 @@ def live_look(t):
     from .helper_wait import read_screen
     try:
         record = hc_json("get", t)
-    except Exception:   # the guard fails to its old rules, never on a read
-        record = None
-    return (record if isinstance(record, dict) else None), (read_screen(t) if record else None)
+        return (record, read_screen(t)) if isinstance(record, dict) else (None, None)
+    except Exception:   # the guard falls back to its old rules, never on a read
+        return None, None
 
 
 def cmd_guard(words):
