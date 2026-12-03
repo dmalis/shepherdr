@@ -37,6 +37,7 @@ PROMPTS = frozenset(k.value for k in PromptKind)
 # the rule table's words: what a stand-in's call must hold before the decision is asked (RISKY, into the sh script)
 HC_SECOND_CORE = ("serve", "hold")   # hc verbs that start a core of their own on a session
 HC_VERBS = ("server", *HC_SECOND_CORE, "update", "send", "keys")
+SEND_OPTIONS = ("--if", "--timeout", "--force", "--json", "--wait", "-h", "--help")   # hc send's (keys: --json)
 SYSTEMCTL_VERBS = ("stop", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "kill", "disable",
                    "mask", "isolate", "reload", "edit", "revert", "link", "set-property")
 SYSTEMCTL_UNITS = ("hc-serve*", "hc-hold*", "hc-shutdown*", "herdr-core*", "shepherdr*")
@@ -211,12 +212,14 @@ def _hc(args, env, look):
 
 
 def _talked_to(rest):
-    """The terminal `hc send|keys` types into: the first two words that are neither an option nor the value of send's
-    --if or --timeout (after `--`, any word), each checked: past an option hc doesn't know, the second may be it
-    (dmalis/shepherdr#495); otherwise it is the message's text, and no terminal has that name."""
+    """The terminal `hc send|keys` types into: the first word that is neither an option nor the value of send's --if or
+    --timeout (after `--`, any word). The text and key names after it are never read as terminals. Past an option hc
+    doesn't know, which may take a value, the next word is read too (dmalis/shepherdr#495)."""
     end = rest.index("--") if "--" in rest else len(rest)
-    return [a for i, a in enumerate(rest) if i > end or (i < end and not a.startswith("-")
-                                                          and rest[i - 1:i] not in (["--if"], ["--timeout"]))][:2]
+    at = [i for i, a in enumerate(rest) if i > end or (i < end and not a.startswith("-")
+                                                       and rest[i - 1:i] not in (["--if"], ["--timeout"]))]
+    unknown = any(a.startswith("-") and a.split("=")[0] not in SEND_OPTIONS for a in rest[:min([*at[:1], end])])
+    return [rest[i] for i in at[:1 + unknown]]
 
 
 def _typed_into(cmd, rest, look, session):
