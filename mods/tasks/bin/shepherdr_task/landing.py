@@ -456,6 +456,7 @@ def decision(s, t, head, carried=None):
         return None
     if d.get("base", "") != base_of(t):
         return None   # a new base: asked again
+    d = carry_rebase(s, t, d, head, carried)
     if d.get("point") and d.get("head") == head:
         now_at = point(s, t, head)
         if now_at and now_at != d["point"]:
@@ -467,6 +468,25 @@ def decision(s, t, head, carried=None):
     # dmalis/shepherdr#730, asked once: an answer binds to the findings it answered, so commits since that add or change
     # only tests or docs keep it; one that changes product code asks again. A fix asked for always gets its own decision.
     return d if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head, d.get("product")) else None
+
+
+def carry_rebase(s, t, d, head, carried=None):
+    """dmalis/shepherdr#832: the task's head now (head) is its decided commit rebased (or the base merged in) with its
+    own changes as they were: review_ledger.carried_over, the one rule a review carries over by (lines it didn't write,
+    a conflict fixed against the base, may differ). The decision moves to head, bound to the base head now parts from
+    and naming the commit it was made on; its checks are head's own, unseen yet. Any changed or new line of its own asks
+    again; the person's own answer binds only its commit (#923). -> the decision, moved or as it was."""
+    wt, was = t.get("worktree"), d.get("head")
+    if (not head or not was or head == was or head != t.get("head") or d.get("by") == "person" or s is None
+            or not (wt and os.path.isdir(wt)) or not (carried or review_ledger.carried_over)(s, t, wt, {was}, head)):
+        return d
+    at = point(s, t, head)
+    if not at:
+        return d
+    d = t["landing_decision"] = {**d, "head": head, "point": at, "base_at": at, "product": product_blobs(t, head),
+                                 "checks_seen": False, "rebased_from": d.get("rebased_from") or was}
+    s.dirty = True
+    return d
 
 
 def base_at(s, t):
