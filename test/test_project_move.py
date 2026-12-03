@@ -349,6 +349,38 @@ class Move(unittest.TestCase):
         self.assertEqual((st.store, st.core.session), (os.path.join(self.home, "sh", "data", "tasks"), "shepherdr"))
 
 
+class Command(unittest.TestCase):
+    """`shepherdr-task move-project`: the plan without --go, exit 3 while draining, 1 on a refusal."""
+    setUp, sides, read_list, write_list = Move.setUp, Move.sides, Move.read_list, Move.write_list
+    write_settings = Move.write_settings
+
+    def run_cmd(self, *argv):
+        import argparse
+        import contextlib
+        import io
+        sides = self.sides()
+        out, code = io.StringIO(), 0
+        with mock.patch.object(pm, "side", lambda name, home=None, env=None: sides[name]), \
+                mock.patch.object(pm.caller_mod, "agent_caller", lambda *a, **k: None), contextlib.redirect_stdout(out):
+            try:
+                pm.cmd_move_project(argparse.Namespace(folder=argv[0], to=argv[2], go="--go" in argv, wait=0, json=False))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue()
+
+    def test_the_command(self):
+        code, said = self.run_cmd(self.repo, "--to", "insiders")
+        self.assertEqual(code, 0)
+        self.assertIn("Nothing moved yet", said)
+        d = self.read_list("stable", "proj.json")
+        d["tasks"][1]["state"] = "running"
+        self.write_list("stable", "proj.json", d)
+        code, said = self.run_cmd(self.repo, "--to", "insiders", "--go")
+        self.assertEqual((code, "Draining: the move waits for proj#3" in said), (3, True))
+        code, said = self.run_cmd(self.repo, "--to", "stable")
+        self.assertEqual((code, "is under way" in said), (1, True))
+
+
 class MovedHere(unittest.TestCase):
     """Under a channel's root, a project moved there by the developer's move is its own; a line set by hand isn't."""
 
