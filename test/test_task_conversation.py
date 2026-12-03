@@ -128,16 +128,16 @@ class AtItsStart(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def begin(self, t, launched, on=True):
-        from cmdspace import commands
+        from shepherdr_task import start_gate as gate
         seen = {}
 
         def launch(s, t, argv, space, message=None, **kw):
             seen["at launch"] = (outbox.state("task:SHEP-1", self.store_c) or {}).get("marks")
             return launched(message)
-        with mock.patch.object(commands, "launch", launch), mock.patch.object(commands, "brief", lambda *a: BRIEF), \
-                mock.patch.object(commands, "parent_for", lambda p, sp: None), \
+        with mock.patch.object(gate, "launch", launch), mock.patch.object(gate, "brief", lambda *a: BRIEF), \
+                mock.patch.object(gate, "parent_for", lambda p, sp: None), \
                 mock.patch.object(settlement, "on", return_value=on):
-            commands.begin(self.store, t, ["claude"], "sp1")
+            gate.begin(self.store, t, ["claude"], "sp1")
         return seen
 
     def test_recorded_before_the_launch_and_typed_after(self):
