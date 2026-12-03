@@ -1,0 +1,13 @@
+{
+  "paths": [
+    { "name": "chat-space", "url": "?place=p%3Amac-mini%3Ashop" },
+    { "name": "chat-everything", "url": "?place=p%3Amac-mini%3A~" },
+    { "name": "tasks-needs", "url": "?place=p%3Amac-mini%3Ashop&pane=tasks" },
+    { "name": "tasks-all", "url": "?place=p%3Amac-mini%3Ashop&pane=tasks", "steps": [{ "click": "role=button[name=\"All\"]" }] },
+    { "name": "task-ready", "url": "?place=p%3Amac-mini%3Ashop&task=SHOP-12", "steps": [{ "click": "role=button[name=\"Hand-in and status\"]" }] },
+    { "name": "task-question", "url": "?place=p%3Amac-mini%3Ashop&pane=tasks", "steps": [{ "click": "role=button[name=/^Needs you, 35% done Switch payment provider/]" }, { "sleep": 400 }] },
+    { "name": "cards", "case": "cards", "url": "?place=p%3Amac-mini%3Ashop" },
+    { "name": "marks", "case": "marks", "url": "?place=p%3Amac-mini%3Ashop" },
+    { "name": "pins", "case": "pins", "url": "?place=p%3Amac-mini%3Ashop" }
+  ]
+}

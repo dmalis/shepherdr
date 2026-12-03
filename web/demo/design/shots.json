@@ -1,0 +1,19 @@
+{
+  "case": "design",
+  "paths": [
+    { "name": "chat-a", "url": "?d=chat-a" },
+    { "name": "chat-a-open", "url": "?d=chat-a-open" },
+    { "name": "chat-b", "url": "?d=chat-b" },
+    { "name": "chat-b-open", "url": "?d=chat-b-open" },
+    { "name": "chat-c", "url": "?d=chat-c" },
+    { "name": "tasks-a", "url": "?d=tasks-a" },
+    { "name": "tasks-b", "url": "?d=tasks-b" },
+    { "name": "tasks-c", "url": "?d=tasks-c" },
+    { "name": "page-a", "url": "?d=page-a" },
+    { "name": "page-b", "url": "?d=page-b" },
+    { "name": "page-c", "url": "?d=page-c" },
+    { "name": "cards-a", "url": "?d=cards-a", "full": true },
+    { "name": "cards-b", "url": "?d=cards-b", "full": true },
+    { "name": "cards-c", "url": "?d=cards-c" }
+  ]
+}

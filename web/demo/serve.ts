@@ -37,7 +37,10 @@
 // `?case=saves` (dmalis/shepherdr#599): the warnings line names a save of the person's settings the service couldn't
 // make, and when they were last saved.
 // `?case=slowfiles` makes Files answer after 4 s (loading); #notes' folder is empty and #blog's can't be read (UI 18).
+// `?case=design` (dmalis/shepherdr#996) is the design pass's gallery of directions for the chat, tasks and cards, still
+// prototypes drawn with the app's tokens, not the app; `&d=<scene>` opens one (design/serve.ts, docs/specs/ui-rebuild.md).
 import { join } from 'node:path'
+import { design } from './design/serve.ts'
 import { fileURLToPath } from 'node:url'
 import type { Chat, Message, Snapshot, Task } from '../shared/types.ts'
 import { withLinks } from '../../service/artifact-links.ts'
@@ -801,6 +804,9 @@ const listening = Bun.serve<Sock['data'], never>({
     if (m?.[2] === 'page' && req.method !== 'GET' && req.method !== 'HEAD') return new Response('read only', { status: 405, headers: { 'content-security-policy': 'sandbox allow-scripts allow-forms' } })
     if (m) return new Response(withLinks(page(decodeURIComponent(m[1]!))), { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "sandbox allow-scripts allow-forms" } })
     if (path.startsWith('/api/')) return new Response('{}', { status: 404, headers: { 'content-type': 'application/json' } })
+    // ?case=design (#996): the design pass's prototypes, not the app (design/serve.ts)
+    const proto = await design(url)
+    if (proto) return proto
     // The fictional day starts over when the demo is reloaded.
     if (req.headers.get('sec-fetch-dest') === 'document' || (req.headers.get('accept') ?? '').includes('text/html')) { resetDemo(); push() }
     // under any path (tailscale serve --set-path /name): the file as asked, else without its first part
