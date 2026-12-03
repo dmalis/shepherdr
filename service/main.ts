@@ -41,7 +41,7 @@ import { buildSnapshot, stagesOf } from "./snapshot.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
-import { act, findMachines, hc as hcRun, restoreFirsts, sendState } from "./actions.ts";
+import { act, findMachines, hc as hcRun, restoreFirsts, resumeHeld, sendState } from "./actions.ts";
 import * as handUpAnswer from "./hand-up-answer.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
@@ -509,6 +509,9 @@ asks.unrouted = (m) => void ((model as any).machines?.includes(m) ? model.reread
 asks.on(() => { model.rebuild(); live.chats?.refreshAll(); });
 whenWhyFound(() => { model.rebuild(); live.chats?.refreshAll(); }); // dmalis/shepherdr#45: a guard's reason, read off its screen
 asks.start();
+// layer 9d (#921, "No resume without a page"): what the held line kept on disk goes on once herdr-core's list is read,
+// with no page open and no action needed
+resumeHeld(hub, compat);
 // another machine's agents a page shows (the web served from a machine other than theirs): their asks too
 asks.remote(hub, () => live.watched());
 // start screens and lost sessions of the agents whose chats pages have open, and of an open Assistant chat's workers

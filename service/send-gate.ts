@@ -8,6 +8,7 @@
 import { AgentState } from "../web/shared/protocol-gen.ts";
 import type { Hub, HubWord } from "./hub.ts";
 import { pluginOn } from "./next.ts";
+import { agentState } from "./agent-state.ts";
 
 export const SWITCH = "safe-delivery";
 /** why a send waits: the agent's word, or its word not known now */
@@ -24,3 +25,14 @@ export function holdOf(w: HubWord): Hold | null {
 
 /** The gate as a send asks it: holdOf the agent's word while the switch is on, else null (today's behaviour). */
 export const gate = (hub: Hub, address: string): Hold | null => (pluginOn(SWITCH) ? holdOf(hub.word(address)) : null);
+
+/** Layer 9d: the switch itself, for what the held line does differently while it is on (any age restored, a send
+ *  marked going in before it is typed). */
+export const safeDelivery = () => pluginOn(SWITCH);
+
+/** Layer 9d, the last look: the gate on herdr-core's own record, read right before the send (fresh: null when it
+ *  couldn't be read, which never clears the way), while the switch is on; else null. */
+export function lastLook(record: any | null): Hold | null {
+  if (!pluginOn(SWITCH)) return null;
+  return holdOf({ ...agentState(record ?? {}), known: !!record, ...(record ? {} : { cause: "herdr-core didn't answer" }) } as HubWord);
+}

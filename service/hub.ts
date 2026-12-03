@@ -9,6 +9,7 @@ import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
 import { agentMenuOf, dialogOpen, MENU_HISTORY } from "../core/screens.js";
 import { DIALOG_FIRST } from "../core/asking.js";
 import { agentState, type Screen, type Word } from "./agent-state.ts";
+import { lastLook } from "./send-gate.ts";
 
 const MENU_OPEN = "It waits on its own menu: answer that in its terminal first.";
 // herdr-core sends a heartbeat every 15 s: three missed and the stream is lost, every word "not known since"
@@ -119,12 +120,16 @@ export class Hub {
    *  as the sender, and another machine's core wraps a message from one in <hc from="<core>/ppid:…"> ("Another agent").
    *  Sent with none, it lands as plain input from the person, here and on any machine. -> hc send's own result shape:
    *  code 0, else its error ({ error: { kind, message } }) on stderr, for core/send.js's refusal(). */
-  async send(terminal: string, text: string, force = false): Promise<{ code: number; stdout: string; stderr: string }> {
+  async send(terminal: string, text: string, force = false, gated = false): Promise<{ code: number; stdout: string; stderr: string }> {
     const fail = (kind: string | null, message: string) => ({ code: 1, stdout: "", stderr: JSON.stringify({ error: { kind, message } }) });
     if (!this.client) return fail("unavailable", "herdr-core isn't answering here.");
     // SHEP-324: never into a terminal whose agent isn't in front (a plain shell would run the words), checked last thing
-    const f = await this.front(terminal);
+    const { front: f, record } = await this.look(terminal);
     if (f && f !== "agent") return fail("no_agent", NOT_TYPED[f]);
+    // layer 9d, gated (a page's send and the held line): the send gate asked again on herdr-core's own record, read
+    // just now, so a start or a prompt that began after the word was read is never typed into (switch safe-delivery)
+    const held = gated ? lastLook(record) : null;
+    if (held) return fail("blocked", held.why);
     // never-stalls 4a: never into an agent's own menu open on its screen (Codex's rate-limit switch): the send's Enter
     // would answer it, and only the person does. Read afresh, last thing, so a send before its card shows can't either;
     // refused as its own dialog ("blocked"), so a page's message waits for the answer as it does for a question.
@@ -147,16 +152,22 @@ export class Hub {
   /** What is in front of a terminal now (core/send.js inFront()), asked of herdr-core afresh: the live list's
    *  foreground can lag; null when it can't be told. */
   async front(terminal: string): Promise<"agent" | "shell" | "other" | "gone" | null> {
-    let k: any = this.terminals.get(terminal);
+    return (await this.look(terminal)).front;
+  }
+
+  /** front(), with the record herdr-core gave just now (null when it couldn't be read: the subscription's is no fresh
+   *  read). */
+  async look(terminal: string): Promise<{ front: "agent" | "shell" | "other" | "gone" | null; record: any | null }> {
+    let k: any = this.terminals.get(terminal), fresh: any = null;
     try {
       const d: any = await this.call("terminal.get", { terminal }, 8000);
       const got = d?.terminal ?? d;
-      if (got && typeof got === "object") k = restRecord({ ...(k ?? {}), ...got });
+      if (got && typeof got === "object") fresh = k = restRecord({ ...(k ?? {}), ...got });
     } catch (e: any) {
-      if (e?.kind === "not_found" || e?.kind === "finished") return "gone";
+      if (e?.kind === "not_found" || e?.kind === "finished") return { front: "gone", record: null };
     }
     // no record to tell by: terminal.send's own answer decides, as before
-    return k && typeof k === "object" && "state" in k ? (inFront(k) as any) : null;
+    return { front: k && typeof k === "object" && "state" in k ? (inFront(k) as any) : null, record: fresh };
   }
 
   private async connect(): Promise<CoreClient> {
