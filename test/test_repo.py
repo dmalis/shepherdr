@@ -2218,6 +2218,30 @@ class ReviewLedgerGuard(unittest.TestCase):
             self.assertFalse(self.WRITE.search(line), line)
 
 
+class DeliveryEvidenceGuard(unittest.TestCase):
+    """Layer 9 (docs/specs/layers/9-safe-delivery-and-settlement.md, part 9a): Delivered only from evidence. Whether a
+    mark may turn taken, and whether a message may be typed again on its own, is decided by one rule per language
+    (shepherdr_task/evidence.py, service/protocol/evidence.ts: judge), and what a sender sees of a mark only by the
+    contract's seen() over kinds.json's seen table. Nothing else names the evidence or its reasons, or reads the
+    table."""
+
+    HOMES = {"mods/tasks/bin/shepherdr_task/evidence.py", "service/protocol/evidence.ts"}
+    SEEN_READERS = {"mods/tasks/bin/shepherdr_task/protocol.py", "service/protocol/contract.ts"}
+    RULE = re.compile(r"\b(Evidence|Unconfirmed)\.[A-Z]|\b(EVIDENCE|UNCONFIRMED)\b")
+    TABLE = re.compile(r"""registry(\["seen"\]|\.seen\b)""")
+
+    def test_one_evidence_rule_per_language(self):
+        files = ClosedSets.code_files()
+        bad = sorted(rel for rel, text in files.items() if self.RULE.search(text) and rel not in self.HOMES)
+        self.assertEqual(bad, [], "a mark turns taken, or a message is typed again, only on evidence.judge's verdict")
+        self.assertEqual(sorted(self.HOMES - set(files)), [])
+
+    def test_the_seen_table_is_read_only_through_seen(self):
+        bad = sorted(rel for rel, text in ClosedSets.code_files().items()
+                     if self.TABLE.search(text) and rel not in self.SEEN_READERS)
+        self.assertEqual(bad, [], "what a sender sees of a mark comes from the contract's seen(mark)")
+
+
 class TaskStoreGuard(unittest.TestCase):
     """Layer 5 (docs/specs/layers/5-the-task-store.md): every file shepherdr-task keeps is locked and replaced through
     durable.py's one lock and one write (durable.Lock, durable.write, durable.move), never with its own fcntl or

@@ -27,6 +27,9 @@ G7 = {
     "held_cause": {"working": 30, "prompt-open": None, "developer-typing": 10, "starting": 10, "unreachable": 10,
                    "not-fetched": 10, "no-agent": 10, "not-safe": None, "too-old": 10},
 }
+# What a sender sees of each mark (communication.md, The marks), written out by hand
+SEEN = {"pending": "not-yet-confirmed", "held": "not-yet-confirmed", "typed": "not-yet-confirmed", "taken": "delivered",
+        "failed": "not-delivered", "unknown": "not-yet-confirmed", "withdrawn": "withdrawn"}
 
 
 def fixtures():
@@ -150,6 +153,21 @@ class Registry(unittest.TestCase):
         data = copy.deepcopy(DATA)
         del data["kinds"]["stall_limits"]["held_cause"]["too-old"]
         self.assertIn("stall_limits.held_cause has no limit or explicit none for too-old", protocol.Contract(data).lint())
+
+    def test_each_mark_shows_its_sender_one_delivery_state(self):
+        """#833, from layer 2: the three delivery states a sender sees (VISION's promise 2), from the seven marks.
+        Delivered only from taken, which only evidence moves a mark to (test_evidence); a try is not a delivery."""
+        self.assertEqual({m: self.c.seen(m) for m in SEEN}, SEEN)
+        with self.assertRaises(ValueError):
+            self.c.seen("working")
+
+    def test_a_mark_with_no_delivery_state_or_another_word_fails(self):
+        data = copy.deepcopy(DATA)
+        del data["kinds"]["seen"]["unknown"]
+        data["kinds"]["seen"]["typed"] = "sent"
+        lint = protocol.Contract(data).lint()
+        self.assertIn("seen has no delivery state for unknown", lint)
+        self.assertIn("seen.typed is sent, not one of the set", lint)
 
     def test_a_limit_the_schema_disagrees_with_fails(self):
         data = copy.deepcopy(DATA)
@@ -519,6 +537,7 @@ class BothLanguages(unittest.TestCase):
         out = json.loads(r.stdout)
         self.assertEqual(out["lint"], [])
         self.assertEqual(out["stalls"], G7)
+        self.assertEqual(out["seen"], SEEN)
         bun = out["fixtures"]
         c = protocol.Contract.load()
         mine = {name: play(c, fx) for name, fx in fixtures().items()}

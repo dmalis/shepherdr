@@ -1093,6 +1093,10 @@
   "isHeld: o.state !== 'failed'": 1,
   "isHeld: o.waitsFor === 'answer'": 1
  },
+ "web/plugins/chat/relay.ts": {
+  "relayState: r.state === 'delivered'": 1,
+  "relayWhy: r.state === 'delivered'": 1
+ },
  "web/plugins/chat/restart.tsx": {
   "resetRows: chat.notice === 'gone'": 1,
   "runningAgent: chat.notice === 'gone'": 1

@@ -11,6 +11,8 @@ Interface:
                                     reader, outcomes its closer allows, limits the schemas agree with.
   contract.stall_limit(table, value) G7's limit in minutes for an agent state, a mark or a held cause; None is an
                                     explicit none.
+  contract.seen(mark)               what a sender sees of a mark: delivered, not-delivered, not-yet-confirmed or
+                                    withdrawn (kinds.json's seen; Delivered only from taken, layer 9).
   contract.conversations(roles=(), may_settle=None)
                                     an in-memory book of conversations; .take(message, caller) checks one message in
                                     protocol/README.md's order and answers as a fixture step does. caller, the caller
@@ -26,7 +28,7 @@ import posixpath
 import re
 
 from . import protocol_gen as gen
-from .protocol_gen import (Act, Closer, ConversationState as State, Delivery, Expect, Kind, Position, Reach, Refusal,
+from .protocol_gen import (Act, AnswerOutcome, Closer, ConversationState as State, Delivery, Expect, Kind, Position, Reach, Refusal,
                            ResultOutcome, RoleScope, WakeParty, Writes)
 
 # ---- JSON Schema, draft-07: the keywords protocol/schemas use, and no more ---------------------------------------
@@ -440,6 +442,13 @@ class Contract:
                 bad = mv is not None and (mv["from"] == [] or "supersedes" in mv)
             if bad:
                 out.append(f"act {name}: opens and its moves disagree")
+        seen = self.registry["seen"]
+        for v in gen.Mark:
+            if v.value not in seen:
+                out.append(f"seen has no delivery state for {v.value}")
+        for mark, state in seen.items():
+            if mark != "about" and state not in {s.value for s in gen.Seen}:
+                out.append(f"seen.{mark} is {state}, not one of the set")
         limits = self.registry["limits"]
         common = self.schema_docs["common.schema.json"]["definitions"]
         for key, got in (("title_chars", common["ref"]["properties"]["title"]["maxLength"]),
@@ -453,6 +462,11 @@ class Contract:
         """G7: minutes before this agent state, mark or held cause shows as stalled; None is an explicit none."""
         sets = {"agent_state": gen.AgentState, "mark": gen.Mark, "held_cause": gen.HeldCause}
         return self.registry["stall_limits"][table][sets[table](value).value]  # a value outside the set: ValueError
+
+    def seen(self, mark):
+        """What a sender sees of this mark: delivered, not delivered, not yet confirmed, or withdrawn (#833,
+        promise 2). kinds.json's seen table alone decides it; a value outside the marks: ValueError."""
+        return gen.Seen(self.registry["seen"][gen.Mark(mark).value])
 
     def _outcomes_of(self, resolve_kind):
         node = self.schema_docs["acts/resolve.schema.json"]["definitions"][resolve_kind]["properties"]["outcome"]
@@ -549,6 +563,8 @@ class Conversations:
             limits = sorted((p, lim, got) for p, k, lim, got in errs if k == "maxLength")  # each once: schema_errors
             limit = [{"field": p, "limit": lim, "got": got} for p, lim, got in limits]
             return Answer(Expect.INVALID, limit=limit or None)
+        if kind == Kind.QUESTION and not _parts_apart(m["payload"].get("parts")):  # one id per part
+            return Answer(Expect.INVALID)
         mid = m["id"]
         printed = canonical({f: m[f] for f in _PRINT if f in m})
         if mid in self.messages:
@@ -628,6 +644,8 @@ class Conversations:
                 if kind not in ok["resolved_with"] or p.get("outcome") not in ok["outcomes"]:
                     return _refused(Refusal.WRONG_TARGET)
                 if "pick" in p and "options" in op and p["pick"] not in [o["id"] for o in op["options"]]:
+                    return _refused(Refusal.WRONG_TARGET)
+                if not _answers_its_parts(op.get("parts"), p):
                     return _refused(Refusal.WRONG_TARGET)
             if conv["state"] not in moves["from"]:
                 return _refused(Refusal.CLOSED)
@@ -721,6 +739,28 @@ class Conversations:
                 how = Reach.HELD
             out[to] = how
         return out
+
+
+def _parts_apart(parts):
+    """A many-part question's parts each have their own id (an answer names a part by it)."""
+    ids = [x["id"] for x in parts or []]
+    return len(set(ids)) == len(ids)
+
+
+def _answers_its_parts(parts, p):
+    """One shape for a many-part question's answer (#833): answered, it names every part once by its id, each pick
+    one of that part's own choices, and no pick for the whole; no answer needed carries no parts; a question with no
+    parts takes none."""
+    if parts is None or p.get("outcome") != AnswerOutcome.ANSWERED:
+        return "parts" not in p
+    if "pick" in p or "parts" not in p:
+        return False
+    asked = {x["id"]: x for x in parts}
+    named = [a["part"] for a in p["parts"]]
+    if sorted(named) != sorted(asked):
+        return False
+    return all("pick" not in a or "options" not in asked[a["part"]]
+               or a["pick"] in [o["id"] for o in asked[a["part"]]["options"]] for a in p["parts"])
 
 
 _KIND = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")

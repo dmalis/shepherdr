@@ -7,6 +7,8 @@
 //   contract.roleProblems(profile)   why a role profile is refused ([] when it is taken): its schema, then the registry.
 //   contract.lint()                  what keeps the set small (every act a kind, every opener a closer, every kind a
 //                                    reader, outcomes its closer allows, limits the schemas agree with).
+//   contract.seen(mark)              what a sender sees of a mark: delivered, not-delivered, not-yet-confirmed or
+//                                    withdrawn (kinds.json's seen; Delivered only from taken, layer 9).
 //   contract.stallLimit(table, value) G7's limit in minutes for an agent state, a mark or a held cause; null is an
 //                                    explicit none.
 //   contract.conversations(roles, maySettle)
@@ -15,10 +17,10 @@
 //                                    check's answer, is required: it is the sender, whatever the message's from says.
 // Both languages play every fixture in protocol/fixtures and must give the same answers (test/test_protocol.py).
 import {
-  Act, AGENT_STATE, Closer, HELD_CAUSE, MARK, ConversationState as State, DATA, Delivery, Expect, Kind, Position, Reach, Refusal, ResultOutcome,
+  Act, AGENT_STATE, AnswerOutcome, Closer, HELD_CAUSE, MARK, SEEN, ConversationState as State, DATA, Delivery, Expect, Kind, Position, Reach, Refusal, ResultOutcome,
   RoleScope, WakeParty, Writes,
 } from "../../web/shared/protocol-gen.ts";
-import type { AgentState, HeldCause, Mark, ProtocolData } from "../../web/shared/protocol-gen.ts";
+import type { AgentState, HeldCause, Mark, ProtocolData, Seen } from "../../web/shared/protocol-gen.ts";
 import { allFinite, canonical, follow, schemaErrors, type Obj } from "./schema.ts";
 
 // The registry and messages are JSON the schemas have already checked: read them as plain records.
@@ -34,6 +36,28 @@ const KIND = /^[a-z][a-z0-9-]{0,39}$/;
 const TOPIC = "topic:";
 // The outcomes that end work as finished, so its landing comes first (the open-under refusal), as protocol.py's _ENDS
 const ENDS: string[] = [ResultOutcome.DONE, ResultOutcome.MERGED, ResultOutcome.CLOSED, ResultOutcome.ABANDONED];
+/** A many-part question's parts each have their own id (an answer names a part by it). */
+function partsApart(parts: Rec[] | undefined): boolean {
+  const ids = (parts ?? []).map((x) => x.id);
+  return new Set(ids).size === ids.length;
+}
+
+/** One shape for a many-part question's answer (#833): answered, it names every part once by its id, each pick one of
+ *  that part's own choices, and no pick for the whole; no answer needed carries no parts; a question with no parts
+ *  takes none. protocol.py's _answers_its_parts. */
+function answersItsParts(parts: Rec[] | undefined, p: Rec): boolean {
+  if (parts === undefined || p.outcome !== AnswerOutcome.ANSWERED) return !("parts" in p);
+  if ("pick" in p || !("parts" in p)) return false;
+  const asked = new Map(parts.map((x) => [x.id as string, x]));
+  const named = (p.parts as Rec[]).map((a) => a.part as string).sort();
+  const want = [...asked.keys()].sort();
+  if (named.length !== want.length || named.some((n, i) => n !== want[i])) return false;
+  return (p.parts as Rec[]).every((a) => {
+    const part = asked.get(a.part)!;
+    return !("pick" in a) || !("options" in part) || (part.options as Rec[]).some((o) => o.id === a.pick);
+  });
+}
+
 const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
 
 /** One address, read: its position, its role's profile, and the task or project it lives in. */
@@ -101,6 +125,13 @@ export class Contract {
   /** G7: minutes before this agent state, mark or held cause shows as stalled; null is an explicit none. */
   stallLimit(...[table, value]: StallPair): number | null {
     return this.registry.stall_limits[table][value];
+  }
+
+  /** What a sender sees of this mark: delivered, not delivered, not yet confirmed, or withdrawn (#833, promise 2).
+   *  kinds.json's seen table alone decides it. */
+  seen(mark: Mark): Seen {
+    if (!(MARK as readonly string[]).includes(mark)) throw new RangeError(`not a mark: ${mark}`);
+    return this.registry.seen[mark];
   }
 
   static load(data: ProtocolData = DATA): Contract {
@@ -193,6 +224,11 @@ export class Contract {
         ? mv === null || mv.from.length !== 0 || mv.to === null || !("supersedes" in mv)
         : mv !== null && (mv.from.length === 0 || "supersedes" in mv); // an act on a conversation moves from a state
       if (bad) out.push(`act ${name}: opens and its moves disagree`);
+    }
+    const seen: Rec = this.registry.seen;
+    for (const v of MARK) if (!(v in seen)) out.push(`seen has no delivery state for ${v}`);
+    for (const [mark, state] of Object.entries(seen)) {
+      if (mark !== "about" && !(SEEN as readonly string[]).includes(state)) out.push(`seen.${mark} is ${state}, not one of the set`);
     }
     const limits = this.registry.limits;
     const common = (this.schemaDocs.get("common.schema.json") as Rec).definitions;
@@ -306,6 +342,7 @@ export class Conversations {
         a.field < b.field ? -1 : a.field > b.field ? 1 : a.limit - b.limit || a.got - b.got);
       return new Answer(Expect.INVALID, {}, {}, limit.length ? limit : null);
     }
+    if (kind === Kind.QUESTION && !partsApart(m.payload.parts)) return new Answer(Expect.INVALID); // one id per part
     const mid: string = m.id;
     const printed = canonical(Object.fromEntries(PRINT.filter((f) => f in m).map((f) => [f, m[f]])));
     const first = this.messages.get(mid);
@@ -378,6 +415,7 @@ export class Conversations {
         if ("pick" in p && "options" in op && !(op.options as Rec[]).map((o) => o.id).includes(p.pick)) {
           return refused(Refusal.WRONG_TARGET);
         }
+        if (!answersItsParts(op.parts, p)) return refused(Refusal.WRONG_TARGET);
       }
       if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);
       const moved: string = moves.to;
