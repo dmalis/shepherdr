@@ -11,7 +11,7 @@ and settings file with `settlement` on; a sends what a peer sends.
 - Fan-out live on b: one setting news is one record to sp1's Assistant, typed once into its terminal, never into sp2's
   (sharing its folder); sent again, nothing is typed; an older revision is refused and typed nowhere.
 - The same through the Assistants' settings pass itself (10d part 2), with stand-in agents (test/timing_agent.py) that
-  report their status: a setting never starts a turn (kinds.json's next-turn), so while sp1's Assistant works its
+  report their status: while sp1's Assistant works its
   record stays owed and nothing is typed; once it rests the next pass types it once, a pass after that nothing, and
   sp2's Assistant hears nothing."""
 import home_guard  # noqa: F401  (first: a throwaway HOME and runtime folder)
@@ -159,8 +159,8 @@ class TwoCores(unittest.TestCase):
             return []
 
     def test_setting_news_through_the_pass_waits_for_its_assistants_rest_and_goes_once(self):
-        """Part 1's review: the proof through settings_pass itself. The contract's next-turn rule (kinds.json: a setting
-        never starts a turn): while sp1's Assistant works, the pass types nothing and its record stays owed; once it
+        """Part 1's review: the proof through settings_pass itself, today's idle-only send (riding on the next message,
+        the contract's next-turn, is part 3's): while sp1's Assistant works, the pass types nothing and its record stays owed; once it
         rests, the next pass types it once, and a pass after that nothing. sp2's Assistant, on the same folder with a
         setting of its own unchanged, is told nothing."""
         logs = os.path.join(self.tmp, "agents")

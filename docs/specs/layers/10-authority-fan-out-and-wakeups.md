@@ -561,6 +561,10 @@ Cut again (the brief: what one review round holds): this part closes part 1's tw
   promise part 1 made. Its limit showing it stalled is the stall display's (part 3).
 - **A claim the store refused** (a save error): nothing is pasted, the claims kept so far go back to owed, and the
   pass says `settings_error`; the next pass tries again.
+- **Only a try that may have reached it stays `unknown`** (the review's two blockers, fixed after the round, not
+  reviewed again): a claimed paste whose `hc` never started (an `OSError` at launch) is not sent, so its claim goes
+  back to owed; and an exited Assistant started again with the notice as its first message is claimed before that
+  handoff, so a pass that dies after it never hands the same notice over twice.
 - **The guard** (`FanOutGuard.test_only_the_fan_out_send_claims_a_try`): a mark moves to `unknown` only in
   `fan_send.py`.
 
@@ -569,11 +573,14 @@ Cut again (the brief: what one review round holds): this part closes part 1's tw
 On b, two Assistants are stand-in agents (`test/timing_agent.py`: named claude, reporting their status as Claude Code
 does), sp1 and sp2 on one folder, each told its settings at its start (`session_note`). A save of sp1's own setting
 through b's boundary moves the revision; then `settings_pass` itself runs on b:
-- while sp1's Assistant works, nothing is typed and its record stays owed (kinds.json: `setting` is next-turn, so it
-  never starts a turn);
+- while sp1's Assistant works, nothing is typed and its record stays owed (it is never typed into a turn);
 - once it rests, the next pass types it once (through the claim: pending, unknown, typed), and a pass after that
   nothing;
 - sp2's Assistant hears nothing.
+
+What it proves is today's idle-only send: the notice is pasted on its own once the Assistant rests, which starts a
+turn there. The contract's next-turn rule (communication.md: it rides on the next message typed or the next command's
+output, never a turn of its own) is part 3's, with the token rules.
 
 ### Proof
 
@@ -595,6 +602,10 @@ paste that failed after its claim goes next time; a claim the store refused past
 - The hand-up card recorded with the sends, so `alert --settled` withdraws it through settle.
 - The token rules' filter, coalescing and references, and the budget replay on a recorded day.
 - `changed_by` from Settings' change record (layer 13) instead of `developer`.
+- From part 2's review: a setting's record is keyed by the whole file's revision, so an unrelated save (another space's
+  setting) after a claim makes a new record and the same words can go again: key it by the setting's own change. Ride
+  setting news on the next message (next-turn) and prove it. A mark shows on the page only with the Conversations and
+  marks switch (`service/main.ts`).
 
 ## Part 10c: a project setting's request (#928)
 

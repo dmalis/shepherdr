@@ -249,6 +249,14 @@ class SettingNews(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.mark_of()["state"], "typed")
 
+    def test_an_assistant_started_again_with_it_is_its_claimed_try(self):
+        """The review's second blocker: its Assistant had exited and was started again with the notice; that handoff
+        was claimed first, so it reads typed, and a pass that died after it would leave it unknown, never handed twice."""
+        self.changed()
+        self.pass_with(lambda addr, text, claim: claim() and "restarted")
+        self.assertEqual(self.mark_of()["state"], "typed")
+        self.assertIn("trying", self.mark_of()["evidence"])
+
     def test_a_claim_that_could_not_be_saved_types_nothing_and_stays_owed(self):
         from unittest import mock
         self.changed()
