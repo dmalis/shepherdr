@@ -26,8 +26,8 @@ AGAIN = "Waits: its pre-ready checks run again on its base's newest commit"
 
 
 def _run(s, t, wt):
-    """One run, the lock already let go: None (no list, no remote), else (base commit, the list's answer: a
-    CompletedProcess, or the fetch's refusal words)."""
+    """One run, the lock already let go: None (no list, no remote), else (base commit, the commit checked, the list's
+    answer: a CompletedProcess, its stderr in its stdout), or (None, None, the fetch's refusal words)."""
     from .github import GH, git, pr_title, remote_of
     if not (wt and git(wt, "remote")[1]):
         return None
@@ -35,23 +35,26 @@ def _run(s, t, wt):
     ok, _, err = git(wt, "fetch", "-q", remote_of(s.loc["folder"]), base)
     found, script, _ = git(wt, "show", f"HEAD:{FILE}")
     if not ok:   # with no list of its own and no base to look for one in, the repo has nothing to check here
-        return None if not found else (None, f"Couldn't fetch {base} from GitHub ({err}), which the code-size check compares with.")
+        return None if not found else (None, None, f"Couldn't fetch {base} from GitHub ({err}), which the code-size check compares with.")
     sha = git(wt, "rev-parse", "FETCH_HEAD")[1]
     found, script, _ = (found, script, _) if found else git(wt, "show", f"{sha}:{FILE}")
     if not found:
         return None
     look = ["--pr", str(pr["number"]), "--repo", pr["repo"], "--gh", GH] if pr.get("number") and not t.get("pr_title_new") else []
-    return sha, subprocess.run([sys.executable, "-", "--merged", "--base", sha, "--branch", t.get("branch") or "", "--title",
-                                pr_title(s, t), *look], input=script, cwd=wt, stdout=subprocess.PIPE, universal_newlines=True)
+    head = git(wt, "rev-parse", "HEAD")[1]   # the commit checked, pinned before the run (layer 8 review)
+    return sha, head, subprocess.run([sys.executable, "-", "--merged", "--base", sha, "--branch", t.get("branch") or "", "--title",
+                                pr_title(s, t), *look], input=script, cwd=wt, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, universal_newlines=True)
 
 
 def _keep(t, wt, got):
-    """The run's record on the task: the commit checked (the worktree's HEAD), the base commit, and a failure's words."""
+    """The run's record on the task: the commit checked (pinned before it ran: a commit made meanwhile is never given its
+    answer), the base commit, and a failure's words (a failure with nothing printed still fails)."""
     from .github import git
-    sha, r = got
-    if sha:
-        t[KEY] = {"head": git(wt, "rev-parse", "HEAD")[1], "base": sha,
-                  **({"failed": r.stdout.strip()[-6000:]} if r.returncode else {})}
+    sha, head, r = got
+    if sha and head and git(wt, "rev-parse", "HEAD")[1] == head:
+        t[KEY] = {"head": head, "base": sha,
+                  **({"failed": r.stdout.strip()[-6000:] or f"(it exited {r.returncode}, printing nothing)"} if r.returncode else {})}
 
 
 def refusal(s, t, wt):
@@ -61,10 +64,10 @@ def refusal(s, t, wt):
         got = _run(s, t, wt)
     if got is None:
         return None
-    if isinstance(got[1], str):
-        return f"{got[1]} Run ready again. Nothing was handed in."
+    if isinstance(got[2], str):
+        return f"{got[2]} Run ready again. Nothing was handed in."
     _keep(t, wt, got)
-    r = got[1]
+    r = got[2]
     return f"The repo's pre-ready checks ({FILE}), which GitHub runs too, failed:\n\n{r.stdout.strip()[-6000:]}\n\nFix what they say, commit, and run ready again. Nothing was handed in." if r.returncode else None
 
 
@@ -114,7 +117,7 @@ def run_owed(s, most=2):
     with released(s):
         got = [(t, _run(s, t, t["worktree"])) for t in owed]
     for t, r in got:
-        if r and not isinstance(r[1], str):
+        if r and not isinstance(r[2], str):
             _keep(t, t["worktree"], r)
             t.pop(OWED, None)
             s.dirty = True

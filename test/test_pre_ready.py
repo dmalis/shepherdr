@@ -320,6 +320,35 @@ class AtTheMerge(Scratch):
         self.assertFalse(merge_waits(said))
         self.assertTrue(merge_waits(pre_ready.AGAIN))
 
+    def merge_time_run(self, body):
+        """Ready passes; main moves; the scheduler's run at the merge runs `body` instead. -> (task, head, newest)."""
+        self.list_on("task/fix-it", "raise SystemExit(0)\n")
+        t = {"branch": "task/fix-it", "title": "SD-1: Fix it", "state": "ready", "pr": {"number": 7, "repo": "o/r"},
+             "worktree": self.root, "auto_merge": "checks"}
+        self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root))
+        head, newest = self.git("rev-parse", "HEAD"), self.another_merge()
+        self.list_on("task/fix-it", body)
+        head = self.git("rev-parse", "HEAD")
+        self.assertTrue(pre_ready.waits(pre_ready.hold(t, head, {"baseRefOid": newest})))
+        pre_ready.run_owed(self.store(t))
+        return t, head, newest
+
+    def test_a_failure_that_prints_only_to_stderr_still_fails_with_its_words(self):
+        """Review round 1: a list that exits non-zero printing nothing on stdout never clears the gate."""
+        t, head, newest = self.merge_time_run("import sys\nsys.stderr.write('Traceback: boom on the new base')\nraise SystemExit(2)\n")
+        said = pre_ready.hold(t, head, {"baseRefOid": newest})
+        self.assertFalse(pre_ready.waits(said))
+        self.assertIn("Traceback: boom on the new base", said)
+
+    def test_a_commit_made_while_it_runs_never_gets_its_answer(self):
+        """Review round 1: the commit checked is pinned before the run; one made meanwhile gets no result, so its merge
+        still waits for a run of its own."""
+        t, head, newest = self.merge_time_run("import subprocess\nsubprocess.run(['git', '-c', 'user.name=t', '-c', "
+                                              "'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'meanwhile'])\n")
+        later = self.git("rev-parse", "HEAD")
+        self.assertNotEqual(later, head)
+        self.assertTrue(pre_ready.waits(pre_ready.hold(t, later, {"baseRefOid": newest})), "no answer given to it")
+
     def test_a_task_from_before_or_a_repo_without_the_list_is_as_it_was(self):
         t = {"branch": "task/fix-it", "title": "SD-1: Fix it"}
         self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root))

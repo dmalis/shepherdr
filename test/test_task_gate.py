@@ -134,6 +134,18 @@ class AnAcceptBindsTheCheckedCommit(_Gate):
         self.read(self.pending("b" * 40))
         self.gone()
 
+    def test_an_expired_accept_takes_the_retry_a_red_base_set_aside_with_it(self):
+        """3, review round 1: a red base set the Accept's queue retry aside (systemic's base_hold.dropped); the Accept
+        ends when GitHub shows b, and the retry with it, so a green base later queues nothing on it."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.assertFalse(self.accept(self.pending(a), commit=a, into="main", card=True))
+        self.task["base_hold"] = {"since": 1, "dropped": a}
+        self.read(self.pending("b" * 40))
+        self.gone()
+        self.assertNotIn("dropped", self.task["base_hold"])
+
     def test_an_expired_accepts_queued_merge_expires_with_it(self):
         """3. The Accept put it in GitHub's merge queue; b is pushed, GitHub drops it from the queue: the Accept ends and
         its queue entry with it, so no retry reaches the merge call without a fresh Accept."""

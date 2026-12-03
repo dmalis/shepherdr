@@ -1544,6 +1544,8 @@ def expire(t):
     next asks for its own Accept."""
     for k in ("landing_accepted", "merge_asked", "dequeued", "merge_queued", "auto_merge", "merge_requested"):
         t.pop(k, None)
+    if isinstance(t.get("base_hold"), dict):
+        t["base_hold"].pop("dropped", None)   # layer 8 review: the queue retry a red base set aside (systemic.let_go)
 
 
 def unbound(t, head, into, same=None, s=None):
