@@ -220,6 +220,8 @@ def line(name, got, timeout, secs):
 
 
 SHOWN_WORDS = 400  # a message's words in the line; all of them are in the JSON's "arrived"
+# the store's marks that say a message went into the caller's terminal (outbox.Mark: typed, taken); any other is waiting
+REACHED = {"typed": True, "taken": True}
 
 
 def came_in(got):
@@ -232,8 +234,12 @@ def came_in(got):
     for m in stored:
         words = " ".join(str(m.get("body") or (m.get("payload") or {}).get("words") or "").split())
         cut = f"{words[:SHOWN_WORDS]}… (all of it in the JSON's \"arrived\")" if len(words) > SHOWN_WORDS else words
-        out.append(f"From {m.get('from') or 'someone'}: “{cut}”.")
-    unseen = (got.get("messages") or [])[len(stored):]
+        # review round 1: one the store still holds for the caller (its mark not typed or taken) never reads as arrived
+        state = m.get("state")
+        yet = "" if REACHED.get(state, not state) else f", not typed into your terminal yet ({state})"
+        out.append(f"From {m.get('from') or 'someone'}{yet}: “{cut}”.")
+    # review round 1: never paired with the store's rows (nothing ties a herdr-core event to one), so each is said
+    unseen = got.get("messages") or []
     if unseen:
         n = len(unseen)
         whom = []

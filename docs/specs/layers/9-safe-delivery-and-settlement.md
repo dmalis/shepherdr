@@ -432,12 +432,14 @@ the order the developer feels them. Each lands live: today's paths, no switch, e
   it). `agents.written_since(..., who=True)` now says who wrote last: hc send's `<hc from="<address> …">` wrapper, or
   none. A message from the task's own Assistant (its terminal's labels, `caller.role_of`: `assistant:<the task's
   space>`) is that ask's answer: `outcome {how: answered, by: chat, from}`, its words kept as an answer's
-  (`whole_words.keep`, so `wait-for <id>` returns them), and nobody is told it closed unanswered. Anyone else, or a
-  terminal hc can't look up, closes it as before (#639). Turned down: steering the Assistant to `answer --wait`
+  (`whole_words.keep`, so `wait-for <id>` returns them), and nobody is told it closed unanswered. Anyone else, a
+  terminal hc can't look up, or one on another machine (`<machine>/t9`, whatever its space id) closes it as before
+  (#639). hc's wrapper may carry more attributes after `from` (`reach=…`). Turned down: steering the Assistant to `answer --wait`
   only; it already is, and still answered by chat three times.
-- **57, wait-for's messages** (b6d0009aef, 04a23bf77c, ee4c73911b; 7257fe9cad of 59 is the same announcement):
+- **57, wait-for's messages** (b6d0009aef, 04a23bf77c, ee4c73911b):
   `helper_wait.came_in(got)` says what came in while it waited, in both waits' last line (a reviewer's, an ask's id):
-  the store's words with their sender (`arrived`), and for a message herdr-core only named (`from`), that wait-for
+  the store's words with their sender (`arrived`; one whose mark for the caller isn't typed or taken says it isn't
+  in its terminal yet), and for every message herdr-core named (`from`, never paired with a stored row), that wait-for
   can't see its words and where to read them (`hc read <sender> --lines 60`; a person's own has no screen). It never
   promises one "arrives as your next input": herdr-core typed it, and some agents never showed it. Turned down:
   reading the caller's own screen or its CLI's session log for the queued text (each CLI's own shape, and a read of
@@ -449,11 +451,12 @@ the order the developer feels them. Each lands live: today's paths, no switch, e
   stays the question). Turned down: a longer question (the card's title stays one line).
 - **61, the dialog hold's reason** (35ab48e91f): a message held behind another that waits on its agent's own dialog
   returned before any screen read, so it waited with no reason and no since-when; it now carries that dialog's
-  since-when (`service/actions.ts`, `afterAnswer`). The rest of 61 was built by 9d behind `safe-delivery` (the last
+  since-when (`service/actions.ts`, `afterAnswer`). A first send to an agent `asks()` already reads as blocked still
+  returns before any screen read, so 35ab48e91f stays open for that case. The rest of 61 was built by 9d behind `safe-delivery` (the last
   look, a startup hold of any age, a free-text part's words, the guard on the decision, 9b's hand-up must-keeps on
   real locks): its rows stay b until the switch goes on.
 
-Left on #833: tell-assistant's message id and a status command to look an unknown delivery up (7f1c604f03: needs the
+Left on #833: a sender-visible typed-or-held mark for a message announced to a task agent (7257fe9cad); tell-assistant's message id and a status command to look an unknown delivery up (7f1c604f03: needs the
 receiving machine's held line searchable by id); an answer kept for a task that isn't running (c618dd244a); the
 many-part card refusing an oversized answer at its step, not at the final Send (8915de1c15); a chat-answered ask
 settled in the store too when `settlement` is on (today's record answers it; the shadow logs the difference).

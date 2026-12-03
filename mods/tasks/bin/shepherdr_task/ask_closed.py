@@ -428,7 +428,8 @@ def herdr_own(text, earlier=(), where=None):
 def its_assistant(t, sender):
     """Whether terminal `sender` (an address) is task t's own Assistant: a coordinator of the task's space, by its labels
     (caller.role_of). A terminal hc can't look up is not."""
-    if not sender or not t.get("space"):
+    if not sender or not t.get("space") or "/" in sender:
+        # review round 1: another machine's terminal (<machine>/t9) is never this task's Assistant, whatever its space id
         return False
     from .base import hc_json
     from .caller import role_of

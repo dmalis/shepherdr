@@ -829,7 +829,7 @@ def written_since(task, at, address=None, wait=None, who=False):
     return got if who else bool(got)
 
 
-HC_FROM = re.compile(r'^<hc from="([^"\n]*)">([\s\S]*)</hc>$')  # hc send's wrapper round a message from a terminal
+HC_FROM = re.compile(r'^<hc from="([^"\n]*)"[^>\n]*>([\s\S]*)</hc>$')  # (review round 1: and its other attributes, reach=…)  # hc send's wrapper round a message from a terminal
 
 
 def writer_of(words):

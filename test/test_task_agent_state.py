@@ -3910,6 +3910,15 @@ class WorkersNeverStallWait(unittest.TestCase):
         said = self.hw.line("sd-1-review", out, 600, 30)
         self.assertIn("From assistant:sp1: “Keep the old name, and say so in the PR.”", said)
         self.assertNotIn("next input", said + out["note"])
+        # review round 1: a stored row never hides a message hc named (they aren't paired), and one the store still
+        # holds for the worker (not typed in yet) says so, never "arrived"
+        pending = [{**stored[0], "state": "held", "body": "Hold the merge.", "payload": {"words": "Hold the merge."}}]
+        with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: list(pending)):
+            self.calls, self.answers = [], [self.message(sender="t7"), dict(done)]
+            out = self.wait()
+        said = self.hw.line("sd-1-review", out, 600, 30)
+        self.assertIn("From assistant:sp1, not typed into your terminal yet (held): “Hold the merge.”", said)
+        self.assertIn("`hc read t7 --lines 60`", said)
         # only hc saw it (a plain hc send): no promise it arrives, its sender's screen named to read it
         with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: []):
             self.calls, self.answers = [], [self.message(), dict(done)]

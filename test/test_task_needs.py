@@ -827,6 +827,26 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         from shepherdr_task.ask_wait import answer_of
         self.assertEqual(answer_of(self.task, "d" * 16), "Keep the old name.")
 
+    def test_its_own_assistants_reply_in_hcs_full_wrapper_answers_it(self):
+        """Review round 1: hc's wrapper may carry more attributes after from (reach=…); the reply still answers it."""
+        self.begin()
+        self.write('<hc from="t9 assistant" reach="hc send t9 when done or stuck">Keep the old name.</hc>', 30_000)
+        with self.terminals(t9={"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}):
+            self.tick()
+            self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "answered")
+        from shepherdr_task.ask_wait import answer_of
+        self.assertEqual(answer_of(self.task, "d" * 16), "Keep the old name.")
+
+    def test_another_machines_assistant_never_answers_it(self):
+        """Review round 1: a reply from another machine's terminal whose space has the same id closes it as before."""
+        self.begin()
+        self.write('<hc from="far/t9 assistant">Keep the old name.</hc>', 30_000)
+        with self.terminals(**{"far/t9": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}}):
+            lines = self.tick() + self.tick()
+        self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on")
+        self.assertEqual(len(self.closed(lines)), 1)
+
     def test_an_assistant_reply_closes_it_and_both_are_told(self):
         """Another space's Assistant (or any terminal that isn't the task's own Assistant) writing still closes it
         unanswered, both told (#639)."""

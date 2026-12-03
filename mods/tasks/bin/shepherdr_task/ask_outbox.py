@@ -270,7 +270,9 @@ def arrived(ref, since):
         convs = outbox.messages_of(f"task:{ref}", since=since, limit=1000)["conversations"]
     except Exception:  # noqa: BLE001 - never stops the wait
         return []
-    return sorted((m for c in convs for m in c["messages"] if me in m["marks"] and m["at"] >= since), key=lambda m: m["at"])
+    # each with its mark's state for the worker (#833: a row still held for it never reads as arrived)
+    return sorted(({**m, "state": m["marks"][me].get("state")} for c in convs for m in c["messages"]
+                   if me in m["marks"] and m["at"] >= since), key=lambda m: m["at"])
 
 
 def _mark_of(ref, ask_id):
