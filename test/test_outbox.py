@@ -293,6 +293,25 @@ class Table:
         self.assertEqual(outbox.changes(got["seq"], self.storage)["rows"], [])
         self.assertTrue(outbox.changes(got["seq"] + 50, self.storage)["reset"], "a cursor past the log: read again")
 
+    def test_the_pages_read_names_its_cursor_and_says_when_nothing_moved(self):
+        # layer 12b: the service reads the store for the page (shepherdr-task messages --json): every conversation as
+        # messages_of shows it, each mark with its seen and cause, and the change log's cursor; read from that cursor
+        # while nothing moved, it says so and sends nothing else
+        self.assertEqual(outbox.page_read(0, storage=self.storage), {"seq": 0, "conversations": [], "left_out": 0})
+        self.deliver()
+        outbox.mark("question:SHOP-7:1", ASSISTANT, Mark.HELD, cause=HeldCause.WORKING, storage=self.storage)
+        got = outbox.page_read(0, storage=self.storage)
+        self.assertEqual(got["seq"], outbox.changes(0, self.storage)["seq"])
+        [c] = got["conversations"]
+        self.assertEqual((c["id"], c["space"], c["messages"][0]["from"]), ("question:SHOP-7:1", "shop", WORKER))
+        self.assertEqual(c["messages"][0]["marks"][ASSISTANT],
+                         {**c["messages"][0]["marks"][ASSISTANT], "state": "held", "seen": "not-yet-confirmed", "cause": "working"})
+        self.assertEqual(outbox.page_read(got["seq"], storage=self.storage), {"seq": got["seq"], "same": True})
+        outbox.mark("question:SHOP-7:1", ASSISTANT, Mark.WITHDRAWN, storage=self.storage)
+        again = outbox.page_read(got["seq"], storage=self.storage)
+        self.assertEqual(again["conversations"][0]["messages"][0]["marks"][ASSISTANT]["seen"], "withdrawn")
+        self.assertGreater(again["seq"], got["seq"])
+
     def test_the_log_is_bounded_and_messages_stay(self):
         with mock.patch.object(outbox, "LOG_KEEP_ROWS", 3):
             for i in range(5):

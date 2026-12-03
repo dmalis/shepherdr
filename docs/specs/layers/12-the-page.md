@@ -13,7 +13,8 @@ chose speed (2026-12-03, #850).
 | Part | What | Builds on | State |
 |---|---|---|---|
 | **12a** (this one) | The page's side: `subscribe(rev) -> patches \| snapshot` and resume, wired live; the message marks, the quiet lines and the pinned answered card as one pure reader of Delivery's record shape (`web/shared/marks.ts`), tested | merged layers only (7's outbox record, 9a's `seen`) | this pull request |
-| **12b** | The service's sends through the owner's `deliver` and `state` (slice 11), and the service reading the conversation store into the page's snapshot and chats (`messagesOf`), each mark with its `seen` from the contract's `seen(mark)`; the page plugin `web/plugins/conversations` that draws `marks.ts`'s answers; deletes the old send paths and per-feature marks | 9b's `messagesOf`, 9c's send gate, layer 10 | after 9 and 10 land |
+| **12b** | The service reading the conversation store into the page's snapshot (`messagesOf`, each mark with its `seen`); the page plugin `web/plugins/conversations` that draws `marks.ts`'s answers; no check before a message goes out; 11a to 11c | 9b's `messagesOf` | its own pull request ([below](#12b-the-marks-on-screen-and-the-services-read)) |
+| **12c** | The service's sends through the owner's `deliver` and `state` (slice 11): your own chat messages get their marks then; deletes the old send paths and per-feature marks | layer 10d | after 10d |
 
 The cut (the Assistant's answers, 2026-12-03): nothing gives the page outbox rows until 9b's `messagesOf`, so 12a builds
 the reader over the record's shape; the service's read is 12b's. The page plugin, its demo day (`?case=marks`) and the
@@ -89,13 +90,41 @@ decides nothing"). Each mark reaches the page with what its sender sees of it, `
 - **Apps followed:** WhatsApp and iMessage (the ticks, a tap for each recipient), Slack (quiet inline status words,
   a failed send's own mark), Linear and GitHub (activity as one quiet line, never a card).
 
+## 12b: the marks on screen, and the service's read
+
+- **The read** (`service/conversations.ts`): each machine's store through its own shepherdr-task, read only
+  (`shepherdr-task messages --json --after <seq>`, `outbox.page_read`: `messages_of` with the change log's cursor;
+  communication.md G1, "through the task-command bridge"). From the cursor its last read gave, so while nothing moved
+  the answer is `{"same": true}` and the snapshot doesn't change. Every 3 s, only while the switch is on and a page is
+  open, as the stall view reads; another machine's through herdr-core's exec, as the Feedback page reads it (never
+  `--on`). A machine out of reach keeps its last conversations; one no longer linked is dropped. Each conversation goes
+  to its space's chat (`p:<space>`, `p:<machine>:<space>`) and the task it is about (its opener's `task:<ref>`, else its
+  first task's party), each mark as the store gives it (state, `seen`, since, cause); one with a mark outside the
+  contract is left out and counted, never shown as something it isn't. 12a's demo-side reader (`page-record.ts`) is
+  gone: `messages_of` already adds `seen`, so the service only maps. The demo's `?case=marks` is made from the store's
+  shape through the same mapping.
+  - **Turned down:** reading the SQLite file from the service (G1 keeps Python its one reader and writer until row 1's
+    measurement says otherwise), and riding on the task lists' read (`core/tasklists.js`: it reads on a list's change,
+    not the store's). The owner's change feed, when it comes, replaces the 3 s poll: the cursor stays.
+- **No check before it goes out** (#960's review; the Assistant's answer, 2026-12-03, matching communication.md's
+  "On screen" column and #837): `seen` decides first (delivered, not delivered, withdrawn); within Not yet confirmed
+  the mark's state splits it: `pending` Sending and `held` Waiting with its cause, both a clock; `typed` and `unknown`
+  one check, Sent; `taken` two. A message to several is its least gone recipient's (`tickOf`, `ticksOf`).
+- **11a, 11b, 11c:** every hold reason (`HeldCause`) has its own words, and an unknown one is still said, never dropped
+  (`causeWords`); `whyWaits(ticks)` is the one sentence "why it waits and for whom" ("Waiting for Reviewer, it is
+  working"), on the pinned card, in the quiet line and at the top of the marks' dialog; all of it from the typed
+  reason the store keeps, never a status word.
+- **Your own messages** keep their marks drawn by the plugin (`messageEdge`) from a message's `delivery`, but nothing
+  fills it from a real chat until 12c sends them through the store; the demo shows it.
+- **Guard:** `PageGuard.test_the_service_reads_conversations_through_one_reader`: no service file opens the store or
+  runs its read but `service/conversations.ts` (and main.ts's wiring).
+
 ## Follow-ups from the review round
 
 The round's one blocker (a slow tab could miss a change until the next one, and a send the socket dropped moved its
 revision) is fixed: `Live.drain` on Bun's drain, and a dropped send keeps the page's revision. Not reviewed again. Its
 other findings, below the blocker bar, wait for 12b:
-- **One check before it goes out:** `pending` and `held` read "Sent" today; #837 keeps one check for saved and sent.
-  Decide with Delivery whether the page gets a fourth word (saved, not tried) from `seen`, never from the state.
+- ~~**One check before it goes out**~~: done in 12b (above).
 - **Fold on the asker's receipt:** the developer's answered card folds once its asker has it, amber while others wait,
   focus moving to the line if it was on the card (`lineOf`).
 - **A quiet line opens** to the conversation's messages whole (communication.md: "Open, it shows every message whole").
@@ -107,17 +136,21 @@ other findings, below the blocker bar, wait for 12b:
 
 | Item | Where |
 |---|---|
-| The message marks: one check, two once all have it, a tap for each recipient's own, a mark of its own with its cause | `web/shared/marks.test.ts`; what the screen shows, with 12b's plugin |
+| The message marks: one check, two once all have it, a tap for each recipient's own, a mark of its own with its cause | `web/shared/marks.test.ts`; what the screen shows: `web/plugins/conversations/conversations.test.tsx` (12b) |
 | 11d: a page that can't reach Shepherdr says so; no stale snapshot | kept from #596 (`web/src/last-known.test.ts`); a resume is live again only on steps that build exactly now |
 | 11e: two tabs, a reload, a lost response, a stale cursor, a slow tab | `web/shared/feed.test.ts`, `service/live-feed.test.ts`, `web/src/last-known.test.ts` (layer 12's tests) |
 | 11f: patches show errors and never drop a section | `feed.test.ts`: a step that won't apply keeps what the page had and asks again |
 | Slice 10: a line with one recipient not yet confirmed and one delivered is amber and names which | `marks.test.ts` |
 | Slice 10: a question to the Assistant draws no card | `marks.test.ts` (a question between agents is a line) |
-| The guard | `test/test_repo.py` `PageGuard`: one feed and one follower; the page reads `seen` only through `marks.ts` (12b's plugin joins it) |
-| 11a, 11b, 11c (hold reasons, "why it waits and for whom", card text from the typed reason), 11h (last confirmed save), 11i (no key presses rebuilt; the standalone Ajv code; an enum for the page's own words), 11g (the 250 ms tests independent of file order), the tap drawn at once and rolled back, Send again, a Needs you row opening its message, Base UI behind `overlay.tsx`, Playwright Test in CI | 12b, or a later 12 pull request: each needs the service's sends or its reads of the store |
+| The guard | `test/test_repo.py` `PageGuard`: one feed and one follower; the page reads `seen` only through `marks.ts` (12b's plugin joins it); the service reads the store only through `service/conversations.ts` (12b) |
+| 11a, 11b, 11c: every hold reason reaches the page, one sentence why it waits and for whom, from the typed reason | `marks.test.ts` (each `HeldCause`, an unknown one, `whyWaits`), `service/conversations.test.ts` (every cause survives the read), `conversations.test.tsx` (on screen) (12b) |
+| No check before it goes out (#960's review) | `marks.test.ts`, `conversations.test.tsx` (12b) |
+| 11h (last confirmed save), 11i (no key presses rebuilt; the standalone Ajv code; an enum for the page's own words), 11g (the 250 ms tests independent of file order), the tap drawn at once and rolled back, Send again, a Needs you row opening its message, Base UI behind `overlay.tsx`, Playwright Test in CI | 12c or a later 12 pull request: each needs the service's sends |
 
 ## Not proven here
 
-- The marks, lines and pinned card are proven as `marks.ts`'s rules only; nothing on screen draws them until 12b.
+- 12b: the lines, marks and pinned card are proven on the demo's day (`?case=marks`, made through the service's read)
+  and the store's read through both adapters; not yet with a real worker's ask recorded live and read by a running
+  service across machines, nor in Insiders.
 - The resume is proven through the real `Live` and the real kernel with a fake socket; not yet in a browser across a
   real service restart, nor in Insiders.

@@ -38,6 +38,8 @@ import { watchOldNames } from "./old-names.ts";
 import { keepBefore } from "./settings-before.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { buildSnapshot, stagesOf } from "./snapshot.ts";
+import { ConversationReads, CONVERSATIONS_EVERY } from "./conversations.ts";
+import { THERE } from "./feedback-machines.ts";
 import { catalogOf, configOf, enrich, LAYER_12, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
@@ -661,9 +663,25 @@ const stalls = new Stalls(() => pluginOn("stalls"), () => live.anyone(), (m, arg
 stalls.changed = () => model.rebuild();
 stalls.start();
 live.onFirstPage(() => void stalls.read());
+// layer 12b (docs/specs/layers/12-the-page.md): each machine's conversation store, read from its cursor every few
+// seconds while the Conversations and marks switch is on and a page is open (service/conversations.ts); another
+// machine's through herdr-core's exec, read only, as the Feedback page reads it
+const answerOf = (r: { code: number; stdout: string }) => { if (r.code !== 0) return null; try { return JSON.parse(r.stdout.trim().split("\n").pop() ?? ""); } catch { return null; } };
+const conversations = new ConversationReads(async (m, after) => answerOf(await exec(hub,
+  [...(m ? ["sh", "-c", THERE, "shepherdr-task"] : [ownCommand("shepherdr-task")]), "messages", "--json", "--after", String(after)], m, 20)), () => model.rebuild());
+let conversationMachines: string[] = [], readingConversations = false;
+setInterval(async () => {
+  if (readingConversations || !pluginOn(LAYER_12) || !live.anyone()) return;
+  readingConversations = true;
+  try { await conversations.read([null, ...conversationMachines]); } finally { readingConversations = false; }
+}, CONVERSATIONS_EVERY);
+const withConversations = (snap: Snapshot, b: { machines: string[] }): Snapshot => {
+  conversationMachines = b.machines;
+  return pluginOn(LAYER_12) ? { ...snap, conversations: conversations.page(snap.tasks) } : snap;
+};
 // what each module adds to the snapshot, in this order: Triage's cards and the open questions reach Needs you before alertNewAnd
 // counts the alerts; the stall view goes on after them so it never counts or pushes; Feedback last (service/snapshot.ts)
-const STAGES = stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback });
+const STAGES = stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: (snap, b) => withConversations(withNext(snap, b), b), triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback });
 const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(buildSnapshot(compat.snapshot({
   host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
   settings: [...settings.sections(webNow ?? ownLink(), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null, repo: spaceRepo(s) })), b.machines, me?.host ?? "this machine"),

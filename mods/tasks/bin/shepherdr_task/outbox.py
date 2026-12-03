@@ -840,6 +840,22 @@ def messages_of(scope=None, *, since=None, limit=100, only=None, storage=None):
     out.sort(key=lambda c: -c.pop("last"))
     return {"conversations": out[:limit], "left_out": max(0, len(out) - limit)}
 
+PAGE_LIMIT = 200   # the page's read: the newest conversations, and how many it left out (messages_of's own count)
+
+
+def page_read(after=0, limit=PAGE_LIMIT, storage=None):
+    """The page's read of the store (layer 12b; the service runs `shepherdr-task messages --json --after <seq>` on each
+    machine) -> {"seq": the change log's cursor now, "conversations", "left_out"} as messages_of gives them, or
+    {"seq", "same": True} when nothing moved since `after` (a cursor outside the kept log reads everything again)."""
+    moved = changes(after, storage)
+    if after and not moved["rows"] and not moved["reset"]:
+        return {"seq": moved["seq"], "same": True}
+    return {"seq": moved["seq"], **messages_of(None, limit=limit, storage=storage)}
+
+
+def cmd_messages(args):
+    print(json.dumps(page_read(max(0, int(args.after or 0))), ensure_ascii=False, separators=(",", ":")))
+
 
 def held(cause, kind=None, storage=None):
     """[(message id, recipient, mark)] of every mark held for this cause (of this kind's messages), oldest first."""

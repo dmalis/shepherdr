@@ -3,14 +3,16 @@
 // sender sees of it (`seen`, the contract's seen(mark)): the page never works a delivery state out of its own.
 //
 // Interface:
-//   ticksOf(message)            its mark: sent (one check), delivered (two: every recipient took it into its turn),
-//                               not delivered (its own, with its cause) or withdrawn; each recipient's own; who waits
+//   ticksOf(message)            its mark: sending or waiting (a clock: not gone out yet), sent (one check), delivered
+//                               (two: every recipient took it into its turn), not delivered (its own, with its cause) or
+//                               withdrawn; each recipient's own; who waits
+//   whyWaits(ticks, name)       one sentence: why it waits and for whom (11b), from the typed reason (11c)
 //   markWords(ticks)            the mark said in words, for its label and screen readers
 //   recipientWords(each, name)  one recipient's line in the list a tap opens
 //   lineOf(conversation, name)  the developer's open card (drawn by its own card), the answered card kept pinned until
 //                               its asker has the answer, or the conversation's one quiet line
-// Fed by the demo until Delivery's messagesOf reaches the page (layer 12b reads the conversation store for it).
-import { AnswerOutcome, ConversationState, HeldCause, Kind, Position, Seen } from './protocol-gen.ts'
+// Fed by the service's read of the conversation store (service/conversations.ts, messagesOf), and the demo's ?case=marks.
+import { AnswerOutcome, ConversationState, HeldCause, Kind, Mark as MarkState, Position, Seen } from './protocol-gen.ts'
 import type { Mark } from './protocol-gen.ts'
 
 /** one recipient's mark as the page gets it: Delivery's state, what its sender sees of it, since when, and why */
@@ -44,12 +46,23 @@ export interface PageConversation {
   messages: PageMessage[]
 }
 
-/** a message's mark: Delivery's own words for delivered, not delivered and withdrawn; sent (one check) for every
- *  recipient not yet confirmed */
+/** a message's mark: Delivery's own words for delivered, not delivered and withdrawn. Not yet confirmed is told apart
+ *  by communication.md's "On screen" column (#837: one check once saved and sent): sending while only recorded,
+ *  waiting while held with its cause (a clock: it hasn't gone out), sent once it went out (typed, or a try whose
+ *  result was lost). `seen` decides first; the state only splits Not yet confirmed. */
 export const SENT = 'sent'
-export type Tick = typeof SENT | Exclude<Seen, typeof Seen.NOT_YET_CONFIRMED>
+export const SENDING = 'sending'
+export const WAITING = 'waiting'
+export type Tick = typeof SENT | typeof SENDING | typeof WAITING | Exclude<Seen, typeof Seen.NOT_YET_CONFIRMED>
+/** one recipient's own mark; a message's is its least gone recipient's (TICKS' order) */
+export function tickOf(e: Pick<Each, 'state' | 'seen'>): Tick {
+  if (e.seen !== Seen.NOT_YET_CONFIRMED) return e.seen
+  return e.state === MarkState.PENDING ? SENDING : e.state === MarkState.HELD ? WAITING : SENT
+}
+const TICKS: Tick[] = [SENDING, WAITING, SENT]
 export interface Each {
   to: string
+  state: Mark
   seen: Seen
   since: number
   cause?: string
@@ -84,7 +97,7 @@ export function ticksOf(m: Pick<PageMessage, 'to' | 'marks'>): Ticks {
   const order = [...m.to.filter((t) => t in m.marks), ...Object.keys(m.marks).filter((t) => !m.to.includes(t))]
   const each: Each[] = order.map((to) => {
     const k = m.marks[to]!
-    return { to, seen: k.seen, since: k.since, ...(k.cause ? { cause: k.cause } : {}) }
+    return { to, state: k.state, seen: k.seen, since: k.since, ...(k.cause ? { cause: k.cause } : {}) }
   })
   const live = each.filter((e) => e.seen !== Seen.WITHDRAWN)
   const waiting = live.filter((e) => e.seen !== Seen.DELIVERED).map((e) => e.to)
@@ -92,13 +105,34 @@ export function ticksOf(m: Pick<PageMessage, 'to' | 'marks'>): Ticks {
   if (each.length && !live.length) return { tick: Seen.WITHDRAWN, amber: false, each, waiting }
   if (failed) return { tick: Seen.NOT_DELIVERED, amber: true, each, waiting, ...(failed.cause ? { cause: failed.cause } : {}) }
   if (!waiting.length && live.length) return { tick: Seen.DELIVERED, amber: false, each, waiting }
-  return { tick: SENT, amber: waiting.length < live.length, each, waiting }
+  const tick = TICKS[Math.min(...live.filter((e) => e.seen === Seen.NOT_YET_CONFIRMED).map((e) => TICKS.indexOf(tickOf(e))))]!
+  const held = live.find((e) => e.state === MarkState.HELD && e.cause)
+  return { tick, amber: waiting.length < live.length, each, waiting, ...(tick === WAITING && held ? { cause: held.cause } : {}) }
+}
+
+/** the recipients it waits for, each with its own reason when it has one */
+function forWhom(t: Ticks, name: (a: string) => string): string {
+  const by = new Map(t.each.map((e) => [e.to, e]))
+  const one = t.waiting.length === 1
+  return list(t.waiting.map((to) => {
+    const why = by.get(to)?.seen === Seen.NOT_YET_CONFIRMED ? causeWords(by.get(to)?.cause) : undefined
+    return why ? (one ? `${name(to)}, ${why}` : `${name(to)} (${why})`) : name(to)
+  }))
+}
+
+/** 11b: one sentence, why it waits and for whom ("Waiting for Reviewer, it is working"); null once nothing waits on
+ *  anyone or it couldn't be delivered (its own mark says why) */
+export function whyWaits(t: Ticks, name: (address: string) => string): string | null {
+  if (t.tick === Seen.DELIVERED || t.tick === Seen.WITHDRAWN || t.tick === Seen.NOT_DELIVERED || !t.waiting.length) return null
+  return `Waiting for ${forWhom(t, name)}`
 }
 
 export function markWords(t: Ticks): string {
   if (t.tick === Seen.DELIVERED) return 'Delivered'
   if (t.tick === Seen.WITHDRAWN) return 'Withdrawn'
   if (t.tick === Seen.NOT_DELIVERED) return t.cause ? `Not delivered: ${causeWords(t.cause)}` : 'Not delivered'
+  if (t.tick === SENDING) return 'Sending'
+  if (t.tick === WAITING) return t.cause ? `Waiting: ${causeWords(t.cause)}` : 'Waiting'
   return 'Sent'
 }
 
@@ -108,6 +142,8 @@ export function recipientWords(e: Each, name: (address: string) => string): stri
     e.seen === Seen.DELIVERED ? 'delivered'
     : e.seen === Seen.WITHDRAWN ? 'withdrawn'
     : e.seen === Seen.NOT_DELIVERED ? 'not delivered'
+    : e.state === MarkState.PENDING ? 'sending'
+    : e.state === MarkState.HELD ? 'waiting'
     : 'not yet confirmed'
   return `${name(e.to)}: ${said}${why && e.seen !== Seen.DELIVERED ? `, ${why}` : ''}`
 }
@@ -137,7 +173,9 @@ function standing(t: Ticks, name: (a: string) => string, waitingWord: string): s
   if (t.tick === Seen.DELIVERED) return 'delivered'
   if (t.tick === Seen.WITHDRAWN) return 'withdrawn'
   if (t.tick === Seen.NOT_DELIVERED) return t.cause ? `not delivered: ${causeWords(t.cause)}` : 'not delivered'
-  return t.amber ? `not yet with ${list(t.waiting.map(name))}` : waitingWord
+  if (t.amber) return `not yet with ${forWhom(t, name)}`
+  if (t.tick === WAITING) return `waiting for ${forWhom(t, name)}`
+  return t.tick === SENDING ? 'sending' : waitingWord
 }
 
 export type Shown =
@@ -166,7 +204,7 @@ export function lineOf(c: PageConversation, name: (address: string) => string): 
     const t = ticksOf(ask)
     if (c.state === ConversationState.WITHDRAWN || c.state === ConversationState.SUPERSEDED)
       return { show: 'line', text: `${head} · ${c.state === ConversationState.WITHDRAWN ? 'withdrawn' : 'moved on'}`, ticks: t, amber: false, at: last.at }
-    return { show: 'line', text: `${head} · waiting for ${list(ask.to.map(name))} · ${standing(t, name, 'sent')}`, ticks: t, amber: t.amber, at: last.at }
+    return { show: 'line', text: `${head} · ${standing(t, name, `waiting for ${list(ask.to.map(name))} · sent`)}`, ticks: t, amber: t.amber, at: last.at }
   }
   const t = ticksOf(answer)
   const pick = picked(ask, answer)
