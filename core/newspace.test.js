@@ -69,30 +69,18 @@ test("the service's New space reads this core", () => {
 test("Add machine: the ssh config's hosts, when it needs a terminal, its words", () => {
   const hosts = MA.parseConfig("Host *\n  User x\nHost vps box\n  HostName 10.0.0.7\n  User me\nHost mini\nMatch host y\n  User z\n");
   expect(hosts).toEqual([{ alias: "vps", aliases: ["box"], hostname: "10.0.0.7", user: "me" }, { alias: "mini", aliases: [], hostname: null, user: null }]);
-  expect(MA.hostSub(hosts[0])).toBe("me@10.0.0.7");
-  expect(MA.hostSub({ alias: "a", aliases: ["b", "c"], hostname: null, user: null })).toBe("also b, c");
   expect(MA.needsTerminal({ kind: "host_key" })).toBe(true);
   expect(MA.needsTerminal({ message: "Permission denied (publickey)" })).toBe(true);
   expect(MA.needsTerminal({ message: "No route to host" })).toBe(false);
   expect(MA.failure({ code: 0 })).toBe(null);
   expect(MA.failure({ code: 1, stdout: '{"error":{"kind":"auth_failed","message":"no"}}', stderr: "" })).toEqual({ kind: "auth_failed", message: "no" });
-  expect(MA.isAdded([{ target: "me@vps", name: "vps" }], "vps")).toBe(true);
-  expect(MA.terminalName("Me@Box.local")).toBe("add-me-box-local");
   expect([MA.WORDS.title, MA.WORDS.fromConfig, MA.WORDS.noHosts, MA.WORDS.orType, MA.WORDS.placeholder]).toEqual(
     ["Add machine", "From your ssh config", "Your ssh config lists no hosts", "Or type how ssh reaches it", "user@host"]);
   expect(read("service/actions.ts")).toContain('from "../core/machine-add.js"');
 });
 
-test("the Machine choice: only reachable machines, shown for two or more, preselected as asked", () => {
+test("the Machine choice: only reachable machines", () => {
   const keys = N.reachable([{ key: null, on: true }, { key: "vm", on: false }, { key: "mini", on: true }]);
   expect(keys).toEqual([null, "mini"]);
-  expect(N.choosesMachine(keys)).toBe(true);
-  expect(N.choosesMachine([null])).toBe(false);
   expect(N.WORDS.machine).toBe("Machine");
-  // a machine's + wins, then the shown space's, then the first reachable
-  expect(N.startMachine(keys, "mini", null)).toBe("mini");
-  expect(N.startMachine(keys, undefined, "mini")).toBe("mini");
-  expect(N.startMachine(keys, "vm", "mini")).toBe("mini");
-  expect(N.startMachine(keys, "vm", "vm")).toBe(null);
-  expect(N.startMachine([], null, null)).toBe(undefined);
 });

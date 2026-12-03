@@ -117,14 +117,5 @@ export const offersRepo = (folder, inRepo, home) => Boolean(folder) && folder !=
 // What Herdr calls an unnamed space there: "Home" at home, else its repo's top folder, else the folder.
 export const placeName = (folder, top, home) => (folder === home ? "Home" : (top || folder).split("/").filter(Boolean).pop() ?? folder);
 
-// The machines New space can make a space on: those on and reachable (`list`: { key, on }, key null for this
-// computer), in their order. The Machine choice shows only when there are two or more.
+// The machines New space can make a space on: those on and reachable (`list`: { key, on }, key null for this computer), in their order.
 export const reachable = (list) => list.filter((m) => m.on).map((m) => m.key);
-export const choosesMachine = (keys) => keys.length > 1;
-
-// The machine the dialog starts on: the one asked for (a machine's +), else the shown space's, when it can be reached;
-// else the first that can (this computer first when it is on). undefined: none can.
-export function startMachine(keys, asked, shown) {
-  for (const k of [asked, shown]) if (k !== undefined && keys.includes(k)) return k;
-  return keys.length ? keys[0] : undefined;
-}

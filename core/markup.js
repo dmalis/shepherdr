@@ -2,16 +2,8 @@
 // gives it to the agent that keeps it (shepherdr-artifact note --spot "x,y"). The pin is fractions of the page's width and
 // height (0 to 1), so it means the same at any size; shepherdr-artifact says it to the agent in the same words (spot_of).
 
-// The card's line before anything is pinned, and once it went: keeper is the agent's program ("Claude Code"), else
-// "the agent".
-export const markupHint = (keeper) => `Tap the page to drop a pin, or write to ${keeper} about all of it.`;
-export const markupSent = (keeper) => `Sent to ${keeper}. A new version shows here when it's in.`;
-
 const REGION_Y = ["top", "middle", "bottom"], REGION_X = ["left", "center", "right"];
 const clamp = (v) => Math.min(1, Math.max(0, Number(v) || 0));
-
-/** The pin as shepherdr-artifact takes it: "0.420,0.310". */
-export const spotArg = (s) => `${clamp(s?.x).toFixed(3)},${clamp(s?.y).toFixed(3)}`;
 
 /** The pin in words: "42% from the left, 31% from the top of the page (near the top center)". */
 export function describe(s) {

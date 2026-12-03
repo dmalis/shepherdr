@@ -47,9 +47,6 @@ export function parseConfig(text) {
   return hosts;
 }
 
-// What a host's row says beside its name: user@hostname, else its other names.
-export const hostSub = (h) => [h.user, h.hostname].filter(Boolean).join("@") || (h.aliases.length ? WORDS.also(h.aliases) : "");
-
 // Why `hc machine add --json` failed ({ kind, message }), or null when it worked.
 export function failure(r) {
   if (r.code === 0) return null;
@@ -60,12 +57,6 @@ export function failure(r) {
 // Whether only the person can answer it (a password, a new host key, herdr-core to install): a terminal.
 export const needsTerminal = (why) => ["hc_missing", "incompatible", "login_needed", "auth_failed", "host_key"].includes(why?.kind)
   || /password|passphrase|host key|permission denied|login/i.test(why?.message ?? "");
-
-// An added machine (hc machine ls) by any name it was added under.
-export const isAdded = (added, target) => added.some((m) => m.target === target || m.name === target || m.host === target);
-
-// The terminal's name for an add: add-<target>.
-export const terminalName = (target) => `add-${target.replace(/[^a-z0-9_-]/gi, "-").toLowerCase()}`.slice(0, 32);
 
 // On the machine: its OS, and where herdr-core is (sh -c MAC_CHECK).
 export const MAC_CHECK = 'uname; command -v herdr-core || echo "$HOME/.local/bin/herdr-core"';

@@ -93,11 +93,6 @@ export const VIEW_WORDS = {
 };
 // A change's word, and a check's: on hover.
 export const CHECK_WORDS = { pass: "Passed", fail: "Failed", pending: "Running", skip: "Skipped" };
-export const PR_STATES = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
-// "No changes against main", "Against main"; "3 files"
-export const noChanges = (label) => (label ? `No changes against ${label}` : VIEW_WORDS.noUncommitted);
-export const againstLine = (label) => (label ? `Against ${label}` : VIEW_WORDS.uncommitted);
-export const filesCount = (n) => `${n.toLocaleString("en")} ${n === 1 ? "file" : "files"}`;
 
 // A folder's entries, as the window's Files lists them (one folder at a time, .git left out, at most PER_FOLDER):
 // sh -c LIST_DIR files <folder> prints "<d|f>\0<name>\0" each, and fails when it isn't a folder.
