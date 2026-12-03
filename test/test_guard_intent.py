@@ -368,7 +368,9 @@ class Destination(unittest.TestCase):
             with self.subTest(given), mock.patch.object(base, "CALLER_SESSION", given), \
                     mock.patch.dict(os.environ, {"HC_SESSION": "shepherdr", "SHEPHERDR_GUARD_SESSION": "shepherdr"}):
                 self.assertEqual(g.cmd_guard(["hc", "send", "t5", "hi"], look=look, storage=need_rows.NeedsFile(tempfile.mkdtemp())), 0)
-                self.assertEqual(seen, [("t5", want)])
+                # each word that may be the terminal (part 1 reads two: #495) is looked up on the send's own session
+                self.assertEqual(seen[0], ("t5", want))
+                self.assertEqual({s for _, s in seen}, {want})
 
     def test_another_sessions_terminal_is_never_read_as_ours(self):
         with mock.patch.object(base, "hc_json", side_effect=AssertionError("read")):
