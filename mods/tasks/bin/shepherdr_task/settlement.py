@@ -208,11 +208,26 @@ def record_hand_up(lead, title, body, choices, labels, storage=None):
                           supersedes=last["id"] if last else None, storage=storage)
 
 
+def hand_up_refusal(lead, labels, storage=None):
+    """Before a hand-up asked again changes its card: words when its newest record is another sender's (another
+    space's Assistant: only the one that handed it up asks it again), else None (may, switched off, none recorded).
+    The review's first blocker: refused before the task list is written, so its card keeps its words."""
+    if not on():
+        return None
+    had = _hand_ups(lead, storage)
+    _caller, sender = caller_of(labels)
+    if had and had[-1]["envelope"]["from"] != sender:
+        return (f"Not handed up: {had[-1]['envelope']['from']} handed this question up, and only it asks it again or "
+                "takes it back. Nothing was changed.")
+    return None
+
+
 def take_back_hand_up(lead, labels, by_person=False, storage=None):
     """`alert --settled`: the newest record of the question led by `lead` closed through the store -> the
     conversation, or None (switched off, or none recorded). The Assistant's own take-back is its withdrawal through
     settle (the contract: only that conversation's Assistant); the developer's card (the service, no terminal) a
-    take-back on its sender's behalf (outbox.take_back). Closed already: as it is."""
+    take-back on its sender's behalf (outbox.take_back). Closed already: as it is. Called before the task list's
+    take-back (needs.hand_up_settle), so a refusal (outbox.Refused) or a write that didn't save leaves the card up."""
     if not on():
         return None
     had = _hand_ups(lead, storage)

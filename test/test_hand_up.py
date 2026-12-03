@@ -309,11 +309,37 @@ class HandUpRecord(unittest.TestCase):
         self.assertEqual((c["state"], c["closed"]["by"]), ("withdrawn", "assistant:shop"))
         self.assertEqual((c["closed"]["with"], c["closed"]["how"]), ("taken-back:hand-up:w1", "taken-back"))
 
-    def test_another_spaces_assistant_never_closes_it(self):
+    def test_another_spaces_assistant_never_closes_it_nor_hides_its_card(self):
+        """The review's first blocker: refused in the store, and the card stays up (nothing settled on the task)."""
         self.alert("Choose", task=["SD-1"], wait=["w1"])
         self.me = {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "cart"}
-        self.alert(task=["SD-1"], settled=True)
+        with self.assertRaises(Fail):
+            self.alert(task=["SD-1"], settled=True)
         self.assertEqual(self.conv()["state"], "open", "the contract refuses it: not that conversation's Assistant")
+        self.assertNotIn("settled", self.tasks["1"]["wait"]["up"], "its card still shows")
+
+    def test_another_spaces_assistant_never_rewrites_its_card(self):
+        """The review's first blocker: asked again from another space, refused before the card's words change."""
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        self.me = {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "cart"}
+        with self.assertRaises(Fail):
+            self.alert("Pick B now", task=["SD-1"], wait=["w1"])
+        self.assertEqual(self.tasks["1"]["wait"]["up"]["what"], "Choose", "the card's words stand")
+        self.assertIsNone(self.outbox.state("hand-up:w1.2", self.store))
+
+    def test_a_take_back_the_store_cant_save_changes_nothing_and_goes_again(self):
+        """The review's second blocker: the store's withdrawal is saved before the card is taken back, so a failed
+        write leaves both as they were, and the same command again closes both."""
+        from shepherdr_task import durable
+        self.alert("Choose", task=["SD-1"], wait=["w1"])
+        with mock.patch.object(self.outbox, "settle", side_effect=durable.SaveError("locked")):
+            with self.assertRaises(Fail):
+                self.alert(task=["SD-1"], settled=True)
+        self.assertNotIn("settled", self.tasks["1"]["wait"]["up"], "its card still shows")
+        self.assertEqual(self.conv()["state"], "open")
+        self.alert(task=["SD-1"], settled=True)
+        self.assertIn("settled", self.tasks["1"]["wait"]["up"])
+        self.assertEqual(self.conv()["state"], "withdrawn")
 
     def test_a_store_that_fails_never_stops_the_hand_up(self):
         from shepherdr_task import durable

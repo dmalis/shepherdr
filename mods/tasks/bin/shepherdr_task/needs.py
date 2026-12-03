@@ -198,21 +198,34 @@ def _record_hand_up(lead, title, body, choices, labels):
         print(f"The hand-up wasn't recorded in the message store ({str(e)[:200]}); its card stands.", file=sys.stderr)
 
 
-def _take_back_hand_ups(leads):
-    """Layer 10d part 4: each question taken back closed in the store too (settlement.take_back_hand_up), by who
-    takes it back. A store that can't take it never stops the take-back: said on stderr."""
+def _hand_up_refused(lead):
+    """Layer 10d part 4, the review's first blocker: a hand-up asked again by another space's Assistant than the one
+    that handed it up is refused before its card changes (settlement.hand_up_refusal). A store that can't be read
+    refuses nothing (the record's own write says so after)."""
     from . import durable, settlement
+    try:
+        return settlement.hand_up_refusal(lead, caller_labels())
+    except (Exception, durable.SaveError):  # noqa: BLE001
+        return None
+
+
+def _close_hand_up(lead):
+    """Layer 10d part 4: the question's record closed in the store first (settlement.take_back_hand_up), by who takes
+    it back, so a refusal or a write that didn't save stops the take-back before its card is touched: Fail, nothing
+    changed, and the same command again finishes both (the review's two blockers)."""
+    from . import durable, outbox, settlement
     from .caller import DEVELOPER, caller
-    labels = caller_labels()
     try:
         person = caller() == DEVELOPER   # the card, from the service (5b's caller: the kernel's evidence)
     except Exception:  # noqa: BLE001: can't be told: never the developer
         person = False
-    for lead in leads:
-        try:
-            settlement.take_back_hand_up(lead, labels, by_person=person)
-        except (Exception, durable.SaveError) as e:  # noqa: BLE001
-            print(f"The hand-up wasn't closed in the message store ({str(e)[:200]}).", file=sys.stderr)
+    try:
+        settlement.take_back_hand_up(lead, caller_labels(), by_person=person)
+    except outbox.Refused as e:
+        raise Fail(f"Not taken back: {e} Its card stays up.") from None
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001
+        raise Fail(f"Not taken back: the message store didn't save it ({str(e)[:200]}). Nothing was changed: run the "
+                   "same command again.") from None
 
 
 def clear_refusal(rest):
@@ -310,6 +323,8 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
         return [], [], list(where), [], None
     if not (home := lead_home(lead := hand_up.lead_of(seen))):
         raise Fail(BUSY)
+    if no := _hand_up_refused(lead):
+        raise Fail(no)
     try:
         with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
             h = (x := s.find(home[0])).get("wait") or {}
@@ -355,6 +370,8 @@ def hand_up_settle(args, refs):
             q = (up or {}).get("lead") or (t.get("wait") or {}).get("id")
             if not up and (q not in (hand_up.waits_of(wait) or {q}) or not (holders(q) or q in (t.get("taken_back") or ()))):   # no question on it: left alone
                 continue
+            if q not in asked:
+                _close_hand_up(q)   # the store first: refused or not saved, nothing below is written
             home, asked[q] = lead_home(q) or next(iter(mine.items())), asked.get(q, [])   # none: the named task's list
             with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
                 if q not in (lead := s.find(home[0])).setdefault("taken_back", []):
@@ -372,6 +389,5 @@ def hand_up_settle(args, refs):
         raise Fail(f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
                    + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
                    + ". Try again in a moment.")
-    _take_back_hand_ups([q for q, r in asked.items() if r])
     say(args, {"settled": done, "questions": asked}, f"Taken back: {', '.join(done)}." if done else
         f"Taken back already: {', '.join(refs)}." if asked else f"Nothing handed up on {', '.join(refs)}.")

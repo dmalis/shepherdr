@@ -714,7 +714,8 @@ one record typed once, a dying pass never typing it again, a paste that failed o
 
 Cut again (the brief: what one review round holds, in its order): part 3's review items and the hand-up card; stalls,
 the sweep and its screen are part 5 (below, and on #834). Behind `settlement` (off), as parts 1 to 3: off, nothing
-here runs (`HandUpRecord.test_switched_off_records_nothing`, `HeadsUps.test_switched_off_…`).
+here runs (`HandUpRecord.test_switched_off_records_nothing`, `HeadsUps.test_switched_off_…`), except a task's agents'
+address (`caller.role_of`, below), which is how every caller is named, switch or not.
 
 ### Part 3's review items
 
@@ -751,7 +752,11 @@ here runs (`HandUpRecord.test_switched_off_records_nothing`, `HeadsUps.test_swit
   today's `--settled` gives the wait back to the Assistant to answer: covering them now would close each question in
   the store while its wait stays open, and the Assistant's answer would then be refused. The covers come with the
   answer paths (part 5).
-- A store that can't take it never stops the hand-up or its take-back: said on stderr, the card stands as before.
+- **The store decides first** (the review's two blockers, fixed after the one round, not reviewed again): a hand-up
+  asked again by another space's Assistant than the one that handed it up is refused before its card's words change
+  (`settlement.hand_up_refusal`); `--settled` closes the record before the task list's take-back
+  (`needs._close_hand_up`), so a refusal, or a write the store didn't save, changes nothing and the same command
+  again finishes both. A store that can't take the first record never stops the hand-up: said on stderr.
 
 ### The guard (`FanOutGuard`, widened)
 
@@ -771,6 +776,10 @@ and `outbox.take_back` only in `settlement.py`; `outbox.holds` only in `heads_up
   shots at 390 px and desktop, light and dark).
 - The hand-up's covers (its covered questions closed with its answer) with the answer paths; a held mark's cause for
   a hold.
+- From part 4's review (below its blocker bar): the record's options from the card's own cleaned choices, and a
+  card with one choice (the contract's options take two or more); a held heads-up whose collision clears is left
+  pending (withdraw it); a hold saved between the scan and the claim (check it in the claim's transaction once a
+  live hold command exists).
 - Hold and resume to a scope (8b) once a live hold command exists; usage-limit notices (8e), `project-at-rest` news
   (#696), reactions and switch offers.
 - The token rules' filter, coalescing and references, the budget replay, and setting news riding on the next message
