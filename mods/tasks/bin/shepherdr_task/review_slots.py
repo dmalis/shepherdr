@@ -39,7 +39,6 @@ import re
 import secrets
 
 from .base import Fail, now
-from .review_claims import claims
 from . import review_records as rr
 
 
@@ -872,6 +871,26 @@ def none_judged(t):
     return bool(xs) and not any(x["state"] in JUDGED for x in xs)
 
 
+# A claim that a review passed (dmalis/shepherdr#775, #832): a verdict whose subject is the review or a reviewer ("@"),
+# never "pass" about something else in the sentence ("an agent could pass as you", "test_repo passes"). Chosen: read the
+# words around the verdict; turned down: any pass word beside the reviewer's name, which refused honest hand-ins.
+NAMED = re.compile(r"\b(?:claude(?: code)?|codex)\b", re.I)
+VERDICT = r"(?<![-\w])(?:pass(?:ed|es)?|approve[ds]|found nothing|nothing to fix|clean(?= ?(?:[.,;:!?)]|$)))(?![-\w])"
+WHO = r"(?:@|\b(?:reviews?|reviewers?|reviewed|verdicts?|findings)\b)(?:['’]s)?"
+# the only words that may stand between that subject and its verdict, a "(…)" aside too
+LINK = (r"(?:[ :,(]|\([^()]*\)|(?:(?:\d+|\w+ly|a|an|the|its|it|this|that|one|two|both|all|round|rounds|look|result|report"
+        r"|has|have|had|is|was|are|were|did|also|then|just|came|back|ended|finished|returned|reported|said|says|gave|got"
+        r"|found|with|as|recorded|and|final|last|own|change|work|diff|branch|commit)\b)|(?<=review )of the (?:\w+ )?\w+)*")
+CLAIM = re.compile(rf"{WHO}{LINK}{VERDICT}|\bno (?:must-fix )?findings\b|\blgtm\b"
+    # "passed review", "passed Codex's review", "approved by Codex" (not "would pass review")
+    rf"|(?<!would )(?<!could )(?<!can )(?<!to ){VERDICT}(?: (?:it|this|the change))?(?:,? (?:by|from|per|says) (?:the )?{WHO}"
+    r"| (?:the |its )?(?:@(?:['’]s)? )?(?:review\b|@)(?= ?(?:$|[.,;:!?)]|round|with|and)))"
+    # "Codex read the diff and passed it", "Codex, after a look, passed it": the sentence's reviewer is still its subject
+    r"|^[ (\"“]*(?:the )?(?:@|review\w*)(?:,[^,]*,| .*\b(?:and|but|then)) (?:\w+ly )?(?:passed|approved|found nothing)"
+    r"(?: it)?(?= ?(?:$|[.,;]))", re.I)
+# "didn't pass", "never passed", "not approved": no claim
+NEG = re.compile(r"\b(not|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
+                 re.I)
 REVIEW = re.compile(r"\b(review|reviews|reviewer|reviewers|reviewed|verdict|verdicts|findings)\b", re.I)
 LAND = re.compile(r"\b(merge|merged|merging|land|lands|landing|ship|hand it in|accept)\b", re.I)
 
@@ -886,7 +905,7 @@ def _mentions(text, agent):
 
 def false_claims(t, *texts, said=None):
     """The reviewers that texts say passed (or found nothing) while their recorded outcome is something else: a sentence
-    claiming it (review_claims) that names the reviewer, or names a review and no reviewer at all (then every unpassed
+    with a CLAIM (not negated) that names the reviewer, or names a review and no reviewer at all (then every unpassed
     one). said: a list given each such sentence as (its text's index, the sentence). [] when the record has no
     reviewers, or every claim holds."""
     every = reviewers(t)
@@ -894,12 +913,16 @@ def false_claims(t, *texts, said=None):
     if not xs:
         return []
     out = []
-    names = {n for a in [*CLI, *(x["agent"] for x in every)] for n in _names(a)}
     for i, text in enumerate(texts):
-        for part in claims(text, names):
-            named = [x for x in xs if _mentions(part, x["agent"])]
-            if not named and REVIEW.search(part) and not any(_mentions(part, x["agent"]) for x in every):
-                named = xs
+        # never split at ":": "Claude Code: passed" keeps its reviewer's name. A new line ends a sentence unless it
+        # carries on a wrapped one (a lower-case start)
+        for part in re.split(r"(?<=[.!?;])\s+|\s+[—–]\s+|\n(?!\s*[a-z])", str(text or "")):
+            part = " ".join(re.sub(r"^\s*(?:[-*+•>#]+|\d+[.)])\s+", "", part).split())
+            read = NAMED.sub("@", re.sub(r"[*`]", "", part))
+            if all(NEG.search(read[:m.start()]) for m in CLAIM.finditer(read)):
+                continue
+            named = [x for x in xs if _mentions(part, x["agent"])] or (
+                xs if REVIEW.search(part) and not any(_mentions(part, x["agent"]) for x in every) else [])
             out += [x["agent"] for x in named if x["agent"] not in out]
             if named and said is not None:
                 said.append((i, part))
@@ -928,8 +951,7 @@ def unpassed_choices(t, choices):
 def told_wrong(t, name, texts, choices=()):
     """Words for a Fail when texts or choices tell a review other than as recorded, else None. They quote each sentence
     read as a claim; texts may be {field: text}, then they name its field too."""
-    fields = list(texts) if isinstance(texts, dict) else None
-    said = []
+    fields, said = list(texts) if isinstance(texts, dict) else [], []
     bad = false_claims(t, *(texts.values() if fields else texts), said=said)
     picks = unpassed_choices(t, choices)
     if not bad and not picks:
@@ -940,8 +962,7 @@ def told_wrong(t, name, texts, choices=()):
     if picks:
         what.append(f"the choice “{picks[0][0]}” names a review that didn't pass")
     quoted = "; ".join((f"its {fields[i]} says " if fields else "") + f"“{words}”" for i, words in said)
-    quoted = f" Read as that claim: {quoted}." if said else ""
-    return (f"{name}: {', and '.join(what)}, but Shepherdr recorded: {recorded(t)}.{quoted} Say each reviewer as recorded (quote "
+    return (f"{name}: {', and '.join(what)}, but Shepherdr recorded: {recorded(t)}.{f' Read as that claim: {quoted}.' if said else ''} Say each reviewer as recorded (quote "
             "`shepherdr-task show`), and offer a merge choice that names a review only when that review passed; with "
             "none passed, say it wasn't reviewed. Nothing was sent.")
 

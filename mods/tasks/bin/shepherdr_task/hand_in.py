@@ -273,8 +273,7 @@ def cmd_ready(args):
         ) or landing.merge_at_ready(s, t, carried_over)   # dmalis/shepherdr#882: Merge is Your Assistant decides
         # dmalis/shepherdr#775: its hand-in never tells its review other than as recorded
         from . import review_slots
-        words = {"summary": said, "details": details, "PR body": t.get("pr_body")}
-        refused = refused or (review_slots.told_wrong(t, s.name(t), words) or "").replace(
+        refused = refused or (review_slots.told_wrong(t, s.name(t), {"summary": said, "details": details, "PR body": t.get("pr_body")}) or "").replace(
             "Nothing was sent.", "Nothing was handed in: run ready again with its review as recorded.") or None
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
