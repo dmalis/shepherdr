@@ -472,6 +472,8 @@ export interface Task {
   repo?: 'branch' | 'folder'
   /** the task it waits for, by title */
   afterTitle?: string
+  /** layer 3d: added for later and not started, by whom (null: unknown); only while its switch is on */
+  addedBy?: 'person' | 'assistant' | 'agent' | 'schedule' | 'triage' | null
   /** how many more tasks it waits for besides afterTitle's */
   afterMore?: number
   /** dmalis/shepherdr#706: queued, why it can't start by itself (archived, held up, its machine too busy): its row */

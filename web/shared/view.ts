@@ -276,8 +276,11 @@ function rowLine(t: Task): string {
     // dmalis/shepherdr#48: its agent idle (or none running), no line of its own: says so, never a bare Working
     return report || (t.agentIdle ? idle : t.schedule ? 'Started by its schedule' : '')
   }
+  // layer 3d: added for later: nothing starts it (its tasks before it named, never "Starts after")
+  if (t.addedBy !== undefined) return ['Not started', ...(t.addedBy ? [`added by ${ADDERS[t.addedBy]}`] : []), ...(t.afterTitle ? [`after ${t.afterTitle}`] : [])].join(' · ')
   return t.afterTitle ? afterWords(t) : t.startsAt ? `Starts ${dayTime(t.startsAt)}` : ''
 }
+const ADDERS = { person: 'you', assistant: 'your Assistant', agent: 'an agent', schedule: 'its schedule', triage: "Shepherdr's Triage" }
 
 /** an open task's header line (#1473): its list row's words, else its state in a word ("Working", "Up next"), and the
  *  time left; one line, cut with … where it doesn't fit */
