@@ -27,6 +27,8 @@
 //                              one, a stopped task's reply): recorded before it starts, held (starting) meanwhile,
 //                              typed once go() said it went in (went(answer), else it stays held: a first message
 //                              that waits for its Assistant moves on its own), failed with go()'s words
+//                              (12e: a start that failed throws its words marked notSent: Not delivered, Send again)
+//   notSentOf(e)               12e: a failure before anything was typed, marked so act answers it as a refusal
 //   sends.idle()               once the moves asked for so far are in the store
 //   causeOf(hold)              the held cause for the send gate's hold
 import { AgentState, HeldCause, Mark } from "../web/shared/protocol-gen.ts";
@@ -70,6 +72,13 @@ export function replayOf(kept: Kept | null, again = false): { ok: true; at: numb
   return null;
 }
 
+/** 12e: a send that failed before anything was typed (its record refused it, or its agent didn't start): act answers
+ *  {ok: false, notSent, error}, which the page shows as Not delivered, with Send again under the same id */
+export function notSentOf(e: unknown): Error {
+  const err = e instanceof Error ? e : new Error(String((e as Error)?.message ?? e ?? "It didn't go."));
+  return Object.assign(err, { notSent: true });
+}
+
 /** the machine of an agent's address (`<machine>/<terminal>`): null, this one */
 const machineAt = (addr: string | undefined) => (addr?.includes("/") ? addr.split("/")[0]! : null);
 
@@ -103,7 +112,7 @@ export class Sends {
     let out: { ok?: boolean; error?: string; marks?: Record<string, Kept> } = {};
     try { out = JSON.parse(r.stdout || "{}"); } catch {}
     // nothing was typed: the page says Not delivered, with Send again (notSent), never Not yet confirmed
-    if (r.code !== 0 || !out.ok) throw Object.assign(new Error(out.error || NOT_KEPT), { notSent: true });
+    if (r.code !== 0 || !out.ok) throw notSentOf(new Error(out.error || NOT_KEPT));
     this.moved();
     return out.marks?.[to] ?? { state: "pending" };
   }
@@ -130,7 +139,7 @@ export class Sends {
     void this.move(cid, "held", { cause: HeldCause.STARTING });
     let answer: T;
     try { answer = await go(); }
-    catch (e) { void this.move(cid, "failed", { why: (e as Error)?.message || "Its agent didn't start." }); throw e; }
+    catch (e) { void this.move(cid, "failed", { why: (e as Error)?.message || "Its agent didn't start." }); throw notSentOf(e); }
     if (went(answer)) void this.move(cid, "typed");
     return answer;
   }
