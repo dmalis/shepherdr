@@ -2080,7 +2080,7 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
   into any agent (`stop` sends an interrupt, which the stand-in notes), so a pause costs no tokens, and the person's
   wait for the commands is the commands one after another, each a fresh Python start (about 0.2 s on a quiet machine).
   **The rows take 21 s because of the 20 s grace** (`GRACE_MS`, `core/tasks.js`): an agent that has just gone quiet
-  still reads as at work for 20 s before its row says Paused. A one-task probe of the same run showed its rows at
+  still reads as at work for 20 s before its row says Paused. A probe of the same run, tracking all three tasks, showed their rows at
   `Idle` from 1.4 s and `Paused` from 20.9 to 21.4 s. **The first set of three runs of this flow, with the same code,
   said 1 096 / 2 534 (load 10 to 27) and does not reproduce: all three runs here, and the probe, are 21 s.** What made
   the first set fast was not found (a guess, not tested: an agent whose status had changed more than 20 s before the stop would be shown at once);
@@ -2183,12 +2183,13 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
     (`store_files` and the pass's own read); that matches one a second, but which process opens the file was not
     traced.
   - **What goes over the wire per machine, measured.** A tap on the service's link to herdr-core (`test/timing_tap.py`;
-    `timing.py idle`) counted every list-read poll as it went: whole frames, request and answer, over a 600 s window of
+    `timing.py idle`) counted every list-read poll completed in the window (it counts a poll when its answer arrives: one
+    answered after the window is left out, one sent just before it is counted): whole frames, request and answer, over a 600 s window of
     each case on each list, then scaled to an hour (the window's sum × 6). The rig has one machine, the local one;
     no linked machine was run, so "per machine" here is that machine's own figure. Load was 7 to 12 (one window began
     at 50 and ended at 10):
 
-    | Per hour, by the tap | Polls | Sent by the service | Answered |
+    | Per hour, by the tap | Polls completed | Sent by the service | Answered |
     |---|---|---|---|
     | **1 MB list**, no tasks, page open | 1 338 | 12.6 MB | 0.39 MB |
     | 1 MB list, no tasks, no page | 1 320 | 12.4 MB | 0.38 MB |
@@ -2206,7 +2207,7 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
   - **One read, call by call** (`test/timing_transfer.ts`, the reader run by hand on each list; its sizes are the
     script, arguments and stdin it was given and the output it printed, before the link's own encoding, so they
     are smaller than the tap's): the first read, request / answer, is 5.1 KB / 978 KB (1 call) for the 1 MB list and
-    27.5 KB / 8.56 MB (3 calls, each stopping at its 4 MiB budget) for the largest. When nothing changed it is
+    27.5 KB / 8.56 MB (3 calls: the first two stop at their 4 MiB budget, the third is 148,161 bytes, under it) for the largest. When nothing changed it is
     8.0 KB / 106 bytes and 13.4 KB / 107 bytes. When one task changed it is 8.0 KB / 5.2 KB and 13.4 KB / 13.9 KB.
     These are single calls, not rates: no figure above is a rate computed from them.
   - "The one page's socket bytes" is that page's traffic only, so none with no page. The traffic of the machine's own

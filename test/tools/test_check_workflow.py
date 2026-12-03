@@ -44,7 +44,8 @@ def push_runs_for(path):
 class PushFilter(unittest.TestCase):
     def test_every_file_the_install_step_ships_runs_check_on_a_push(self):
         """tools/sync/merged.py treats a path outside its skip list as shipped, and the install gate reads Check's result for
-        that commit: a push Check skips would let the gate reuse the commit before's green."""
+        that commit: a push Check skips would let the gate reuse the commit before's green. Every tracked file that rule
+        calls shipped is asked (bun.lock and the SBOM with the rest), and what the installer lists."""
         from tools.sync import merged
         loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(ROOT, "bin", "shepherdr"))
         spec = importlib.util.spec_from_loader(loader.name, loader)
@@ -54,8 +55,10 @@ class PushFilter(unittest.TestCase):
         self.addCleanup(shutil.rmtree, scratch, True)
         shipped = sorted({os.path.relpath(src, ROOT) for _, _, src in mod.source_items(ROOT, scratch)})
         self.assertGreater(len(shipped), 50)
-        shipped.append("THIRD_PARTY_NOTICES.txt")
-        self.assertEqual([f for f in shipped if not merged.installs_nothing(f) and not push_runs_for(f)], [])
+        tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "-z"], capture_output=True, text=True, check=True).stdout
+        shipped = set(shipped) | {f for f in tracked.split("\0") if f}
+        self.assertTrue({"bun.lock", "sbom.spdx.json", "THIRD_PARTY_NOTICES.txt"} <= shipped)
+        self.assertEqual(sorted(f for f in shipped if not merged.installs_nothing(f) and not push_runs_for(f)), [])
 
     def test_a_push_of_only_docs_is_still_not_checked_again(self):
         for f in ("README.md", "docs/develop.md", "CHANGELOG.md"):

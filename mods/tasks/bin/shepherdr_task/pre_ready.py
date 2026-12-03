@@ -9,7 +9,9 @@ where the list runs by its own path (`tools/pre-ready --base <commit> --branch <
 non-zero exit refuse the hand-in, with the end of what it printed. Where ready can't tell what GitHub's run would say
 (GitHub or the base unreadable, a title this hand-in changes only after its push, the merged tree not made, the list not
 runnable, DEADLINE passed, any error of its own) it goes on and says why in one line: GitHub's run is the gate, and a
-hand-in it would pass is never refused here. A repo without the list, or without a remote, is as it was.
+hand-in it would pass is never refused here. A repo without the list, or without a remote, is as it was. Turned down
+(#897): warning instead of refusing, and editing the pull request's title before the push (it could push commits that
+aren't the task's).
 
 **At the merge too** (dmalis/shepherdr#934, layer 8): two pull requests that each passed against their own base can go
 over together (main went red on the code-size ceiling). Each run is kept on the task (KEY: the commit it checked and the
