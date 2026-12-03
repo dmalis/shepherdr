@@ -498,7 +498,7 @@ class TypedAskOutlivesOtherWaits(unittest.TestCase):
 
     def tick(self, **view):
         v = {"status": "working", "needs": None, "why": None, **view}
-        wrote = lambda t, at, wait=None: self.wrote is not None and self.wrote > at
+        wrote = lambda t, at, wait=None, **k: self.wrote is not None and self.wrote > at
         with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
                 self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
                 self.mock.patch.object(self.news, "stall_of", lambda *a: None), \
@@ -804,10 +804,36 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         self.assertEqual(self.task["ask"]["outcome"]["how"], "moved-on")
         self.assertEqual(len(self.closed(lines)), 1)
 
-    def test_an_assistant_reply_closes_it_and_both_are_told(self):
+    def terminals(self, **labels):
+        """hc get's answer for each address: {address: labels}."""
+        import shepherdr_task.base as base
+        return self.mock.patch.object(base, "hc_json", lambda *a: {"address": a[1], "state": "live", "labels": labels[a[1]]}
+                                      if a[:1] == ("get",) and a[1] in labels else None)
+
+    def test_its_own_assistants_chat_reply_answers_it(self):
+        """#833, layer 9 (Feedback 58: f653d48a01, f30fc65563, d7b2220428): the asked Assistant answered by a plain
+        message to its worker, and the ask closed 'without an answer', both told so long after the work went on. A
+        message from the task's own Assistant's terminal while its ask is open is that ask's answer: answered by chat,
+        its words kept, and nobody told it closed unanswered."""
         self.begin()
         self.write('<hc from="t9 assistant">Keep the old name.</hc>', 30_000)  # a plain reply, not shepherdr-task answer
-        lines = self.tick() + self.tick()
+        with self.terminals(t9={"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}):
+            lines = self.tick() + self.tick()
+        a = self.task["ask"]
+        self.assertEqual((a["outcome"]["how"], a["outcome"]["by"], a["outcome"]["from"]), ("answered", "chat", "t9"))
+        self.assertEqual(self.closed(lines), [], "its Assistant isn't told it closed unanswered")
+        self.assertEqual([h for h in self.held if "closed without an answer" in h[1]], [], "nor its worker")
+        self.assertNotIn("ask_closed", self.task)
+        from shepherdr_task.ask_wait import answer_of
+        self.assertEqual(answer_of(self.task, "d" * 16), "Keep the old name.")
+
+    def test_an_assistant_reply_closes_it_and_both_are_told(self):
+        """Another space's Assistant (or any terminal that isn't the task's own Assistant) writing still closes it
+        unanswered, both told (#639)."""
+        self.begin()
+        self.write('<hc from="t9 assistant">Keep the old name.</hc>', 30_000)  # a plain reply, not shepherdr-task answer
+        with self.terminals(t9={"shepherdr.role": "coordinator", "shepherdr.space": "other"}):
+            lines = self.tick() + self.tick()
         t = self.task
         self.assertEqual(t["ask"]["outcome"]["how"], "moved-on")
         self.assertEqual(self.typed(lines), [])

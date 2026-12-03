@@ -393,7 +393,7 @@ def news_pass(report, folder=None):
                 if s.write:
                     changed, _ = wait_record.track(t, v, live, settings=lambda: settings_for(s, t.get("space")),
                                                    began=lambda: turn_began(t),
-                                                   wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id")),
+                                                   wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id"), who=True),
                                                    asked=lambda: bool(last_question(t)))
                     s.dirty = s.dirty or changed
                     w1 = wait_record.open_wait(t) or {}

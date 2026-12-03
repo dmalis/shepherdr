@@ -425,6 +425,36 @@ def herdr_own(text, earlier=(), where=None):
     return "\n".join(out)
 
 
+def its_assistant(t, sender):
+    """Whether terminal `sender` (an address) is task t's own Assistant: a coordinator of the task's space, by its labels
+    (caller.role_of). A terminal hc can't look up is not."""
+    if not sender or not t.get("space"):
+        return False
+    from .base import hc_json
+    from .caller import role_of
+    from .settings import bare
+    try:
+        k = hc_json("get", sender) or {}
+    except Exception:  # noqa: BLE001 - hc refused or failed: can't be told apart, so not its Assistant (as before #833)
+        return False
+    return role_of(k.get("labels") or {}) == f"assistant:{bare(t['space'])}"
+
+
+def written(t, a, who, at):
+    """Someone wrote to task t's agent while its ask `a` was open (who: agents.written_since(..., who=True), or a bare
+    True from an older caller). #833 (Feedback 58: f653d48a01, f30fc65563, d7b2220428): the task's own Assistant's
+    plain reply is that ask's answer, by chat: its words kept as an answer's (whole_words), and nobody told it closed
+    unanswered. Anyone else (the person, another terminal) closes it unanswered, told (closed()). -> its how."""
+    sender = who.get("from") if isinstance(who, dict) else None
+    if not its_assistant(t, sender):
+        closed(t, a, "moved-on", at)
+        return "moved-on"
+    from .whole_words import keep
+    a["outcome"] = {"how": "answered", "at": at, "by": "chat", "from": sender}
+    keep(t, "answer", who.get("words") or "", "assistant", a.get("id"), who.get("at") or at)
+    return "answered"
+
+
 def closed(t, a, how, at, **more):
     """Task t's ask `a` closes unanswered (how: moved-on, replaced): its outcome, and a notice kept on the task until an
     Assistant took its line (tell(), sent())."""
