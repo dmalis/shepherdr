@@ -22,7 +22,6 @@
 // `change` step): `curl -d '{"tasks":"SHOP-12","set":{"status":"done"}}' 127.0.0.1:7799/demo/change`.
 // `?case=marks` (core rebuild layer 12): #shop's conversations as quiet lines with their marks, your answer pinned
 // until its asker has it, and your own messages' checks (marks.ts).
-// `?case=radar` is Radar's clickable prototype: its row, page and fixtures, and its one card in #shop and Needs you (radar.ts).
 // `?case=asks` has #notes' Shepherdr asking in plain words, nothing running there, and the portal space idle with a task up next.
 // `?case=stalls` is the quiet stall view (dmalis/shepherdr#488): an install held over Tasks, a task in #shop gone quiet, and
 // one overdue wait of each kind under them (dmalis/shepherdr#597, data.ts STALL_WAITS).
@@ -70,7 +69,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop', 'waitingon', 'unsent', 'marks', 'settingask', 'held', 'stablemoves', 'settings'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop', 'waitingon', 'unsent', 'marks', 'settingask', 'held', 'stablemoves', 'settings'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
@@ -149,7 +148,6 @@ const chatFor = (s: Sock, key: string): Chat => {
   let chat = chats[key] ?? { key, messages: [], cli: 'claude' as const, top: true, agent: chats[EV]!.agent }
   // a link to the app itself (APP/?artifact=…) gets this page's own address, as `shepherdr-artifact link` prints it (SHEP-339)
   if (s.data.app) chat = { ...chat, messages: chat.messages.map((m) => (m.text?.includes('APP/') ? { ...m, text: m.text.replaceAll('APP/', s.data.app!) } : m)) }
-  // ?case=radar: #shop's payment question was answered (data.ts RADAR_PAID), so Radar's card is #shop's one question
   // ?case=asks: #notes' Shepherdr ended its turn on its plain-words ask, before anything you send there
   if (s.data.mode === 'asks' && key === NOTES_CHAT) {
     const ask = { id: 'm-notes-ask', who: 'agent' as const, at: Date.now() - 20 * 60_000, text: NOTES_ASK, suggests: ['Yes, fix the prices now', 'Leave it for today'] }
@@ -170,7 +168,6 @@ const chatFor = (s: Sock, key: string): Chat => {
   }
   // ?case=marks (layer 12): your two messages to #shop's Assistant, with Delivery's marks
   if (s.data.mode === 'marks' && key === 'p:mac-mini:shop') chat = { ...chat, messages: [...chat.messages, ...marksMessages()] }
-  if (s.data.mode === 'radar') chat = { ...chat, messages: chat.messages.map((m) => (m.question?.id === 'q-pay' && m.question.sent === undefined ? { ...m, question: { ...m.question, sent: 0, said: m.question.choices[0]?.label } } : m)) }
   return s.data.mode === 'down' ? { ...chat, messages: chat.messages.map(({ suggest, suggests, ...m }) => m) } : chat
 }
 const each = (f: (snap: Snapshot) => void) => { for (const s of Object.values(state)) f(s); push() }
@@ -531,12 +528,6 @@ function action(a: Record<string, any>): unknown {
     })
     return { ok: true }
   }
-  // ?case=radar's Start over: its day as it came, the card in #shop and Needs you asking again
-  if (a.type === 'radar' && a.do === 'reset') {
-    state.radar = structuredClone(snapshot('radar'))
-    push()
-    return { ok: true }
-  }
   if (a.type === 'triage') {
     // the backlog's batch (#235): its Yes keeps the ticked drafts (gone from the list, as posted), the unticked stay
     if (a.do === 'answer' && a.kind === 'batch') {
@@ -555,9 +546,6 @@ function action(a: Record<string, any>): unknown {
     }
     if (a.do === 'answer') each((snap) => {
       if (!snap.triage) return
-      // ?case=radar: the item whose card this was keeps the answer (approved, or not done)
-      const r = (snap as { radar?: { answers?: Record<string, string> } }).radar, gone = snap.triage.cards.find((c) => c.hash === a.hash)
-      if (r && gone) r.answers = { ...r.answers, [`triage:${gone.id}`]: a.answer === 'yes' ? 'yes' : 'no' }
       snap.triage = { ...snap.triage, cards: snap.triage.cards.filter((c) => c.hash !== a.hash) }
     })
     return { ok: true }

@@ -1667,8 +1667,6 @@ export interface TriageCard {
   found?: string[]
   /** a retry's: what gh answered when it was posted, one line */
   err?: string
-  /** what else its Yes does, said right above Yes (fork #406, Radar's prototype: a fix starts too) */
-  then?: string
 }
 
 /** One draft in Triage's batch card: exactly what Yes posts for it, as a new issue */

@@ -93,8 +93,8 @@ export interface OwnerDifference {
 }
 
 /** The readers' shadow (layer 10c, part 2): every action whose owner the readers' door (needs.ts attentionNow) reads
- *  differently with the switch on than today, each with its fix. Read whatever the switch says. The tray, voice and
- *  Radar differ from today only in the items of these actions (web/shared/needs-readers.test.ts) */
+ *  differently with the switch on than today, each with its fix. Read whatever the switch says. The tray and voice
+ *  differ from today only in the items of these actions (web/shared/needs-readers.test.ts) */
 export function compareOwners(snap: CompareSnap, now = Date.now()): OwnerDifference[] {
   // the person's actions either way: today's (attention.ts yours) and Needs' (the same, on Needs' owners)
   const mineToday = new Set(yours(snap, undefined, now).map((a) => a.id))

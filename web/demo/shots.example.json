@@ -1,35 +1,15 @@
 {
-  "case": "radar",
+  "case": "normal",
   "paths": [
     {
-      "name": "radar-from-the-list",
-      "url": "?place=p%3Amac-mini%3Ashepherdr",
-      "steps": [{ "click": "role=button[name=/^Radar, /]" }, { "wait": "text=Old-main starts" }]
+      "name": "ready-task",
+      "url": "?task=SHOP-12",
+      "steps": [{ "wait": "text=Faster product search" }]
     },
     {
-      "name": "radar-next-up",
-      "url": "?place=p%3Amac-mini%3Ashepherdr&page=radar",
-      "steps": [{ "click": "role=button[name=/^Old-main starts/]" }, { "wait": "text=Why it’s next" }]
-    },
-    {
-      "name": "radar-held-back",
-      "url": "?place=p%3Amac-mini%3Ashepherdr&page=radar",
-      "steps": [{ "click": "role=button[name=/^Archive asks twice/]" }, { "wait": "role=button[name=\"Fix it now\"]" }]
-    },
-    {
-      "name": "radar-loop-settings",
-      "url": "?place=p%3Amac-mini%3Ashepherdr&page=radar",
-      "steps": [{ "click": "role=button[name=\"Loop settings\"]" }, { "wait": "role=dialog" }]
-    },
-    {
-      "name": "radar-shop-needs-you",
-      "url": "?place=p%3Amac-mini%3Ashop&page=radar",
-      "steps": [{ "click": "text=shop needs you" }, { "wait": "text=Checkout fails" }]
-    },
-    {
-      "name": "radar-prototype-menu",
-      "url": "?place=p%3Amac-mini%3Ashepherdr&page=radar",
-      "steps": [{ "click": "role=button[name=/^Prototype/]" }, { "wait": "role=region[name=\"Prototype controls\"] >> role=button >> nth=1" }]
+      "name": "settings-general",
+      "url": "/",
+      "steps": [{ "click": "role=button[name=\"Settings\"]" }, { "click": "text=General" }, { "wait": "text=Everything" }]
     }
   ]
 }

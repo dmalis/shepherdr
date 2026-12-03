@@ -1,4 +1,4 @@
-// A plain reload keeps the demo's case (keep-case.ts): the tab opened with ?case=radar keeps it once the app rewrote
+// A plain reload keeps the demo's case (keep-case.ts): the tab opened with ?case=triage keeps it once the app rewrote
 // its address, and a new tab opened without one gets the normal day. The cookie is the demo's own, by its port.
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -25,12 +25,12 @@ function load(address: string, tab: Map<string, string>, cookie: string) {
 
 test('a reload keeps the case the tab was opened with; a new tab without one is the normal day', () => {
   const tab = new Map<string, string>()
-  // opened with ?case=radar: the server set the cookie, the tab keeps the case
-  expect(load('http://127.0.0.1:7799/?case=radar', tab, `${C}=radar`)).toBe(`${C}=radar; Path=/; SameSite=Lax`)
-  // a start page the server set no case for (/shepherdr?case=radar): the address still opens it
-  expect(load('http://127.0.0.1:7799/shepherdr?case=radar', new Map(), `${C}=normal`)).toBe(`${C}=radar; Path=/; SameSite=Lax`)
+  // opened with ?case=triage: the server set the cookie, the tab keeps the case
+  expect(load('http://127.0.0.1:7799/?case=triage', tab, `${C}=triage`)).toBe(`${C}=triage; Path=/; SameSite=Lax`)
+  // a start page the server set no case for (/shepherdr?case=triage): the address still opens it
+  expect(load('http://127.0.0.1:7799/shepherdr?case=triage', new Map(), `${C}=normal`)).toBe(`${C}=triage; Path=/; SameSite=Lax`)
   // the app rewrote the address; a plain reload's start page set the cookie back to normal: the tab puts its case back
-  expect(load('http://127.0.0.1:7799/?place=p%3Amac-mini%3Ashop&page=radar', tab, `${C}=normal`)).toBe(`${C}=radar; Path=/; SameSite=Lax`)
+  expect(load('http://127.0.0.1:7799/?place=p%3Amac-mini%3Ashop&page=triage', tab, `${C}=normal`)).toBe(`${C}=triage; Path=/; SameSite=Lax`)
   // a new tab, opened without a case: the normal day
   expect(load('http://127.0.0.1:7799/', new Map(), `${C}=normal`)).toBe(`${C}=normal`)
   // reopened with another case: that one from then on

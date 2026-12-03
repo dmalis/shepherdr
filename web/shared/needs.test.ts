@@ -292,7 +292,7 @@ test('one hand-up over two tasks is one need, counted once (deep-modules.md deci
 })
 
 describe("the demo's days: Needs' counts differ from today's only by named fixes", () => {
-  const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing'] as const
+  const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing'] as const
   for (const mode of MODES)
     test(mode, () => {
       const s = demoDay(mode)

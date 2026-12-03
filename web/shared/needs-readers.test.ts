@@ -1,6 +1,6 @@
-// Layer 10c, part 2 (#834): the tray, voice and Radar read Needs through needsOf, behind the layer's switch
+// Layer 10c, part 2 (#834): the tray and voice read Needs through needsOf, behind the layer's switch
 // `settlement` (off). Through the readers' own interfaces: the tray's list (needs-you.ts needsYou, waitsOnPerson),
-// what voice says (service/voice-hear.ts needsNow) and Radar's red cards (radar/row.tsx liveOf). Expected values are
+// what voice says (service/voice-hear.ts needsNow). Expected values are
 // written by hand from the rule's table (needs-rule.json), never read off the code under test.
 import { describe, expect, test } from 'bun:test'
 import { attentionOf } from './attention.ts'
@@ -9,7 +9,6 @@ import { SETTLEMENT, attentionNow, ownedByNeeds, settlementOn } from './needs.ts
 import { needsYou, waitsOnPerson } from './needs-you.ts'
 import { needsNow } from '../../service/voice-hear.ts'
 import { alertsOf } from '../../service/push.ts'
-import { liveOf } from '../plugins/radar/row.tsx'
 import { attend } from '../../service/attention.ts'
 import { plainAskOf } from './plain-ask.ts'
 import { snapshot as demoDay } from '../demo/data.ts'
@@ -130,7 +129,7 @@ describe("the shadow: the readers' answers on Needs' path differ from today's on
 
   // every day the demo draws, with the switch on: each reader's items that differ belong to an action whose owner
   // differs, and each such action names its fix
-  const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing'] as const
+  const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing'] as const
   for (const mode of MODES)
     test(mode, () => {
       const day = demoDay(mode), now = Date.now()
@@ -155,7 +154,5 @@ describe("the shadow: the readers' answers on Needs' path differ from today's on
       // the service sets Needs' owners once (service/attention.ts attend); a reader's door reading them again moves nothing
       const once = ownedByNeeds(on, now), owners = (x: { actions: { id: string; owner: string }[] }) => x.actions.map((y) => [y.id, y.owner])
       expect(owners(ownedByNeeds({ ...on, attention: once } as Snapshot, now))).toEqual(owners(once))
-      // Radar: its red cards are Triage's, the developer's either way
-      expect([...liveOf(on).cards].sort()).toEqual([...liveOf(off).cards].sort())
     })
 })

@@ -5,7 +5,7 @@
 //
 // Read-only on purpose. needsOf builds each need from today's state (projectAttention's actions,
 // web/shared/attention.ts, plus the sources that go around it today), and web/shared/needs-compare.ts compares it
-// with today's counts, naming each place the two differ. Readers move to it in step 2: the tray, voice and Radar
+// with today's counts, naming each place the two differ. Readers move to it in step 2: the tray and voice
 // first, through attentionNow, behind the switch `settlement` (layer 10c, part 2; the door is at the end of this
 // file); the sources raise and clear their own needs in step 3 (`raise` and `clear` come then, with the ledger).
 //
@@ -291,8 +291,8 @@ function withActionIds(snap: NeedsSnap, now: number): { needs: NeedRecord[]; fro
 }
 
 // ---- the readers' door (layer 10c, part 2: docs/specs/layers/10-authority-fan-out-and-wakeups.md) ----------------
-// The tray (needs-you.ts: needsYou, waitsOnPerson; the glance feed reads it), voice (service/voice-hear.ts) and Radar
-// (radar/row.tsx, page.tsx) read today's actions through attentionNow. Switched on, each action's owner comes from
+// The tray (needs-you.ts: needsYou, waitsOnPerson; the glance feed reads it) and voice (service/voice-hear.ts)
+// read today's actions through attentionNow. Switched on, each action's owner comes from
 // Needs: the developer's ('you') exactly when a Level 2 need came from it, so these readers list only what the rule
 // gives the developer (#965's merged rule: a wait on an Assistant, another task or a process is never theirs).
 // Chosen: keep the readers on today's Action (its card, words, keys and links stay as the app draws them) and move
