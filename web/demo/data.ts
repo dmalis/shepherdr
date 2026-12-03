@@ -812,8 +812,7 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
       'task:vm:GARDEN-3': { d: { of: 'vm', own: true }, active: true, driver: 'agent' },
       'machine:mac-mini': { d: { of: 'mac-mini', own: false, busy: 'Bigger checkout button on phones' } },
     },
-    // the layer switches the service lists off by default (service/next.ts PLUGINS): settlement stays off, as there
-    off: ['settlement'],
+    off: [...DEMO_OFF],
   }
 }
 
@@ -851,6 +850,10 @@ const LONG_NOTE = 'The supplier quotes are in. Short version: the second supplie
   'Before the checkout change merges, can you check whether the bigger button still fits the order summary on the smallest phones? The last change pushed the total below the fold on a 360 px screen, and people missed it.\n\n' +
   'Nothing else needs you today. I will tell you here when the quotes task is ready.'
 /** an MCP Apps view in a task's chat: its call (web/demo/serve.ts serves it) */
+/** the plugins the demo's service has off, as its snapshot and /api/me both say (the page reloads when the two differ,
+ *  web/src/kernel.ts): the layer switches off by default (service/next.ts PLUGINS), settlement among them */
+export const DEMO_OFF: readonly string[] = ['settlement']
+
 export const VIEW_ID = 'abcdef0123456789abcd'
 const chat = (key: string, messages: Message[], agent: Chat['agent'], x: Partial<Chat> = {}): Chat => ({ key, messages, cli: agent?.kind ?? 'claude', top: true, agent, ...x })
 const sonnet = { kind: 'claude', model: 'sonnet', modelLabel: 'Sonnet 5.5', effort: 'medium' }
