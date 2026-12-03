@@ -91,6 +91,26 @@ test("its own dialog open while it says idle: not delivered, since when; it goes
   expect(w.sent).toEqual(["and the next step"]);
 });
 
+// #833, layer 9 (Feedback 35ab48e91f): a second message to an agent already held on its dialog returned before any
+// screen read, so it waited with no reason and no since-when. It says the same dialog, since it was first seen, and
+// goes after the first, once each.
+test("a second message to an agent already held on its dialog says that dialog and since when", async () => {
+  writeFileSync(screen, TEACH);
+  const w = world();
+  const first: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "first", cid: "dlg-a" }, w.compat);
+  expect(first.dialogSince).toBeGreaterThan(0);
+  const second: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "second", cid: "dlg-b" }, w.compat);
+  expect(second).toMatchObject({ ok: true, waiting: true, waitsFor: WAITS_ANSWER, dialogSince: first.dialogSince });
+  await tick();
+  const s: any = await act(w.hub, { type: "send-state", cid: "dlg-b" }, w.compat);
+  expect(s).toMatchObject({ state: "waiting", waitsFor: WAITS_ANSWER, dialogSince: first.dialogSince });
+  writeFileSync(screen, IDLE);
+  await tick();
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["first", "second"]);
+});
+
 test("no dialog on its screen: it goes at once, as before", async () => {
   writeFileSync(screen, IDLE);
   const w = world();

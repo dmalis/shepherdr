@@ -163,7 +163,9 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
     drain();
     return { ok: true, waiting: true, waitsFor: WAITS_ANSWER, ...(dialog ? { dialogSince: dialog } : {}) };
   };
-  if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer();
+  // #833 (Feedback 35ab48e91f): one held behind another that waits on its agent's own dialog says that dialog and since
+  // when it was seen, though no screen is read for it
+  if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer(held.find((h) => h.addr === a && h.dialog)?.dialog);
   // one waits for its agent's start: this one goes behind it, never ahead
   if (held.some((h) => h.addr === a && h.starting) || startingIn.has(a)) return forTurn(true);
   // layer 9c, the send gate (switch safe-delivery): its agent's word says starting, asking or not known now, so nothing
