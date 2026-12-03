@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { Agents } from "./agents.ts";
 import { Compat } from "./compat.ts";
 import { Live, FRESH_AFTER_MS } from "./live.ts";
-import { act, firstWhenIdle, forgetFirsts, restoreFirsts, sendState } from "./actions.ts";
+import { act, firstWhenIdle, forgetFirsts, restoreFirsts, sendState, FIRST_TURN } from "./actions.ts";
+import { failAt } from "./saves.ts";
 import { ChatReader } from "../core/chat-reader.js";
 import * as AG from "../core/agents.js";
 const { CHOICE_KEY, choiceOf } = AG as any;
@@ -303,6 +304,42 @@ test("a held first message is kept on disk: after a restart it still goes once i
     restoreFirsts(fresh, 10);
     await Bun.sleep(60);
     expect(sent).toHaveLength(1);
+  } finally { forgetFirsts(true); }
+});
+
+// Review round 1: a held first message whose list couldn't be saved is saved again at the next look, so a restart
+// after that still has it
+test("a first message whose save failed is saved again, and a restart after that still sends it", async () => {
+  const sent: string[] = [];
+  const t: any = { address: "t1", state: "live", status: { state: "working", app: "claude-code" }, turn: 0, foreground: { name: "claude", pid: 9 } };
+  const hub: any = { terminals: new Map([["t1", t]]), send: async (_a: string, text: string) => (sent.push(text), { code: 0, stdout: "", stderr: "" }) };
+  try {
+    failAt((step, path) => { if (step === "temp-write" && path.includes("first-held")) throw new Error("disk full"); });
+    firstWhenIdle(hub, "t1", "the template\n\nhello", 10, "first-unsaved");
+    failAt(null);
+    await Bun.sleep(40);
+    forgetFirsts();
+    const fresh: any = { terminals: new Map([["t1", { ...t, status: { state: "idle", app: "claude-code" } }]]), send: hub.send };
+    restoreFirsts(fresh, 10);
+    await Bun.sleep(80);
+    expect(sent).toEqual(["the template\n\nhello"]);
+  } finally { failAt(null); forgetFirsts(true); }
+});
+
+// Review round 1: one whose Assistant took a turn of its own first (the person typed in its terminal) is never sent
+// (it may have gone), and never let go silently either: the page hears it isn't confirmed, its words kept
+test("a first message whose Assistant took a turn of its own first is said not confirmed, never dropped unseen", async () => {
+  const sent: string[] = [];
+  const hub: any = {
+    terminals: new Map([["t1", { address: "t1", state: "live", status: { state: "idle", app: "codex" }, turn: 2, foreground: { name: "codex", pid: 9 } }]]),
+    call: async (m: string) => (m === "machine.exec" ? { code: 0, stdout: Buffer.from("/srv/codex/sessions/rollout-1.jsonl\n").toString("base64"), stderr: "" } : {}),
+    send: async (_a: string, text: string) => (sent.push(text), { code: 0, stdout: "", stderr: "" }),
+  };
+  try {
+    firstWhenIdle(hub, "t1", "the template\n\nhello", 10, "first-turned");
+    await Bun.sleep(80);
+    expect(sent).toEqual([]);
+    expect(sendState("first-turned")).toEqual({ ok: true, state: "failed", error: FIRST_TURN });
   } finally { forgetFirsts(true); }
 });
 

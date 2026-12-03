@@ -232,7 +232,9 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
   `AlertLedger.pushed`/`unpushed`). One owed but not shown (its machine away, a restart's first read) stays owed,
   however long its machine is away, and is told when it shows again; it is let go only when its source, reachable,
   has gone without it 10 minutes (the ledger keeps each owed alert's space and task, `from`, for main.ts's `away`).
-  One kept by an older version, with no source noted, keeps the old week (`OWED_KEEP_MS`). Codex's audit of the
+  One whose source can't be asked (no space or task: a machine's own alert, or kept by an older version) stays owed
+  until it is told; `OWED_MAX` (500) only bounds the file. The same key about another action (a task Ready again) is a
+  new round: owed from then, its push not suppressed by the last round's (review round 1). Codex's audit of the
   rebuild (2026-12-03) found both: the week dropped a machine away for longer, and a settled push paid an unconfirmed
   row. An alert still owed after a restart is made again once: its push goes once more, and the
   bell, which has its row already (`Inbox.record`'s `owed`), adds no second. A push under way isn't sent again by the

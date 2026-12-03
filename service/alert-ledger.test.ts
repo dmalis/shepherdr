@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AlertLedger, CLOSE_AFTER_MS, GONE_GRACE_MS, OWED_KEEP_MS, eventOf } from "./alert-ledger.ts";
+import { AlertLedger, CLOSE_AFTER_MS, GONE_GRACE_MS, eventOf } from "./alert-ledger.ts";
 import { Inbox } from "./inbox.ts";
 import { alertsOf, pushChanges } from "./push.ts";
 import { withAttention } from "../web/shared/attention.ts";
@@ -301,7 +301,7 @@ test("an owed alert from a machine away for over a week is still owed when it re
   const l2 = new AlertLedger(file, () => at);
   const box = new Inbox(bell, () => at);
   for (let i = 0; i < 8; i++) { at += 86_400_000; expect(tellTick(l2, snapOf(), box, false, away)).toEqual([]); }
-  expect(at - T0).toBeGreaterThan(OWED_KEEP_MS);
+  expect(at - T0).toBeGreaterThan(7 * 86_400_000);
   expect(new AlertLedger(file, () => at).owing().has("need:SHOP-1/worker:q1")).toBe(true);
   // back, the question still waiting: told once, one bell row, then paid
   at += 1000;
@@ -352,4 +352,38 @@ test("a bell row whose save isn't confirmed stays owed (told again after a resta
   tellTick(l, snapOf({ ask: "q1" }), box);
   expect(new AlertLedger(file, () => at).owing().size).toBe(0);
   expect(box.list().filter((x) => x.key === "need:SHOP-1/worker:q1")).toHaveLength(1);
+});
+
+// Review round 1: a machine's own alert names no space or task, so nothing can say its machine is reachable again; and
+// an owed alert kept by an older version has no source noted. Neither is let go by time: each stays owed until told.
+test("an owed alert whose source can't be asked (a machine's own) stays owed however long it is gone", () => {
+  const file = fileIn();
+  let at = T0;
+  const l = new AlertLedger(file, () => at);
+  l.keep(new Map());
+  l.owe(["machine:m1:down"], new Map([["machine:m1:down", {}]]));
+  l.save();
+  for (let i = 0; i < 9; i++) { at += 86_400_000; l.keep(new Map()); }
+  expect(l.owing().has("machine:m1:down")).toBe(true);
+  expect(new AlertLedger(file, () => at).owing().has("machine:m1:down")).toBe(true);
+});
+
+// Review round 1: a Ready alert keeps its key across rounds. Round A's push went while its bell row wasn't confirmed;
+// round B is a new alert: it is pushed, and gets its own bell row.
+test("a new Ready round is pushed and gets its row, though the last round's push left it owed", () => {
+  const file = fileIn();
+  const bell = join(mkdtempSync(join(tmpdir(), "ledger-")), "inbox.json");
+  let at = T0;
+  const l = new AlertLedger(file, () => at);
+  const box = new Inbox(bell, () => at);
+  tellTick(l, snapOf(), box);
+  at += 1000;
+  const real = (box as any).save.bind(box);
+  (box as any).save = () => { real(); box.confirmed = false; };
+  expect(tellTick(l, snapOf({ ready: T0 + 1 }), box)).toEqual(["ready:SHOP-1"]);
+  at += 60_000;
+  (box as any).save = real;
+  expect(tellTick(l, snapOf({ ready: T0 + 60_000 }), box)).toEqual(["ready:SHOP-1"]);
+  expect(box.list().filter((x) => x.key === "ready:SHOP-1")).toHaveLength(2);
+  expect(l.owing().size).toBe(0);
 });

@@ -315,12 +315,17 @@ function startWhenBack() {
 // agent's box, while this one must first tell whether the CLI took a turn of its own.
 /** past this, a first message still held shows as stalled, since when it was held (it still goes once it can) */
 export const FIRST_LIMIT_MS = 15 * 60_000;
+/** a held first message whose Assistant took a turn of its own first: not yet confirmed */
+export const FIRST_TURN = "Its Assistant took a turn of its own before this went in: send it again if its chat doesn't show it.";
 type First = { addr: string; text: string; at: number; cid?: string };
 const firsts: First[] = [];
 const firstTimers = new Map<First, ReturnType<typeof setInterval>>();
 const FIRST_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "first-held.json");
+/** the list on disk isn't the one in memory (its last save failed): saved again at each look until it is. A failed
+ *  save shows in the warnings line meanwhile (saves.ts), naming "First messages held" */
+let firstsUnsaved = false;
 function saveFirsts() {
-  save("first-held", "First messages held", FIRST_FILE(), JSON.stringify(firsts), 0o600);
+  firstsUnsaved = save("first-held", "First messages held", FIRST_FILE(), JSON.stringify(firsts), 0o600) === "not saved";
 }
 /** the held first message of this page's send (its id), if any */
 const firstOf = (cid: string) => firsts.find((f) => f.cid === cid);
@@ -337,6 +342,7 @@ function holdFirst(hub: Hub, f: First, every: number) {
     else if (f.cid && why) noteFailed(f.addr, f.cid, why, false);
   };
   const timer = setInterval(async () => {
+    if (firstsUnsaved) saveFirsts();
     const t: any = hub.terminals.get(f.addr);
     // not known here (a restart's first look, its machine away): it waits
     if (!t || busy) return;
@@ -350,8 +356,10 @@ function holdFirst(hub: Hub, f: First, every: number) {
         // (its log couldn't be looked for now: asked again at the next look)
         if (kind && pid && !found) return;
         const path = String(found?.stdout ?? "").trim().split("\n").pop() ?? "";
-        // it took a turn (hc got it in after all, or the person typed): nothing is sent; the chat shows it if it went
-        if (path && path !== "pending") return done(false);
+        // it took a turn (hc got it in after all, or the person typed): nothing is sent, never twice. Nothing says which,
+        // so it is never let go silently: the page shows it not yet confirmed, its words kept to send again (review
+        // round 1); the chat shows it too if it went
+        if (path && path !== "pending") return done(false, FIRST_TURN);
       }
       // only a refusal that typed nothing is tried again (a call that failed midway may have gone: never twice)
       const r = await hub.send(f.addr, f.text), kind = r.code === 0 ? null : refusal(r).kind;

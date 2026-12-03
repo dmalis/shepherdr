@@ -34,13 +34,14 @@ export const CLOSE_AFTER_MS = 20_000;
 export type Kept = { action?: string; muted?: true; stale?: true; sent?: true; gone?: number };
 /** an action of the person's: what it was, since when this service knows it, and, once gone, since when and how */
 type Rec = { what: string; kind?: string; task?: string; place?: string; chat?: string; card: string | null; seen: number; missing?: number; closed?: number; outcome?: Outcome["outcome"] };
-/** an owed alert kept by a version that didn't note its source, not made again within a week, is owed no more (its
- *  source can't be asked whether it cleared it) */
-export const OWED_KEEP_MS = 7 * 86_400_000;
+/** at most this many owed alerts are kept: past it, the oldest not made now go (only a bound on the file: each is
+ *  owed until told, or its source, reachable, cleared it) */
+export const OWED_MAX = 500;
 
-/** where an owed alert comes from (its space, its task: what main.ts's `away` asks about), and since when that source,
- *  reachable, no longer makes it */
-type From = { place?: string; task?: string; clear?: number };
+/** where an owed alert comes from (its space, its task: what main.ts's `away` asks about), the action (its round) it
+ *  was owed for, and since when that source, reachable, no longer makes it. One with neither space nor task (a
+ *  machine's own alert, or kept by a version that didn't note it) can't be asked: it stays owed until it is told */
+type From = { place?: string; task?: string; action?: string; clear?: number };
 /** what decides a source can't be read now (its machine away): main.ts alertNew's `away` */
 type Away = (r: { task?: string; place?: string }) => boolean;
 
@@ -123,16 +124,22 @@ export class AlertLedger {
     }
     // one owed stays owed while it is not made and its source can't say (its machine away, however long; a restart's
     // first read before it can see it): told when it comes back. Only its source, reachable and without it for
-    // 10 minutes, clears it. One kept by a version that didn't note its source: a week, as that version did
-    for (const [k, t] of this.owed) {
+    // 10 minutes, clears it. One whose source can't be asked (no space, no task) stays owed until it is told.
+    // The same key about another action (a task Ready again) is a new round: owed from now, its push not yet gone
+    for (const [k] of this.owed) {
       const a = now.get(k);
-      if (a) { this.source(k, a); continue; }
       const f = this.from.get(k);
-      if (!f) { if (at - t > OWED_KEEP_MS) this.settle(k); continue; }
+      if (a) {
+        if (a.action && f?.action && a.action !== f.action) { this.owed.set(k, at); this.pushedAt.delete(k); this.dirty = true; }
+        this.source(k, a);
+        continue;
+      }
+      if (!f || (!f.place && !f.task)) continue;
       if (away(f)) { if (f.clear) { this.from.set(k, { ...f, clear: undefined }); this.dirty = true; } continue; }
       if (!f.clear) { this.from.set(k, { ...f, clear: at }); this.dirty = true; }
       else if (at - f.clear >= GONE_GRACE_MS) this.settle(k);
     }
+    if (this.owed.size > OWED_MAX) for (const [k] of [...this.owed].filter(([k]) => !now.has(k)).sort((x, y) => x[1] - y[1]).slice(0, this.owed.size - OWED_MAX)) this.settle(k);
     if (!this.known && !this.primed) this.dirty = true;
     this.primed = true;
   }
@@ -151,9 +158,9 @@ export class AlertLedger {
   /** an owed alert's source as made now (its space, its task), the clock of its clearing reset */
   private source(k: string, a: Made) {
     const task = taskOfUrl(a.url);
-    const f: From = { ...(a.place ? { place: a.place } : {}), ...(task ? { task } : {}) };
+    const f: From = { ...(a.place ? { place: a.place } : {}), ...(task ? { task } : {}), ...(a.action ? { action: a.action } : {}) };
     const was = this.from.get(k);
-    if (!was || was.place !== f.place || was.task !== f.task || was.clear) { this.from.set(k, f); this.dirty = true; }
+    if (!was || was.place !== f.place || was.task !== f.task || was.action !== f.action || was.clear) { this.from.set(k, f); this.dirty = true; }
   }
 
   /** owed no more: told, or its source cleared it */
@@ -171,8 +178,11 @@ export class AlertLedger {
     if (!this.pushedAt.has(key)) { this.pushedAt.set(key, this.clock()); this.dirty = true; }
   }
 
-  /** the alerts to push, less any whose push went already (owed only for its bell row) */
-  unpushed<T extends { key: string }>(out: T[]): T[] { return out.filter((a) => !this.pushedAt.has(a.key)); }
+  /** the alerts to push, less any whose push went already (owed only for its bell row); one about another action
+   *  under the same key (a new round) goes */
+  unpushed<T extends { key: string; action?: string }>(out: T[]): T[] {
+    return out.filter((a) => !this.pushedAt.has(a.key) || (!!a.action && !!this.from.get(a.key)?.action && a.action !== this.from.get(a.key)!.action));
+  }
 
   /** what is owed, since when (the bell's `owed`: a row it made since then is this alert's, not a second one) */
   owing(): Map<string, number> { return new Map(this.owed); }
