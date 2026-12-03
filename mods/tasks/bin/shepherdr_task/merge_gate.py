@@ -346,6 +346,9 @@ def _merge_now(s, t, accept=False):
                 said = t["attention"] = f"{MERGE_FAILED}: {said}"
                 t["attention_at"] = now()
             return said
+        from . import landing  # dmalis/shepherdr#923: the person's Accept binds this head into this branch, before any wait
+        if held := landing.unbound_hold(t, v.get("headRefOid"), v.get("baseRefName"), accept):
+            return held
         if mergeable_waits(s, t, v):  # dmalis/shepherdr#97: GitHub still works out whether the commit pushed merges
             return GITHUB_CATCHING_UP
         held = merge_hold(s, t, v, accept)  # dmalis/shepherdr#235: merge=ask merges only on the Accept, at its commit
@@ -427,11 +430,12 @@ def _merge_now(s, t, accept=False):
 
 def archived_pr(s, t):
     """dmalis/shepherdr#385: a task in an archived GitHub repo merges here only when GitHub (still readable) says no pull
-    request of its is open there: one is refused, with why (merging here would leave it open), and so is no answer."""
+    request of its is open there: one is refused, with why (merging here would leave it open), and so is no answer.
+    #923: into any branch (anywhere), as own_open_pr finds one: an Accept never merges here behind one into another."""
     frozen = repo_archived(s)
     if not frozen:
         return
-    number = (t.get("pr") or t.get("pr_seen") or {}).get("number") or (pr_for_branch(t, frozen, strict=True) or {}).get("number")
+    number = (t.get("pr") or t.get("pr_seen") or {}).get("number") or (pr_for_branch(t, frozen, strict=True, anywhere=True) or {}).get("number")
     if number:
         raise Fail(f"{s.name(t)} has pull request #{number} on {frozen}, which is archived (read-only): it can't take a "
                    "push or merge there, and merging here would leave it open; nothing merged. The person unarchives the "
@@ -487,6 +491,10 @@ def merge_rebased(args):
         if held:
             raise Fail(f"{held} Stop and tell the person; never merge it by hand.")
         main, br, base = s.loc["folder"], t["branch"], t.get("base") or "main"
+        from . import landing  # dmalis/shepherdr#923: only the accepted commit's own change, rebased, lands
+        if unbound := landing.unbound_here(s, t, lambda a, b: landing.same_change(main, a, b, base)):
+            from .overrides import Stale
+            raise Stale(f"{unbound} Stop and tell the person; never merge it by hand.")
         if not git(main, "merge-base", "--is-ancestor", base, br)[0]:
             raise Fail(f"{s.name(t)} isn't merged: {br} doesn't hold {base} yet. Rebase it onto {base} first (step 1).")
         ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
@@ -654,7 +662,8 @@ def cmd_accept(args):
         t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
         # #882: the one approval record its card shows (landing.card: its commit, and the branch it merges into), the
         # one its Accept sent when it named one (landing.card_moved: never another)
-        if t["merge_by"] == "person" and (head := getattr(args, "head", None) or t.get("head")):
+        # (#923: a vision pair's --head is that commit too, never another)
+        if t["merge_by"] == "person" and (head := landing.card(t)["head"]):
             t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"]}
         if not wt:
             # Worked in the folder itself: nothing to merge.
@@ -697,6 +706,10 @@ def cmd_accept(args):
         elif merge_guard.local(t, s, accept=t["merge_by"] == "person"):
             # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix; SD-576: the person's holds)
             raise Fail(merge_guard.local(t, s, accept=t["merge_by"] == "person"))
+        elif unbound := landing.unbound_here(s, t):
+            # dmalis/shepherdr#923: its branch moved since the commit the person accepted: nothing merged, asked again
+            from .overrides import Stale
+            raise Stale(unbound)
         elif merged_here(s, t) or in_base(s, t):
             # Its own work already in the base branch, or none of its own: nothing to merge.
             t["merged"] = merged_here(s, t)

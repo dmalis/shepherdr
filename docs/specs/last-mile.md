@@ -288,14 +288,32 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
   (Ready again, pushed, no collision), never the Accept. The Merge button's ask keeps no record and still carries.
   Every task, older ones too, compares both the commit and the branch of its Accept with GitHub's.
 - **An Accept and the merge it asked for end together** (`landing.expire`: `landing_accepted`, `merge_asked`,
-  `dequeued`), wherever the Accept stops counting: another commit at the merge or at ready, a retarget, the merge
-  call's own destination check. Nothing an earlier Accept asked for merges a later commit.
+  `dequeued`, the scheduled retry `auto_merge` and the agent's merge here `merge_requested`, #923), wherever the
+  Accept stops counting: another commit at the merge or at ready, a retarget, the merge call's own destination
+  check. Nothing an earlier Accept asked for merges a later commit.
+- **One check, on every merge path, right before it acts (#923).** `landing.unbound(t, head, into)` compares the
+  Accept's commit and branch with what this merge would land and where; any difference ends the Accept (above). Its
+  callers: GitHub's merge and its scheduled retry (`merge_gate._merge_now`, after GitHub caught up with Herdr's push
+  and before any wait for checks, so an Accept never schedules a retry for a retarget it already knows; `view_hold`
+  at the one merge call), ready's hand-in, Accept's merge here and `merge --rebased` (`unbound_here`: the branch's tip
+  now). At GitHub's merge another branch, or the person's Accept just given, holds (#730's hold, the card naming the
+  branch); another commit alone is that commit's own Merge to decide at the same merge, and an older task's, which
+  has none, holds. `merge --rebased` lands only the accepted commit's own change, rebased (`landing.same_change`: its
+  edited lines since its merge base, the same before and after); a commit its agent added after the Accept, or a
+  conflict it resolved, asks again. Turned down: `git patch-id`, which hashes the context lines around each edit
+  too, so a base that moved next to the change would read as another change.
+- **The Accept's commit is its card's** (#923). `--head` (a vision pair's head) is that same commit or nothing is
+  accepted; the card's commit is the vision hold's head while one holds. An older task's Accept here checks its
+  branch's tip too (`local_record(exact=True)`), as a newer one's does.
 - **Every task whose Accept merges a commit has a card** (`landing.carded`: a pull request, or a branch of its own,
   recorded or not), so an Accept from the app that names no whole record is refused before any merge path, here
   or on GitHub.
 - **Accept finds a pull request before it checks the card.** One its agent opened that ready never knew
   (`own_open_pr(anywhere=True)`, into any branch) is recorded first; one into another branch than its base sets
   the card's branch (`landing_shown`). A refused Accept keeps it for its card (`overrides.Stale` saves the list).
+  An archived repo looks into any branch too (`archived_pr`, #923), so an Accept never merges here behind one.
+- **The app sends every branch name git allows** (`web/shared/landing.ts`, #923): only ASCII's space and controls
+  are refused, never a non-breaking space; a commit may be a SHA-256 one (64 hex).
 - **The merge call pins the head and checks the base.** GitHub's merge (`PUT /pulls/{n}/merge`, `gh pr merge
   --match-head-commit`) pins only the head (`sha`). There is no parameter for the destination. So
   `github_port.GhCli.merge(base=)` reads the destination again right before the call, and one that changed is not

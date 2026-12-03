@@ -362,6 +362,26 @@ console.log(JSON.stringify(out));"""
                 bad.append(f"{f}: queue_hold (merge_guard.hold asks it)")
         self.assertEqual(bad, [])
 
+    def test_every_merge_path_checks_the_accept_in_one_place(self):
+        """dmalis/shepherdr#923: the person's Accept binds one head and one destination, and six merge paths once each
+        compared them their own way, or not at all. Only landing.py reads what the Accept was for (landing_accepted's
+        head and base); each merge path asks its one check (landing.unbound, through unbound_hold or unbound_here)."""
+        folder = J("mods", "tasks", "bin", "shepherdr_task")
+        read = re.compile(r"""landing_accepted["']\]?\)?\s*(?:\.get\(\s*|\[\s*)["'](?:head|base)|:=\s*t\.get\(["']landing_accepted""")
+        bad = []
+        for f in sorted(os.listdir(folder)):
+            if f.endswith(".py") and f != "landing.py":
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    if read.search(fh.read()):
+                        bad.append(f"{f}: reads the Accept's head or base (landing.unbound compares them)")
+        src = lambda f: open(os.path.join(folder, f), encoding="utf-8").read()
+        # GitHub's merge and its retry, Accept's merge here and merge --rebased, ready's hand-in, the one merge call
+        for f, needle, n in (("merge_gate.py", "landing.unbound_hold(", 1), ("merge_gate.py", "landing.unbound_here(", 2),
+                             ("hand_in.py", "landing.unbound(", 1), ("landing.py", "unbound_hold(t, at", 1)):
+            if src(f).count(needle) < n:
+                bad.append(f"{f}: {needle} is a merge path's check (#923)")
+        self.assertEqual(bad, [])
+
     def test_service_spawns_in_its_session(self):
         """Every program the service starts lands in Shepherdr's own herdr-core session (SHEP-294): Bun.spawn and
         Bun.spawnSync only in service/spawn.ts (its helpers give each child an explicit env with HC_SESSION), and node's

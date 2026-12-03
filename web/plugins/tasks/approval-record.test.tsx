@@ -44,6 +44,11 @@ test('every Accept sends the record its card shows', () => {
 test('the flags it becomes: always from a card, the record only when whole, never one that reads as a flag', () => {
   expect(cardArgs({ commit: head, into: 'release/2.0' })).toEqual(['--card', '--commit', head, '--into', 'release/2.0'])
   expect(cardArgs({ commit: head, into: 'release/café' })).toEqual(['--card', '--commit', head, '--into', 'release/café'])
+  // dmalis/shepherdr#923: every name git allows, a non-ASCII space included (only ASCII's space is refused), and a
+  // SHA-256 repository's commit
+  expect(cardArgs({ commit: head, into: 'release\u00a02.0' })).toEqual(['--card', '--commit', head, '--into', 'release\u00a02.0'])
+  expect(cardArgs({ commit: 'c'.repeat(64), into: 'main' })).toEqual(['--card', '--commit', 'c'.repeat(64), '--into', 'main'])
+  expect(cardArgs({ commit: head, into: 'a\tb' })).toEqual(['--card'])
   // none whole: still from a card, so shepherdr-task accepts nothing and the card is shown again
   expect(cardArgs({ commit: head })).toEqual(['--card'])
   expect(cardArgs({ commit: 'not a sha', into: 'main' })).toEqual(['--card'])

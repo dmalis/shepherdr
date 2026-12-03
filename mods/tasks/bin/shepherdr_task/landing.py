@@ -1525,8 +1525,9 @@ def card(t):
     """dmalis/shepherdr#882, the one approval record: the commit and the branch a Ready card shows its merge for. Its
     words say them, its Accept sends them back (merge_gate.cmd_accept: refused when they aren't the record's now, kept
     as landing_accepted when they are), and the merge checks GitHub against them right before its call (view_hold,
-    github_port.GhCli.merge). -> {head, into}."""
-    return {"head": t.get("head") or "", "into": shown(t)}
+    github_port.GhCli.merge). -> {head, into}. #923: a vision hold's head when one holds (the pair its card shows:
+    a push GitHub showed after ready), so the card and the pair's --head are one commit."""
+    return {"head": (t.get("vision_held") or {}).get("head") or t.get("head") or "", "into": shown(t)}
 
 
 def carded(t):
@@ -1545,23 +1546,85 @@ def keep_cards(tasks):
 
 
 def expire(t):
-    """#882: the person's Accept (its record) and the merge it asked for (merge_asked; dequeued: back in GitHub's queue)
-    end together, never one without the other: whatever comes next asks for its own Accept."""
-    for k in ("landing_accepted", "merge_asked", "dequeued"):
+    """#882, #923: the person's Accept (its record) and every merge it asked for (merge_asked; dequeued: back in
+    GitHub's queue; auto_merge: a retry once its checks pass; merge_requested: its agent's merge here) end together,
+    never one without the other: whatever comes next asks for its own Accept."""
+    for k in ("landing_accepted", "merge_asked", "dequeued", "auto_merge", "merge_requested"):
         t.pop(k, None)
+
+
+def unbound(t, head, into, same=None):
+    """dmalis/shepherdr#923, the one check every merge path makes right before it acts: GitHub's merge, its scheduled
+    retries and the queue's (merge_gate._merge_now, before any wait; merge_guard.pr_merge through view_hold), Accept's
+    merge here and `merge --rebased` (unbound_here), and ready's hand-in (hand_in.finalize). The person's Accept
+    (landing_accepted) binds one head and one destination: head, into are the commit this merge would land and the
+    branch it lands in (None: not read, that one not compared). same(a, b): commit b counts as the accepted a (`merge
+    --rebased`: a, rebased). Either another: the Accept and every merge it asked for end together (expire), and what
+    comes next is that commit's own Merge policy (#882), or the developer's Accept again. -> the Accept it ended, or None."""
+    a = t.get("landing_accepted")
+    if not isinstance(a, dict) or not head and into is None:
+        return None
+    if (not head or a.get("head") == head or same and same(a.get("head"), head)) and (
+            into is None or a.get("base", "") == into):
+        return None
+    expire(t)
+    t.pop("merge_by", None) if t.get("merge_by") == "person" else None   # whatever lands next isn't their Accept's
+    return a
+
+
+def unbound_words(was, head, into):
+    """A card's words once unbound() ended the Accept `was`: what it was for, and what it would land now."""
+    return (f"Waits for you to merge it: your Accept was for commit {str(was.get('head') or '')[:7]} into "
+            f"{was.get('base')}, and it is commit {(head or '')[:7]} into {into} now.")
+
+
+def unbound_hold(t, head, into, accept=False):
+    """#923, at GitHub's merge (_merge_now, view_hold): unbound(). Another branch, or the person's own Accept (accept:
+    it named this card's pair just now), holds (#730's: merge_gate.merge_waits' HELD, never a failure for its worker),
+    its card showing the branch GitHub merges into now; another commit alone is that commit's own landing policy's to
+    decide, read next at this same merge (#882: merge_hold), and an older task's, which has none, holds. -> HELD, or None."""
+    was = unbound(t, head, into)
+    if not was or not accept and new(t) and was.get("base", "") == (into or was.get("base", "")):
+        return None
+    return base_held(t, into or base_of(t), was.get("base"), None if was.get("base") != into else MOVED + ".")
+
+
+def unbound_here(s, t, same=None):
+    """#923, at a merge here (Accept's fast-forward or its agent asked to merge it, `merge --rebased`): unbound() for its
+    branch's tip now into its base, its card saying so. -> the refusal's words (nothing merged), or None."""
+    from .merge_gate import branch_tip
+    if not (was := unbound(t, tip := branch_tip(s, t), into := base_of(t), same)):
+        return None
+    t["waits_why"] = unbound_words(was, tip, into)
+    return f"{s.name(t)} isn't merged: nothing merged here. {t['waits_why']}"
+
+
+def same_change(folder, a, b, base):
+    """#923, `merge --rebased`: commit b is commit a's own change on branch base, rebased: each one's whole change since
+    its merge base with base, its edited lines only (no context, line numbers or blob ids: a base that moved around it
+    is the same change). A commit added on the way, or a conflict resolved, is another change, and asks again."""
+    def change(tip):
+        ok, mb, _ = git(folder, "merge-base", base, tip)
+        ok, out, _ = git(folder, "diff", "--no-color", "--no-ext-diff", "--unified=0", mb, tip) if ok else (False, "", "")
+        return ok and [ln[:2] if ln.startswith("@@") else ln for ln in out.splitlines() if not ln.startswith("index ")]
+    return bool(a and b) and (a == b or (change(a) or None) == change(b))
 
 
 def card_moved(t, args):
     """merge_gate.cmd_accept, under each lock it holds: an Accept sent from a card (--commit, --into; --card: from the
     app, which always names one while its pull request can merge) that isn't the record now (a newer hand-in, or GitHub
     retargeted it since): nothing accepted, the card shown again. None when it is, or when the Accept names no card
-    (the person's own shell: the record now). -> the words, or None."""
+    (the person's own shell: the record now). #923: a vision pair's --head is that same commit, never another one the
+    Accept would bind instead. -> the words, or None."""
     now, commit, into = card(t), str(getattr(args, "commit", None) or ""), getattr(args, "into", None)
-    if not (commit or into or getattr(args, "card", False) and carded(t)) or (
-            len(commit) >= 7 and now["head"].startswith(commit) and into == now["into"]):
+    other = (head := str(getattr(args, "head", None) or "")) and not (len(head) >= 7 and now["head"].startswith(head))
+    if not other and (not (commit or into or getattr(args, "card", False) and carded(t)) or (
+            len(commit) >= 7 and now["head"].startswith(commit) and into == now["into"])):
         return None
-    return (f"Its card showed {f'commit {commit[:7]} into {into}' if commit and into else 'no commit and branch'}; it is "
-            f"commit {now['head'][:7]} into {now['into']} now: nothing accepted. Look at its card again and decide there.")
+    shown = (f"commit {commit[:7]} into {into}" if commit and into else "no commit and branch") + (
+        f", and its Accept named commit {head[:7]}" if other else "")
+    return (f"Its card showed {shown}; it is commit {now['head'][:7]} into {now['into']} now: nothing accepted. Look at "
+            "its card again and decide there.")
 
 
 def base_held(t, into, was=None, why=None):
@@ -1580,18 +1643,10 @@ def view_hold(t, v, accept=False, s=None):
         return None
     a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}   # #882: an older task's too
     into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
-    if a and not accept and at and a.get("head") != at:
-        # dmalis/shepherdr#882: an Accept binds only its own head. One of another commit (a merge that failed, an
-        # earlier hand-in) is no yes for this one, nor a hold on it: dropped, and this commit's own policy decides
-        a = {}
-        expire(t)
-        t.pop("merge_by", None) if t.get("merge_by") == "person" else None
-    # the person's Accept is for the head and the branch its card showed: both compared with GitHub's now, every time
-    # (its base again too); any difference holds, and its card shows what GitHub shows
-    moved = bool(a and at and a.get("head") != at and a.get("base", to) == to)
-    if to and a.get("base", to) != to or moved or new(t) and into and not accepted(t, at or t.get("head"), into):
-        expire(t) if a else None
-        return base_held(t, to, a.get("base"), MOVED + "." if moved else None)
+    if a and (held := unbound_hold(t, at or t.get("head"), to, accept)):
+        return held   # dmalis/shepherdr#923: the person's Accept binds its head and branch, both compared with GitHub's now
+    if new(t) and into and not accepted(t, at or t.get("head"), into):
+        return base_held(t, to)
     if not new(t):
         return None
     t.pop(SHOWN, None) if not into else None   # GitHub shows its own base: no #730 card
@@ -1964,9 +2019,8 @@ def _put(rec, pr, run=None):
 def local_record(s, t, accept=False, exact=False):
     """A merge here, with no pull request (Accept's fast-forward, or its agent asked to merge it): the record on the
     task only, for the branch's tip now (what merges), before the merge. accept: the person's own Accept or ask.
-    exact: Accept's fast-forward, which merges only the commit it was handed in at (or Herdr's restack of it)."""
-    if not new(t):
-        return
+    exact: Accept's fast-forward, which merges only the commit it was handed in at (or Herdr's restack of it), an older
+    task's too (#923)."""
     from .merge_gate import branch_tip
     from .review_ledger import moved_reviewed
     tip = branch_tip(s, t)
@@ -1974,6 +2028,8 @@ def local_record(s, t, accept=False, exact=False):
     if exact and head and tip and tip != head and tip not in moved_reviewed(t, {head}):
         raise Fail(f"{s.name(t)} isn't merged: its branch is at {tip[:7]}, not {head[:7]}, the commit it was handed in "
                    "at. Its worker's next ready hands it in again.")
+    if not new(t):
+        return
     rec = record(s, t, tip, accept=accept)
     t["landing_local"] = tip
     ok, at, _ = git(s.loc["folder"], "rev-parse", "--verify", "--quiet", f"refs/heads/{base_of(t) or 'main'}")
