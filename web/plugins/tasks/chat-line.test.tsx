@@ -134,8 +134,11 @@ test("a hand-in closed without merging keeps its record: the saved hand-in time 
   const closed = { ...s.tasks.find((x) => x.id === 'SHOP-12')!, status: 'done', state: 'done', merged: false, pr: undefined, summary: undefined, details: undefined, proof: undefined, doneAt: Date.now(), needsAtWas: Date.now() - 60_000 } as Task
   expect(text(render(<views.taskTop task={closed} />))).toContain('Hand-in and status')
   // a scheduled run that only had something to say never handed anything in: no record, as before
-  const quiet = { ...closed, quiet: 'told' } as Task
-  expect(text(render(<views.taskTop task={quiet} />))).not.toContain('Hand-in and status')
+  // (both quiet kinds save their words as a summary, as ready --nothing and --told do: still no hand-in)
+  for (const quiet of ['nothing', 'told'] as const) {
+    const run = { ...closed, quiet, summary: 'Nothing to do tonight.', needsAtWas: Date.now() - 60_000 } as Task
+    expect(text(render(<views.taskTop task={run} />))).not.toContain('Hand-in and status')
+  }
   // and with no hand-in time either, nothing was handed in
   expect(text(render(<views.taskTop task={{ ...closed, needsAtWas: undefined } as Task} />))).not.toContain('Hand-in and status')
 })
