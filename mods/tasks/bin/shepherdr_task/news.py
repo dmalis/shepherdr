@@ -1134,7 +1134,9 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
     if f == "shell":
         return NO_AGENT
     from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
-    if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
+    from .send_gate import held as gate_holds  # layer 9c: starting or asking, never typed (switch safe-delivery)
+    if (f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address)
+            or gate_holds(k)):
         hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
         return "held"
     got = (news_send(address, text, check=False, mark=mark, for_task=for_task) if how == "news"
@@ -1198,6 +1200,10 @@ def held_pass(report, only=None):
             why = typing(addr, k) if f != "other" else None
             blocked = ("other" if f == "other" else "dialog" if why == "dialog" else "typing" if why
                        else "busy" if codex_busy(k) else "asking" if asking(k) else None)
+            if not blocked:
+                from .send_gate import held as gate_holds  # layer 9c (switch safe-delivery): the word's own hold
+                g = gate_holds(k)
+                blocked = str(g.state) if g else None
             if not blocked and any(is_answer(x) and (held_back(x) or unsaved(x, tasks)) for x in items):
                 # dmalis/shepherdr#580: an answer that waits for the person's go, or for its decision's save, holds all
                 # that follows it

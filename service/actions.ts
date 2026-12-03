@@ -29,6 +29,7 @@ import { exec } from "./model.ts";
 import { FIND } from "../core/chat-log.js";
 import { spawn } from "./spawn.ts";
 import { midTurn } from "./agent-state.ts";
+import { gate } from "./send-gate.ts";
 import { rowTerminals } from "./alert-rows.ts";
 import { askRecap } from "./recap.ts";
 import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
@@ -89,7 +90,8 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // dmalis/shepherdr#59: asking, checked again right before it goes (it may have waited behind another send): its agent
   // asks something, so nothing is typed; card: a card in its chat shows the question
   const asks = () => asking(hub, compat, a);
-  const io = { hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: asks };
+  // layer 9c: the send gate (switch safe-delivery) asked again at the moment of typing, as its question is
+  const io = { hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asks() || !!gate(hub, a) };
   // files sent with it: their paths after the words (copied first to another machine)
   const sent: string[] = Array.isArray(b.attachments) ? b.attachments : [];
   // never some of them quietly
@@ -111,8 +113,9 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
   // starting: hc said its agent is still starting (dmalis/shepherdr#921): held the same way, tried again by the held
   // line until the start settles
-  const forTurn = (starting = false) => {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), ...(starting ? { starting } : {}) });
+  // gated: the send gate held it (layer 9c): one sent after it to that agent goes behind it
+  const forTurn = (starting = false, gated = false) => {
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), ...(starting ? { starting } : {}), ...(gated ? { gated } : {}) });
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
   };
@@ -130,6 +133,9 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer();
   // one waits for its agent's start: this one goes behind it, never ahead
   if (held.some((h) => h.addr === a && h.starting) || startingIn.has(a)) return forTurn(true);
+  // layer 9c, the send gate (switch safe-delivery): its agent's word says starting, asking or not known now, so nothing
+  // is typed: held, and the held line types it once the word says it may be; one sent meanwhile goes behind it
+  if (gate(hub, a) || held.some((h) => h.addr === a && h.gated)) return forTurn(false, true);
   // when it began to go in, by this clock: the page knows it again in the chat by it (web/src/outbox.ts sameAs)
   const at = Date.now();
   // what it was, so the chat knows it again while it waits in the CLI's queue
@@ -166,7 +172,7 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean };
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean; gated?: boolean };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -209,7 +215,9 @@ export function sendState(cid: string) {
   const f = firstOf(cid);
   if (f) return { ok: true, state: "waiting", waitsFor: "start", ...(Date.now() - f.at >= FIRST_LIMIT_MS ? { stalledSince: f.at } : {}) };
   const h = held.find((x) => x.cid === cid);
-  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}) };
+  // why: what the send gate holds it for now (layer 9c, switch safe-delivery), in words
+  const g = h && gate(h.hub, h.addr);
+  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}), ...(g ? { why: g.why } : {}) };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
   if (onItsWay.has(cid)) return { ok: true, state: "sending" };
   const went = wentIn(cid);
@@ -240,6 +248,9 @@ function drain() {
         // #560: held at its start (a prompt before it began): it goes only once that agent reports a status, never because
         // its task's wait was cleared (Mark as done, a news pass) while the prompt may still be open
         if (alive && m.atStart && !st) { behind.add(m.addr); continue; }
+        // layer 9c, the send gate (switch safe-delivery): its word says starting, asking or not known now: not typed,
+        // Send now or not, and the rest of its agent's wait behind it
+        if (alive && gate(m.hub, m.addr)) { behind.add(m.addr); continue; }
         if (alive && behind.has(m.addr)) continue;
         // its question just went: one more look first, so the hook has read its answer before anything is typed
         if (alive && m.answer && !cleared.has(m.addr)) { cleared.add(m.addr); behind.add(m.addr); continue; }
@@ -257,7 +268,7 @@ function drain() {
         if (m.cid) onItsWay.add(m.cid);
         const at = Date.now();
         const r: any = alive
-          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
+          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: () => m.asks() || !!gate(m.hub, m.addr) }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
           : { code: 1, stderr: "That agent isn't running." };
         // (what follows is noted before anything else runs: back in the held line, failed, or went in)
         if (m.cid) onItsWay.delete(m.cid);
@@ -632,6 +643,9 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!item?.text) throw new Error("That message isn't in the chat any more.");
     const mine = (r.conv.reactions.get(b.message) ?? []).some((x: any) => x.by === "you" && x.emoji === b.emoji);
     if ((hub.terminals.get(a) as any)?.status?.state === "blocked") throw new Error(askingWords(carded(compat, a)));
+    // layer 9c, the send gate (switch safe-delivery): never typed into a starting agent's screen either
+    const g = gate(hub, a);
+    if (g) throw new Error(`Not sent: ${g.why.replace(/; it goes once.*$/, "")}.`);
     const res = await hub.send(a, reactionLine(b.emoji, item.text, !mine));
     if (res.code !== 0) throw new Error(refusal(res).message);
     return { ok: true };

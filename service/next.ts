@@ -56,6 +56,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "start-intent", name: "Start and Add for later", offByDefault: true, about: "A task added for later says so on its row, with who added it, and nothing starts it until a start." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
   // core rebuild layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): the writers' switch; the reader is always on
+  // core rebuild layer 9c (docs/specs/layers/9-safe-delivery-and-settlement.md): the send gate on the agent's word
+  { id: "safe-delivery", name: "Safe delivery", offByDefault: true, about: "A message to an agent that is still starting or waits on its own prompt is held and goes in once it can take it, never typed into the prompt. Off, messages go as before." },
   { id: "alert-rows", name: "Alerts kept as records", offByDefault: true, about: "Keeps each alert as a record on its machine, so two alerts at once both stay and an alert from a timer needs no agent. Off, alerts work as before; ones kept while it was on still show until they’re cleared." },
   // core rebuild layer 7, part 2: the outbox's writer switch (a worker's question to its Assistant recorded as a message
   // with its delivery marks); its reader, wait-for, is always on

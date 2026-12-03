@@ -159,7 +159,8 @@ def saw(address, k, why):
 HELD_WHY = {"typing": "the person is writing to it", "busy": "its agent is busy", "asking": "it is on a question",
             "dialog": "not delivered: it waits on its own dialog, which only you may answer in its terminal",
             "other": "another program is in front of it", "stopped": "its agent stopped: kept for its next agent",
-            "answer": "an answer before it waits for its go", "shell": "its agent exited: nothing is typed into its shell"}
+            "answer": "an answer before it waits for its go", "shell": "its agent exited: nothing is typed into its shell",
+            "starting": "its agent hasn't begun yet: nothing is typed until it has"}  # layer 9c, the send gate
 
 
 def _attr(tag, name):
