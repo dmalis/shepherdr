@@ -4,7 +4,8 @@ import json
 
 from .base import now
 from .agents import (
-    agent_running, asking, detail, live_helpers, ask_reason, held_ask, last_words, own_line, own_work, OUT_OF_ROUNDS, status_word, STATUSES,
+    agent_running, asking, detail, live_helpers, ask_reason, held_ask, last_words, own_line, own_work, OUT_OF_ROUNDS, says_it_waits,
+    status_word, STATUSES,
     stopped_facts, task_status, REASONS, written_since,
 )
 from .queues import waiting_ext, waiting_for
@@ -39,14 +40,19 @@ def view(s, task, live=None, helpers=()):
         # Why it waits, at most LINE_MAX characters: a standard reason or its own question.
         k = next((k for k in running if status_word(k) == "blocked"), None) or next((k for k in running if asking(k)), None)
         st = k.get("status") if k and isinstance(k.get("status"), dict) else {}
-        v["why"] = own_line(task, k and k["address"]) or (ask_reason(task, k["address"], held_ask(k["address"]), st.get("kind"), st.get("msg")) if k else v["why"])
+        # No agent of its asks in its turn: a start screen holds one (its reviewer's among them, startup_asked), named by
+        # task_status; never its worker's own line (feedback 09c962e817: "Committed, starting review" for minutes)
+        if k:
+            v["why"] = own_line(task, k["address"]) or ask_reason(task, k["address"], held_ask(k["address"]), st.get("kind"), st.get("msg"))
     # Stopped (3.2): who or what stopped it, and why in one line; never a stale one from the stored task.
     for k in ("stopped_by", "stopped_why", "stopped_at", "stopped_turns"):
         v.pop(k, None)
     v.update(stopped_facts(task, v["status"], v["needs"], v["why"]))
     if v["needs"] == "reply":
         # Refused ready with its rounds used up (review_refusal): the Assistant can add one.
-        v["why"] = own_line(task) or (OUT_OF_ROUNDS if task.get("review_out") else None) or last_words(task)
+        # feedback d171be5298: a status line that says it waits on its own work is no reason it needs the person
+        line = own_line(task)
+        v["why"] = (None if line and says_it_waits(line) else line) or (OUT_OF_ROUNDS if task.get("review_out") else None) or last_words(task)
         # Stalls 2d (docs/specs/typed-asks.md): a typed ask's own question, never a guess from its last words
         from .agents import fit
         from .wait_record import typed_mark

@@ -18,7 +18,7 @@ from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json,
 from .durable import SaveError  # dmalis/shepherdr#599: a list that can't be saved ends its own turn, never the round
 from .when import parse_at
 from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
-from .agents import agent_running, live_agents, starting, status_of, task_status
+from .agents import agent_running, live_agents, running_helpers, starting, status_of, task_status
 from .sessions import session_of
 from .launch import default_space
 from .store import locate, open_store, read_list, Store, store_files
@@ -816,7 +816,7 @@ def task_facts(s, t):
     working_ones = [k for k in live if agent_running(k)]
     return {"id": t["id"], "ref": s.ref(t), "title": t["title"], "branch": t.get("branch"), "state": t["state"],
             "status": status_of(t, working_ones) if t["state"] == "running" else t["state"],
-            "needs": task_status(t, working_ones)[1], "attention": t.get("attention"),
+            "needs": task_status(t, working_ones, running_helpers(s.key(t)) if live else [])[1], "attention": t.get("attention"),
             # SHEP-423: merged once stays merged, also reopened after it (to tag a release) and done again
             "merged": bool(t.get("merged") or t.get("was_merged")),
             "attention_head": t.get("attention_head") if t.get("attention") else None, "quiet": t.get("quiet"),

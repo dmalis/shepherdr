@@ -128,6 +128,32 @@ describe("Claude Code's Auto mode screen, read off its screen", () => {
     }
   });
 
+  // layer 6c's review: the send was refused in a pane 5 rows tall, but the card read only the visible rows and missed it
+  test("a pane so short its first choice scrolled off still gets its Needs you card, read with history", async () => {
+    const whole = autoScreens.find((s) => /at 20 columns: only its choices left/.test(s.why)).text;
+    const visible = whole.slice(-4).join("\n"), reads = [];
+    expect(agentMenuOf(visible)).toBeNull();
+    for (const o of [{ status: null, turn: 0 }, { status: { state: "idle" }, turn: 1 }]) {
+      const store = new Map(), sent = [];
+      const io = { hc: async (a) => (a[0] === "read" ? (reads.push(a), { code: 0, stdout: a.includes("--lines") ? whole.join("\n") : visible }) : (sent.push(a), { code: 0, stdout: "{}" })), cards: (x) => store.get(x) ?? [], save: (x, l) => store.set(x, l) };
+      const w = new ScreenWatch(io), k = { address: "t3", state: "live", agent: "claude", created_ms: 1, cols: 20, ...o };
+      await w.tick("t3", k, 100000);
+      await w.tick("t3", k, 102500);
+      const card = store.get("t3")?.[0];
+      expect(card?.state, JSON.stringify(o)).toBe("open");
+      expect(agentMenuOf(card), JSON.stringify(o)).toEqual(AUTO);
+      expect(sent.filter((a) => a[0] !== "get")).toEqual([]);
+    }
+    expect(reads.some((a) => a.includes("--lines"))).toBe(true);
+    // a short pane with no menu in its history either: no card, as before
+    const store = new Map();
+    const io = { hc: async (a) => (a[0] === "read" ? { code: 0, stdout: "  ❯ \n" } : { code: 0, stdout: "{}" }), cards: (x) => store.get(x) ?? [], save: (x, l) => store.set(x, l) };
+    const w = new ScreenWatch(io), k = { address: "t3", state: "live", agent: "claude", created_ms: 1, status: { state: "idle" }, turn: 1 };
+    await w.tick("t3", k, 100000);
+    await w.tick("t3", k, 102500);
+    expect(store.get("t3") ?? []).toEqual([]);
+  });
+
   test("answered in the terminal: its prompt back, the card closes and the screen is no menu", async () => {
     const text = autoScreens[0].text.join("\n"), store = new Map();
     const io = { hc: async (a) => (a[0] === "read" ? { code: 0, stdout: text } : { code: 0, stdout: "{}" }), cards: (x) => store.get(x) ?? [], save: (x, l) => store.set(x, l) };

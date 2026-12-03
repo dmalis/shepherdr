@@ -1887,6 +1887,33 @@ class OneAgentWord(unittest.TestCase):
             os.remove(J(new))
 
 
+class TaskStatusSeesItsReviewer(unittest.TestCase):
+    """Feedback 8f54e1fcf7: task_status(task, live) was called with its workers alone (live_agents() leaves out its
+    worker's helpers), so a reviewer held on its start screen never moved its task to Needs you there. Every call of
+    task_status() in the engine passes the task's helpers (task_agents() or running_helpers()), even when it reads only
+    the status."""
+
+    @staticmethod
+    def short_calls(source):
+        import ast
+        return [n.lineno for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)
+                and getattr(n.func, "id", getattr(n.func, "attr", None)) == "task_status" and len(n.args) + len(n.keywords) < 3]
+
+    def test_every_call_passes_its_helpers(self):
+        folder = J("mods/tasks/bin/shepherdr_task")
+        short = {}
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py"):
+                with open(os.path.join(folder, name), encoding="utf-8") as f:
+                    lines = self.short_calls(f.read())
+                if lines:
+                    short[name] = lines
+        self.assertEqual(short, {}, "file: lines that call task_status() without its helpers")
+
+    def test_it_catches_a_bypass(self):
+        self.assertEqual(self.short_calls("x = task_status(t, running)[0]\ny = agents.task_status(t, w, h)"), [1])
+
+
 class CommandSeam(unittest.TestCase):
     """Layer 3b: `test/cmdspace.py` stands in for the old commands.py in the tests that patched its names. It is
     transitional: no new test file imports it (a rebuilt module's tests take the ports or the arguments instead), and a

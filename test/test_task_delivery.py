@@ -1947,6 +1947,36 @@ class TaskFlow(unittest.TestCase):
         screen = "● Auto mode is now your default.\n\n❯ "
         self.assertEqual(agents.task_status(self.task, live)[0], "working")
 
+    def test_a_reviewers_trust_screen_is_named_as_its_own_from_the_first_sighting(self):
+        """Feedback 6782222e63, 09c962e817: a Codex reviewer on its trust screen put its task under Needs you at once, but
+        its words were its worker's status line ("Committed, starting review") for minutes, and its Assistant read the
+        reviewer as running. The words name the reviewer's prompt, from the first read of its screen, whatever its
+        worker's line says; the worker's own trust screen keeps the plain words."""
+        from shepherdr_task import agents, base, output
+        codex = ("  Folder access\n  /home/me/dev/shop\n\n  Trust this folder? Codex can read, edit, and run files here,\n"
+                 "  subject to your permission settings.\n\n› 1. Trust and continue\n  2. Quit\n")
+        self.patch(agents, "_startup_seen", {})
+        self.patch(base, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, codex, ""))
+        self.task.update(started=base.now() - 600_000, progress={"text": "Committed, starting review", "set": base.now() - 5000})
+        worker = {"address": "t0", "status": {"state": "idle"}, "turn": 3, "foreground": {"name": "claude"},
+                  "labels": {"shepherdr.role": "worker"}}
+        rv = {"address": "t5", "parent": "t0", "status": None, "turn": 0, "created_ms": base.now() - 3000,
+              "foreground": {"name": "codex"}, "labels": {"shepherdr.role": "reviewer", "shepherdr.agent": "codex"}}
+        why = "Its reviewer asks to trust this folder"
+        self.assertEqual(agents.task_status(self.task, [worker], [rv]), ("needs", "asks", why))
+
+        class S:
+            write, loc, prefix = False, {"folder": "/f"}, "X"
+            key = ref = lambda self, t: "X-7"
+        self.patch(output, "waiting_for", lambda s, t: [])
+        self.patch(output, "waiting_ext", lambda t: [])
+        v = output.view(S(), self.task, [worker], [rv])
+        self.assertEqual((v["status"], v["needs"], v["why"]), ("needs", "asks", why), "never its worker's own line")
+        # its worker's own trust screen: the plain words
+        agents._startup_seen.clear()
+        self.assertEqual(agents.task_status(self.task, [{**rv, "address": "t1", "labels": {"shepherdr.agent": "codex"}}]),
+                         ("needs", "asks", agents.REASONS["trust"]))
+
     def test_a_reviewers_add_dir_trust_screen_is_a_trust_ask(self):
         """dmalis/shepherdr#62: Claude Code's --add-dir screen (a reviewer's templates folder) asks to trust a folder too."""
         from shepherdr_task import agents

@@ -1534,6 +1534,37 @@ class OwnBackgroundWork(unittest.TestCase):
         self.finished(-60_000)
         self.assertEqual(self.status()[0], "needs")
 
+    def test_its_last_words_need_the_person_whatever_its_status_line_says(self):
+        """Feedback d171be5298: a worker whose command its own permissions blocked ended its turn with "Needed from you:
+        allow … or run it yourself" (no question mark), its status line still fresh ("waiting on the follow-up task to
+        run", --left 15m), and its card read Working for 15 minutes. Its last words name a need of the person's: Needs
+        you, with those words; a plain report beside the same line is still its own work."""
+        self.task["progress"] = {"text": "Waiting on the follow-up task to run", "set": self.clock - 120_000,
+                                 "at": self.clock - 120_000, "left": 15 * 60_000}
+        self.say(-60_000, "Pushed the branch and added the follow-up task.\n\n**Needed from you:** allow "
+                          "`shepherdr-task start SD-9` or run it yourself; auto mode blocked it.")
+        self.assertEqual(self.status()[:2], ("needs", "reply"))
+        # its card's words are its last ones, never the status line that said it waits on its own work
+        import shepherdr_task.output as output
+
+        class S:
+            write, loc, prefix = False, {"folder": "/f"}, "X"
+            key = ref = lambda self, t: "X-7"
+        with self.mock.patch.object(output, "waiting_for", lambda s, t: []), \
+                self.mock.patch.object(output, "waiting_ext", lambda t: []):
+            v = output.view(S(), self.task, [dict(k, foreground={"name": "claude"}) for k in self.idle])
+        self.assertEqual((v["status"], v["needs"], v["own_work"]), ("needs", "reply", False))
+        self.assertTrue(v["why"].startswith("Needed from you"), v["why"])
+        for words in ("I need you to approve the start of the follow-up task.",
+                      "Please allow the start command, then I'll go on.",
+                      "Blocked: my permissions refused the start. You can run it yourself."):
+            self.lines[:] = self.lines[:1]
+            self.say(-60_000, words)
+            self.assertEqual(self.status()[:2], ("needs", "reply"), words)
+        self.lines[:] = self.lines[:1]
+        self.say(-60_000, "Pushed the branch; the follow-up task is starting.")
+        self.assertEqual(self.status()[0], "working")
+
     def test_its_status_line_says_so_in_another_language(self):
         """#1259: a status line in Chinese (or another language) that waits on GitHub's checks is Working too;
         one that waits on the person still Needs you."""
@@ -4303,8 +4334,26 @@ class WaitSaysWhatItsFirstTurnDoes(unittest.TestCase):
         self.assertIn("sd-1-review waits mid-turn on a prompt", said)
         self.reviewer(status={"state": "working"}, status_ms=self.AT, turn=2)
         out, said = self.after_the_whole_wait({**self.check_in(), "turn": 2})
-        self.assertIn("sd-1-review is still working.", said)
+        self.assertIn("sd-1-review is still working since 14:02 (turn 2).", said)
         self.assertNotIn("first turn", said)
+
+    def test_a_later_turn_says_since_when_and_its_last_step(self):
+        """Feedback a3272533e0: four wait-for rounds on a reviewer said only "still working", so its worker couldn't tell
+        a slow reviewer from a stuck one. A later turn's timeout says since when it works and its screen's last step."""
+        self.reviewer(status={"state": "working"}, status_ms=self.AT, turn=1)
+        screen = ("• Ran git diff main...HEAD\n  └ 120 lines\n\n• Ran python3 -m unittest test_task_agent_state\n"
+                  "  └ Ran 281 tests in 18s\n\n• Working (4m 12s • esc to interrupt)\n\n› Ask Codex to do anything\n")
+        out, said = self.after_the_whole_wait({**self.check_in(), "turn": 1}, screen)
+        self.assertEqual(said, "wait-for: timeout: the 10 s ran out and sd-1-review is still working since 14:02 (turn 1), "
+                               "its last step \u201cRan python3 -m unittest test_task_agent_state\u201d. Nothing ended: "
+                               "wait for it again.")
+        self.assertEqual(out["activity"], {"since": self.AT, "step": "Ran python3 -m unittest test_task_agent_state"})
+        self.assertIn("sd-1-review is still working since 14:02 (turn 1)", out["note"])
+        # Claude Code's steps, and a screen with none: since when alone
+        out, said = self.after_the_whole_wait({**self.check_in(), "turn": 1}, "⏺ Bash(npm test)\n  ⎿  Running…\n\n> ")
+        self.assertIn("its last step \u201cBash(npm test)\u201d", said)
+        out, said = self.after_the_whole_wait({**self.check_in(), "turn": 1}, "")
+        self.assertIn("sd-1-review is still working since 14:02 (turn 1). Nothing ended", said)
 
 
 class AgentOnItsMenu(unittest.TestCase):

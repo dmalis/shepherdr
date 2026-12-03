@@ -13,7 +13,7 @@ from .base import Fail, git, guard, hc_json, later, now, PR_EVERY, run, SHELLS, 
 from .settings import check_automatic_agent, machine_name, worker_argv
 from .agents import (
     agent_log, agent_running, busy_again, carried_on, clear_stopped, detail, error_words, GONE, held_ask, last_question, live_agents,
-    mid_turn_agents, own_work, ready_turns, starting, status_word,
+    mid_turn_agents, own_work, ready_turns, running_helpers, starting, status_word,
     task_status,
 )
 from .provider import provider_cut, provider_error
@@ -1091,7 +1091,10 @@ def stopped_pass(report):
                         owed_stop(s, t)
                         if t.get("automation") and have and provider_stop.restricted(*have):
                             renewed_stop(s, t)  # dmalis/shepherdr#754: a later line, its words the same
-                progress_clock(s, t, task_status(t, running)[0])
+                # its reviewer too (feedback 8f54e1fcf7): one on its start screen pauses the clock; looked up only when a
+                # clock is kept
+                if t.get("progress") and s.write:
+                    progress_clock(s, t, task_status(t, running, running_helpers(s.key(t)))[0])
 
 
 def owed_stop(s, t):
