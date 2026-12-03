@@ -247,18 +247,28 @@ record's mark said on the page when the chat has no row for it; deleting the old
 Behind the same switch, one review round (the developer's speed rule).
 
 - **A new Assistant's first message reaches Delivered:** handed in at its start (`startNew`) or held past its own
-  screen (`holdFirst`), it is watched in its log as any send that went in (`watchFirst`, box-watch's `first`), and its
-  agent's answer after it is the receipt (taken). Its log message may carry its template's words before the
-  developer's (`wholeIn`: it ends with exactly them); its kind is read once its terminal is up. Off: nothing watched.
-- **A start that failed is Not delivered, with Send again** (12d's follow-up): `sends.starting` and `sendToEnded` throw
-  a failed start marked `notSentOf`, so act answers `{ok: false, notSent}` under the same id; one stuck in its box keeps
-  its error (its Retry presses only its Enter).
-- **A send restored as unknown still settles** (12d's follow-up): the held line keeps its log position (`prior`) with
-  the going row on disk, and a restart that finds it unknown watches it from then: taken once its agent's log shows it.
+  screen (`holdFirst`), its log is watched for its receipt (`watchFirst`, box-watch's `logOnly`): taken once its agent
+  answered exactly what its start typed (its template's words, then the developer's). A template whose words aren't
+  known here (herdr-core's own) leaves it Not yet confirmed. Its kind is read once its terminal is up. Off: nothing
+  watched.
+- **A start that failed for sure is Not delivered, with Send again** (12d's follow-up): `startNew` (before hc run, or
+  hc refusing here) and a stopped task's reply refused here throw `notSentOf`, so act answers `{ok: false, notSent}`.
+  On another machine a lost link may have started it (link.py): `maybeGoneOf`, its record unknown, a Send again under
+  its id refused with MAY_HAVE_GONE, never a second start.
+- **A send restored as unknown still settles** (12d's follow-up): the held line keeps its log position (`prior`, and
+  `logged`: its log could be read) with the going row on disk; a restart that finds it unknown watches its log only,
+  past that position: taken once its agent's log shows it. One whose log couldn't be read as it went stays unknown.
+- **Log only** (the review's blockers): a send watched again after a restart, and a first message, never get box-watch's
+  Enter, Discard, Not sent or hold on later sends: the box may hold the developer's own new words.
 - **Cut, named on #837** (the Assistant's answer, 2026-12-03): question-card answers through Delivery (the hook asks
   behind the cards go into the store first); artifact and browser notes (a page id for each, and their agent picked by
   Delivery, not inside shepherdr-artifact); Delivered for a stopped task's reply (nothing watches its restarted agent's
   log yet); a held send drawn from the store in a browser that didn't send it; the held line's records in the store.
+- **The review round** found three blockers, each fixed after it with its repro in `sends.test.ts` (not reviewed again):
+  an uncertain remote start was offered Send again; a restored send could press Enter on a new draft; a different
+  message ("Do not continue", or one from before the try) could be its receipt. Its follow-ups: a first message whose
+  Assistant took a turn first (`FIRST_TURN`, unknown) isn't watched; a receipt dropped from the watch before another
+  machine's store confirmed the move.
 
 ## Follow-ups from the review round
 
