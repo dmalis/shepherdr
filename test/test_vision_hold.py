@@ -184,8 +184,19 @@ class TheHold(Base):
         self.task.pop("vision")
         self.use({"repos": {self.main: {"tasks": {"vision": False}}}})
         self.assertEqual(self.policy("auto"), "auto")
-        self.use({})
-        self.assertEqual(self.policy("auto"), "auto")
+
+    def test_a_task_with_no_saved_snapshot_still_waits_for_accept(self):
+        """Layer 17 (the gates hold on every path): a task started with no vision kept (the plugin off then, or before
+        it) watches the file its project's settings name now, judged on the pull request's own diff."""
+        self.task.pop("vision")
+        self.commit(self.wt, "other work", "a.txt")
+        self.assertEqual(self.policy("auto"), "auto", "a diff that leaves VISION.md alone merges as Merge says")
+        self.change()
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertEqual(vision_hold.watched(self.store, self.task), "VISION.md")
+        self.use({"everywhere": {"tasks": {"vision_changes": "merge"}}})
+        self.task.pop("vision_held", None)
+        self.assertEqual(self.policy("auto"), "auto", "Like any other change: Merge says")
 
     def test_a_tasks_own_vision_never_takes_the_hold_off_its_projects_file(self):
         """Layer 17 review (the gates hold on every path): a task's own --set vision, off or another path, now or kept
@@ -521,6 +532,16 @@ class AtTheMerge(Base):
         b = self.change(rel="docs/vision.md")
         held, err, merged = self.pr_merge(b)
         self.assertEqual((err, merged), (vision_hold.HELD, []), "its diff adds it")
+
+    def test_no_saved_snapshot_the_merge_guard_holds_its_own_diff_too(self):
+        """Layer 17: a task with no vision kept, a pull request whose diff changes VISION.md: the one merge guard
+        merges nothing; one whose diff leaves it alone merges."""
+        self.task.pop("vision")
+        a = self.commit(self.wt, "other work", "a.txt")
+        self.assertEqual(self.pr_merge(a)[0], False, "its diff leaves VISION.md alone")
+        b = self.change()
+        held, err, merged = self.pr_merge(b)
+        self.assertEqual((err, merged), (vision_hold.HELD, []), "its diff changes VISION.md")
 
     def test_a_done_task_s_fetch_reason_is_dropped_and_never_fetched(self):
         """the decision on final check 2: a Done or closed task never fetches its base again"""

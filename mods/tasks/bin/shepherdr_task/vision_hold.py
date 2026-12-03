@@ -7,9 +7,9 @@ Everywhere's or a repo's, and a task's own `--set vision_changes=<it>`.
   card says WHY, and the person's Accept merges it.
 - "merge" ("Like any other change"): the vision file follows Merge, as any other file does.
 
-Which file: the task's vision file as it was resolved at its start (vision.kept); none resolved, nothing watched
-(the plugin off then). The plugin off (Settings › Plugins), or the vision off for the project or the task now: nothing is
-held. A pull request's merge only: a merge here in the folder, with no pull request, follows Merge as before.
+Which file: the task's vision file as it was resolved at its start (vision.kept); none resolved, its project's now (layer 17:
+a task's own vision value never moves it). The plugin off (Settings › Plugins), or the vision off for the project now:
+nothing is held. A pull request's merge only: a merge here in the folder, with no pull request, follows Merge as before.
 
 Bound to the exact head, as the risk hold is: judged on the commit being merged, at ready (policy) and again at the
 one merge guard (merge_guard.pr_merge: merge_hold), from its merge base with the base commit GitHub diffs its pull
@@ -75,8 +75,9 @@ def mode(s, t=None, space=None):
 
 def watched(s, t):
     """The vision file this task's merges watch (a path inside its project), or None: the plugin off, or the vision
-    off for its project now, or no path resolved at its start. The one it started with; layer 17 (the gates hold on every
-    path): a task's own --set vision, off or another path, never moves it off the file its project's settings name."""
+    off for its project now. The one it started with; layer 17 (the gates hold on every path): a task's own --set
+    vision, off or another path, never moves it off the file its project's settings name, and a task with none kept
+    (started with the plugin off, or before it) watches that file too, judged on its pull request's own diff."""
     from . import vision
     if not vision.on():
         return None
@@ -90,9 +91,9 @@ def watched(s, t):
         if own is not None and own != "":
             return now   # its own value (now, or kept at its start) is no way around the project's file
         return None if v.get("state") == "off" else v.get("path")
-    # no path resolved at its start (started with the plugin off, or before it): nothing resolved, nothing watched; the
-    # task follows Merge, as the brief's "the path is the one resolved at task start" says
-    return None
+    # no path resolved at its start: the project's file now. Turned down (before layer 17): nothing watched, which let
+    # such a task merge a change to the vision file past Wait for my Accept
+    return now
 
 
 def line(s, t, space=None):

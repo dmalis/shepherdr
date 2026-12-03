@@ -129,7 +129,9 @@ A Codex audit of 17a found three ways around a gate; each is closed where its ru
   guarding it as a card the person confirms, since a change to the vision file waits for their own Accept whatever
   the task's settings say (AGENTS.md, Rules); to loosen it, they change the repo's setting. The review round found
   the same way round through the path: `vision_hold.watched` now watches the file the project's settings name
-  whenever the task sets its own `vision` (off, or another path, now or kept at its start).
+  whenever the task sets its own `vision` (off, or another path, now or kept at its start), and for a task with no
+  snapshot kept (started with the plugin off, or before it) too, judged on its pull request's own diff. Turned down:
+  nothing watched for those, which let them merge a vision change past the Accept.
 - **Proof with the switch off.** `overrides.GUARDED` now holds Proof on both paths (`GUARDED_ON` is the same tuple), so
   add and edit route it through `auto_settles`, the same `authority.may_set` the switch on uses: the task's own
   Assistant under Auto sets it as its own, a worker's change is a card, Ask me makes it a card. A schedule's Proof
