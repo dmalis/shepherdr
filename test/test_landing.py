@@ -29,6 +29,7 @@ import shepherdr_task.settings as settings_mod  # noqa: E402
 from no_base_ci import setUpModule, tearDownModule  # noqa: F401,E402  (When main breaks: a base with no CI here)
 import shepherdr_task.feedback as feedback  # noqa: E402
 import test_review_records  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+from shepherdr_task.review_ledger import carried_over as CARRIED_OVER  # noqa: E402  (the real one, before any patch)
 
 NONE = "Nothing at or above major.\nAsk me first: none\nVerdict: nothing to fix"
 MUST = "1. major: the login still says broken.\nAsk me first: none\nVerdict: must fix"
@@ -3327,6 +3328,225 @@ class ToldAsRecorded(Base):
         self.assertIn("ran 41 s; Herdr says its terminal had ended (exit code 0)", ask["q"])
         self.assertNotRegex(ask["q"].casefold(), r"\bpassed\b|no findings")
         self.assertEqual(review_slots.unpassed_choices(self.task, ask["choices"]), [], "no choice names a review")
+
+
+class ADecisionSurvivesARebase(Base):
+    """dmalis/shepherdr#832's must-keeps (seen five times, layers 3c, 3d, 4a, 5 and 7): a landing decision made on a
+    commit carries over to its rebased copy while the task's own changes are unchanged (a conflict fixed in lines the
+    task didn't write keeps it); a changed line of its own asks again. And one review round means one: once the rounds
+    are used, ready hands in and the landing decision covers the last fix, never another round. Through the task
+    commands (ready, answer, the merge) on a real scratch repo, GitHub as its port's fake (memory_ports.MemoryForge).
+    Each test here is a must-keep for layer 8 (#832)."""
+
+    LINES = [f"line {c}" for c in "abcdefghij"]
+
+    def setUp(self):
+        super().setUp()
+        # the review ledger's own carry-over rule, which the shared harness turns off
+        p = mock.patch.object(commands, "carried_over", CARRIED_OVER)
+        p.start()
+        self.addCleanup(p.stop)
+        main = self.store.loc["folder"]
+        self.write(main, self.LINES)
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "the app")
+        self.git(self.wt, "rebase", "-q", "main")
+        self.task["start"] = self.git(self.wt, "rev-parse", "HEAD")
+
+    def write(self, folder, lines):
+        with open(os.path.join(folder, "app.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+
+    def work(self):
+        """The task's own change, its one line after line e, reviewed in its one round: a must-fix left. -> its commit."""
+        self.write(self.wt, self.LINES[:5] + ["mine"] + self.LINES[5:])
+        return self.round(MUST, "the work")
+
+    def main_moves(self):
+        """Another task merges a change to the line right after the task's own: a rebase onto it conflicts."""
+        main = self.store.loc["folder"]
+        self.write(main, self.LINES[:5] + ["line F"] + self.LINES[6:])
+        self.git(main, "commit", "-q", "-am", "another task's change next to it")
+
+    def rebase(self, mine="mine", lines=None):
+        """The worker rebases onto main and fixes the conflict keeping both sides (its own line as `mine`; or the file
+        as `lines`). -> HEAD."""
+        r = subprocess.run(["git", "-C", self.wt, "rebase", "main"], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0, "the rebase conflicts: the worker fixes it")
+        self.write(self.wt, lines or self.LINES[:5] + [mine, "line F"] + self.LINES[6:])
+        self.git(self.wt, "add", "app.txt")
+        subprocess.run(["git", "-C", self.wt, "-c", "core.editor=true", "rebase", "--continue"], capture_output=True,
+                       check=True)
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def ready_cmd(self):
+        """`shepherdr-task ready` as its worker runs it (hand_in.cmd_ready), its pull request #7 open: None when it hands
+        in (Ready), else the words it refuses with."""
+        from shepherdr_task import github, hand_in, issue_link, merge_guard, pre_ready, rebased_push
+        args = argparse.Namespace(id="SHEP-1", json=False, folder=None, summary="Done", details=None, pr=None,
+                                  issue=None, vision=None, proof=None, agents_md=None, nothing=False, told=None)
+        with contextlib.ExitStack() as stack:
+            for obj, name, value in ((hand_in, "own_core_check", lambda: None), (hand_in, "github", lambda s: "o/r"),
+                                     (hand_in, "live_agents", lambda key: []), (hand_in, "already_merged", lambda s, t: None),
+                                     (hand_in, "collision", lambda *a, **k: None), (hand_in, "unpublished", lambda s, t: None),
+                                     (issue_link, "refusal", lambda *a: None), (pre_ready, "refusal", lambda *a: None),
+                                     (hand_in, "pr_open", lambda s, t, repo, summary=None: t["pr"]),
+                                     (github, "pr_push", lambda *a: None), (github, "gh", lambda *a, **k: (True, "", "")),
+                                     (rebased_push, "RETRY_S", 0), (merge_guard, "edited", lambda t: None)):
+                stack.enter_context(mock.patch.object(obj, name, value))
+            try:
+                hand_in.cmd_ready(args)
+            except Fail as e:
+                return str(e)
+        self.assertEqual(self.task["state"], "ready")
+        return None
+
+    def merged(self, head):
+        """GitHub's merge as Herdr asks it on its own (merge_guard.pr_merge), its pull request at head with its check
+        passed, through the GitHub port's fake: -> whether GitHub merged head."""
+        from shepherdr_task import issue_link, main_breaks, merge_guard, queue_owed, triage_fix
+        from memory_ports import MemoryForge
+        v = {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "mergeable": "MERGEABLE",
+             "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        forge = MemoryForge(prs=[{"repo": "o/r", **v, "number": 7}])
+        with contextlib.ExitStack() as stack:
+            for obj, name in ((issue_link, "merge_hold"), (queue_owed, "hold"), (triage_fix, "queue_hold"),
+                              (vision_hold, "merge_hold"), (landing, "write"), (main_breaks, "hold")):
+                stack.enter_context(mock.patch.object(obj, name, lambda *x, **k: None))
+            merge_guard.pr_merge(self.task, head, v=v, s=self.store, call=github_as(lambda: v, []), forge=forge)
+        return [m[2] for m in forge.merges] == [head]
+
+    def decided(self):
+        """Its work, its one round used with a must-fix left, ready, and its Assistant's Merge: -> the decided commit."""
+        a = self.work()
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertEqual(self.task["ask"]["landing"], a)
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd(), "its Assistant's Merge: ready hands it in")
+        return a
+
+    def test_a_rebase_only_head_keeps_its_decision_and_merges(self):
+        a = self.decided()
+        wid = self.task["ask"]["id"]
+        self.main_moves()
+        b = self.rebase()
+        self.assertNotEqual(a, b)
+        self.assertIsNone(self.ready_cmd(), "the same change on the new main: no second decision")
+        self.assertEqual(self.task["ask"]["id"], wid, "nothing asked again")
+        d = self.task["landing_decision"]
+        self.assertEqual((d["head"], d["answer"], d["rebased_from"]), (b, "merge", a),
+                         "bound to the rebased commit, naming the one it was made on")
+        self.assertEqual(self.policy("checks"), "checks")
+        self.assertTrue(self.merged(b), "it merges at the rebased commit once its checks pass")
+
+    def test_a_rebase_with_one_changed_line_of_its_own_asks_again(self):
+        a = self.decided()
+        wid = self.task["ask"]["id"]
+        self.main_moves()
+        b = self.rebase(mine="mine, changed while rebasing")
+        why = self.ready_cmd()
+        self.assertIn("so Shepherdr decides before ready takes it", why)
+        self.assertNotEqual(self.task["ask"]["id"], wid, "a new request")
+        self.assertEqual(self.task["ask"]["landing"], b)
+        self.assertIsNone(landing.decision(self.store, self.task, b))
+        self.assertEqual(self.task["landing_decision"]["head"], a, "the old decision stays on the commit it was made on")
+        self.assertFalse(self.merged(b), "nothing merges it before its Assistant decides again")
+
+    def test_its_approved_line_moved_while_fixing_the_conflict_asks_again(self):
+        # review round 1: the same added line elsewhere in the file is another change, though its lines are the same
+        self.decided()
+        self.main_moves()
+        b = self.rebase(lines=self.LINES[:5] + ["line F"] + self.LINES[6:8] + ["mine"] + self.LINES[8:])
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertEqual(self.task["ask"]["landing"], b)
+        self.assertFalse(self.merged(b))
+
+    def test_a_line_changed_while_rebasing_then_put_back_by_a_commit_asks_again(self):
+        # review round 1: the same end result through a commit more is no rebase only
+        self.decided()
+        self.main_moves()
+        self.rebase(mine="mine, changed while rebasing")
+        self.write(self.wt, self.LINES[:5] + ["mine", "line F"] + self.LINES[6:])
+        self.git(self.wt, "commit", "-q", "-am", "put it back")   # only that line: its whole change as decided again
+        c = self.git(self.wt, "rev-parse", "HEAD")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertEqual(self.task["ask"]["landing"], c)
+        self.assertFalse(self.merged(c))
+
+    def test_a_new_commit_of_its_own_after_a_rebase_asks_again(self):
+        self.decided()
+        self.main_moves()
+        self.rebase()
+        with open(os.path.join(self.wt, "app.txt"), "a") as f:
+            f.write("one more line of its own\n")
+        c = self.commit("one more change")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertEqual(self.task["ask"]["landing"], c)
+
+    def test_with_its_rounds_used_ready_hands_in_and_asks_for_its_landing_once(self):
+        for merge in ("checks", None):   # this repo's Merge (on its own when checks pass), then Shepherdr's default
+            with self.subTest(merge=merge):
+                self.setUp()
+                self.settings({"merge": merge} if merge else {})
+                self.work()
+                with open(os.path.join(self.wt, "app.txt"), "a") as f:
+                    f.write("the last fix\n")
+                fix = self.commit("the last fix, after the one round")
+                launches = len(self.task["review_launches"])
+                why = self.ready_cmd()
+                if merge:
+                    self.assertIn("so Shepherdr decides before ready takes it", why)
+                    self.assertIn("don't ask for a round", why)
+                else:
+                    self.assertIsNone(why, "ready hands it in; its decision opens once its checks finish")
+                    self.assertEqual(self.task["state"], "ready")
+                    self.checks_passed()
+                ask = self.task["ask"]
+                self.assertEqual(ask["landing"], fix, "its landing decision covers the last fix")
+                self.assertNotIn("isn't reviewed", why or "")
+                self.decide("merge")
+                self.assertIsNone(self.ready_cmd(), "its answer: ready hands it in")
+                if not merge:
+                    self.assertIsNone(self.checks_passed(), "asked once: nothing asked again")
+                self.assertEqual(self.task["ask"]["id"], ask["id"], "asked once")
+                self.assertEqual(len(self.task["review_launches"]), launches, "never another round")
+                self.assertEqual(len(self.task["reviews"]), 1)
+                self.assertTrue(self.merged(fix))
+
+    def checks_passed(self):
+        """The tick's read of its pull request, its checks passed at its head (tick.py -> landing.checks_done)."""
+        v = {"state": "OPEN", "headRefOid": self.task["head"],
+             "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        self.task["pr"].update(checks="passed", checks_at={"head": self.task["head"]})
+        return landing.checks_done(self.store, self.task, v, "passed")
+
+    def test_under_shepherdrs_default_a_rebase_keeps_its_decision_through_the_checks(self):
+        self.settings({})   # Merge: Your Assistant decides
+        a = self.work()
+        self.assertIsNone(self.ready_cmd())
+        ask = self.checks_passed()
+        self.assertEqual(ask["landing"], a)
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        self.main_moves()
+        b = self.rebase()
+        self.assertIsNone(self.ready_cmd())
+        self.assertIsNone(self.checks_passed(), "its checks on the rebased commit ask nothing again")
+        self.assertEqual(self.task["ask"]["id"], ask["id"])
+        self.assertEqual(self.policy("decides"), "checks")
+        self.assertTrue(self.merged(b))
+
+    def test_the_persons_own_answer_is_never_carried(self):
+        self.use("ask")   # When review isn't fully green: Ask me (the person's card)
+        a = self.work()
+        self.assertIn("waits for the person at ready", self.ready_cmd())
+        landing.answer(self.store, self.task, self.task["ask"]["id"], "merge", "", "person")
+        self.assertIsNone(self.ready_cmd())
+        self.main_moves()
+        b = self.rebase()
+        self.assertIsNone(landing.decision(self.store, self.task, b), "the person's Merge anyway binds its own commit")
+        self.assertIn("waits for the person at ready", self.ready_cmd())
+        self.assertEqual(self.task["landing_decision"]["head"], a)
 
 
 if __name__ == "__main__":
