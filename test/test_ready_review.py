@@ -243,6 +243,112 @@ class ReadyTakesTheReviewedHead(unittest.TestCase):
 
 
 
+class ReadyReadsOnlyAVerdictAsAClaim(unittest.TestCase):
+    """dmalis/shepherdr#832: ready refuses a hand-in that says an unpassed review passed, and only that: "pass" used for
+    something else is no claim. The refusal quotes the sentence it matched and names its field."""
+
+    G = test_task_delivery.ReadyMergeGit
+    setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
+    ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
+    ready, stored = ReadyTakesTheReviewedHead.ready, ReadyTakesTheReviewedHead.stored
+
+    # the three tasks' own words whose honest hand-ins were refused
+    HONEST = (
+        "- The review round's one blocker (a plain Accept beside an On hold, vision, Proof or risk hold would pass that "
+        "hold unseen) is fixed: no red-main Accept while another hold of yours stands.",
+        "- Review as recorded: Codex found what must be fixed (one blocker: an agent running as the top process of its "
+        "sandbox could pass as you).",
+        "- Checked: ratchet; test_repo passes but OwnerGuard, which fails on main too\n"
+        "- Review: Codex's one round found must-fix (two blockers).",
+    )
+
+    # the review round's two: a hand-over, and another tool's findings
+    OTHER = ({"details": "- The reviewer passed along two findings"},
+             {"pr_body": "## Checks\n\nThe security scan reported no findings"})
+
+    def must_fix(self):
+        """A task whose one reviewer, Codex, found what must be fixed on its HEAD."""
+        import shepherdr_task.store as store
+        self.loc, self.ref = self.ready_on_disk(rounds=1)
+        head = self.commit(self.task["worktree"], "work", "a.txt")
+        self.commands.cmd_reviewed(self.args(id=self.ref, folder=self.main, report="1 blocker", commit=head))
+        with store.Store(self.loc) as s:
+            t = s.find(self.ref)
+            t["review_reviewer"] = {"agent": "codex"}
+            t["reviews"][-1].update(result="report", verdict="must_fix")
+            s.dirty = True
+
+    def hand_in(self, **words):
+        import shepherdr_task.github as github
+        import shepherdr_task.store as store
+        with store.Store(self.loc) as s:
+            github.own_work(s, s.find(self.ref))
+        body = words.pop("pr_body", None)
+        with store.Store(self.loc) as s:   # pr_words is stubbed by the harness: the description as it keeps it
+            s.find(self.ref).pop("pr_body", None)
+            if body:
+                s.find(self.ref)["pr_body"] = body
+            s.dirty = True
+        args = self.ready_args(self.ref)
+        for k, v in words.items():
+            setattr(args, k, v)
+        self.commands.cmd_ready(args)
+
+    def test_pass_used_for_something_else_is_handed_in(self):
+        self.must_fix()
+        for details in self.HONEST:
+            self.hand_in(details=details)
+            self.assertEqual(self.stored(self.loc, self.ref)["state"], "ready", details)
+        for words in self.OTHER:
+            self.hand_in(**words)
+            self.assertEqual(self.stored(self.loc, self.ref)["state"], "ready", words)
+
+    def test_a_claim_is_refused_quoting_its_sentence_and_field(self):
+        self.must_fix()
+        for words, field, sentence in (
+                ({"summary": "Codex passed it."}, "summary", "Codex passed it."),
+                # the review round's: a claim with more words after it
+                ({"details": "Codex reviewed the patch and approved it for merge."}, "details",
+                 "Codex reviewed the patch and approved it for merge."),
+                ({"details": "- New: a button\n- the review found nothing"}, "details", "the review found nothing"),
+                ({"pr_body": "## What\n\nA button.\n\nReview: no findings"}, "PR body", "Review: no findings")):
+            with self.assertRaises(self.commands.Fail) as e:
+                self.hand_in(**words)
+            said = str(e.exception)
+            self.assertIn("it says Codex passed or found nothing", said)
+            self.assertIn(f"its {field} says “{sentence}”", said)
+            self.assertNotEqual(self.stored(self.loc, self.ref)["state"], "ready")
+
+
+    def test_each_way_of_saying_it_passed_is_still_caught_and_other_passes_are_not(self):
+        from shepherdr_task import review_slots
+        self.must_fix()
+        t = self.stored(self.loc, self.ref)
+        for said in (
+                "Codex passes it.", "Codex approved it.", "Codex: LGTM.", "Approved by Codex.", "Codex's review passed.",
+                "It passed Codex's review.", "The change passed review.", "Codex says it passed.", "Codex gave it a pass.",
+                "Codex read the diff and passed it.", "Codex looked and found nothing.", "Codex, after a look, passed it.",
+                "Codex (gpt-6.2-sol, high) passed it.", "Review: one round (Codex), passed.", "The reviewer found nothing.",
+                "The review of the fix found nothing.", "The review came back clean.", "Review: clean.",
+                "Verdict: nothing to fix.", "Nothing to fix, says Codex.", "No findings.", "Both reviewers passed.",
+                "Review: the change passed.", "The review\nfound nothing.", "**Codex** finally passed it.",
+                "Codex read it, approved it for merge.", "Codex checked everything, and it passed.",
+                "Codex went through the diff and passed it as it is.", "Codex looked and found nothing in the diff.",
+                "Codex had no findings.", "No findings in the review.", "No must-fix findings from the review.",
+                "Round 1: no findings.", "Merged with no findings.", "There were no findings."):
+            self.assertEqual(review_slots.false_claims(t, said), ["codex"], said)
+        for said in (
+                "Codex found what must be fixed, and the tests passed.", "After the review the tests pass.",
+                "The reviewer asked that ready pass the sentence on.", "The review's second pass found two blockers.",
+                "A forked pass in the review code is tested.", "The reviewer's token is passed to curl.",
+                "Review: Codex found a must-fix; the full suite passed on main.", "Codex didn't pass it.",
+                "Fixed what Codex found: the flag is now passed through.", "The review would pass a stale card.",
+                "The tests passed\nReview: Codex found a must-fix.", "The reviewer passed along two findings.",
+                "The reviewer passed it on to me.", "Codex read the key and passed it to the test.",
+                "The security scan reported no findings.", "The linter finished with no findings."):
+            self.assertEqual(review_slots.false_claims(t, said), [], said)
+
+
 class BriefSaysWhichCommit(unittest.TestCase):
     """#388: "add --commit <sha> if you committed fixes since" was read two ways (the reviewed commit, or the fix)."""
     C = test_task_delivery.ParallelCollisions
