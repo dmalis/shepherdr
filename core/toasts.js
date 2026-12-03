@@ -7,19 +7,6 @@
 
 import { REASONS } from "./needs.js";
 
-// How many show at once, how wide they are, and how many lines a body gets.
-export const SHOWN = 3;
-// How long each level stays (ms); the rest stay 6 s.
-export const TIMEOUT = { alert: 20000, error: 12000, warning: 10000 };
-export const TIMEOUT_DEFAULT = 6000;
-export const timeoutOf = (n) => n.timeout ?? TIMEOUT[n.level] ?? TIMEOUT_DEFAULT;
-// Kept at most this long, and at most this many besides a new one.
-export const KEEP_MS = 120000;
-export const KEEP = 4;
-
-// A toast's dot: red for an alert or an error, amber a warning, green done, the accent otherwise.
-export const tone = (level) => (level === "alert" || level === "error" ? "red" : level === "warning" ? "amber" : level === "success" ? "green" : "accent");
-
 export const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 // One title format for what an agent says: "HERD-4 · Needs you", "~ Assistant · Finished".
@@ -32,14 +19,6 @@ export const toastTitle = (who, what) => `${who} · ${what}`;
 export const assistantWho = (spaceName) => (spaceName && !/^(home|~)$/i.test(spaceName) ? `#${spaceName}` : "Shepherdr");
 export const taskWho = (ref, machine) => (machine ? `${ref} on ${machine}` : ref);
 
-// Several toasts at once, in one line (a phone shows one toast): "2 tasks need you" when each is a task needing
-// you, "2 need you" when an Assistant is among them, else "3 updates".
-export function together(list) {
-  const n = list.length;
-  if (list.every((x) => x.need)) return `${n} ${list.every((x) => x.task) ? "tasks " : ""}need you`;
-  return `${n} updates`;
-}
-
 // Why an agent needs the person, as a Needs you toast's body says it (the web app's and the service's need: { question?:
 // { kind, title }, secret?: { name }, text? }): its question, a plan to approve, the secret it asks for, or what it
 // last said; else the standard reason (core/needs.js).
@@ -48,14 +27,3 @@ export function needReason(n) {
   if (n?.secret) return `Asks for ${n.secret.name}`;
   return n?.text || REASONS.question;
 }
-
-// The list with a new toast added (newest last): older than KEEP_MS go, and only the last KEEP stay beside it. One with
-// the same key (one event: an agent needing you, told twice as it learns more) takes the old one's place and id.
-export function withToast(list, n, at = Date.now(), id = `${at.toString(36)}${Math.random().toString(36).slice(2, 6)}`) {
-  const same = n.key ? (list ?? []).find((x) => x.key === n.key) : null;
-  const kept = (list ?? []).filter((x) => x !== same && at - x.at < KEEP_MS).slice(-KEEP);
-  return [...kept, { ...n, level: n.level ?? "info", id: same?.id ?? id, at }];
-}
-
-// The toasts left at `now`: each goes after its time.
-export const unexpired = (list, now = Date.now()) => (list ?? []).filter((n) => now - n.at < timeoutOf(n));

@@ -283,31 +283,6 @@ export function batchLines(lines) {
 
 // ---- what the call is doing (SHEP-113) -------------------------------------------------------
 
-const LOOK_WORDS = { here: "looking at the screen", chat: "reading the chat", spaces: "checking spaces", machines: "checking machines",
-  tasks: "checking tasks", task: "reading the task", needs: "checking what needs you", news: "reading the news",
-  schedules: "checking schedules", settings: "reading settings", secrets: "checking secret names", artifacts: "checking artifacts", page: "reading the page", data: "looking it up" };
-const ACT_WORDS = { done: "marking it as done", done_without_merging: "marking it as done", start: "starting the task", stop: "stopping the task",
-  restart: "restarting the task", rename_task: "renaming the task", move_task: "moving the task", archive: "archiving the task",
-  unarchive: "bringing the task back", delete: "deleting the task", answer: "answering", run_schedule: "running the schedule",
-  pause_schedule: "pausing the schedule", resume_schedule: "resuming the schedule", rename_space: "renaming the space",
-  archive_space: "archiving the space", unarchive_space: "bringing the space back", remove_space: "removing the space", setting: "changing a setting",
-  pin_artifact: "pinning the artifact", unpin_artifact: "unpinning the artifact", delete_artifact: "deleting the artifact",
-  take_over: "taking over the screen", hand_back: "handing the screen back", skip_step: "skipping the step" };
-
-/** What a tool call is doing, in a few plain words for the call's status ("checking tasks", "sending to shop"). */
-export function toolWords(name, params = {}) {
-  const p = params && typeof params === "object" ? params : {};
-  const s = (v) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 40) : "");
-  if (name === "look") return LOOK_WORDS[p.what] ?? "looking";
-  if (name === "open") return "opening it";
-  if (name === "send") { const to = s(p.to); return !to || to === "here" ? "sending to this chat" : `sending to ${to}`; }
-  // an act that asks first changes nothing until the person's yes
-  if (name === "act") return ASK_FIRST.includes(p.action) && p.confirmed !== true ? "checking" : ACT_WORDS[p.action] ?? "making the change";
-  if (name === "screen") return p.do === "look" ? "reading the screen" : "using the screen";
-  if (name === "hang_up") return "ending the call";
-  return "working";
-}
-
 /**
  * SHEP-113: the person's ask comes first. Fed the voice agent's events as they come (seen), holding() says whether
  * the call still owes the person an answer: from their words (user_transcript) until the agent replied
