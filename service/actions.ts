@@ -549,8 +549,9 @@ async function addedMachines() {
   try { return r?.code === 0 ? (JSON.parse(r.stdout).machines ?? []).filter((m: any) => !m.temporary) : []; } catch { return []; }
 }
 // still running there after a slow or dropped link: its real result, followed (core/pending.js, SHEP-227)
-const task = async (args: string[], folder: string, machine: string | null) =>
+export const runTask = async (args: string[], folder: string, machine: string | null) =>
   settle((a: string[]) => run([ownCommand("shepherdr-task"), ...a]), await run([ownCommand("shepherdr-task"), ...(machine ? ["--on", machine] : []), ...args, "--folder", folder, "--json"]));
+const task = runTask;
 
 function str(v: unknown, max = 100_000) {
   if (typeof v !== "string" || v.length > max) throw new Error("bad input");

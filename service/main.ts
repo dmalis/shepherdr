@@ -43,12 +43,12 @@ import { THERE } from "./feedback-machines.ts";
 import { catalogOf, configOf, enrich, LAYER_12, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
-import { act, bindBox, findMachines, hc as hcRun, restoreFirsts, resumeHeld, sendState } from "./actions.ts";
+import { act, bindBox, findMachines, hc as hcRun, restoreFirsts, resumeHeld, runTask, sendState } from "./actions.ts";
 import * as handUpAnswer from "./hand-up-answer.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
 import { Stalls } from "./stalls.ts";
-import { askWhere } from "./person-asks.ts"; // dmalis/shepherdr#756
+import { askWhere, setAsk } from "./person-asks.ts"; // dmalis/shepherdr#756, #928
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -934,6 +934,42 @@ handUpAnswer.onChange(() => model.rebuild());
 const TASK_ACTS = new Set(["accept", "close", "delete", "archive", "reopen", "task-resume", "task-start", "task-move", "task-rename", "task-urgent", "task-handup-settled", "task-queue-checked", "task-reviewer-retry", "schedule"]);
 
 /** One of the web app's actions (an Action, POST /api/action), as the page sends it: a voice call's acts go here too. */
+/** 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset). The
+ *  one write the page makes of a setting, the Settings page's and a setting request's Set alike (#928) */
+async function configWrite(body: any): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const place = typeof body.place === "string" ? body.place : "all";
+    // a repo's (SHEP-335): a space sitting on it goes along, for what a file not moved yet still keeps there
+    const sp = place === "all" ? null : (model.spaces as any[]).find((x) => (place.startsWith("repo:") ? spaceRepo(x) === place.slice(5) : x.id === place));
+    // Triage switched on only on a checkout of the repo it files in, as its view knows it: nothing saved (nor the old
+    // posting fenced off) for a plain folder or another repo
+    if (body.key === "triage.level" && place.startsWith("repo:") && body.value != null && body.value !== "off") {
+      const why = triageOn(place.slice(5));
+      if (why) return { ok: false, error: why };
+    }
+    // fork #730 slice 4: a repo's Base branch, checked there first as the window's (here or on origin)
+    if (body.key === "base" && place.startsWith("repo:") && typeof body.value === "string" && body.value.trim()) {
+      const want = body.value.trim();
+      const { machine: bm, folder: bf } = HCORE.repoOf(place.slice(5));
+      const there = SC.branchShape(want) && (await Promise.all([`refs/heads/${want}`, `refs/remotes/origin/${want}`].map((ref) =>
+        exec(hub, ["git", "-C", bf, "show-ref", "--verify", "--quiet", ref], bm ?? null).catch(() => null)))).some((r) => r?.code === 0);
+      if (!there) return { ok: false, error: SC.BASE.missing(want) };
+    }
+    setConfig(place, body.key, body.value ?? null, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder: sp.folder ?? null, repo: spaceRepo(sp) } : null);
+    note("settings.changed", { key: body.key, space: place === "all" ? undefined : place });
+    model.rebuild();
+    if (body.key === "plugin.triage") void triageView.read(); // on: read now; off: its view and cards gone
+    // Settings › Triage (fork #235): a repo's level saved, its schedule follows (made when missing, paused at Off)
+    if (body.key === "triage.level" && place.startsWith("repo:")) {
+      const folder = place.slice(5);
+      const done = await followLevel(folder);
+      await triageView.read();
+      if (!done.ok) return { ok: false, error: done.error ?? "It wasn't saved." };
+    }
+    return { ok: true };
+  } catch (err) { return { ok: false, error: (err as Error).message }; }
+}
+
 async function doAction(body: any): Promise<Response> {
   // an artifact's own actions: delete, rename, pin, restore a version, keep a proof, a note with its spot, an answer
   if (typeof body?.type === "string" && body.type.startsWith("artifact-")) {
@@ -967,37 +1003,16 @@ async function doAction(body: any): Promise<Response> {
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // 3.2's settings window: one value for everything ("all") or a space; null puts a space's row back (Reset)
-  if (body?.type === "config" && typeof body.key === "string") {
+  if (body?.type === "config" && typeof body.key === "string") return json(await configWrite(body));
+  // #928: a setting request's Set: its saved request checked (open, the revision it showed, the setting still at the
+  // value it asked over), then Settings' own write, then the answer (service/person-asks.ts setAsk)
+  if (body?.type === "setting-ask") {
     try {
-      const place = typeof body.place === "string" ? body.place : "all";
-      // a repo's (SHEP-335): a space sitting on it goes along, for what a file not moved yet still keeps there
-      const sp = place === "all" ? null : (model.spaces as any[]).find((x) => (place.startsWith("repo:") ? spaceRepo(x) === place.slice(5) : x.id === place));
-      // Triage switched on only on a checkout of the repo it files in, as its view knows it: nothing saved (nor the old
-      // posting fenced off) for a plain folder or another repo
-      if (body.key === "triage.level" && place.startsWith("repo:") && body.value != null && body.value !== "off") {
-        const why = triageOn(place.slice(5));
-        if (why) return json({ ok: false, error: why });
-      }
-      // fork #730 slice 4: a repo's Base branch, checked there first as the window's (here or on origin)
-      if (body.key === "base" && place.startsWith("repo:") && typeof body.value === "string" && body.value.trim()) {
-        const want = body.value.trim();
-        const { machine: bm, folder: bf } = HCORE.repoOf(place.slice(5));
-        const there = SC.branchShape(want) && (await Promise.all([`refs/heads/${want}`, `refs/remotes/origin/${want}`].map((ref) =>
-          exec(hub, ["git", "-C", bf, "show-ref", "--verify", "--quiet", ref], bm ?? null).catch(() => null)))).some((r) => r?.code === 0);
-        if (!there) return json({ ok: false, error: SC.BASE.missing(want) });
-      }
-      setConfig(place, body.key, body.value ?? null, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder: sp.folder ?? null, repo: spaceRepo(sp) } : null);
-      note("settings.changed", { key: body.key, space: place === "all" ? undefined : place });
+      const r = await setAsk(body, runTask, configWrite);
       model.rebuild();
-      if (body.key === "plugin.triage") void triageView.read(); // on: read now; off: its view and cards gone
-      // Settings › Triage (fork #235): a repo's level saved, its schedule follows (made when missing, paused at Off)
-      if (body.key === "triage.level" && place.startsWith("repo:")) {
-        const folder = place.slice(5);
-        const done = await followLevel(folder);
-        await triageView.read();
-        if (!done.ok) return json({ ok: false, error: done.error });
-      }
-      return json({ ok: true });
+      const asked = typeof body.ask === "string" ? askWhere(body.ask) : null;
+      if (asked?.machine && r.ok) await Promise.race([model.reread(asked.machine), Bun.sleep(4000)]);
+      return json(r);
     } catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   // Triage's own calls (fork #235): a yes card's Yes or No, kept here only (service/triage.ts answerCard), and Make it

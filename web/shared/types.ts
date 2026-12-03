@@ -1596,6 +1596,27 @@ export interface PersonAsk {
    *  retried (`retrying`, never said as the Assistant stopped), or kept until one runs
    *  there again. Not counted: nothing is the person's to do */
   sent?: { at: number; text: string; waiting?: true; retrying?: true }
+  /** #928: a setting request: it asks the developer to change one project setting (alert --ask --setting). Only the
+   *  developer settles it (Needs' row 1, source override); it closes when they answer or the setting moves */
+  setting?: SettingAsk
+}
+
+/** #928: the project setting a request names, as its Settings row says it */
+export interface SettingAsk {
+  /** its declared key, "tasks.review_rounds" */
+  key: string
+  /** its Settings row's label, "Review rounds" */
+  label: string
+  /** the value its Assistant recommends, and the project's value when asked (its value now while the request is open), as the settings file keeps them */
+  value: string | number | boolean
+  was: string | number | boolean
+  /** each as its Settings row says it, "2" and "1" */
+  valueWords: string
+  wasWords: string
+  /** the project: its folder's last part */
+  project: string
+  /** its key in Config.repos (the settings file's repos): its folder here, "<machine>:<folder>" on another machine */
+  repo: string
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy

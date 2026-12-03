@@ -14,13 +14,20 @@ import { ActBtn, ActError, Btn, useCardActs } from '@client/ui.tsx'
 import { press, waiting } from '@client/pending.ts'
 import { tierLabel } from '@shared/needs-words.ts'
 import { askKey, askRev, asksSent, asksShown } from '@shared/person-asks.ts'
-import type { PersonAsk, Snapshot } from '@shared/types.ts'
+import type { PersonAsk, SettingAsk, Snapshot } from '@shared/types.ts'
 import './open-asks.css'
 
 /** the action a card's answer sends: a choice or your own words, bound to the card's revision: a question asked again
  *  since is refused, to be read again */
 export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>, answer: { text: string }): { type: 'person-ask'; ask: string; rev: number; text: string } =>
   ({ type: 'person-ask', ask: a.id, rev: askRev(a), text: answer.text })
+
+/** #928: a setting request's Set or Keep: one action, bound to the card's revision. For Set the service checks the
+ *  saved request is still open as it showed and the setting still at its value now, then writes it through Settings'
+ *  own write and answers; Keep only answers (service/person-asks.ts setAsk, which words both answers): a withdrawn,
+ *  re-asked or overtaken card changes nothing */
+export const setIt = (a: PersonAsk & { setting: SettingAsk }, keep = false) => (): Promise<string | null> =>
+  attempt({ type: 'setting-ask', ask: a.id, rev: askRev(a), ...(keep ? { keep } : {}) })
 
 export function PersonAskCard({ a }: { a: PersonAsk }) {
   // a re-ask with new words is a new state of the same card: a press on the old one settles
@@ -30,13 +37,30 @@ export function PersonAskCard({ a }: { a: PersonAsk }) {
   const id = `pa-${a.id.replace(/[^\w-]/g, '-')}`
   const say = (text: string) => () => attempt(answerOf(a, { text }))
   const choices = a.choices ?? []
+  const s = a.setting
   return (
     <section className="card pa-card" data-card={askKey(a)} data-ask="" aria-labelledby={`${id}-q`} aria-describedby={a.why ? `${id}-why` : undefined}>
       <span className="t" id={`${id}-q`}>{tierLabel('person', a.q)}</span>
       {a.why && <span id={`${id}-why`} className="pa-why">{a.why}</span>}
+      {/* #928: the setting a request names, its value now and the one its Assistant recommends, in its row's words */}
+      {s && (
+        <div className="pa-set">
+          <span className="pa-set-name">{s.label} <span className="pa-set-where">in {s.project}</span></span>
+          <dl>
+            <div><dt>Now</dt><dd>{s.wasWords}</dd></div>
+            <div className="pa-set-rec"><dt>Recommended</dt><dd>{s.valueWords}</dd></div>
+          </dl>
+        </div>
+      )}
       {other === null ? (
         <>
           <div className="chips">
+            {s && (
+              <>
+                <ActBtn acts={acts} id="set" chip className="pa-rec" busy="Setting…" run={setIt({ ...a, setting: s })}>{`Set to ${s.valueWords}`}</ActBtn>
+                <ActBtn acts={acts} id="keep" chip busy="Sending…" run={setIt({ ...a, setting: s }, true)}>{`Keep ${s.wasWords}`}</ActBtn>
+              </>
+            )}
             {choices.map((c, i) => (
               <ActBtn key={c} acts={acts} id={`c${i}`} chip className={i === 0 && choices.length > 1 ? 'pa-rec' : undefined} busy="Sending…" run={say(c)}
                 aria-label={i === 0 && choices.length > 1 ? `${c}, recommended` : undefined}>
@@ -44,7 +68,7 @@ export function PersonAskCard({ a }: { a: PersonAsk }) {
                 <span>{c}{i === 0 && choices.length > 1 && <span className="pa-tag" aria-hidden="true">Recommended</span>}</span>
               </ActBtn>
             ))}
-            <button type="button" className="chip" disabled={busy} onClick={() => setOther('')}>{choices.length ? 'Other…' : 'Answer'}</button>
+            <button type="button" className="chip" disabled={busy} onClick={() => setOther('')}>{choices.length || s ? 'Other…' : 'Answer'}</button>
           </div>
         </>
       ) : (

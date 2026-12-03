@@ -87,6 +87,7 @@ class World:
         self.person = {}   # its asked.person (Needs' needsYou), {task id: [{id, source, hold, why}]}
         self.up = None     # a wait its Assistant handed up: (ask id, what), on the task's raw record for the projection
         self.alerts = []   # the service's alerts (service/push.ts), as the snapshot carries them
+        self.setting_asks = []   # #928: the Assistants' setting requests (alert --ask --setting), as snapshot.personAsks
         self.looks = {}    # the ask module's answer per ask id (ask_wait.look, what `wait-for <id>` prints)
         self.look_fails = lambda ask_id: False   # whether `wait-for <id>` gives nothing at all right now
         self.commits = []  # the task branch's commits past the start, oldest first: [{sha, at (author time, s), text}]
@@ -174,7 +175,7 @@ class World:
             tasks.append(t)
         return {"host": "mac", "machines": [{"machine": "mac", "name": "mac", "here": True, "status": "on"}],
                 "places": [{"id": "sp1", "name": "sp1", "chat": "sp1/assistant", "machine": "mac", "shepherdr": "running"}],
-                "tasks": tasks, "needs": needs, "alerts": list(self.alerts)}
+                "tasks": tasks, "needs": needs, "alerts": list(self.alerts), "personAsks": [dict(a) for a in self.setting_asks]}
 
     def write_raw(self):
         with open(os.path.join(self.tmp, "store", "x-" + os.path.basename(self.clone) + ".json"), "w") as f:
@@ -244,6 +245,12 @@ class World:
         ask_id, what = self.up
         return {"E-1": [{"id": f"wait:{ask_id}", "source": "hand-up", "task": "E-1", "why": what}]}
 
+    def asked_settings(self):
+        """The projection's asked.settings, in memory: each setting request is the developer's (#928). TheProjection
+        checks it against the real projection."""
+        return [{"id": f"ask:{a['id']}", "key": a["setting"]["key"], "value": a["setting"]["value"], "was": a["setting"]["was"],
+                 "project": a["setting"]["project"], "why": a["q"]} for a in self.setting_asks]
+
     def snapshot(self):
         """The snapshot the run reads: the in-memory projection of its hand-up and alerts, plus the Accept and the other
         needs some setups' tests give."""
@@ -252,7 +259,8 @@ class World:
         return {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
                 "config": {"repos": [{"key": self.clone, "folder": self.clone, "machine": None,
                                       "applies": [dict(a) for a in self.applies]}]},
-                "asked": {"accept": dict(self.accept) if self.task else {}, "person": person}}
+                "asked": {"accept": dict(self.accept) if self.task else {}, "person": person,
+                          **({"settings": self.asked_settings()} if self.setting_asks else {})}}
 
     def action_types(self):
         return [b.get("type") for m, p, b in self.api if p == "/api/action"]
@@ -1313,8 +1321,32 @@ class SettingsChangedByTalking(unittest.TestCase):
                                                    "notify": False}]))
         o, r = w.play()
         self.assertEqual(verdict(o), "UNPROVEN")
-        self.assertIn("Needs can't show it", o.result[1])
+        self.assertIn("Needs gave the developer no request", o.result[1])
         self.assertEqual(r.snapshot()["asked"]["person"], {})
+
+    @staticmethod
+    def request(value=2, was=1):
+        return {"id": "r9", "q": "Two review rounds for this project?", "place": "sp1", "at": T_NOW - 10_000,
+                "setting": {"key": "tasks.review_rounds", "label": "Review rounds", "value": value, "was": was,
+                            "valueWords": str(value), "wasWords": str(was), "project": "e2e", "repo": "/x"}}
+
+    def test_a_request_needs_gives_the_developer_reaches_their_step(self):
+        """#928: the Assistant raises the step as a setting request: Needs gives it to the developer, so the run ends
+        there, neither a pass nor a failure."""
+        w = World("settings-by-talk")
+        w.at(60, lambda w: setattr(w, "setting_asks", [self.request()]))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S STEP")
+        self.assertIn("Review rounds stays 1 until the developer's own step", o.result[1])
+        self.assertEqual(o.setting["asked"]["value"], 2)
+        self.assertLess(w.clock.now - w.start, run.TALK_QUIET_S + 60, "it ends at the developer's step")
+
+    def test_a_request_for_another_value_fails(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: setattr(w, "setting_asks", [self.request(3)]))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("to 3, not 2", o.result[1])
 
 
     def test_a_starting_value_that_couldnt_be_read_proves_nothing(self):
@@ -1512,6 +1544,10 @@ class TheProjection(unittest.TestCase):
                            ((Q2, "Should plus accept strings?"), [alert])):
             w.up, w.alerts = up, alerts
             self.assertEqual(projected(w.raw_snapshot())["person"], w.asked_person(), (up, alerts))
+        # #928: a setting request is the developer's, under asked.settings, never a task's
+        w.setting_asks = [SettingsChangedByTalking.request()]
+        got = projected(w.raw_snapshot())
+        self.assertEqual((got["person"], got["settings"]), (w.asked_person(), w.asked_settings()))
 
 
 if __name__ == "__main__":

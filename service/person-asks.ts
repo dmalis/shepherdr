@@ -3,18 +3,20 @@
 // the model reads its schedules, into the snapshot's personAsks (web/shared/person-asks.ts shows them under Needs you).
 // Its answer goes back by the person-ask action (service/actions.ts), which runs shepherdr-task ask-answer where the
 // list lives.
-import type { PersonAsk } from "../web/shared/types.ts";
+import { declaredRow, valueWords } from "../web/shared/settings-schema.ts";
+import type { PersonAsk, SettingAsk } from "../web/shared/types.ts";
 import * as T from "../core/toasts.js";
 import { notifies } from "../web/shared/alerts.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import type { Action } from "../web/shared/attention.ts";
+import { settingAct, settingAnswer } from "../web/shared/person-asks.ts";
 
 const MAX_CHOICES = 4;
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const ms = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 
-/** where an ask's answer is sent: its list's folder and machine, and its own id there */
-export interface AskWhere { folder: string; machine: string | null; ask: string }
+/** where an ask's answer is sent: its list's folder and machine, and its own id there; a setting request's setting (#928) */
+export interface AskWhere { folder: string; machine: string | null; ask: string; setting?: SettingAsk }
 
 /** each list's open asks, as the snapshot's (another machine's id and place carry its name), and where each one's
  *  answer goes, by its id */
@@ -36,13 +38,32 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
         ...(str(x.why) ? { why: str(x.why) } : {}),
         ...(choices.length ? { choices } : {}),
         ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
+        // #928: a setting request, its setting in its Settings row's words (one shepherdr-task doesn't ask for stays a plain question)
+        ...((s) => (s ? { setting: s } : {}))(x.setting ? settingAskOf(x.setting, folder, machine) : undefined),
         ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000),
           ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}),
           ...(ms(x.answered.retrying) ? { retrying: true as const } : {}) } } : {}) });
-      where.set(id, { folder, machine, ask: own });
+      const setting = asks[asks.length - 1]!.setting;
+      where.set(id, { folder, machine, ask: own, ...(setting ? { setting } : {}) });
     }
   }
   return { asks: asks.sort((a, b) => a.at - b.at), where };
+}
+
+// #928: a setting request's setting, in its Settings row's words (the declaration's adapter, settings-schema.ts). These are the keys
+// shepherdr-task asks for (person_ask.py SETTABLE): the ones Settings' own write sets (the card's Set).
+export const SETTABLE = ["tasks.review_rounds", "tasks.must_fix", "tasks.merge", "tasks.decides", "tasks.proof", "tasks.review_not_green", "tasks.ban_risk"] as const;
+
+const scalar = (v: unknown): v is string | number | boolean => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
+
+/** a list's saved `setting` as the snapshot's, or undefined when it isn't one shepherdr-task asks for (kept as a plain
+ *  question then: nothing that needs the developer is dropped) */
+export function settingAskOf(raw: unknown, folder: string, machine: string | null): SettingAsk | undefined {
+  const s = raw && typeof raw === "object" ? raw as Record<string, unknown> : null;
+  const row = s ? declaredRow(s.key) : undefined;
+  if (!s || !row || !(SETTABLE as readonly string[]).includes(row.key) || !scalar(s.value) || !scalar(s.was)) return undefined;
+  return { key: row.key, label: row.label, value: s.value, was: s.was, valueWords: valueWords(row.key, s.value), wasWords: valueWords(row.key, s.was),
+    project: folder.replace(/\/+$/, "").split("/").pop() || folder, repo: machine ? `${machine}:${folder}` : folder };
 }
 
 /** where each open ask's answer goes, as last read (the model's build sets it, the person-ask action reads it) */
@@ -98,4 +119,31 @@ export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: 
   try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
   if (r.code !== 0 || out?.error) return { ok: false, error: String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") };
   return { ok: true };
+}
+
+type Write = (a: ReturnType<typeof settingAct>) => Promise<{ ok: true } | { ok: false; error: string }>;
+const outOf = (r: { code: number; stdout: string; stderr: string }) => {
+  let out: any = null;
+  try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
+  return r.code !== 0 || out?.error ? String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") : null;
+};
+
+/** #928: a setting request's Set or Keep (b.keep), the developer's own. Keep is only its answer, in the same words.
+ *  Set is the developer's own. Nothing is written unless its saved request, read where its list
+ *  lives, is still open at the revision the card showed and the setting is still at the value it was asked over
+ *  (shepherdr-task ask-answer --check): a withdrawn, re-asked or overtaken card changes no setting. Then Settings' own
+ *  write (the config action Settings › Tasks sends), then the answer; a write refused answers nothing. */
+export async function setAsk(b: any, run: Run, write: Write): Promise<{ ok: true } | { ok: false; error: string }> {
+  const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
+  const w = id ? askWhere(id) : null;
+  if (!w) return { ok: false, error: "That question isn't open any more." };
+  if (!w.setting) return { ok: false, error: "That question doesn't ask for a setting: answer it in words." };
+  if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
+  if (b.keep === true) return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(w.setting, false) }, run);
+  const refused = outOf(await run(["ask-answer", w.ask, "--rev", String(b.rev), "--check"], w.folder, w.machine));
+  if (refused) return { ok: false, error: refused };
+  const wrote = await write(settingAct(w.setting));
+  if (!wrote.ok) return wrote;
+  // the setting is set: an answer lost here is settled all the same by the setting's move (person_ask.moved_pass)
+  return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(w.setting, true) }, run);
 }

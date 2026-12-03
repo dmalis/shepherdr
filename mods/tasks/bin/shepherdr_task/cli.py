@@ -626,6 +626,11 @@ def main():
     c.add_argument("--ask", nargs="?", const="", metavar="ID",
                    help="Assistant: ask the person your own question as a card under Needs you; returns at once, their answer "
                         "comes as a <shepherdr-news event=\"answer\"> line. With its id: ask that one again (same card)")
+    # #928 (person_ask.py): the card asks the developer to change one project setting, showing its value now
+    c.add_argument("--setting", metavar="KEY=VALUE",
+                   help="with --ask: a project setting only the developer changes and the value you recommend "
+                        "(review_rounds=2, must_fix=blocker, merge=checks, decides, proof, review_not_green, ban_risk); "
+                        "its card shows the value now and closes when they answer or the setting changes")
     c = cmd("ask-answer", cmd_ask_answer, "the person: answer an Assistant's question card (alert --ask): ask-answer <id> "
             "\"<the answer>\" (a Ready task's Accept stays on its own card). Never from an agent's terminal", id=False)
     c.add_argument("ask_id", help="the question's id")
@@ -634,6 +639,10 @@ def main():
                    help="the answer as one option (--text=<words>: words that start with - are never read as a flag)")
     c.add_argument("--rev", type=int, help="the card's revision as it showed (asked again at, else asked at): a "
                                           "question asked again since is refused, to be read again")
+    # #928: a setting request's Set, before the service writes the setting through Settings: nothing answered or written
+    c.add_argument("--check", action="store_true",
+                   help="only check the card can still be answered as it showed (open, --rev) and, for a setting request, "
+                        "that the setting is still at the value it was asked over; answers nothing")
     # Stalls 2d (docs/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")

@@ -123,7 +123,7 @@ export interface NeedRecord {
 const CLOSES: Record<Source, string> = {
   prompt: 'the prompt leaves the screen', hands: 'the step is done', ask: 'the question is answered or withdrawn',
   wait: "the wait's generation moves on", 'hand-up': 'the Assistant takes it back or it is answered', review: 'the reviewer runs again or is waived',
-  hold: 'the task leaves the hold', override: 'the setting is set, or its task is done', alert: 'its alert ends',
+  hold: 'the task leaves the hold', override: 'the setting is set or answered, or its task is done', alert: 'its alert ends',
   triage: 'the card is answered or its text changes', schedule: "the person's Resume clears its provider stop (a Run now starts one run and leaves the stop)", machine: 'the machine is back',
   chat: 'the Assistant runs again and waits on nothing', message: 'the message is delivered', stall: 'the agent moves again',
 }
@@ -201,6 +201,8 @@ function factsOf(a: Action & { kind: Exclude<Action['kind'], 'review'> }, t: Tas
       // Triage holds a card only when its setting leaves the yes to the person
       return { source: 'triage', decision: true, decides: 'person' }
     case 'ask':
+      // #928: its request for a project setting only the developer changes: one of their four (row 1), theirs to settle
+      if (a.personAsk?.setting) return { source: 'override' }
       // the Assistant's own question card: the Assistant handing it to the person
       return { source: 'ask', up: 'asked' }
   }

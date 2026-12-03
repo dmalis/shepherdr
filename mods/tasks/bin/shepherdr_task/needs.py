@@ -107,6 +107,9 @@ def cmd_alert(args):
     if getattr(args, "ask", None) is not None:
         from .person_ask import cmd_ask_person  # dmalis/shepherdr#756: the Assistant's own question card
         return cmd_ask_person(args)
+    if getattr(args, "setting", None):
+        raise Fail("--setting asks the developer to change a project setting on your own question card: add --ask. "
+                   "Nothing was sent.")
     if getattr(args, "clear", None) is not None:
         return clear_alert(args)
     refs = [str(r).strip() for r in (args.task or []) if str(r or "").strip()]

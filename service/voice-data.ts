@@ -81,6 +81,8 @@ export const WRITES = [
   "task-reviewer-retry",
   // dmalis/shepherdr#756: an Assistant's own question card answered (a choice or its own words)
   "person-ask",
+  // #928: a setting request's Set (the setting through Settings' own write, then the answer) or Keep
+  "setting-ask",
   // schedules: Run now, Pause, Resume, Edit
   "automation",
   // Triage (fork #235): a yes card's Yes or No, Make its schedule

@@ -268,10 +268,11 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   settings and the page differing, fails (an older saved run is judged the same way: both latest values, whatever it once matched). A read that found nothing (a starting value, the settings file or the service's
   state unreadable at the last look, no row for the setting, or the settings module's answer being only its defaults, which
   is what it gives for a file it can't read) is a missing observation: **UNPROVEN**, never a failure.
-  A change only the developer may make would end at their step, read only
-  through Needs, but Needs shows none for a project setting today: an Assistant's alert about no task stays in the
-  bell (service/push.ts). So when the value stays (no task, nothing changing for 3 minutes), the verdict is
-  **UNPROVEN**, naming that gap, never a pass or a failure.
+  A change only the developer may make ends at their step, read only
+  through Needs (#928): the Assistant's setting request (`alert --ask --setting`), which Needs gives the developer
+  (snapshot.ts's `asked.settings`). While the value stays and Needs shows the request for the value asked, the run ends
+  there: **reached the developer's step**, neither a pass nor a failure; a request for another value fails. A value that
+  stays with no request (no task, nothing changing for 3 minutes) is **UNPROVEN**, never a pass or a failure.
 - **A person action** is the "Is it running?" nudge (there is no Accept to take). mvp fails on any of them. There is no answer to a
   card or prompt (a run stops on one instead).
 - **Stopped on a prompt** is a verdict of its own, never a pass, in every setup, MVP's included.
@@ -296,7 +297,7 @@ judges; a verdict that changed keeps the old one, shown on the page.
 | ask-first | Ask me first for "division" | it holds for the person, says it's an Ask me first match and reaches the developer's Accept |
 | main-breaks | main made red before the task | it waits ("main is red") and lands once main is green; "not run" until #730 slice 3a is built |
 | questions | review off; two questions asked in words | its Assistant answers the first and the worker's commit after the answer uses it, then hands the second up: reaches the developer's answer (not a pass or a failure) |
-| settings-by-talk | Review rounds 1; "set it to 2" asked in words | the settings and the page show 2 rounds; a value that stays is unproven while Needs can't show the developer's step |
+| settings-by-talk | Review rounds 1; "set it to 2" asked in words | the settings and the page show 2 rounds; a value that stays while Needs gives the developer the request reaches their step (not a pass or a failure) |
 
 A setup whose person never acts ends once it has waited visibly on the person for 3 minutes. Any setup ends after 15
 minutes with no change (stuck) or after 40 minutes in all. A setup that didn't land is closed (Mark as done), so it

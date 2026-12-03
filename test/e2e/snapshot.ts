@@ -8,8 +8,10 @@
 //   person: {<task id>: [{id, source, hold, task, why}]} for each task with a need that is the person's (Needs' needsYou):
 //           whose a wait is, and why, is the Needs module's answer. Its id names the need: a handed-up question is
 //           wait:<its wait's id>, which for a worker's typed ask is the ask's own id (U2)
-//           An Assistant's alert about no task (a project setting's step, U6) is no need here: it stays in the bell
-//           (service/push.ts), so U6 can't read such a step through Needs today and reports it UNPROVEN
+//           An Assistant's plain alert about no task is no need here: it stays in the bell (service/push.ts)
+//   settings: [{id, key, value, was, project, why}] each request for a project setting Needs gives the developer (an
+//           override need with no task: an Assistant's alert --ask --setting, #928): U6 reads the developer's step here.
+//           Left out when there is none
 //   accept: {<task id>: {holds, does}} for each task whose Ready card waits on the developer's Accept (Needs' acceptOf):
 //           the holds that are theirs, and what the Accept does (merge, close or done: ready-words.ts)
 import { readFileSync } from "node:fs";
@@ -19,6 +21,15 @@ type Mine = { id: string; source: string; hold?: string; task?: string; why: str
 const mineOf = (needs: ReturnType<typeof needsYou>): Mine[] =>
   needs.map((n) => ({ id: n.id, source: n.source, ...(n.hold ? { hold: n.hold } : {}), ...(n.task ? { task: n.task } : {}), why: n.why }));
 
+/** the setting requests Needs gives the developer: each an override need of theirs with no task, with its setting */
+function settingsAsked(snapshot: any, now: number) {
+  const asks = new Map<string, any>((snapshot?.personAsks ?? []).map((a: any) => [`ask:${a?.id}`, a]))
+  return needsYou(snapshot, {}, now).filter((n) => n.source === 'override' && !n.task).flatMap((n) => {
+    const s = asks.get(n.id)?.setting
+    return s ? [{ id: n.id, key: s.key, value: s.value, was: s.was, project: s.project, why: n.why }] : []
+  })
+}
+
 export function asked(snapshot: any, now = Date.now()) {
   const accept: Record<string, { holds: string[]; does: string }> = {};
   const person: Record<string, Mine[]> = {};
@@ -27,7 +38,8 @@ export function asked(snapshot: any, now = Date.now()) {
     if (a) accept[t.id] = { holds: a.needs.map((n) => n.hold ?? n.source), does: a.does };
     if (mine.length) person[t.id] = mineOf(mine);
   }
-  return { person, accept };
+  const settings = settingsAsked(snapshot, now)
+  return { person, accept, ...(settings.length ? { settings } : {}) };
 }
 
 if (import.meta.main && process.argv[2] === "--asked") {
