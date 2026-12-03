@@ -1582,15 +1582,22 @@ def set_hooks(r, rec, add):
         hooks = d.setdefault("hooks", {})
         mine = {e["hooks"][0]["command"] for _, e in entries}
 
-        def goes(group, event):
-            cmds = [h.get("command") or "" for h in (group.get("hooks") or []) if isinstance(h, dict)] if isinstance(group, dict) else []
-            return any(OLD_HOOK.fullmatch(c) or (add is False and c in mine) or (event, c) in retired.get(f, ()) for c in cmds)
+        def goes(h, event):
+            c = h.get("command") or "" if isinstance(h, dict) else ""
+            return bool(OLD_HOOK.fullmatch(c) or (add is False and c in mine) or (event, c) in retired.get(f, ()))
         changed = added = False
         for event, lst in list(hooks.items()):
             if not isinstance(lst, list):
                 continue
-            keep = [g for g in lst if not goes(g, event)]
-            if len(keep) != len(lst):
+            keep = []
+            for g in lst:
+                hs = g.get("hooks") if isinstance(g, dict) else None
+                left = [h for h in hs if not goes(h, event)] if isinstance(hs, list) else hs
+                if left == hs:
+                    keep.append(g)
+                elif left:  # only our commands come out: the developer's beside them keep their group and matcher
+                    keep.append({**g, "hooks": left})
+            if keep != lst:
                 hooks[event], changed = keep, True
             if not keep:
                 del hooks[event]
