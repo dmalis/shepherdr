@@ -74,7 +74,8 @@ def cmd_stop(args):
         live = workers(s, t)
         # layer 8 (#832): Stop on a Ready task withdraws a merge on its way, here and in GitHub's queue
         from .landing import withdraw
-        withdrawn = withdraw(t) if t["state"] == "ready" else None
+        from .store import TaskState
+        withdrawn = withdraw(t) if t["state"] == TaskState.READY else None
         if withdrawn:
             s.dirty = True
         if not live and withdrawn:
