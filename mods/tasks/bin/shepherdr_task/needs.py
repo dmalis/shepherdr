@@ -189,12 +189,10 @@ def cmd_alert(args):
 def clear_refusal(rest):
     """An agent's `alert --clear <id>` of a held command's row (prompt:…, a machine's prefix allowed): may_settle's
     words, else None. Read from the id alone, for a clear that goes where the row can't be read first."""
-    from .needs_rule import may_settle, refusal_words
-    from .protocol_gen import Need, Position
+    from .protocol_gen import Need
+    from .settlement import clear_refused
     ids = [rest[i + 1] for i, a in enumerate(rest[:-1]) if a == "--clear"] + [a[8:] for a in rest if a.startswith("--clear=")]
-    if any(i.rpartition("/")[2].startswith(f"{Need.PROMPT}:") for i in ids):
-        return refusal_words(may_settle({"source": Need.PROMPT}, {"position": Position.STAFF}, {}))
-    return None
+    return clear_refused({"source": Need.PROMPT}, True) if any(i.rpartition("/")[2].startswith(f"{Need.PROMPT}:") for i in ids) else None
 
 
 def clear_alert(args):
@@ -210,9 +208,8 @@ def clear_alert(args):
     if was and was.get("source") == Need.PROMPT:
         # layer 11b: a command the guard held is the developer's alone to settle (Needs' may_settle, row 1)
         from .feedback_page import in_agent_terminal
-        from .needs_rule import may_settle, refusal_words
-        from .protocol_gen import Position
-        no = refusal_words(may_settle(was, {"position": Position.STAFF if in_agent_terminal() else Position.DEVELOPER}, {}))
+        from .settlement import clear_refused
+        no = clear_refused(was, in_agent_terminal())
         if no:
             raise Fail(f"{no} Nothing was cleared.")
     row = need_rows.clear_need(rid, "cleared")
