@@ -109,6 +109,19 @@ class WhoMaySettle(Base):
         c = self.answer(task(person=True), by_person=True)
         self.assertEqual(c["closed"]["by"], "developer")
 
+    def test_a_review_decision_reads_who_decides_as_it_stands_now(self):
+        """The review round's blocker: a review decision asked of the Assistant, then Who decides saved as the
+        developer: the Assistant's answer is refused from then."""
+        t = task()
+        t["ask"]["review"] = "none"
+        self.settings({"decides": "person", "review_not_green": "decides"})
+        with self.assertRaises(Fail) as e:
+            self.answer(t)
+        self.assertEqual(str(e.exception), "Only the developer may settle this: Who decides leaves it to them. "
+                                           "Nothing was answered.")
+        self.settings({"decides": "assistant", "review_not_green": "decides"})
+        self.assertEqual(self.answer(t)["state"], "closed")
+
     def test_handed_up_it_is_still_the_assistants_to_settle(self):
         self.assertEqual(self.answer(task(up=True))["state"], "closed")
 
@@ -146,6 +159,25 @@ class AtThatMoment(Base):
         self.assertEqual(self.answer(task(person=True))["state"], "closed")
 
 
+    def test_a_save_whose_copy_didnt_commit_is_never_read_as_the_old_value(self):
+        """The review round's blocker: the file saved Ask me, its copy's commit failed (NotConfirmed), and a settle
+        that passed ready() before it must not read the older copy: refused inside its own transaction, then caught
+        up, so the next answer reads Ask me."""
+        self.settings({"decides": "assistant", "review_not_green": "decides"})
+        self.store.commit_fault = True
+        with self.assertRaises(authority.NotConfirmed):
+            self.settings({"decides": "assistant", "review_not_green": "ask"})
+        self.store.commit_fault = False
+        with mock.patch.object(authority, "ready", lambda *a, **k: None):   # the save landed after ready() said yes
+            with self.assertRaises(Fail) as e:
+                self.answer(task(person=True))
+        self.assertEqual(str(e.exception), authority.BEING_APPLIED)
+        self.assertEqual(self.conv()["state"], "open")
+        with self.assertRaises(Fail) as e:
+            self.answer(task(person=True))
+        self.assertIn("theirs alone", str(e.exception))
+
+
 class Once(Base):
     def test_the_same_answer_again_is_the_first_result_and_another_is_told_what_won(self):
         first = self.answer(task())
@@ -173,7 +205,10 @@ class Migration(Base):
                 ("SHOP-9", task("SHOP-9", "w9", typed=False, kind="attention")),   # a conflict: nothing to answer
                 ("SHOP-10", {**task("SHOP-10", "w10"), "wait": {"id": "w10", "kind": "reply",
                                                                 "outcome": {"how": "moved-on", "at": 5}},
-                             "ask": {"id": "w10", "q": "Old", "at": 1, "outcome": {"how": "answered", "at": 4}}})]
+                             "ask": {"id": "w10", "q": "Old", "at": 1, "outcome": {"how": "answered", "at": 4}}}),
+                # answered, its worker yet to move on: no question left (the review round's follow-up)
+                ("SHOP-11", {**task("SHOP-11", "w11", typed=False),
+                             "wait": {"id": "w11", "kind": "reply", "why": "Go?", "first": 1, "answer": {"at": 3, "how": "answered"}}})]
 
     def test_every_open_wait_is_recorded_once_and_answerable_once(self):
         got = settlement.migrate(self.store, self.populated())
@@ -231,7 +266,7 @@ class TheAnswerCommand(unittest.TestCase):
         self.assertIn("never another space's", str(e.exception))
         self.assertEqual(self.w.got, [])
         self.assertIsNone(self.task(self.ref)["wait"].get("answer"), "today's record is untouched")
-        self.assertEqual(self.stored()["state"], "open")
+        self.assertIsNone(self.stored(), "nothing written in the store either")
 
     def test_the_landing_cards_answer_goes_through_settle_with_its_choice(self):
         import test_whole_words
@@ -242,6 +277,17 @@ class TheAnswerCommand(unittest.TestCase):
         self.me = {**OTHER}   # a stale card from another space's Assistant: what was saved stands
         with self.assertRaises(Fail):
             self.answer("Merge it", land="merge")
+
+    def test_a_refused_decision_closes_nothing_and_a_corrected_answer_goes(self):
+        """The review round's blocker: an invalid --follow-up (nothing to move) is refused by its own check, and the
+        conversation stays open, so the corrected answer is settled and reaches the worker."""
+        self.me = {**SHOP}
+        with self.assertRaises(Fail):
+            self.answer("Move it", follow_up="#12")
+        self.assertIsNone(self.stored(), "nothing closed, nothing written")
+        self.assertEqual(self.w.got, [])
+        self.assertIn("sent to its agent", self.answer("Add one round, findings 1 and 2 only."))
+        self.assertEqual(self.stored()["closed"]["answer"]["words"], "Add one round, findings 1 and 2 only.")
 
     def test_switched_off_nothing_goes_through_the_store(self):
         authority.save({"everywhere": {"tasks": {"decides": "assistant"}}}, path=self.path)

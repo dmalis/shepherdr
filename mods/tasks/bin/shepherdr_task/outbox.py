@@ -84,6 +84,10 @@ class Refused(Fail):
         self.reason = reason
 
 
+class NotReady(Fail):
+    """settle's ready check refused inside its transaction (the authority copy behind the settings file): nothing kept."""
+
+
 class NotSaved(durable.NotSaved):
     """A write that didn't commit: nothing of it is kept."""
 
@@ -683,12 +687,13 @@ def _closing(book, opener, how, words, by, pick, parts, made):
     return out
 
 
-def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, storage=None):
+def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, ready=None, storage=None):
     """Closes the conversation id exactly once -> it, as messages_of shows it. how: How (answered, no-answer-needed,
     withdrawn, moved-on). by: the caller check's answer, never a field of the message. may_settle(conversation id,
     caller, copy) -> bool: Needs' answer (layer 10's rule, settlement.py), asked inside this transaction with copy, the
     authority keys' copy as committed now (authority_copy, on this write's connection: a revocation saved before it
-    holds, one saved after waits for this commit); every caller the contract lets, without it.
+    holds, one saved after waits for this commit); every caller the contract lets, without it. ready(copy) -> None, or
+    words: asked first in the same transaction; words raise NotReady and nothing is written.
     - The same closing again (one sender, pick, words and parts) returns the first result, however late; another is
       Refused (closed), naming what won and who gave it. Anything the contract refuses is Refused before a write.
     - One write: the closing message to everyone the conversation concerns (its asker; on a hand-up each covered
@@ -701,8 +706,11 @@ def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, sto
 
     def write(db):
         asked = None
+        copy = authority_copy(db=db) if may_settle or ready else None
+        no = ready(copy) if ready else None
+        if no:
+            raise NotReady(no)
         if may_settle:
-            copy = authority_copy(db=db)
             asked = lambda conversation, caller: may_settle(conversation, caller, copy)   # noqa: E731
         book, fam, closer = _book(db, [id], asked)
         if id not in fam or id not in book.convs:

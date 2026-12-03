@@ -266,12 +266,19 @@ layer's switch, `settlement` (off): **off, every answer path is as before** (`Th
 
 - **Where every answer goes in:** `shepherdr-task answer` is the one command every answer reaches today: the page's
   cards and the landing card (`service/actions.ts`, `--land`), voice (its `answer` action, the same route), the
-  Assistant's own answers, `--follow-up`, `--review-more` and `--final-check`. With the switch on it calls
-  `settlement.answer` first, under its task list's lock, after today's checks that the wait is open and a reply (their
-  words stay) and before anything of today's is written: a refusal stops the answer there, nothing written. Today's
-  wait record is still written after it: it carries the answer to its worker until 10d moves the sends.
+  Assistant's own answers, `--follow-up`, `--review-more` and `--final-check`. With the switch on it asks
+  `settlement.check` after today's checks that the wait is open and a reply (their words stay), before the answer does
+  anything (its decision checked and kept, its words staged): a refusal stops it there, nothing written. Then
+  `settlement.answer` settles **last**, still in the list's lock, once every check of the decision passed, so an
+  answer refused by its own decision's check (a `--follow-up` with nothing to move) never closes the conversation
+  (the review round's first blocker). A settle refused there leaves today's record unsaved and its staged words
+  unsent (they go only once the list's save holds their token, answer_first). A settle that commits and a list save
+  that then fails: the worker's `wait-for` reads the store's answer (9b), and the same command again is settle's
+  first result and finishes it. Today's wait record carries the answer to its worker until 10d moves the sends.
 - **`answer(s, t, wait, how, words, labels, by_person)`:** `authority.ready()` first (a copy behind the file is
-  refused, `BEING_APPLIED`, and caught up for the next try); the wait recorded as its question if it isn't
+  refused, `BEING_APPLIED`, and caught up for the next try), and again inside settle's transaction (`settle`'s
+  `ready`, `authority.current`): a save whose copy didn't commit (`NotConfirmed`) after `ready()` said yes is never
+  read as the old value (the round's third blocker); the wait recorded as its question if it isn't
   (`record_wait`, the migration of one wait); then `outbox.settle`, whose `may_settle` is asked inside settle's
   transaction with the authority copy read on the same connection (`authority_copy(db=…)`), resolved for the task as
   `settings.settings_for` resolves the file, then the task's own value. So a switch changed while a wait is open holds
@@ -280,12 +287,15 @@ layer's switch, `settlement` (off): **off, every answer path is as before** (`Th
   Assistant by its terminal's labels, **its space from its labels, never from the task it answers** (8g: another
   space's Assistant is refused by id), staff and anything that can't be told apart refused. A refusal names who may
   settle it (`needs_rule.refusal_words`), also when the contract refuses the sender before `may_settle` is asked.
-- **The need's facts** (`need_of`): a hold When review isn't fully green keeps for the developer (the ask's
-  `person`, #730) is that hold (`review-not-green`), so it is the developer's only while the switch says Ask me; every
-  other reply wait (a typed ask, an inferred wait, a landing decision request, a review decision) is a `wait`, handed
-  up or not. No wait is marked a `decision` yet: today a worker asks its Assistant only what Who decides leaves to
-  it, so the Assistant answers every typed ask as today. **Turned down:** reading Who decides into each ask (row 3),
-  which would refuse the Assistant answers it gives today with no switch saying so.
+- **The need's facts** (`need_of`, one or two needs, each must let the caller): a review decision Herdr asked (the
+  ask's `review`: a round, a follow-up, Final check) is a `decision`, so Who decides reads it as it stands now (the
+  round's second blocker: Who decides saved as the developer while it was open); one kept for the developer when it
+  was asked (the ask's `person`, #730) is also the `review-not-green` hold, read as its switch stands now; every other
+  reply wait (a worker's typed ask, an inferred wait, a landing decision request) is a `wait`, handed up or not. A
+  worker's own ask is no decision here: today it asks its Assistant only what Who decides leaves to it. **Turned
+  down:** reading Who decides into every typed ask (row 3), which would refuse the Assistant answers it gives today
+  with no switch saying so; and a landing request as a decision (Merge, not Who decides, decides a landing:
+  `landing.py`'s own gates, as today).
 - **Once:** the same answer again is the first result (#731); another is refused naming what won ("already settled
   by …"). The answer command's own "answered already" check comes first and keeps its words.
 - **The 9b shadow** is not run with the switch on: settle decided.
@@ -302,7 +312,8 @@ an answer on the card itself is the developer's. Both readers, played from `may-
 `migrate()` (`shepherdr-task _settlement-migrate`, run when the switch is turned on) records every open reply wait of
 every task as its question, under its natural key (`question:<task>:<wait>`), in the very shape a typed ask records
 itself (`ask_outbox.question_of`, one shape, the same bytes), each once: run again, nothing new; a wait an ask
-recorded already is the same message. A wait it misses is recorded when it is answered.
+recorded already is the same message; a wait answered already, its worker yet to move on, is no question. A wait it
+misses is recorded when it is answered.
 
 ### The raw-compare rule for Need's words, in Needs' files
 
@@ -329,6 +340,8 @@ asker with the Assistant down: the closing is the store's, to the worker, pendin
 
 - **Part 2:** the tray, voice and Radar read `needsOf` (their shadows first), and the switch-on proof live (with 10b's
   synced revocation and the Stable peer's fence on two throwaway cores).
+- **From the review round, below the bar:** a question recorded before its task moved space still names the old
+  Assistant, so the new one is refused by the contract until 10d's reconciliation carries open questions with a move.
 - **10d:** the hand-up card recorded in the store with the sends, so `alert --settled` (the take-back) goes through
   settle too; today it closes the task lists' records only, after each covered question was answered through settle.
   A wait Shepherdr clears (`overrides.settle_stale`, a hold gone) closes its stored question by reconciliation.

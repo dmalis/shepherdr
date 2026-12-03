@@ -2284,8 +2284,9 @@ class SettlementGuard(unittest.TestCase):
                                sender="assistant:shop", payload=payload, storage=MemoryConversations())
 
     # Layer 10c: with settlement on, every answer goes through settle (settlement.answer), which asks may_settle. Today's
-    # wait record is written only after it: an answer's own write (wait_record.settle_answered) is made by the answer
-    # command, after settlement.answer, and by overrides.settle_stale, a clear (a hold gone), never a settle.
+    # wait record is saved only after it: an answer's own write (wait_record.settle_answered) is made by the answer
+    # command, after settlement.check and before its list is saved, settled last in its lock; and by
+    # overrides.settle_stale, a clear (a hold gone), never a settle.
     ANSWER_WRITES = {"asks.py": 1, "overrides.py": 1}
 
     def code(self, f):
@@ -2307,8 +2308,10 @@ class SettlementGuard(unittest.TestCase):
         self.assertEqual(writes, self.ANSWER_WRITES, "an answer's write to today's wait record has one path")
         cmd = self.code("asks.py")
         cmd = cmd[cmd.index("def cmd_answer("):]
-        self.assertLess(cmd.index("settlement.answer("), cmd.index("settle_answered("),
-                        "the answer command settles before it writes today's record")
+        self.assertLess(cmd.index("settlement.check("), cmd.index("settle_answered("),
+                        "the answer command asks whether it may settle before it does anything of today's")
+        self.assertLess(cmd.index("settlement.answer("), cmd.index("except Busy"),
+                        "and settles inside its list's lock, before today's record is saved")
 
 
 class MergeGateGuard(unittest.TestCase):

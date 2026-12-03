@@ -258,12 +258,14 @@ def cmd_answer(args):
                 if wait_record.answered(w):
                     raise Fail(f"That wait on {name} is answered already: nothing sent again.")
             if settling:
-                # layer 10c: settle decides first, asking may_settle on the store's copy of the authority keys; a
-                # refusal stops the answer here, before today's record (which carries it to its worker until 10d)
+                # layer 10c: whether the caller may settle it, from the store's copy as it stands, before the answer
+                # does anything (its decision kept, its words staged); settle decides again below, last
                 from .vision_hold import by_person
+                person = by_person(args)
+                settlement.check(s, t, args.wait, me, person)
                 said = ("Land: " + str(land) if land is not None else "Follow-up" if follow is not None else
                         "Review more" if more else f"Final check: {final}" if final is not None else "")
-                settlement.answer(s, t, args.wait, how, " ".join(x for x in (said, text) if x), me, by_person(args))
+                said = " ".join(x for x in (said, text) if x)
             notice, want = None, (None, None)
             # dmalis/shepherdr#617: the decision (a round's grant, or the cap's hand-up; Final check the person's) is
             # checked and kept before the wait is answered: a refusal leaves it open and answerable
@@ -320,6 +322,12 @@ def cmd_answer(args):
             s.dirty = True
             worker = None if crashed or line else worker_of(s, t)
             by = f"assistant:{t.get('space') or ''}" if me.get("shepherdr.role") == "coordinator" else "developer"
+            if settling:
+                # layer 10c: settle decides, last, once every check above passed: asking may_settle in its own
+                # transaction on the store's copy. A refusal leaves today's record unsaved and its staged words unsent
+                # (answer_first: they go only once this save holds their token); the same command again after a
+                # failed save of this list is settle's first result, and finishes it
+                settlement.answer(s, t, args.wait, how, said, me, person)
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
     from .answer_first import read_back

@@ -47,16 +47,25 @@ def caller_of(labels, by_person=False):
 
 
 def need_of(t, wait, space):
-    """The facts may_settle reads about task t's wait: a hold When review isn't fully green keeps for the developer
-    (#730: the ask's `person`) is that hold; any other reply wait is the Assistant's question (a worker's typed ask,
-    an inferred wait, a landing decision request, a review decision), handed up or not (moving up never changes who
-    may settle it)."""
+    """The facts may_settle reads about task t's wait -> one or two needs, each of which must let the caller: a review
+    decision Herdr asked (the ask's `review`: a round, a follow-up, Final check) is a decision, so Who decides reads it
+    as it stands now; a hold When review isn't fully green or Who decides kept for the developer when it was asked
+    (#730: the ask's `person`) is that hold too, read as its switch stands now; any other reply wait (a worker's typed
+    ask, an inferred wait, a landing decision request) is the Assistant's question, handed up or not (moving up never
+    changes who may settle it)."""
     a = t.get("ask") if isinstance(t.get("ask"), dict) and t["ask"].get("id") == wait else {}
-    if a.get("person"):
-        return {"source": "hold", "hold": "review-not-green", "space": space}
     w = t.get("wait") if isinstance(t.get("wait"), dict) and t["wait"].get("id") == wait else {}
-    up = w.get("up") if isinstance(w.get("up"), dict) and not w["up"].get("settled") else None
-    return {"source": "wait", **({"up": "asked"} if up else {}), "space": space}
+    up = {"up": "asked"} if isinstance(w.get("up"), dict) and not w["up"].get("settled") else {}
+    out = [{"source": "wait", **({"decision": True} if a.get("review") else {}), **up, "space": space}]
+    if a.get("person"):
+        out.append({"source": "hold", "hold": "review-not-green", "space": space})
+    return out
+
+
+def _judged(needs, caller, authority_now):
+    """may_settle for each need -> the first refusal, else the last answer (they all let the caller)."""
+    answers = [needs_rule.may_settle(n, caller, authority_now) for n in needs]
+    return next((x for x in answers if not x["may"]), answers[-1])
 
 
 def authority_for(copy, s, t):
@@ -87,37 +96,56 @@ def record_wait(ref, t, wait, space, storage=None):
     return mid
 
 
+def check(s, t, wait, labels, by_person=False, storage=None, path=None):
+    """Before an answer does anything (its decision checked and kept, its words staged), whether the caller may settle
+    t's wait as the store's copy stands now: Fail with who may, or BEING_APPLIED, and nothing is written. answer()
+    decides again inside settle's transaction: this only keeps a refused answer from starting its side effects."""
+    no = authority.ready(path, storage)
+    if no:
+        raise Fail(no)
+    copy = authority.copy(storage)
+    caller, _sender = caller_of(labels, by_person)
+    got = _judged(need_of(t, wait, space_of(t)), caller, authority_for(copy, s, t) if copy else {})
+    if not got["may"]:
+        raise Fail(f"{needs_rule.refusal_words(got)} Nothing was answered.")
+
+
 def answer(s, t, wait, how, words, labels, by_person=False, storage=None, path=None):
     """The answer to task t's wait through settle -> the conversation as the store keeps it. how: "answered" or
     "settled" (no answer needed). Fail with who may settle it when may_settle refuses; Fail with what won when it was
-    settled already with another answer; Fail BEING_APPLIED while the settings' copy is behind the file (caught up
-    for the next try). Nothing is written on a refusal."""
+    settled already with another answer; Fail BEING_APPLIED while the settings' copy is behind the file, checked inside
+    settle's transaction too (a save whose copy didn't commit), and caught up for the next try. Nothing is written on
+    a refusal. The same answer again is the first result, so a retry after a failed save of the task's own record
+    finishes it."""
+    path = path or authority.default_path()
     no = authority.ready(path, storage)
     if no:
         raise Fail(no)
     ref, space = s.ref(t), space_of(t)
     mid = record_wait(ref, t, wait, space, storage)
     caller, sender = caller_of(labels, by_person)
-    need = need_of(t, wait, space)
+    needs = need_of(t, wait, space)
     said = {}
 
     def may_settle(conversation, _sender, copy):
-        if copy is None:
-            raise outbox.Refused(outbox.Refusal.NOT_ALLOWED, authority.BEING_APPLIED)
         # a hand-up's card is the developer's; the question itself, its own facts (the rule's settle sources)
-        facts = need if conversation == mid else {"source": "hand-up", "space": space}
-        said[conversation] = needs_rule.may_settle(facts, caller, authority_for(copy, s, t))
+        facts = needs if conversation == mid else [{"source": "hand-up", "space": space}]
+        said[conversation] = _judged(facts, caller, authority_for(copy, s, t))
         return said[conversation]["may"]
     try:
         return outbox.settle(mid, outbox.How.NO_ANSWER_NEEDED if how == "settled" else outbox.How.ANSWERED,
-                             words or "", by=sender, may_settle=may_settle, storage=storage)
+                             words or "", by=sender, may_settle=may_settle, storage=storage,
+                             ready=lambda copy: None if authority.current(copy, path) else authority.BEING_APPLIED)
+    except outbox.NotReady:
+        authority.catch_up(path, storage)
+        raise Fail(authority.BEING_APPLIED) from None
     except outbox.Refused as e:
         refused = next((x for x in said.values() if not x["may"]), None)
         if refused is None and e.reason in (outbox.Refusal.NOT_ALLOWED, outbox.Refusal.WRONG_SENDER):
             # the contract refused the sender before may_settle was asked (staff, another space's Assistant): the
             # words still name who may settle it, from the copy as it stands (words only: settle decided)
             copy = authority.copy(storage)
-            refused = needs_rule.may_settle(need, caller, authority_for(copy, s, t) if copy else {})
+            refused = _judged(needs, caller, authority_for(copy, s, t) if copy else {})
         if refused and not refused["may"]:
             raise Fail(f"{needs_rule.refusal_words(refused)} Nothing was answered.") from None
         raise Fail(str(e)) from None
@@ -135,8 +163,8 @@ def migrate(storage=None, tasks=None):
     out = {"recorded": [], "had": []}
     for ref, t in tasks:
         for w in [x for x in (wait_record.open_wait(t), wait_record.open_ask(t)) if x]:
-            if w.get("kind", wait_record.REPLY) != wait_record.REPLY:   # an ask has no kind: a reply wait
-                continue   # a conflict, failing checks or a stop: no question to answer (shepherdr-task fix, resume)
+            if w.get("kind", wait_record.REPLY) != wait_record.REPLY or wait_record.answered(w) or w.get("outcome"):
+                continue   # an ask has no kind (a reply wait); answered already, its worker yet to move on: no question   # a conflict, failing checks or a stop: no question to answer (shepherdr-task fix, resume)
             mid = message_id(ref, w["id"])
             if mid in out["recorded"] + out["had"]:
                 continue

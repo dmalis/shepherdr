@@ -234,6 +234,13 @@ def ready(path=None, storage=None, repair=True):
     return BEING_APPLIED
 
 
+def current(c, path=None):
+    """Whether the copy c (as a settle read it, inside its own transaction) is the file's now: its revision and keys.
+    A save whose copy didn't commit (NotConfirmed) left the file newer: a settle must not read the older copy."""
+    d = _file(path or default_path())
+    return d is not None and c is not None and (c["revision"], c["settings"]) == _copy_of(d)
+
+
 def catch_up(path=None, storage=None):
     """Writes the copy from the file, under the store's lock then the file's, when they differ -> the copy's revision,
     or None when the file can't be read now."""
