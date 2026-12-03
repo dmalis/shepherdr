@@ -582,20 +582,21 @@ class Outcomes(World):
     def restarting(self, up_at):
         """Health on a fake clock and sleep, the service's page not there until `up_at` seconds (None: never) and then
         served; a str `page` is a wrong answer. -> (the clock, the sleep that moves it, the calls the page saw)."""
-        t, seen = [0.0], []
+        t, seen, up = [0.0], [], [up_at]
 
         def sleep(d):
             t[0] += d
 
         def page(site, timeout=5, **kw):
             seen.append(t[0])
-            if isinstance(up_at, str):
-                return up_at
-            return None if up_at is not None and t[0] >= up_at else install.Pending("the service didn't come up")
+            if isinstance(up[0], str):
+                return up[0]
+            return None if up[0] is not None and t[0] >= up[0] else install.Pending("the service didn't come up")
         for patch in (mock.patch.object(install, "clock", lambda: t[0]), mock.patch.object(install, "service_page", page),
                       mock.patch.dict(os.environ, {"FORK_SYNC_HEALTH_WAIT_S": "30"})):
             patch.start()
             self.addCleanup(patch.stop)
+        self.up = up
         return t, sleep, seen
 
     def test_a_slow_restart_passes_the_install(self):
@@ -621,6 +622,7 @@ class Outcomes(World):
         self.assertGreaterEqual(t[0], 30)
         self.assertLess(t[0], 33, "never past the deadline")
         self.assertEqual(self.calls("doctor"), [], "doctor never runs on an install another line failed")
+        self.up[0] = 0      # the baseline's service is up again
         self.assertEqual(self.rollback(sleep=sleep)["outcome"], "rolled-back")
 
     def test_a_real_failure_rolls_back_without_waiting(self):
