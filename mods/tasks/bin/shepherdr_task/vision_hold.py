@@ -33,7 +33,7 @@ import re
 from .base import git
 
 KEY, LABEL = "vision_changes", "Vision changes"
-DEFAULT = "accept"
+DEFAULT = "merge"   # #603: Prototype's, Shepherdr's default since 2026-12-03
 VALUES = {"accept": "accept", "wait": "accept", "ask": "accept", "hold": "accept", "wait for my accept": "accept",
           "merge": "merge", "any": "merge", "follow": "merge", "like any other change": "merge"}
 LINE = {"accept": "wait for the person's Accept: a pull request that changes {path} never merges on its own, whatever "

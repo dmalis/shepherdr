@@ -35,9 +35,9 @@ LABEL = "Rounds the Assistant may add"
 GUARDED = ("review", "review_rounds", "final_check", "merge", "decides", "review_not_green")   # #730: the last one too
 # the Settings block's label of each (settings.task_settings)
 FIELD_OF = {"Review": "review", "Review rounds": "review_rounds", "Final check": "final_check", "Merge": "merge",
-            "Who decides": "decides", "When review isn't fully green": "review_not_green", "Proof": "proof"}
+            "Approvals": "decides", "When review isn't fully green": "review_not_green", "Proof": "proof"}
 NAMES = {"review": "Review", "review_rounds": "Review rounds", "final_check": "Final check", "merge": "Merge",
-         "decides": "Who decides", "review_not_green": "When review isn't fully green", "proof": "Proof"}
+         "decides": "Approvals", "review_not_green": "When review isn't fully green", "proof": "Proof"}
 GUARDED_ON = GUARDED + ("proof",)   # 10b part 2: with the switch on, Proof is guarded too (authority.ASSISTANT_SETS)
 ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off",
         "Merge anyway": "land_merge"}   # dmalis/shepherdr#730: the `ask` card's (answer --land merge)

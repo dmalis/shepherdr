@@ -7,8 +7,10 @@ answers, and to keep its question tool for what only the person may decide (AGEN
 prompts, a provider's refusal, releases, anything upstream). The Assistant hears it in its settings note
 (assistant_settings.rows), so upstream's templates stay as they are."""
 
-KEY, LABEL = "decides", "Who decides"
-DEFAULT = "person"
+KEY, LABEL = "decides", "Approvals"
+# dmalis/shepherdr#603 (the developer, 2026-12-03): Approvals, Auto by default: the Assistant settles what it can
+DEFAULT = "assistant"
+OLD = "person"   # what a task started before this setting was told (its brief said the person's question tool)
 ASSISTANT = "assistant"   # the value that leaves a task's questions to its Assistant (landing.ask_again reads it)
 VALUES = {"person": "person", "me": "person", "the person": "person", "assistant": "assistant",
           "the assistant": "assistant", "shepherdr": "assistant"}
@@ -47,7 +49,7 @@ def decides(s, t, space=None, fresh=False):
     if not fresh and isinstance(kept, dict) and value_of(kept.get("value")):
         return value_of(kept["value"]), kept.get("by")
     if not fresh and t.get("agents"):
-        return DEFAULT, None  # started before this setting: its brief said the person's question tool, as before
+        return OLD, None  # started before this setting: its brief said the person's question tool, as before
     own = value_of((t.get("set") or {}).get(KEY))
     if own:
         return own, "task"
@@ -152,7 +154,7 @@ def repo_words(t):
 
 def not_new(changed, had):
     """settings_pass, the rows that changed: an Assistant told its settings before this row existed isn't sent it while
-    it says the default (as before); its label notes it. [] when nothing else changed."""
+    it says what it was doing before (the person: OLD); its label notes it. [] when nothing else changed."""
     if changed is None or had is None or KEY in had:
         return changed
-    return [r for r in changed if not (r.get("key") == KEY and r.get("value") == DEFAULT)]
+    return [r for r in changed if not (r.get("key") == KEY and r.get("value") == OLD)]

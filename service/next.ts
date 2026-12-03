@@ -299,7 +299,7 @@ export function guardTaken(on: boolean, machines: { name: string; guard?: { want
 
 export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead; guards?: Parameters<typeof guardTaken>[1] }): Config {
   const f = file();
-  const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "decides", proof: true, rounds: 0, mustFix: "major" };
+  const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "checks", proof: false, rounds: 0, mustFix: "major" };   // #603: Prototype's, Shepherdr's defaults
   const all = levelOf(f.everywhere, start).lv;
   const spaces: Config["spaces"] = {};
   // a space keeps only what is about itself (its Assistant: Chats); its tasks' settings are its repo's

@@ -385,8 +385,9 @@ BAN_ITEM = "anything that could get an agent or provider account banned (it read
 
 
 class BanRiskSwitch(Base):
-    """dmalis/shepherdr#730: Ban risk: Ask me (the default) holds a ban-risk flag for the person's Accept; My Assistant
-    decides sends it to the Assistant as its landing decision, the reviewer's ban-risk line first."""
+    """dmalis/shepherdr#730: Ban risk: Ask me holds a ban-risk flag for the person's Accept; My Assistant decides (Shepherdr's
+    default since Prototype's became its defaults, layer 17a) sends it to the Assistant as its landing decision, the
+    reviewer's ban-risk line first."""
 
     def decides(self, items=()):
         self.use("decides", items)
@@ -397,12 +398,20 @@ class BanRiskSwitch(Base):
         self.round(BAN)
         return self.ready()
 
-    def test_ask_me_is_the_default_and_holds_for_the_person(self):
-        self.assertEqual(landing.ban_risk(self.store, self.task), ("ask", None))
+    def test_my_assistant_decides_is_the_default(self):
         self.task.pop("brief_landing")
+        self.assertEqual(landing.ban_risk(self.store, self.task)[0], "decides", "Prototype's, Shepherdr's default")
+        landing.keep(self.store, self.task)
+        self.assertEqual(self.task["brief_landing"]["ban_risk"], "decides", "its brief keeps it")
+
+    def test_ask_me_holds_for_the_person(self):
+        self.settings({"merge": "checks", "ban_risk": "ask"})   # Ban risk: Ask me, set
+        self.task.pop("brief_landing")
+        self.assertEqual(landing.ban_risk(self.store, self.task)[0], "ask", "the setting")
         landing.keep(self.store, self.task)
         self.assertEqual(self.task["brief_landing"]["ban_risk"], "ask", "its brief keeps it")
         self.use("decides")
+        self.task["brief_landing"]["ban_risk"] = "ask"   # what its brief kept under Ask me
         a = self.round(BAN)
         self.assertIsNone(self.ready(), "no decision request: it hands in")
         self.assertNotIn("landing", self.task.get("ask") or {})
@@ -490,8 +499,9 @@ class BanRiskSwitch(Base):
 
     def test_the_settings_say_it_and_no_task_can_set_it_for_itself(self):
         from shepherdr_task import assistant_settings, settings
-        self.assertEqual(settings.DEFAULTS["tasks"][landing.BAN_KEY], "ask")
+        self.assertEqual(settings.DEFAULTS["tasks"][landing.BAN_KEY], "decides", "Prototype's, Shepherdr's default")
         # its brief's Settings block names it; Ask me first for says ban risk is the Assistant's while it decides
+        self.task["brief_landing"]["ban_risk"] = "ask"   # its brief kept Ask me
         rows = {r[0]: r for r in landing.lines(self.store, self.task)}
         self.assertEqual(rows[landing.BAN_LABEL][2], "ask")
         self.decides()
@@ -500,12 +510,14 @@ class BanRiskSwitch(Base):
         self.assertIn("ban risk as Ban risk says", rows[landing.ASK_FIRST_LABEL][1])
         # the Assistant's note: a row only while it decides (Ask me is in Ask me first for's words)
         keys = lambda cfg: {r[0]: r for r in assistant_settings.landing_rows(cfg)}
-        self.assertNotIn("ban_risk", keys({"tasks": {}}))
-        self.assertIn("and always ban risk", keys({"tasks": {"ask_first_for": ["billing"]}})["ask_first"][2])
+        self.assertNotIn("ban_risk", keys({"tasks": {"ban_risk": "ask"}}))
+        self.assertIn("ban_risk", keys({"tasks": {}}), "My Assistant decides, Shepherdr's default: its row")
+        self.assertIn("and always ban risk", keys({"tasks": {"ban_risk": "ask", "ask_first_for": ["billing"]}})["ask_first"][2])
         got = keys({"tasks": {"ban_risk": "decides", "ask_first_for": ["billing"]}})
         self.assertIn("plan usage", got["ban_risk"][2])
         self.assertNotIn("ban risk", got["ask_first"][2])
         # a task's own --set can't loosen it
+        self.settings({"merge": "checks", "ban_risk": "ask"})   # Ban risk: Ask me, set
         self.task.pop("brief_landing")
         self.task["set"] = {"ban_risk": "decides"}
         self.assertEqual(landing.ban_risk(self.store, self.task)[0], "ask")
@@ -1001,7 +1013,7 @@ class MergeAssistantDecides(Base):
 
     def setUp(self):
         super().setUp()
-        self.settings({})   # nothing set: Shepherdr's own defaults
+        self.settings({"merge": "decides"})   # Merge: Your Assistant decides, set (Shepherdr's default is now Prototype's: checks)
 
     def hand_in(self):
         """What ready keeps once it takes the task (commands.cmd_ready): Ready, the Merge it was handed in under kept."""
@@ -1050,12 +1062,17 @@ class MergeAssistantDecides(Base):
         self.hand_in()
         return said
 
-    def test_it_is_shepherdrs_default(self):
+    def test_it_is_set_here_and_shepherdrs_default_is_checks(self):
         self.assertEqual(settings_mod.merge_value(self.store, self.task), "decides")
         self.assertEqual(settings_mod.merge_policy(self.store, self.task), "ask", "no decision yet: it waits")
         row = next(x for x in settings_mod.task_settings(self.store, self.task) if x["label"] == "Merge")
-        self.assertEqual((row["value"], row["by"]), ("decides", None), "Herdr's default, no layer of the person's")
+        self.assertEqual(row["value"], "decides")
         self.assertTrue(row["text"].startswith("your Assistant decides at ready"), row["text"])
+        # nothing set: Shepherdr's default, Prototype's Merge, on its own when checks pass (layer 17a)
+        self.settings({})
+        self.assertEqual(settings_mod.merge_value(self.store, self.task), "checks")
+        row = next(x for x in settings_mod.task_settings(self.store, self.task) if x["label"] == "Merge")
+        self.assertEqual((row["value"], row["by"]), ("checks", None), "Herdr's default, no layer of the person's")
 
     def test_a_green_task_waits_for_its_checks_then_is_its_assistants_decision(self):
         from shepherdr_task import waits
@@ -1215,7 +1232,7 @@ class MergeAssistantDecides(Base):
         self.assertIsNotNone(self.ready(), "rounds used, a must-fix left: its Assistant decides first")
         self.decide("merge")
         a = self.hand_in()
-        self.settings({})   # then Merge switched to Your Assistant decides, and ready said again
+        self.settings({"merge": "decides"})   # then Merge switched to Your Assistant decides, and ready said again
         self.task["state"] = "running"
         self.hand_in()
         self.assertEqual(settings_mod.merge_policy(self.store, self.task), "ask", "that answer isn't this decision")
@@ -1359,7 +1376,7 @@ class MergeAssistantDecides(Base):
         self.round(NONE)
         a = self.hand_in()
         self.assertNotIn(landing.HANDED, self.task)
-        self.settings({})   # Merge switched to Your Assistant decides after it was handed in
+        self.settings({"merge": "decides"})   # Merge switched to Your Assistant decides after it was handed in
         self.assertIsNone(self.checks("passed"), "no decision nothing asked for")
         self.assertNotIn("ask", self.task)
         self.assertEqual(settings_mod.merge_policy(self.store, self.task), "ask")
@@ -1379,7 +1396,7 @@ class LandingDecisionStaysAnswerable(Base):
 
     def setUp(self):
         super().setUp()
-        self.settings({})   # nothing set: Shepherdr's own defaults (Merge: Your Assistant decides)
+        self.settings({"merge": "decides"})   # Merge: Your Assistant decides, set
         from shepherdr_task import agents
         live = mock.patch.object(agents, "live_agents", lambda key: [])   # its agents, as hc would list them
         live.start()
@@ -1709,7 +1726,7 @@ class OneApprovalRecord(Base):
     def setUp(self):
         super().setUp()
         self.rounds = 2   # a fix after a failed merge gets its own round
-        self.settings({})   # nothing set: Shepherdr's own defaults (Merge: Your Assistant decides)
+        self.settings({"merge": "decides"})   # Merge: Your Assistant decides, set
         from shepherdr_task import agents
         live = mock.patch.object(agents, "live_agents", lambda key: [])
         live.start()
@@ -2042,7 +2059,7 @@ class OneHeadOneDestination(Base):
     def setUp(self):
         super().setUp()
         self.rounds = 2
-        self.settings({})
+        self.settings({"merge": "decides"})   # Merge: Your Assistant decides, set
         from shepherdr_task import agents
         live = mock.patch.object(agents, "live_agents", lambda key: [])
         live.start()
@@ -3580,17 +3597,17 @@ class ADecisionSurvivesARebase(Base):
         self.assertEqual(self.task["ask"]["landing"], c)
 
     def test_with_its_rounds_used_ready_hands_in_and_asks_for_its_landing_once(self):
-        for merge in ("checks", None):   # this repo's Merge (on its own when checks pass), then Shepherdr's default
+        for merge in ("checks", "decides"):   # this repo's Merge (on its own when checks pass), then Your Assistant decides
             with self.subTest(merge=merge):
                 self.setUp()
-                self.settings({"merge": merge} if merge else {})
+                self.settings({"merge": merge})
                 self.work()
                 with open(os.path.join(self.wt, "app.txt"), "a") as f:
                     f.write("the last fix\n")
                 fix = self.commit("the last fix, after the one round")
                 launches = len(self.task["review_launches"])
                 why = self.ready_cmd()
-                if merge:
+                if merge == "checks":
                     self.assertIn("so Shepherdr decides before ready takes it", why)
                     self.assertIn("don't ask for a round", why)
                 else:
@@ -3602,7 +3619,7 @@ class ADecisionSurvivesARebase(Base):
                 self.assertNotIn("isn't reviewed", why or "")
                 self.decide("merge")
                 self.assertIsNone(self.ready_cmd(), "its answer: ready hands it in")
-                if not merge:
+                if merge == "decides":
                     self.assertIsNone(self.checks_passed(), "asked once: nothing asked again")
                 self.assertEqual(self.task["ask"]["id"], ask["id"], "asked once")
                 self.assertEqual(len(self.task["review_launches"]), launches, "never another round")
@@ -3617,7 +3634,7 @@ class ADecisionSurvivesARebase(Base):
         return landing.checks_done(self.store, self.task, v, "passed")
 
     def test_under_shepherdrs_default_a_rebase_keeps_its_decision_through_the_checks(self):
-        self.settings({})   # Merge: Your Assistant decides
+        self.settings({"merge": "decides"})   # Merge: Your Assistant decides, set
         a = self.work()
         self.assertIsNone(self.ready_cmd())
         ask = self.checks_passed()

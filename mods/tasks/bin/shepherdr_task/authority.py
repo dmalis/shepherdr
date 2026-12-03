@@ -155,11 +155,17 @@ def _scoped(d):
     if "here" in d:
         out["here"] = d["here"]
     keys = keys_of(d)
+
+    def preset(layer):   # layer 17a: each level's preset fills the keys it doesn't set, so the copy carries it
+        t = layer.get("tasks") if isinstance(layer, dict) else None
+        return {"preset": t["preset"]} if isinstance(t, dict) and "preset" in t else {}
     for sec in ("everywhere",) + LEVELS:
         if sec == "everywhere":
             for (s_, _e, f), v in keys.items():
                 if s_ == sec:
                     out.setdefault(sec, {}).setdefault("tasks", {})[f] = v
+            if preset(d.get("everywhere")):
+                out.setdefault(sec, {}).setdefault("tasks", {}).update(preset(d["everywhere"]))
             continue
         if not isinstance(d.get(sec), dict):
             continue
@@ -169,7 +175,7 @@ def _scoped(d):
             one = {}
             if sec == "spaces" and "folder" in layer:
                 one["folder"] = layer["folder"]
-            tasks = {f: keys[(sec, entry, f)] for f in FIELDS if (sec, entry, f) in keys}
+            tasks = {**{f: keys[(sec, entry, f)] for f in FIELDS if (sec, entry, f) in keys}, **preset(layer)}
             if tasks:
                 one["tasks"] = tasks
             if one:

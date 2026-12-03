@@ -286,6 +286,18 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         self.git(cwd, "commit", "-q", "--allow-empty", "-m", words)
         return self.git(cwd, "rev-parse", "HEAD")
 
+    def merge_everywhere(self, merge):
+        """Everywhere's Merge set in a settings file of the test's own (Shepherdr's default is Prototype's: checks)."""
+        import json
+        from unittest import mock
+        import shepherdr_task.settings as settings
+        path = os.path.join(self.root, "settings.json")
+        with open(path, "w") as f:
+            json.dump({"everywhere": {"tasks": {"merge": merge}}}, f)
+        p = mock.patch.object(settings, "SETTINGS", path)
+        p.start()
+        self.addCleanup(p.stop)
+
     def tick_once(self):
         self.tick.facts(self.store, self.task, {"attention": [], "done": []})
         return self.task["state"], bool(self.task.get("merged"))
@@ -590,12 +602,13 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
             self.commands.cmd_accept(argparse.Namespace(id="SHEP-1", json=True, folder=None))
 
     def test_ready_with_no_commits_waits_for_accept(self):
+        self.merge_everywhere("decides")   # Merge: Your Assistant decides, set Everywhere: a close is the developer's
         calls = self.github([])
         self.assertEqual(self.ready_said(), "ready")
         self.assertEqual((self.task["summary"], self.task["details"]), ("Found three options.", "- Read five sources"))
         self.assertTrue(self.task["nothing_to_merge"])
         self.assertNotIn("auto_merge", self.task)
-        self.assertEqual(self.task["waits_why"], "Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.")
+        self.assertEqual(self.task["waits_why"], "Waits for you to close it: it has nothing to merge, and in every space tasks finish only when you say so.")
         self.assertNotIn("pr", self.task)
         self.assertNotIn(("pr", "create"), calls)
         self.assertTrue(os.path.isdir(self.task["worktree"]))
@@ -706,9 +719,10 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         from unittest import mock
         import shepherdr_task.waits as waits
         import shepherdr_task.settings as settings
+        self.merge_everywhere("decides")   # Merge: Your Assistant decides, set Everywhere
         self.task.update(state="ready", nothing_to_merge=True)
         with mock.patch.object(settings, "merge_policy", lambda *a: "ask"):
-            self.assertEqual(waits.waits_now(self.store, self.task), "Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.")
+            self.assertEqual(waits.waits_now(self.store, self.task), "Waits for you to close it: it has nothing to merge, and in every space tasks finish only when you say so.")
         with mock.patch.object(settings, "merge_policy", lambda *a: "auto"):
             self.assertIsNone(waits.waits_now(self.store, self.task))  # the setting changed since: no stale reason
         self.task["mode"] = "here"
@@ -720,7 +734,7 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         with mock.patch.object(settings, "merge_policy", lambda *a: "ask"), mock.patch.object(tick, "back_pass", lambda *a: None), \
                 mock.patch.object(tick, "facts", lambda *a: None):
             tick.tick_turn(self.store, {"done": []})
-        self.assertEqual(self.task["waits_why"], "Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.")
+        self.assertEqual(self.task["waits_why"], "Waits for you to close it: it has nothing to merge, and in every space tasks finish only when you say so.")
 
     def test_closed_alone_news_says_what_it_found(self):
         import shepherdr_task.news as news

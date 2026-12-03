@@ -41,7 +41,7 @@ class Sources(Files):
     """Each effective value names its source: task, brief, project, space, legacy, everywhere or default."""
 
     def test_nothing_saved_gives_the_default(self):
-        self.assertEqual(self.at({}, "tasks.merge"), ("decides", "default"))
+        self.assertEqual(self.at({}, "tasks.merge"), ("checks", "default")   # #603: Shepherdr's defaults are Prototype's)
         self.assertEqual(self.at({}, "tasks.must_fix"), ("major", "default"))
         self.assertEqual(self.at({}, "tasks.ask_after"), (5, "default"))
 
@@ -137,7 +137,7 @@ class Flips(Files):
     def test_a_first_run_reads_defaults(self):
         r = es.read(self.path)
         self.assertEqual(r.state, "fresh")
-        self.assertEqual(es.effective(r, es.Repo(F), "tasks.merge"), es.Effective("decides", "default"))
+        self.assertEqual(es.effective(r, es.Repo(F), "tasks.merge"), es.Effective("checks", "default"))
 
     def test_a_good_file_reads_ok(self):
         self.save(self.GOOD)

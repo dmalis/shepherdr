@@ -9,8 +9,8 @@ Interface:
   page_table(r, subject) -> {key: dict}        the same, as the page may see it (no command, path or flag)
   round_cap() -> int                           the review round cap with no count set
 Subjects: Everywhere(), Machine(name), Repo(folder, space=None), Space(id).
-Sources: task, brief, project, space, legacy, machine, everywhere, default; "unreadable" when the file can't be
-trusted. A value the declaration can't read counts as not set. kept_from is for a task's kept brief (layer 17)."""
+Sources: task, brief, project, space, legacy, machine, everywhere, default, and a preset's own ("prototype",
+"live_product": layer 17a, with_presets); "unreadable" when the file can't be trusted. A value the declaration can't read counts as not set. kept_from is for a task's kept brief (layer 17)."""
 
 import json
 import os
@@ -149,12 +149,53 @@ def _obj(v):
     return v if isinstance(v, dict) else {}
 
 
+# ---- presets (layer 17a, docs/specs/layers/17a-presets.md) -------------------------------------------------------------
+# A scope's preset fills each key it names that the same scope doesn't set: its layer goes just below that scope's own,
+# only where the scope sets one (Everywhere's, a repo's). Shepherdr's own defaults are Prototype's values (the developer,
+# 2026-12-03: "each new project is mvp class"), so a value nobody set is the declaration's default, Prototype's.
+
+PRESETS = {p["id"]: p for p in DATA["presets"]["sets"]}
+DEFAULT_PRESET = DATA["presets"]["default"]
+PROJECT_SOURCES = ("project", "repo")   # the repo's own layer, by the names its callers give it
+
+
+def preset_of(layer):
+    """The preset a layer sets itself, or None (none, or one the declaration doesn't know)."""
+    v = _get(_obj(layer), "tasks.preset")
+    return v if isinstance(v, str) and v in PRESETS else None
+
+
+def everywhere_preset(d):
+    return preset_of(_obj(d).get("everywhere"))
+
+
+def preset_layer(name):
+    """A preset's values as a settings layer ({"tasks": {...}})."""
+    out = {}
+    for key, v in PRESETS[name]["values"].items():
+        section, _, field = key.partition(".")
+        out.setdefault(section, {})[field] = v
+    return out
+
+
+def with_presets(d, layers):
+    """`layers` ((source, layer), least specific first) with the presets that apply put in: Everywhere's just below
+    Everywhere's own, a repo's just below the repo's own; each named by its preset ("prototype", "live_product")."""
+    out = []
+    for src, layer in layers:
+        name = everywhere_preset(d) if src == "everywhere" else preset_of(layer) if src in PROJECT_SOURCES else None
+        if name:
+            out.append((name, preset_layer(name)))
+        out.append((src, layer))
+    return out
+
+
 def _layers(d, subject, section):
-    """(source, layer) least specific first, for a key in `section`."""
+    """(source, layer) least specific first, for a key in `section`, the presets that apply among them."""
     ev = _obj(d.get("everywhere"))
     machines = _obj(d.get("machines"))
     if isinstance(subject, Everywhere):
-        return [("everywhere", ev)]
+        return with_presets(d, [("everywhere", ev)])
     if isinstance(subject, Machine):
         return [("everywhere", ev), ("machine", _obj(machines.get(subject.name)))]
     legacy = _obj(machines.get(d.get("here") or S.LOCAL_MACHINE))
@@ -162,7 +203,7 @@ def _layers(d, subject, section):
         own = {k: v for k, v in _obj(_obj(d.get("spaces")).get(S.bare(subject.id))).items() if k not in S.REPO_SECTIONS}
         return [("everywhere", ev), ("legacy", legacy), ("space", own)]
     if section in S.REPO_SECTIONS:
-        return [("everywhere", ev), ("legacy", legacy), ("project", S.repo_own(d, subject.folder, subject.space))]
+        return with_presets(d, [("everywhere", ev), ("legacy", legacy), ("project", S.repo_own(d, subject.folder, subject.space))])
     return [("everywhere", ev), ("legacy", legacy), ("space", S.space_own(d, subject.folder, subject.space))]
 
 

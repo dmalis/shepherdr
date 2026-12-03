@@ -510,7 +510,7 @@ class Overrides(unittest.TestCase):
         self.assertFalse(t.get("set"))
         from shepherdr_task.settings import settings_block
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
-            self.assertIn("Merge and Who decides lines win over the brief above", settings_block(s, s.find(self.ref)))
+            self.assertIn("Merge and Approvals lines win over the brief above", settings_block(s, s.find(self.ref)))
 
     def test_schedules_keep_who_set_them_and_triage_its_rules(self):
         from shepherdr_task.base import Fail
@@ -566,17 +566,17 @@ class Overrides(unittest.TestCase):
         from shepherdr_task import launch
         from shepherdr_task.who_decides import decides
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            launch.closing_line(s, s.find(self.ref))   # its brief is written: the person decides
-        self.confirmed(["decides=assistant"])
+            launch.closing_line(s, s.find(self.ref))   # its brief is written: Approvals Auto, the default (#603)
+        self.confirmed(["decides=person"])
 
         def now():
             with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
                 t = s.find(self.ref)
                 return self.overrides.routes(s, t), decides(s, t)   # review_decide.route: faked by its setUp
-        self.assertEqual(now(), ("assistant", ("assistant", "task")))
-        self.assertEqual(self.stored()["brief_decides"]["was"], "person")
+        self.assertEqual(now(), ("person", ("person", "task")))
+        self.assertEqual(self.stored()["brief_decides"]["was"], "assistant")
         self.confirmed(["decides="])                      # Reset: its settings' (the default) again
-        self.assertEqual(now(), ("person", ("person", None)))
+        self.assertEqual(now(), ("assistant", ("assistant", None)))
 
     def test_a_task_started_before_who_decides_was_kept_follows_the_persons_yes(self):
         """Round 2's finding: a started task with no brief_decides kept routing to the person after their yes."""

@@ -1,0 +1,368 @@
+{
+ "about": "Presets (docs/specs/layers/17a-presets.md), written by hand: which preset applies at Everywhere's and at the repo's place, and a key's value and source for the repo /work/shop. Shepherdr's own defaults are Prototype's values; a preset applies only where a scope sets one. Played by test/test_presets.py (effective_settings) and service/presets.test.ts (next.ts levelOf's layers).",
+ "repo": "/work/shop",
+ "cases": [
+  {
+   "name": "a first run: Shepherdr's defaults, Prototype's values",
+   "file": {},
+   "presets": [
+    null,
+    null
+   ],
+   "want": [
+    [
+     "tasks.merge",
+     "checks",
+     "default"
+    ],
+    [
+     "tasks.proof",
+     false,
+     "default"
+    ],
+    [
+     "tasks.review_rounds",
+     0,
+     "default"
+    ],
+    [
+     "tasks.preset",
+     "prototype",
+     "default"
+    ]
+   ]
+  },
+  {
+   "name": "a value set by hand stays; the rest take Prototype's",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "merge": "ask"
+     }
+    }
+   },
+   "presets": [
+    null,
+    null
+   ],
+   "want": [
+    [
+     "tasks.merge",
+     "ask",
+     "everywhere"
+    ],
+    [
+     "tasks.proof",
+     false,
+     "default"
+    ],
+    [
+     "tasks.vision_changes",
+     "merge",
+     "default"
+    ],
+    [
+     "tasks.preset",
+     "prototype",
+     "default"
+    ]
+   ]
+  },
+  {
+   "name": "Everywhere's own value beats the default",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "proof": true
+     }
+    }
+   },
+   "presets": [
+    null,
+    null
+   ],
+   "want": [
+    [
+     "tasks.proof",
+     true,
+     "everywhere"
+    ],
+    [
+     "tasks.merge",
+     "checks",
+     "default"
+    ]
+   ]
+  },
+  {
+   "name": "Everywhere's own preset",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "preset": "live_product"
+     }
+    }
+   },
+   "presets": [
+    "live_product",
+    null
+   ],
+   "want": [
+    [
+     "tasks.proof",
+     true,
+     "live_product"
+    ],
+    [
+     "tasks.review_rounds",
+     2,
+     "live_product"
+    ],
+    [
+     "tasks.preset",
+     "live_product",
+     "everywhere"
+    ]
+   ]
+  },
+  {
+   "name": "a repo's preset beats Everywhere's own values",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "proof": false,
+      "review_rounds": 0
+     }
+    },
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "live_product"
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    "live_product"
+   ],
+   "want": [
+    [
+     "tasks.proof",
+     true,
+     "live_product"
+    ],
+    [
+     "tasks.review_rounds",
+     2,
+     "live_product"
+    ],
+    [
+     "tasks.preset",
+     "live_product",
+     "project"
+    ]
+   ]
+  },
+  {
+   "name": "at one scope its own value beats its preset",
+   "file": {
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "live_product",
+       "proof": false
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    "live_product"
+   ],
+   "want": [
+    [
+     "tasks.proof",
+     false,
+     "project"
+    ],
+    [
+     "tasks.review_rounds",
+     2,
+     "live_product"
+    ]
+   ]
+  },
+  {
+   "name": "a repo's preset beats Everywhere's",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "preset": "live_product"
+     }
+    },
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "prototype"
+      }
+     }
+    }
+   },
+   "presets": [
+    "live_product",
+    "prototype"
+   ],
+   "want": [
+    [
+     "tasks.proof",
+     false,
+     "prototype"
+    ],
+    [
+     "tasks.vision_changes",
+     "merge",
+     "prototype"
+    ]
+   ]
+  },
+  {
+   "name": "the older machine layer beats the default",
+   "file": {
+    "machines": {
+     "local": {
+      "tasks": {
+       "merge": "ask"
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    null
+   ],
+   "want": [
+    [
+     "tasks.merge",
+     "ask",
+     "legacy"
+    ],
+    [
+     "tasks.proof",
+     false,
+     "default"
+    ]
+   ]
+  },
+  {
+   "name": "and a repo's preset beats the older machine layer",
+   "file": {
+    "machines": {
+     "local": {
+      "tasks": {
+       "merge": "ask"
+      }
+     }
+    },
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "prototype"
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    "prototype"
+   ],
+   "want": [
+    [
+     "tasks.merge",
+     "checks",
+     "prototype"
+    ]
+   ]
+  },
+  {
+   "name": "a preset the declaration can't read counts as unset",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "preset": "fast"
+     }
+    },
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": 3
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    null
+   ],
+   "want": [
+    [
+     "tasks.merge",
+     "checks",
+     "default"
+    ],
+    [
+     "tasks.preset",
+     "prototype",
+     "default"
+    ]
+   ]
+  },
+  {
+   "name": "an older file's space on the folder holds the repo's preset",
+   "file": {
+    "spaces": {
+     "sp1": {
+      "folder": "/work/shop",
+      "tasks": {
+       "preset": "live_product"
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    "live_product"
+   ],
+   "want": [
+    [
+     "tasks.proof",
+     true,
+     "live_product"
+    ]
+   ]
+  },
+  {
+   "name": "Approvals is never a preset's: its own default, Auto",
+   "file": {
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "live_product"
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    "live_product"
+   ],
+   "want": [
+    [
+     "tasks.decides",
+     "assistant",
+     "default"
+    ]
+   ]
+  }
+ ]
+}

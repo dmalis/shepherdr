@@ -33,7 +33,7 @@ MERGE_SHORT = {"decides": "your Assistant decides at ready (answer its request w
                "checks": "on its own when checks pass (Shepherdr merges a ready task once all its checks pass)",
                "auto": "right away, an older setting kept (Shepherdr merges a ready task at once, waiting only on checks its base branch requires)"}
 BY = {"space": "set for this space", "repo": "this repo's setting", "machine": "this machine's setting",
-      "everywhere": "your setting everywhere"}
+      "everywhere": "your setting everywhere", "prototype": "from the Prototype preset", "live_product": "from the Live product preset"}
 # A notice can reach an Assistant mid-turn (between its tool calls): it carries on, as with the reactions notice
 # (dmalis/shepherdr#7: "reply only <hc no-reply/>" ended its work there).
 NOTICE_END = reactions.CARRY_ON
@@ -124,6 +124,27 @@ def repo_lines(d):
     return out
 
 
+ADVICE = (("understand_first", "Understand first"), ("review_final_check", "Final check"), ("autopilot", "Autopilot"),
+          ("deploy", "Deploy"))   # layer 17a: declared with enforced false, so told as advice, never as switches
+MOVE_UP = ("You may suggest Live product to the person once, with your reason (first real users, a paying customer, live "
+           "payments, a production store with real data, a launch); they apply it. Never apply a preset or move a project "
+           "down yourself")
+
+
+def preset_row(cfg):
+    """The settings note's Preset line (layer 17a): the preset that applies, the advice it carries that Shepherdr doesn't
+    enforce yet, and when the Assistant may suggest moving up."""
+    from .effective_settings import DEFAULT_PRESET, PRESETS, words
+    t = cfg.get("tasks") or {}
+    v = t.get("preset") if t.get("preset") in PRESETS else DEFAULT_PRESET
+    advice = ", ".join(f"{label} {words('tasks.' + k, t.get(k)) or ('on' if t.get(k) else 'off')}".replace(" True", " on")
+                       for k, label in ADVICE if k in t)
+    text = (f"{PRESETS[v]['label']} ({PRESETS[v]['about']}"
+            + (f" Advice, which Shepherdr doesn't enforce yet: {advice}." if advice else "")
+            + (f" {MOVE_UP})" if v != "live_product" else " Never move a project down yourself)"))
+    return ("preset", "Preset", text, v, [("tasks", "preset")])
+
+
 def resolve(ls):
     """The values that apply, from DEFAULTS and the layers (most specific wins)."""
     out = {k: dict(v) for k, v in DEFAULTS.items()}
@@ -192,7 +213,8 @@ def rows(space, d=None, folder=None):
     settings file (read when None); folder: the repo the space sits on (space_folder when None)."""
     d = read_settings() if d is None else d
     folder = space_folder(space, d) if folder is None else folder
-    ls = layers(d, space, folder)
+    from .effective_settings import with_presets
+    ls = with_presets(d, layers(d, space, folder))   # layer 17a: the presets that apply, each below its scope's own
 
     def lines(cfg):
         t = cfg["tasks"]
@@ -217,6 +239,7 @@ def rows(space, d=None, folder=None):
              [("tasks", "review_rounds"), ("tasks", "must_fix"), ("reviewer", None)]),
             ("merge", "Merge", MERGE_SHORT[merge], merge, [("tasks", "merge")]),
             who_decides.row(cfg),  # dmalis/shepherdr#551: the person or the Assistant answers a task's questions
+            preset_row(cfg),  # layer 17a: the preset, and the advice it gives that nothing enforces yet
             overrides.row(cfg),  # dmalis/shepherdr#617: the rounds it may add itself, and that overrides are the person's
             ("proof", "Proof", "on" if t.get("proof") is not False else "off (tasks show no proof artifact)",
              "off" if t.get("proof") is False else "on", [("tasks", "proof")]),
@@ -252,7 +275,7 @@ def rows(space, d=None, folder=None):
                        for sec, f in parts)
         setters = [name for name, layer in ls if sets(layer)]
         scope = setters[-1] if setters else "everywhere"
-        by = setters[-1] if setters and text != default[key] else None
+        by = setters[-1] if setters and text != default.get(key) else None
         out.append({"key": key, "label": label, "text": text, "value": value, "by": by, "scope": scope})
     # SHEP-335: the repos that set their own task settings, so a task added in one is known to get them
     own = repo_lines(d)
