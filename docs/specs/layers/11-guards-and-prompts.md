@@ -49,9 +49,15 @@ verdict's words. The rows are today's refusals (docs/guard.md, "What it refuses"
 **The adapter.** The stand-in (`guard.py`'s `SCRIPT`) asks `shepherdr-task _guard <program> <args…>` only when the
 switch is on (the guard folder holds the file `intent`, written by `guard_dir()` from the switch) and only for a call
 whose words could match a row (`RISKY`, generated from the table into the script, so the stand-in costs nothing for
-`hc ls`, `hc read` or a `cp` elsewhere: one Python start is about 0.26 s). Exit 0 runs it, 77 refuses or holds with
-the words on stderr; any other answer (an older shepherdr-task, a crash) falls back to today's sh rules, never open
-and never closed. Off, nothing changes.
+`hc ls`, `hc read` or a `cp` elsewhere: one Python start is about 0.26 s). Exit 77 refuses or holds, with the words
+on stderr. Any other answer (a run, an older shepherdr-task, a crash) goes on to today's sh rules, which still run
+in full, the menu read among them: a run may only mean the decision couldn't read the terminal (review round 1).
+Off, nothing changes. The switch reaches an agent's guard folder at the next agent start on that machine.
+
+**What part 1 leaves to the sh rules** (review round 1's follow-ups, for 11b and the contract part): a kill by
+number and a copy over the live install still honour the Assistant's yes word; the prompt rule reads only Shepherdr's
+own sessions, as the stand-in's menu check does; Settings shows the switch as saved, not whether each machine's
+guard folder has taken it.
 
 ## Decided
 

@@ -121,9 +121,9 @@ task_cli() {
 }
 
 on_menu() {
-  # 0: terminal $1 shows its agent's own menu open now (shepherdr-task _on-menu, shepherdr_task/agent_menu.py). Not
-  # asked again once the decision (guard_intent.py) read that screen and let the call through (decided, below).
-  [ -n "$decided" ] && return 1
+  # 0: terminal $1 shows its agent's own menu open now (shepherdr-task _on-menu, shepherdr_task/agent_menu.py). Asked
+  # even after the decision (guard_intent.py) let the call through: a run there may only mean it couldn't read the
+  # terminal (review round 1 of layer 11)
   task_cli || return 1
   "$ht" _on-menu "$1" </dev/null >/dev/null 2>&1
 }
@@ -460,14 +460,9 @@ done
 # stops it with its words, 0 lets it on to the sh rules below, which still run until the layer's contract part
 # deletes them; any other answer (an older shepherdr-task, a crash) leaves the sh rules to decide alone.
 @RISKY@
-decided=
-if [ -f "$here/intent" ] && risky "$@"; then
-  if task_cli; then
-    "$ht" _guard "$me" "$@" </dev/null >/dev/null
-    rc=$?
-    [ "$rc" = 77 ] && exit 77
-    [ "$rc" = 0 ] && decided=1
-  fi
+if [ -f "$here/intent" ] && risky "$@" && task_cli; then
+  "$ht" _guard "$me" "$@" </dev/null >/dev/null
+  [ "$?" = 77 ] && exit 77
 fi
 
 wrap=

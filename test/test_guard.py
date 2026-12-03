@@ -393,6 +393,17 @@ class IntentSwitch(Stand):
         self.assertFalse([x for x in self.ran() if " send " in x or " keys " in x])
         self.assertEqual(self.call("hc send t6 hi", session="try11", **own).returncode, 0)
 
+    def test_on_a_run_that_read_nothing_still_meets_the_menu_check(self):
+        """Review round 1: the decision says run when it can't read the terminal's record; the stand-in's own menu read
+        (`_on-menu`) still runs after it, so a send can't reach a menu the old guard protected."""
+        self.switch(True)
+        self.task_cli('case "$1 $2" in "_guard hc") exit 0 ;; "_on-menu t5") exit 0 ;; esac; exit 1')
+        r = self.call("hc send t5 hi")
+        self.assertEqual(r.returncode, 77, r.stderr)
+        self.assertIn("would answer the agent's own menu", r.stderr)
+        self.assertEqual(self.asks()[:2], ["_guard hc send t5 hi", "_on-menu t5"])
+        self.assertFalse([x for x in self.ran() if " send " in x])
+
     def test_on_a_call_with_no_rule_word_asks_nothing(self):
         self.switch(True)
         self.task_cli()
