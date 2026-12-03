@@ -34,6 +34,9 @@ export interface Place {
   /** fork Needs you 5/6: its own Shepherdr chat, as its machine says now: running, stopped (its agent ended or back at
    *  a shell) or none started. A wait it would handle is the person's when it isn't running (web/shared/attention.ts) */
   shepherdr?: 'running' | 'stopped' | 'none'
+  /** layer 10d part 6 (Feedback 0cae0bc0ae): the space whose Assistant hears this space's news and owns its waits,
+   *  when it isn't this one (this machine's own ~ space: Everything's; shepherdr-task's launch.told_in) */
+  answeredBy?: string
   /** fork "Shepherdr's asks in Needs you": its Shepherdr's newest words and what they offer, read once a turn
    *  (service/plain-ask.ts); web/shared/plain-ask.ts asksYou says when they wait on the person */
   asks?: PlainAsk

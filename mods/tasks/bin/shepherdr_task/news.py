@@ -17,7 +17,7 @@ from .agents import (
     status_word, REASONS, STATUSES, startup_asked, task_agents, turn_began, written_since,
 )
 from .sessions import session_of
-from .launch import coordinator_in, core_spaces, everything_of, tilde_of
+from .launch import coordinator_in, core_spaces, told_in as told_in_space
 from .store import locate, read_list, Store, store_files
 from .output import line, minutes, view
 from .answered import prompt_answered
@@ -335,8 +335,7 @@ def news_pass(report, folder=None):
     # 3.2.8: news of a task in this computer's own ~ space goes to Everything beside it, which keeps every task's news
     # (once: the overview skips what Everything had itself); the ~ space's Assistant is never told it too.
     here = core_spaces()
-    tilde, every = tilde_of(here), everything_of(here)
-    told_in = lambda sp: every if tilde and every and sp == tilde else sp
+    told_in = lambda sp: told_in_space(sp, here)
     current = {}  # key -> (status, stall mark, open wait), to check queued lines against
     # dmalis/shepherdr "Needs you 6a": tasks herdr-core couldn't be asked about this pass. Unknown is no news: their
     # wait records, fields and queued lines stay as they were, and their lines wait for a pass that reads them.

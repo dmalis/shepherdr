@@ -15,9 +15,12 @@ LATE = "late"  # #883: past its Late after, still the Assistant's (web/shared/ne
 
 
 def _running(space):
+    """The Assistant that owns space's waits runs here: the one its news goes to (launch.told_in: Everything's for this
+    machine's own ~ space, Feedback 0cae0bc0ae), as the news pass tells it."""
     from .home import assistant_in
+    from .launch import told_in
     try:
-        return bool(assistant_in(space))
+        return bool(assistant_in(told_in(space)))
     except Exception:
         return False
 
