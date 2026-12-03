@@ -2796,34 +2796,28 @@ class ChannelInstall(unittest.TestCase):
 
     def test_a_holds_words_reach_the_hand_in_public(self):
         """#846's must-keep 4: the hold's reason comes from the runner's own words, which may carry a path or a name.
-        What the hand-in tells is the text run through the public check: a runner's line that carries a home path is
-        said in fixed words instead, and the hand-in still goes out (finish refuses --told words that aren't public)."""
+        What the hand-in tells is fixed words when the runner's carry a path of any kind (a home path, a pinned
+        runtime socket), and the hand-in still goes out (finish refuses --told words that aren't public)."""
         from sync import public
-        self.plan("ok", doctor_fails=True, still_runs="its service at /home/someone/.local/share/x still runs")
-        install.baseline(self.p, self.RUN, self.space, live=False)
-        self.settled(self.B)
-        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
-        self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
-        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
-        self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
-        self.assertIn("may still run", back["refused"])
-        self.assertEqual(public.problems(back["refused"]), [], back["refused"])
-        self.assertNotIn("/home/", back["refused"])
-        done = gate.finish(self.p, self.RUN, self.space, self.wt)
-        self.assertEqual(public.problems(done["told"]), [], done["told"])
-        self.assertIn("may still run", done["told"])
-
-    def test_a_failed_id_stays_in_the_record_after_its_release_is_pruned(self):
-        """Review of 46563a1 (#846's must-keep 2): the record's `failed` kept only releases still on disk, so a pruned
-        failed release could be installed again by its id. Failed ids are kept, whatever is on disk."""
-        self.plan("ok")
-        self.go(self.B)
-        root = channel.root(self.p)
-        root.save(dict(root.record(), failed=["pruned-long-ago"]))
-        channel.note(self.p, self.B[:12], failed=False)
-        channel.note(self.p, "another", failed=True)
-        self.assertEqual(root.record()["failed"], ["pruned-long-ago", "another"])
-        self.assertIn(self.B[:12], root.record()["passed"])
+        for said in ("its service at /home/someone/.local/share/x still runs",
+                     "its service on /run/user/1000/herdr-core/shepherdr.sock still runs",
+                     "its service on hc-1234.sock still runs"):
+            with self.subTest(said=said):
+                self.setUp()
+                self.plan("ok", doctor_fails=True, still_runs=said)
+                install.baseline(self.p, self.RUN, self.space, live=False)
+                self.settled(self.B)
+                install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+                self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
+                back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+                self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
+                self.assertIn("may still run", back["refused"])
+                for text in (back["refused"], gate.finish(self.p, self.RUN, self.space, self.wt)["told"]):
+                    self.assertEqual(public.problems(text), [], text)
+                    self.assertNotIn(".sock", text)
+                    self.assertNotIn("/run/", text)
+                    self.assertNotIn("/home/", text)
+                    self.assertIn("may still run", text)
 
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")

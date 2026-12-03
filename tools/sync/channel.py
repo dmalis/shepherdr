@@ -32,6 +32,7 @@ here, each piece called from the one place in install.py that does Stable's:
   it (first_words).
 - **The words:** the merged tasks' titles, never a commit ("Insiders still runs: <title>")."""
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -448,7 +449,7 @@ def stop_failed(s, task, folder):
         return current_id(s) == cur, u, None
     who = title(s, seen_release(s, cur, {}).get("sha")) or f"the release {cur}"
     told = "; ".join(w.replace(cur, who) for w in said)
-    if told and public.problems(told):      # the runner's own words may carry a path or a name: fixed words then (#846)
+    if told and (public.problems(told) or re.search(r"[/\\]|\.sock\b", told)):     # a path or socket of any kind: fixed words
         told = "its runner's words can't be shown here"
     return False, u, f"{who} failed and may still run: " + (told or "its runner didn't say it stopped")
 
