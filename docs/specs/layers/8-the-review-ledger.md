@@ -12,7 +12,8 @@ separate design round: the developer chose speed (2026-12-03).
 |---|---|---|
 | **8, the ledger's read and its one writer** (this one) | `ledger(s, t, head)` beside today's code, compared with it in a test; the round's typed fields (`kind`, `outcome`, `must_fix`, a slot's `lens`, a finding's `answer`, `risk`, `timing`); `record(t, round)`, the only writer of `t["reviews"]`; Review timing and review by risk declared and read; the end refused while a reviewer launch is live; the guard | this pull request |
 | 8, the callers | The 12 copies of "does a round cover this commit" become `covers_head` calls; `rounds_left`, `artifact_rounds`, `rounds_this_run` and the older `cmd_reviewed` go; rounds counted by facts in ready and reviewed; `show --json` publishes the ledger and the card renders it | next |
-| 8, the gate | `merge_gate.decide`, `land` with the record written first, `merged(t)`, the one budgeted observer; the holds as one list | after |
+| **8b, the gate's foundations** | `merge_gate.decide` and the holds as one ordered list (`HOLDS`), asked by the one merge call; #923's three older approval paths; #934's red-main fix (the Accept passes, its record names the Accept, the repo's checks on the base's newest commit); #913's missing run | done (see "The gate's foundations") |
+| 8, the gate | `land` with the record written first, `merged(t)`, the one budgeted observer; `decide` made pure | after |
 | 8, the developer's holds | #750, #747 and the vision hold cleared only by the developer, through 5b's `caller()` | after 5b |
 
 ## The words
@@ -82,6 +83,34 @@ The schema can't see a launch, so the contract asks the ledger. `Conversations` 
 is refused `open-under` while it says yes, and accepted once the launch is gone. Without a hook nothing changes (every
 fixture runs as before). Nothing sends through the contract yet, so this is no switch: Delivery wires the hook to
 `review_ledger.launch_live` when it moves sends onto the contract (layer 9).
+
+## The gate's foundations (8b)
+
+`merge_gate.decide(s, t, head, v=None, accept=False, call=None) -> (Hold | None, v)`: may this merge now. `Hold` is
+`(reason, owner, words, until)`. The holds are one ordered list, `merge_gate.HOLDS`, in the order the one merge call
+(`merge_guard.pr_merge`) asked them: Triage, the landing policy, the vision file, then GitHub's view read once (`READ`),
+its checks and the branch it merges into, its base (When main breaks), its issue lines, an earlier queue entry, the
+repo's pre-ready checks. A new hold is one entry. A hold whose words aren't a wait (`merge_waits`) is its worker's. The
+landing record, its save and the merge call stay `pr_merge`'s, after `decide`.
+
+- **Not pure yet.** Each hold still keeps its own words on the task (`base_wait`, `waits_why`) as before: making them
+  return values instead, and `land` writing them, is the next part. Turned down here: a pure copy beside today's holds,
+  compared in a test, since every hold writes as it reads and a copy would be a second rule for the same decision.
+- **#923, the three older paths:** an Accept here reads its branch once (`refs/heads`) and fast-forwards to exactly that
+  commit, by its commit, never by a name a tag can take; a merge refusal's reread, and the scheduler's read while the
+  task is Working, end an Accept once GitHub showed another head; `landing.expire` ends the merge queue entry
+  (`merge_queued`) with the Accept, so no retry reaches the merge call without a fresh one.
+- **#934, a fix for a red main:** the red-main hold passes on the developer's own Accept of the head (`landing_accepted`)
+  alone, whatever Merge says and whoever merges in the end. While only a red base holds a task whose own checks at its
+  head are done, the wait's record names the Accept: `base_wait.accept = {head, words}` (the commit an Accept lands,
+  and "Merges while main is red, on your Accept: its own checks pass"). The card and its Needs you rule render it: their
+  own task. The repo's pre-ready checks run at the merge too: each run is kept (`pre_ready = {head, base, failed?}`); a
+  merge waits ("Waits: its pre-ready checks run again on its base's newest commit") until a run of its head on the base
+  commit GitHub shows now, which the scheduler makes with the lock let go (`pre_ready.run_owed`, at most two a pass); a
+  failure there goes to its worker as any failed check. A task handed in before this has no run kept and merges as before.
+- **#913:** a check its base must report with no run at all is missing ("has no checks on GitHub yet"), never "still
+  being checked" because another run is going; a run that exists keeps its link on the wait. Starting a missing run
+  (once per workflow and commit) is a follow-up.
 
 ## The guard
 

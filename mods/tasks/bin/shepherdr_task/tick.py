@@ -583,6 +583,9 @@ def tick_store(s, report):
     with guarded(report, "github_error", "vision base"):
         from .vision_hold import fetch_owed
         fetch_owed(s)  # dmalis/shepherdr#616: a pull request's base commit a merge waits for, with the lock let go
+    with guarded(report, "github_error", "pre-ready"):
+        from .pre_ready import run_owed
+        run_owed(s)  # dmalis/shepherdr#934: the repo's checks on its base's newest commit a merge waits for, lock let go
     with answered(found):
         tick_turn(s, report)
     with guarded(report, "github_error", "other machines"):

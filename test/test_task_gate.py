@@ -194,6 +194,28 @@ class AFixForARedMain(unittest.TestCase):
                     self.assertEqual(self.task["red_merge"]["by"], "person", "its card: merged on your Accept")
 
 
+    def test_a_task_only_its_red_main_holds_names_the_persons_accept_on_its_record(self):
+        """#934 part 1, the engine's side: the wait's record (base_wait) names the person's Accept, the commit it lands
+        and its words, once its own checks pass; the card and Needs you render it (their own task). Still running: no
+        Accept offered. Their Accept of that commit then lands it."""
+        from shepherdr_task import main_breaks, merge_guard
+        self.main_commit("broken", self.check_run("check", "FAILURE", 7))
+        t, head = self.task, self.task["head"]
+        running = {"headRefOid": head, "baseRefName": "main", "state": "OPEN",
+                   "statusCheckRollup": [{"name": "Check", "status": "IN_PROGRESS", "conclusion": ""}]}
+        self.gh.into = "main"
+        ok, err, held = merge_guard.pr_merge(t, head, "--squash", running, self.store, call=self.gh)
+        self.assertTrue(held)
+        self.assertNotIn("accept", t.get("base_wait") or {}, "its own checks still run: nothing to accept yet")
+        ok, err, held = self.merge()
+        self.assertTrue(held and main_breaks.waits(err), err)
+        self.assertEqual(t["base_wait"]["accept"], {"head": head, "words": main_breaks.accept_words("main")})
+        self.assertEqual(t["base_wait"]["accept"]["words"], "Merges while main is red, on your Accept: its own checks pass")
+        t["landing_accepted"] = {"head": t["base_wait"]["accept"]["head"], "base": "main"}
+        ok, err, held = self.merge()
+        self.assertTrue(ok and not held, err)
+        self.assertNotIn("base_wait", t)
+
 class AMissingRunIsMissing(unittest.TestCase):
     """dmalis/shepherdr#913: main's newest commit got no run of its required check while another one ran: the wait
     said "still being checked" for half an hour. A check with no run at all is missing, never pending; a run that
@@ -216,6 +238,60 @@ class AMissingRunIsMissing(unittest.TestCase):
         self.assertEqual((held, err), (True, "Waits: main's newest commit is still being checked"))
         bw = self.task["base_wait"]
         self.assertEqual((bw["state"], bw.get("check"), bw.get("url")), ("running", "check", RUN.format(9)))
+
+
+class OneListOfHolds(unittest.TestCase):
+    """merge_gate.decide: may this merge now? The holds are one ordered list (merge_gate.HOLDS), in today's order of the
+    one merge guard; a new hold is one entry. The first that holds answers, a wait as its owner's, a failure as its
+    worker's; the holds before the read ask GitHub nothing."""
+
+    def setUp(self):
+        from shepherdr_task import merge_gate
+        self.gate = merge_gate
+        self.said = {}   # reason -> the words its hold gives now
+        self.reads = []
+        for entry in merge_gate.HOLDS:
+            if entry != merge_gate.READ:
+                p = mock.patch.object(merge_gate, entry[3].__name__,
+                                      lambda s, t, head, v, accept, call, _r=entry[0]: self.said.get(_r))
+                p.start()
+                self.addCleanup(p.stop)
+        p = mock.patch.object(merge_gate, "_view", lambda s, t: self.reads.append(1) or {"headRefOid": "a"})
+        p.start()
+        self.addCleanup(p.stop)
+        # the table rebuilt on the patched functions, in the same order
+        table = tuple(e if e == merge_gate.READ else (*e[:3], getattr(merge_gate, e[3].__name__)) for e in merge_gate.HOLDS)
+        p = mock.patch.object(merge_gate, "HOLDS", table)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_the_order_is_the_one_merge_guards(self):
+        names = [e if e == self.gate.READ else e[0] for e in self.gate.HOLDS]
+        self.assertEqual(names, ["triage", "landing", "vision", "read", "checks", "main-red", "issue", "queue-owed",
+                                 "pre-ready"])
+
+    def test_nothing_holds_it_goes_on_the_view_it_read(self):
+        self.assertEqual(self.gate.decide(None, {}, "a"), (None, {"headRefOid": "a"}))
+        self.assertEqual(self.reads, [1], "read once")
+
+    def test_the_first_that_holds_answers_and_its_owner_is_said(self):
+        from shepherdr_task import landing, main_breaks
+        self.said.update({"main-red": "Waits: main is red since 14:05 (check)", "issue": "Name its issue."})
+        held, _ = self.gate.decide(None, {}, "a", {"headRefOid": "a"})
+        self.assertEqual((held.reason, held.owner, held.words), ("main-red", "github", self.said["main-red"]))
+        self.assertTrue(main_breaks.waits(held.words))
+        self.said["landing"] = landing.HELD
+        held, _ = self.gate.decide(None, {}, "a", {"headRefOid": "a"})
+        self.assertEqual((held.reason, held.owner), ("landing", "person"))
+        self.said = {"checks": "Checks failing: lint"}
+        held, _ = self.gate.decide(None, {}, "a", {"headRefOid": "a"})
+        self.assertEqual((held.reason, held.owner), ("checks", "worker"), "a failure goes back to its worker")
+
+    def test_a_hold_before_the_read_asks_github_nothing(self):
+        from shepherdr_task import triage_fix
+        self.said["triage"] = triage_fix.PAUSED
+        held, v = self.gate.decide(None, {}, "a")
+        self.assertEqual((held.reason, v, self.reads), ("triage", None, []))
 
 
 if __name__ == "__main__":

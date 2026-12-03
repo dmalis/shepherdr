@@ -140,7 +140,8 @@ def checks_wait(err):
     """A hold that only waits on GitHub's checks (they run, or GitHub hasn't shown the commit yet): try again later."""
     from .merge_wait import WAITING
     from .main_breaks import waits   # dmalis/shepherdr#730: its base red or unchecked: it merges once that is green
-    return err in (RUNNING, WAITING) or str(err or "").startswith("Couldn't reach") or waits(err)
+    from .pre_ready import waits as owed   # #934: its pre-ready checks run again on its base's newest commit first
+    return err in (RUNNING, WAITING) or str(err or "").startswith("Couldn't reach") or waits(err) or owed(err)
 
 
 # ---- dmalis/shepherdr#889: the merge commit's author is never a personal address ---------------------------------------
@@ -168,46 +169,14 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     view its caller just read and decided on; None: read here, fresh (s: as a merge reads it, edits and cut-off runs
     seen). call: the caller's gh (github.gh). forge: the GitHub port (GhCli(call) when None). accept: the person's own Accept. -> (ok, err, held): held when the guard
     kept it from asking GitHub (err says why)."""
-    from .triage_fix import queue_hold
-    held = queue_hold(t, head)
-    if held:
-        return False, held, True  # before any read: a paused Triage asks GitHub nothing
+    # layer 8: may it merge now? The holds, in their one order, are merge_gate.HOLDS (decide): Triage's first, before
+    # any read (a paused Triage asks GitHub nothing), then the person's, then GitHub's view read once, its checks, its
+    # base, its issue lines, an earlier queue entry, the repo's pre-ready checks on its base's newest commit
     from . import landing
-    # dmalis/shepherdr#730: what is the person's (Ask me first, a refused or skipped reviewer, On hold) and the commit it
-    # was decided for; older tasks: their risk line (#266)
-    held = landing.merge_hold(s, t, head, accept)
+    from .merge_gate import decide
+    held, v = decide(s, t, head, v, accept, call)
     if held:
-        return False, held, True
-    from .vision_hold import merge_hold as vision_hold
-    held = vision_hold(s, t, head, accept, call)  # dmalis/shepherdr#616: a change to the vision file only on the person's Accept
-    if held:
-        return False, held, True
-    if v is None:
-        v = github.pr_view(t)
-        if v and s is not None:
-            from . import cutoff
-            v = read(s, t, v)
-            note(t, v)
-            v = cutoff.read(s, t, v)
-    why = hold(t, head, v) or landing.view_hold(t, v, accept, s)   # #730, SD-576: the base GitHub merges into, read now
-    if why:
-        return False, why, True
-    from . import main_breaks
-    # dmalis/shepherdr#730 (slice 3a), When main breaks: no merge while its base's newest commit is red, still checked,
-    # or has no checks reported on a base that runs them; read on GitHub now
-    why = main_breaks.hold(s, t, (v or {}).get("baseRefName"), (v or {}).get("headRefOid") or head)
-    if why:
-        return False, why, True
-    from .issue_link import merge_hold, required
-    # dmalis/shepherdr#298: its description names its issues on GitHub, read now; where the repo requires one (its
-    # setting read here, at every merge: s comes with each of them), it names at least one
-    why = merge_hold(t, call or github.gh, s is not None and required(s, t))
-    if why:
-        return False, why, True
-    from .queue_owed import hold as owed_hold
-    why = owed_hold(t, s)  # dmalis/shepherdr#576: an old queue entry owed out (by any task) out first, as GitHub confirms
-    if why:
-        return False, why, True
+        return False, held.words, True
     if s is not None:
         # dmalis/shepherdr#730: its landing record, on the task and in its description, before GitHub merges it
         why = landing.write(s, t, head, accept, call or github.gh)

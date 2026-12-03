@@ -388,11 +388,19 @@ def end_wait(s, t):
         s.dirty = True
 
 
-def hold(s, t, base=None, head=None):
+def accept_words(base):
+    """dmalis/shepherdr#934: what the record offers the person while only its red base holds a task whose own checks pass."""
+    return f"Merges while {base} is red, on your Accept: its own checks pass"
+
+
+def hold(s, t, base=None, head=None, own_green=False):
     """Why task t's merge waits for its base now, or None. Read fresh (once per pass); kept on the task as base_wait
     ({line, base, state, check, url}) for its row and card. Nothing without a task list, a pull request or with the
     setting off. A merge bypass() lets through is kept as red_merge ({by, base, state, check, url, since}): the state
-    its base was in at the merge, for its card."""
+    its base was in at the merge, for its card.
+    dmalis/shepherdr#934 (layer 8): own_green, the Merge gate says nothing else holds it and its own checks at head
+    pass: the record names the person's Accept, which passes the hold (bypass()): base_wait.accept = {head, words}, the
+    commit an Accept lands and the words its card and Needs you show (their own task renders them)."""
     pr = t.get("pr") or {}
     base = base or t.get("base") or "main"
     if s is None or not pr.get("repo") or mode(s, t) == "off":
@@ -418,6 +426,8 @@ def hold(s, t, base=None, head=None):
     from .landing import WAIT_FROM
     if not isinstance(t.get(WAIT_FROM), (int, float)):
         t[WAIT_FROM], s.dirty = now(), True   # its wait begins (slice 4: how long it waited, end_wait)
+    if own_green and head:
+        kept["accept"] = {"head": head, "words": accept_words(base)}
     if t.get("base_wait") != kept:
         t["base_wait"], s.dirty = kept, True
     return why

@@ -259,6 +259,74 @@ class ReadyAsksIt(Scratch):
         self.assertLess(src.index("or sized or"), src.index("review_records.refusal("))
 
 
+class AtTheMerge(Scratch):
+    """dmalis/shepherdr#934 (layer 8): two pull requests each passed the list against their own base and went over the
+    ceiling together. The Merge gate's hold lets a merge go only on a run of the commit it merges on the base commit
+    GitHub shows now; the scheduler runs it again, and a failure there is its worker's. ReadyAsksIt's scratch repo."""
+    _r = ReadyAsksIt
+    S, git, list_on, refusal = _r.S, _r.git, _r.list_on, _r.refusal
+
+    def setUp(self):   # ReadyAsksIt's scratch repo with a bare origin (its own setUp calls super())
+        Scratch.setUp(self)
+        self.origin = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.origin, True)
+        self.git("init", "-q", "--bare", "-b", "main", self.origin)
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", self.origin)
+        self.git("commit", "-q", "--allow-empty", "-m", "base")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "-b", "task/fix-it")
+    del _r
+    # fails when the base commit it is merged with carries too-big (another task's merge since)
+    BODY = ("import subprocess, sys\nbase = sys.argv[sys.argv.index('--base') + 1]\n"
+            "big = subprocess.run(['git', 'cat-file', '-e', base + ':too-big']).returncode == 0\n"
+            "print('mods/tasks 43349 over its ceiling 43022' if big else 'under')\nraise SystemExit(1 if big else 0)\n")
+
+    def store(self, t):
+        s = self.S(self.root)
+        s.data, s.dirty = {"tasks": [t]}, False
+        return s
+
+    def another_merge(self):
+        """Another task's change lands on GitHub's main: -> its new commit."""
+        clone = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, clone, True)
+        self.git("clone", "-q", self.origin, clone + "/c")
+        put(clone + "/c", "too-big", "x")
+        self.git("add", ".", cwd=clone + "/c")
+        self.git("commit", "-q", "-m", "another task", cwd=clone + "/c")
+        self.git("push", "-q", "origin", "main", cwd=clone + "/c")
+        return self.git("--git-dir", self.origin, "rev-parse", "main")
+
+    def test_a_merge_waits_for_its_checks_on_the_bases_newest_commit_and_a_failure_is_its_workers(self):
+        self.list_on("task/fix-it", self.BODY)
+        t = {"branch": "task/fix-it", "title": "SD-1: Fix it", "state": "ready", "pr": {"number": 7, "repo": "o/r"},
+             "worktree": self.root, "auto_merge": "checks"}
+        self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root), "ready: it passes against its base")
+        head, base = self.git("rev-parse", "HEAD"), self.git("--git-dir", self.origin, "rev-parse", "main")
+        self.assertIsNone(pre_ready.hold(t, head, {"baseRefOid": base}), "merged on the base it was checked on: go")
+        newest = self.another_merge()
+        said = pre_ready.hold(t, head, {"baseRefOid": newest})
+        self.assertTrue(pre_ready.waits(said), "main moved: it waits for a run there")
+        self.assertEqual(t[pre_ready.OWED], {"head": head, "base": newest})
+        s = self.store(t)
+        pre_ready.run_owed(s)
+        self.assertNotIn(pre_ready.OWED, t)
+        said = pre_ready.hold(t, head, {"baseRefOid": newest})
+        self.assertFalse(pre_ready.waits(said), "a failure is no wait: its worker's")
+        self.assertIn("mods/tasks 43349 over its ceiling 43022", said)
+        self.assertIn("Rebase onto main", said)
+        from shepherdr_task.merge_gate import merge_waits
+        self.assertFalse(merge_waits(said))
+        self.assertTrue(merge_waits(pre_ready.AGAIN))
+
+    def test_a_task_from_before_or_a_repo_without_the_list_is_as_it_was(self):
+        t = {"branch": "task/fix-it", "title": "SD-1: Fix it"}
+        self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root))
+        self.assertNotIn(pre_ready.KEY, t)
+        self.assertIsNone(pre_ready.hold(t, "a" * 40, {"baseRefOid": "b" * 40}))
+
+
 class ThePullRequestAsGithubWillSeeIt(Scratch):
     """`--pr`: the head branch and title the ratchet is told are the pull request's own when it stays open, and the task's when
     this hand-in opens a new one in place of a closed or merged one."""
