@@ -1,0 +1,133 @@
+# Layer 10: authority, fan-out and wakeups
+
+Core rebuild, layer 10. Part of #834 and #850. Plan: [rebuild.md](../rebuild.md), "Layer 10: Authority, fan-out and
+wakeups (#834)"; design: [communication.md](../communication.md) ("Authority", "An authority switch and a settle share
+one boundary", "Only one who may settle it settles it"; tasks G, H and I, slices 8 and 9) and
+[deep-modules.md](../deep-modules.md) ("The module": `may_settle`, "The rule: settings to owner and level"). Built with
+the repo's skills: **codebase-design** (one pure rule per concern, read from data, its seam where `settle` and the
+send will call it), **tdd** (the cases first, by hand, through the interface), **domain-modeling** (the words below).
+No separate design round: the developer chose speed (2026-12-03).
+
+## Four parts
+
+Started early, beside layer 9's last two parts and 5b's owner, so it is cut where those land (as layer 9 was):
+
+| Part | What | Builds on | State |
+|---|---|---|---|
+| **10a** (this one) | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | this pull request |
+| **10b** | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it | 5b's `caller()`, 7b's conversation store | once 5b and 7b merge |
+| **10c** | Settlement's cutover behind `settlement` (off): every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; the tray, voice and Radar to `needsOf`; the rollback after writes | 9b, 9c, 10b | once 9b and 9c merge |
+| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | last |
+
+Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
+and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
+either rule yet (as 9a). The layer's switch, `settlement` (off), comes with 10c, where an answer first goes through
+`may_settle`.
+
+## The words
+
+- **Settle:** close a need by answering it (communication.md's `settle`). Not `clear`: a source clears its need when
+  its `closes` fact holds; that is never a decision, so `may_settle` is not asked.
+- **Who may settle it:** a need's second fact beside its owner. The **owner** is who is shown it now; **who may
+  settle it** is who may answer it now. Moving a need up changes the first, never the second.
+- **Authority keys:** the settings `may_settle` and the landing gates read: Who decides (`tasks.decides`), Merge,
+  Ban risk, When review isn't fully green, Changes to the vision file and Ask me first for. `needs-rule.json`'s
+  `authority` lists them; 10b's boundary is for these keys only.
+- **Scope** of a fan-out: one task, one space (by its id, never its folder), or everything.
+- **Fan-out:** one event made into one message whose recipients are every agent in its scope that the kind reaches,
+  each once.
+
+## Part 10a
+
+### `may_settle(need, caller, authority)` (`needs_rule.py`, `needs.ts`'s `maySettle`)
+
+- **The same table, another column.** `needs-rule.json` gains `settle`: per row, who may settle a need that row
+  decides. Row 1 (the developer's four) and row 3 (Who decides leaves it to the developer): the developer only.
+  Row 4: the Assistant or the developer. Row 2 has no column: **moving up never changes who may settle it**, so the
+  row a need would have without its `up` decides (communication.md: a question handed up, or with no Assistant
+  running, is the developer's to see and still the Assistant's to settle while Who decides lets it).
+- **Interface:** `may_settle(need, caller, authority) -> {may, who, because}`. `need` is the rule's facts (`source`,
+  `hold`, `up`, `decision`) and the need's `space`. `caller` is the caller check's answer: its `position` and, for an
+  Assistant, its `space`. `authority` is the authority keys as they are at that moment (10c passes the store's
+  copy, inside `settle`'s transaction); a key left out reads as its declared default. Pure: it reads and writes
+  nothing, and stores nothing at `raise`, so a switch changed while a question is open holds from that moment.
+- **`who`:** the positions that may settle it now, for the refusal's words ("only the developer may settle this").
+  **`because`** (a refusal's cause, one of five): `staff` (a worker, reviewer or any other staff role never settles
+  a need: #750, 8a's "an agent answering the developer's wait"), `shepherdr` (Shepherdr clears, never settles),
+  `other-space` (only the need's own space's Assistant, by space id: another space's, or one sharing its folder, is
+  refused: #920, 8g), `developer-only` (row 1: a prompt, a hold for the developer's own Accept, an override only they
+  may approve, a step for their hands) and `who-decides` (row 3).
+- **The developer may always settle a need.** A prompt's need is theirs to answer in that agent's own terminal
+  (layer 11 adds where; who is this rule's).
+- **A switch that raises no need** (Ban risk off; When review isn't fully green at Merge anyway): nothing reserves
+  it, so the rule reads row 4 for it.
+- **Both readers play `web/shared/may-settle.cases.json`,** whose expected answers are written by hand:
+  `test/test_may_settle.py` (Python) and `web/shared/may-settle.test.ts` (Bun).
+- **Python reads the table through a generated copy** (`needs_rule_gen.py`, by `bin/settings-gen` beside the
+  settings declaration's, checked in CI): the zipapp ships without `web/`. Turned down: a second generator (one copier
+  for the shared tables), and reading the file by a path (the installed zipapp has none).
+
+### `fan_out(event, agents, open)` (`fan_out.py`)
+
+- **Interface:** `fan_out(event, agents, open=()) -> {to, same, supersedes, refused}`. `event` is the message to
+  make: its `kind`, `from` (the caller), `scope` and `payload`, and optionally `concerns` (the roles it is about).
+  `agents` is every agent here, each with its address, its space's id and its task. `open` is the open records of
+  that kind (id, scope, payload). Pure.
+- **Recipients from the registry:** an agent is reached when its position is in the kind's `to` (kinds.json), its
+  role's profile receives the kind, and it is in scope. A `direct` (hold, resume, amend) reaches only each task's
+  writer (`writes: code`): it changes running work, and a reviewer is read-only. `concerns` narrows to those roles
+  (8d: setting news reaches only who it concerns). Each address once, in a stable order (8b).
+- **Scope by space id, never folder** (8g): a space-wide event never reaches another space, nor one sharing its
+  folder.
+- **Who may fan out how wide:** the developer and Shepherdr to any scope; an Assistant only within its own space, so
+  `everything` or another space is `refused: wrong-scope` (communication.md's Authority: a hold beyond one task is
+  the developer's or its own space's Assistant's); staff never fans out (`wrong-sender`).
+- **Once per cause** (8c, 8e, 8j): an open record of the same kind and scope whose coalesce keys (kinds.json's
+  `coalesce`) hold the same values is the same cause. The same payload again is `same`: no new record, nobody woken
+  (a worker's "paused for X" renewal, a second usage-limit notice for one provider). A changed payload under the same
+  keys `supersedes` the open one: the contract moves it to superseded and Delivery withdraws its untaken marks, so the
+  newer one is delivered once (8f). A kind with no coalesce keys is the same only as an identical resend.
+- **What it does not decide:** how each recipient is reached (wake, next-turn, screen, held) is the contract's
+  `reaches`, from the kind's delivery class and the holds; a wake typed only to a resting agent (8k) is 9c's send
+  gate. `fan_out` decides only who and whether.
+- Played from `protocol/cases/fan-out.json` (`test/test_fan_out.py`), expected values written by hand.
+
+### A hold beyond its one task (from layer 2)
+
+`direct.schema.json`'s hold payload gains `scope` (`project` or `everything`; absent, its one task) and `group`, the
+one fan-out it came from: a project hold is one `hold` message per task in scope (each `re` its own task, as the
+contract checks a direct), all with one `group`, so it was fanned out once and a release reaches the same tasks
+once. `protocol/fixtures/control.json` adds a project hold over two tasks.
+
+### The guard (`test/test_repo.py`, `AuthorityGuard`)
+
+- `needs-rule.json`'s `settle` and `authority` are read only by the Needs rule's two readers (`needs_rule.py`,
+  `needs.ts`) and its generated copy: who may settle a need is never worked out again by a reader.
+- `fan_out.py` is the only Python module that resolves a scope (`"everything"`) into recipients.
+- 10b extends it to every write of an authority key; 18 makes it Needs' whole guard.
+
+### Must-adds, each to its test or its part
+
+| Item (#834, rebuild.md) | Where |
+|---|---|
+| 8a every answer path checked against the wait's owner (#750, #274) | The rule: `may-settle.cases.json` (staff, Shepherdr, another space, row 1, row 3); every path through it: 10c |
+| 8b hold and release fan out to a scope once; a hold beyond its one task (from layer 2) | `fan-out.json`'s hold and resume cases; the shape: `control.json`'s project hold |
+| 8c one open wait per cause | `fan-out.json`'s stall renewal |
+| 8d setting news wakes only who it concerns | `fan-out.json`'s setting cases (concerns, scope); `setting` is next-turn in kinds.json, so it never starts a turn |
+| 8e usage-limit notices one fan-out record | `fan-out.json`'s usage-limit cases |
+| 8f a superseded directive withdrawable and delivered once | `fan-out.json`'s superseding heads-up; the contract's move to superseded (`control.json`); withdrawing untaken marks: 9c |
+| 8g no fan-out across spaces or same-folder spaces | `fan-out.json` (a space sharing the folder) and `may-settle.cases.json` (its Assistant refused) |
+| 8h a time window across midnight fires | Already fixed (#559): `test_task_schedules.test_an_overnight_window_runs_through_the_night` |
+| 8i each promise's failure state checked after every module (#438, #595, #696) | 10d, with the live paths |
+| 8j main-moved heads-ups held | Covered: the contract's held reach (`control.json`); `fan-out.json`'s same cause |
+| 8k a wake only if idle (#741) | 9c's send gate (the contract's delivery class says wake; the gate types it only to a resting agent) |
+| The raw-compare rule for `need`'s words, `yes` and `decision`, scoped to Needs' files (from layer 2) | 10c, where those files change |
+| Edge case 3: settlement authority never outlives its switch | The rule stores nothing (the revoked case in `may-settle.cases.json`); the boundary: 10b |
+| Edge case 6: quiet tests and builds keep their protection in the stall table | 10d |
+| The developer's words on workers and the Assistant (#834, 2026-12-02): a worker's question goes to its Assistant first, a worker never addresses the developer, the developer may be brought to a worker by the Assistant | The contract's `staff-never-to-developer` (layer 2); `may_settle` refuses staff; being brought to a worker: 10c's answer paths |
+| Who decides covers what it covers; an Assistant may set a task's Review, rounds and proof, listed on the Start card and hand-in; #920's items | `may_settle` reads Who decides live; who may set Review, rounds and proof on one authority record, with #920's must-keeps: 10b (its `change`) |
+| #928's project-setting request under Needs you | 10c (an `override` need, row 1: `developer-only` here) |
+| #883's must-keeps (Needs you holds only what is the developer's; the hand-up group's take-back) | Unchanged here; 10c moves those paths onto `settle` and keeps each test |
+| Proof: the settle under a revocation, the synced revocation, the Stable peer's fence, the crash between save and copy, the keeper's stale whole file | 10b |
+| Proof: the cutover (every open wait migrated and answerable once, the readers' shadows clean, a card pinned until answered, an answer reaching its asker with the Assistant down) | 10c |
+| Proof: one answer wakes every eligible recipient, a dropped wake recovered by the sweep and counted, the budget table on a recorded day; numbers | 10d |
