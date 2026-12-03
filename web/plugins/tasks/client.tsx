@@ -21,7 +21,7 @@ import { SpaceIcon } from '@client/space-icon.tsx'
 import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
 import { visionPairWords } from '@shared/vision-changes.ts'
 import { acceptCard } from '@shared/landing.ts'  // dmalis/shepherdr#882: what every Accept sends
-import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, workWords, type Repo } from '@shared/view.ts'
+import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, type Repo } from '@shared/view.ts'
 import { KindName } from '@plugins/chat/kind.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 import { readable, words as saidWords } from '@core/accept.js'
@@ -60,18 +60,6 @@ export { StatusIcon }
  *  stay, but not a space, which would hide the rest of the repo) */
 export function showRepo(key: string) {
   setUI((ui) => ({ pane: 'tasks', task: null, tab: 'Now', tf: { ...clean(ui.tf), repo: [key], space: [], here: false }, drawer: false, search: false, settings: null }))
-}
-
-/** a task's tag: where it works ("shepherdr", "shepherdr · mac-mini"); a tap shows that repo's tasks. A row has its
- *  repo line instead (RepoLine, SHEP-348). */
-export function WorkTag({ snap, t }: { snap: Snapshot; t: Task }) {
-  const words = workWords(snap, t)
-  if (!words) return null
-  const go = (e: { stopPropagation: () => void }) => {
-    e.stopPropagation()
-    showRepo(workKey(t))
-  }
-  return <button type="button" className="wtag" aria-label={`All tasks in ${workName(t)}`} onClick={go}><I n="folder" />{words}</button>
 }
 
 /* ---------- its branch and pull request (SHEP-348) ---------- */
