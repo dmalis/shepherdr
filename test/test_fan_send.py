@@ -277,6 +277,46 @@ class SettingNews(unittest.TestCase):
         self.pass_with(send)
         self.assertEqual((len(self.sent), self.mark_of()["state"]), (1, "typed"))
 
+    def test_an_unrelated_save_after_a_claim_never_types_the_same_words_again(self):
+        """Part 2's review (10d part 3): the record was keyed by the whole file's revision, so another save after a
+        claim made a new record and the same words went again. Now it is keyed by the setting's own change: the
+        revision its value became what it is."""
+        self.changed()
+
+        class Died(BaseException):
+            pass
+
+        def dies(addr, text, claim):
+            self.assertTrue(claim())
+            self.sent.append((addr, text))
+            raise Died()
+        with self.assertRaises(Died):
+            self.pass_with(dies)
+        self.save(3, 6)   # an unrelated save: the file's revision moves, this setting's value doesn't
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1, "the same change, the same record: never typed twice")
+        self.assertIsNone(outbox.state("setting:sp1:review:6", self.store))
+
+    def test_an_unrelated_save_after_it_was_typed_is_nothing_new(self):
+        self.told()
+        labels = self.terminals["t5"]["labels"]
+        before = self.aset.parse(labels["shepherdr.settings"])
+        before["review"] = "000000"   # its label lost
+        labels["shepherdr.settings"] = ",".join(f"{k}:{v}" for k, v in before.items())
+        self.save(3, 7)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_value_that_comes_back_is_a_new_change(self):
+        self.told()   # 3 rounds, at revision 5
+        self.save(4, 6)
+        self.aset.settings_pass({}, {})
+        self.save(3, 7)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 3, "3, then 4, then 3 again: each one a change of its own")
+        self.assertIn("at most 3 rounds", self.sent[2][1])
+        self.assertEqual(outbox.state("setting:sp1:review:7", self.store)["marks"]["assistant:sp1"]["state"], "typed")
+
     def test_switched_off_records_nothing(self):
         self.save(2, 4, on=False)
         self.assistant()
@@ -294,6 +334,113 @@ class SettingNews(unittest.TestCase):
         self.aset.settings_pass({}, {})
         self.assertEqual(len(self.sent), 1)
         self.assertEqual(fan_send.open_of("setting", self.store), [])
+
+
+import test_task_delivery as delivery_tests  # noqa: E402  (its fixture borrowed, never its tests rerun)
+
+
+class HeadsUps(unittest.TestCase):
+    """A worker's heads-up (its base moved and now conflicts, heads_up.py) through the fan-out send, behind
+    `settlement` (8j): one record per collision, naming its task's conversation (recorded first if it wasn't), typed
+    once through a claimed try; a newer collision before the try supersedes the older. A real throwaway origin, clone
+    and worktrees (ParallelCollisions'); the typing and its agent's rest are faked, the store is in memory."""
+    P = delivery_tests.ParallelCollisions
+    setUp_world, patch, git, write, commit, task, merge_first, move_main = (
+        P.setUp, P.patch, P.git, P.write, P.commit, P.task, P.merge_first, P.move_main)
+
+    def setUp(self):
+        from unittest import mock
+        from shepherdr_task import settlement
+        self.setUp_world()
+        self.store_c = MemoryConversations()
+        self.patch(outbox, "DbFile", lambda folder=None: self.store_c)
+        self.on = mock.patch.object(settlement, "on", return_value=True)
+        self.on.start()
+        self.addCleanup(self.on.stop)
+        import shepherdr_task.heads_up as hu
+        import shepherdr_task.news as news
+        self.hu, self.news, self.sent = hu, news, []
+        a, self.b = self.task(1, "A"), self.task(2, "B")
+        self.b["space"] = "sp1"
+        self.merge_first(a)
+        self.patch(hu, "resting", lambda s, t: {"address": "t2"})
+        self.typing(lambda addr, text, claim: (claim is None or claim()) and (self.sent.append((addr, text)) or True))
+
+    def typing(self, send):
+        self.patch(self.news, "news_send", lambda addr, text, **k: send(addr, text, k.get("claim")))
+
+    def pass_(self):
+        self.b["base_moved"] = 1
+        self.report = {}
+        self.hu.heads_up(self.store, self.b, self.report)
+
+    def records(self):
+        return [(mid, env, marks) for mid, env, marks in outbox.of_kind("heads-up", self.store_c)]
+
+    def test_one_record_naming_its_task_typed_once(self):
+        self.pass_()
+        self.assertEqual(len(self.sent), 1)
+        [(mid, env, marks)] = self.records()
+        self.assertTrue(mid.startswith("heads-up:SHEP-2:base-moved:"), mid)
+        self.assertEqual((env["from"], env["to"], env["re"]), ("shepherdr", ["worker:SHEP-2"], "task:SHEP-2"))
+        self.assertEqual((env["payload"]["fact"], env["payload"]["files"]), ("base-moved", ["app.txt"]))
+        self.assertEqual(marks, {"worker:SHEP-2": "typed"})
+        task = outbox.state("task:SHEP-2", self.store_c)
+        self.assertEqual(task["envelope"]["from"], "assistant:sp1", "its conversation recorded first: a task from before")
+        self.pass_()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_pass_that_dies_after_the_paste_never_types_it_again(self):
+        class Died(BaseException):
+            pass
+
+        def dies(addr, text, claim):
+            self.assertTrue(claim())
+            self.sent.append((addr, text))
+            raise Died()
+        self.typing(dies)
+        with self.assertRaises(Died):
+            self.pass_()
+        self.typing(lambda addr, text, claim: (claim is None or claim()) and (self.sent.append((addr, text)) or True))
+        self.move_main("Another unrelated one (#524)")   # the same collision, the base moved on
+        self.pass_()
+        self.assertEqual(len(self.sent), 1, "its claimed try is never typed again on its own")
+        [(_, _, marks)] = self.records()
+        self.assertEqual(marks, {"worker:SHEP-2": "unknown"})
+
+    def test_a_paste_that_did_not_go_stays_owed(self):
+        self.typing(lambda addr, text, claim: claim() and False)
+        self.pass_()
+        self.assertEqual(self.records()[0][2], {"worker:SHEP-2": "failed"})
+        self.assertTrue(self.b.get("heads_up"), "kept on the task for the next try")
+        self.typing(lambda addr, text, claim: claim() and (self.sent.append((addr, text)) or True))
+        self.pass_()
+        self.assertEqual((len(self.sent), self.records()[0][2]), (1, {"worker:SHEP-2": "typed"}))
+
+    def test_a_newer_collision_before_the_try_supersedes_the_older(self):
+        self.typing(lambda addr, text, claim: False)   # the person is typing to it: not now, nothing claimed
+        self.pass_()
+        self.write(self.b["worktree"], "other.txt", "mine\n")
+        self.commit(self.b["worktree"], "task 2 more")
+        self.move_main("Touches other.txt again (#525)")
+        self.typing(lambda addr, text, claim: claim() and (self.sent.append((addr, text)) or True))
+        self.pass_()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("other.txt", self.sent[0][1])
+        (old, _, old_marks), (new, env, new_marks) = self.records()
+        self.assertEqual((old_marks, new_marks, env["supersedes"]),
+                         ({"worker:SHEP-2": "withdrawn"}, {"worker:SHEP-2": "typed"}, old))
+
+    def test_switched_off_records_nothing_and_types_as_before(self):
+        self.on.stop()
+        from unittest import mock
+        from shepherdr_task import settlement
+        with mock.patch.object(settlement, "on", return_value=False):
+            self.pass_()
+        self.on.start()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.records(), [])
+        self.assertIsNone(outbox.state("task:SHEP-2", self.store_c))
 
 
 if __name__ == "__main__":

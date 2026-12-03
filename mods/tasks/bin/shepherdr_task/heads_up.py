@@ -11,6 +11,7 @@ rebased meanwhile (no collision left) or left Working (ready and its pull reques
 
 Words only, pasted at a turn end like every other news to an agent: nothing here drives the agent's own interface.
 """
+import hashlib
 import re
 
 from .ask_closed import notice
@@ -66,7 +67,78 @@ def heads_up(s, t, report):
         s.dirty = True
         return
     from .news import news_send
-    if news_send(k["address"], words(s, t, c)):  # else kept: tried again at the next tick
+    text = words(s, t, c)
+    rec = _recorded(s, t, c, k, text, report)
+    if rec == "told":
+        went = True   # its record says it was tried already: never typed again (its label lost meanwhile)
+    elif rec:
+        mid, to = rec
+        claimed = []
+        got = news_send(k["address"], text, unheld=text.split("\n"),
+                        claim=lambda: _claim(mid, to, k["address"], report, claimed))
+        went = got in (True, "restarted")
+        _after(mid, to, went, claimed, report)
+    else:
+        went = news_send(k["address"], text)  # as before (switched off): else kept, tried again at the next tick
+    if went:
         t.pop("heads_up", None)
         t["collides"], s.dirty = mark(c), True
         report.setdefault("collides", []).append(s.ref(t))
+
+
+# ---- layer 10d part 3: through the fan-out send, behind `settlement` -------------------------------------------------
+def _recorded(s, t, c, k, text, report):
+    """The collision as one `heads-up` record to its task's worker, naming its task's conversation (recorded first, if
+    it started before the switch) -> (its id, the recipient) when a try is owed, "told" when its record says one was
+    made, or None: switched off, or a store error (it goes as before). Keyed by what collides (mark()), never the
+    base's newest commit, so a move that leaves the same collision is the same record (8j: the newest per fact wins;
+    a newer collision supersedes one never tried)."""
+    from . import durable, fan_send, settlement, task_conversation
+    from .settings import bare
+    if not settlement.on():
+        return None
+    ref = s.ref(t)
+    space = bare(t.get("space")) if t.get("space") else None
+    to = task_conversation.worker_of(ref)
+    try:
+        task_conversation.ensure(ref, t, space)
+        got = fan_send.send({"kind": "heads-up", "from": "shepherdr", "scope": {"task": ref},
+                             "re": task_conversation.id_of(ref), "body": text,
+                             "payload": {"fact": "base-moved", "base": (c["commits"][0][0] if c.get("commits") else c["sha"][:12]),
+                                         "files": list(c["files"])}},
+                            # the worker by its task's key, as its conversation names it (its terminal's label carries
+                            # the task list's own key instead)
+                            [{"address": to, "space": space, "task": ref, "terminal": k["address"]}],
+                            id=f"heads-up:{ref}:base-moved:{hashlib.sha1(mark(c).encode()).hexdigest()[:12]}")
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001: the store never stops the heads-up: as before
+        report.setdefault("heads_up_error", str(e)[:200])
+        return None
+    rec = got["record"]
+    if got["refused"] or rec is None or to not in rec["marks"]:
+        return None
+    return (rec["id"], to) if to in got["owes"] else "told"
+
+
+def _claim(mid, to, terminal, report, claimed):
+    """Right before the paste: its try claimed (fan_send.trying), so a pass that dies after it never types it again.
+    One the store refused: nothing is pasted."""
+    from . import durable, fan_send
+    try:
+        fan_send.trying(mid, to, terminal)
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001
+        report.setdefault("heads_up_error", str(e)[:200])
+        return False
+    claimed.append(mid)
+    return True
+
+
+def _after(mid, to, went, claimed, report):
+    """Went: its try kept (typed). Claimed and not sent: failed, owed again (the next tick types it)."""
+    from . import durable, fan_send
+    try:
+        if went:
+            fan_send.typed(mid, to)
+        elif claimed:
+            fan_send.untried(mid, to)
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001: left as it was: never typed twice
+        report.setdefault("heads_up_error", str(e)[:200])

@@ -2350,7 +2350,22 @@ class FanOutGuard(unittest.TestCase):
         dies after the paste never types it again and no other path marks a try it didn't make."""
         self.assertEqual(self.users(self.UNKNOWN, skip=("outbox.py", "protocol_gen.py")), ["fan_send.py"])
 
+    TASK = r"Kind\.TASK\.value|[\"']kind[\"']: *[\"']task[\"']"
+    DELIVER = r"\boutbox\.deliver\(|\bfrom \.outbox import [^\n]*\bdeliver\b"
+
+    def test_a_task_s_conversation_is_recorded_only_at_its_start_and_messages_only_by_their_own_module(self):
+        """10d part 3: a task's own conversation (`task:<task>`) is recorded only by task_conversation.py, and the
+        store is written only by the modules that own a kind's send: a heads-up, a setting and every fan-out go
+        through fan_send.py, a typed ask through ask_outbox.py, a migrated wait through settlement.py, a carry through
+        reconcile.py. A new deliver elsewhere is a second path to a message."""
+        self.assertEqual(self.users(self.TASK, skip=("protocol.py", "protocol_gen.py")), ["task_conversation.py"])
+        self.assertEqual(self.users(self.DELIVER, skip=("outbox.py",)),
+                         ["ask_outbox.py", "fan_send.py", "reconcile.py", "settlement.py", "task_conversation.py"])
+
     def test_a_bypass_fails_it(self):
+        self.assertTrue(re.search(self.TASK, 'outbox.deliver("task:X", Kind.TASK.value, [w], sender=a)'))
+        self.assertTrue(re.search(self.TASK, '{"kind": "task", "from": "assistant:sp1"}'))
+        self.assertTrue(re.search(self.DELIVER, 'outbox.deliver(mid, "heads-up", [w], sender="shepherdr")'))
         self.assertTrue(re.search(r"\bfan_out\.fan_out\(", "got = fan_out.fan_out(ev, agents)"))
         self.assertTrue(re.search(r"How\.MOVED_ON", "outbox.settle(cid, outbox.How.MOVED_ON, by=x)"))
         self.assertTrue(re.search(self.UNKNOWN, "outbox.mark(mid, to, Mark.UNKNOWN)"))

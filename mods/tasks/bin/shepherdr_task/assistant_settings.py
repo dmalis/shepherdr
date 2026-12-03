@@ -414,11 +414,19 @@ def _fan_out_sends(d, found):
                 continue
             me = f"assistant:{bare(space)}"
             try:
+                # keyed by this setting's own change (10d part 3): the same value as its newest record is that change,
+                # whatever the file's revision moved for since (another setting's save), so its words never go twice
+                # (by what its line says, its body: a value alone can stay the same while its words change, as Review's
+                # "on" does when its rounds move)
+                said = notice([r])
+                was = fan_send.newest("setting", {"space": bare(space)}, {"key": r["key"]})
+                at = was[1]["payload"]["seq"] if was and was[1].get("body") == said and \
+                    was[1]["payload"].get("value") == r.get("value") else seq
                 got = fan_send.send({"kind": "setting", "from": "shepherdr", "scope": {"space": bare(space)},
-                                     "concerns": ["assistant"], "payload": {
-                                         "key": r["key"], "value": r.get("value"), "seq": seq,
+                                     "concerns": ["assistant"], "body": said, "payload": {
+                                         "key": r["key"], "value": r.get("value"), "seq": at,
                                          "changed_by": "developer"}},   # who changed it: Settings' change record, layer 13
-                                    agents, id=f"setting:{bare(space)}:{r['key']}:{seq}")
+                                    agents, id=f"setting:{bare(space)}:{r['key']}:{at}")
             except Exception as e:  # noqa: BLE001: the store never stops the news: the line goes as before
                 report.setdefault("settings_error", str(e)[:200])
                 out.append(r)

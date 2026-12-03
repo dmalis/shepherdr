@@ -17,7 +17,7 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
 | **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
 | **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows. Part 3: the readers' shadows and the pinned card, live | 9b, 10b | part 1: #979; part 2: #982; part 3 next |
-| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2: this pull request (part 1's review items); part 3 next (below) |
+| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: #984 (the seam, setting news, reconciliation, 8i, the two-core proof); part 2: #986 (part 1's review items); part 3: this pull request (the task's own conversation, heads-ups, a setting keyed by its own change); part 4 next (below) |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
 and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
@@ -606,6 +606,82 @@ paste that failed after its claim goes next time; a claim the store refused past
   setting) after a claim makes a new record and the same words can go again: key it by the setting's own change. Ride
   setting news on the next message (next-turn) and prove it. A mark shows on the page only with the Conversations and
   marks switch (`service/main.ts`).
+
+## Part 10d, part 3: the task's own conversation, heads-ups, and a setting keyed by its own change
+
+Cut again (the brief: what one review round holds, in its order): the first two items above and the heads-ups that
+the first unblocks; the rest is part 4 (below, and on #834). Behind `settlement` (off), as parts 1 and 2: off, nothing
+here runs (`test_task_conversation`'s and `test_fan_send.HeadsUps`' switched-off cases).
+
+### The words
+
+- **The task's conversation:** the `task` request its space's Assistant opened (kinds.json: "the work itself, with its
+  brief by reference"), under its natural key `task:<task>`, from `assistant:<space>` to `worker:<task>`. Every other
+  conversation of a task hangs under it.
+
+### The task's own conversation: `task_conversation.py`
+
+- **Interface:** `record(ref, t, space, brief)`, `typed(ref, terminal)`, `ensure(ref, t, space)`; `id_of(ref)`,
+  `worker_of(ref)`.
+- **At its start** (`start_gate.begin`): the brief recorded before its agent is launched with it (the outbox's rule:
+  recorded before the first try), its `rev` the brief's sha-256, `made` the start's own time; the launch went, one try
+  kept on its mark (typed, Not yet confirmed). A launch the gate refused leaves it recorded and untried; a start again
+  keeps the first record (its words then).
+- **Recorded first by what names it** (`ensure`): a task started before the switch has no record, and its brief as
+  typed then is gone, so it is pinned by its prompt. Turned down: recording every running task at the switch's turn
+  (a migration pass): nothing needs a task's conversation until something names it.
+- **A store that can't be written never stops a start:** `begin` swallows it, and `ensure` records it at its first need.
+- **What it unblocks:** a hold, resume or amend (a direct's `re`) and a heads-up (`re` required) are now the
+  contract's to check on deliver (`test_task_conversation.WhatNamesIt`: a resume from another space is not-allowed, an
+  amend that skips a revision stale). Hold and resume to a scope (8b) still have no live command: part 4.
+
+### Heads-ups through `fan_send` (8j; `heads_up.py`)
+
+- With `settlement` on, a collision is one `heads-up` record (`heads-up:<task>:base-moved:<hash of what collides>`)
+  to its task's worker, naming its conversation, typed once through a claimed try as setting news is (part 2):
+  pending, claimed `unknown` right before the paste, `typed` once it went, `failed` (owed) when it didn't. A pass that
+  dies after the paste never types it again, even when the base moved on meanwhile with the same collision: keyed by
+  what collides (`mark()`), never the base's newest commit. A newer collision before the try supersedes the older
+  (its untried mark withdrawn): the worker gets one, the newest.
+- **A record already under its natural key is that record** (`fan_send.send`): whatever the words now (a heads-up's
+  names the base's newest commit), nobody is told again from it.
+- **The worker by its task's key:** a worker's terminal labels carry the task list's own key (`<slug>#<n>`), which the
+  contract reads as a slot, so `agents_of` can't name it as its conversation does. The heads-up names its one agent
+  itself (`worker:<task>`). Follow-up: `caller.role_of`'s worker address and the task's key made one.
+
+### A setting keyed by its own change (part 2's review)
+
+- `settings_pass` asks `fan_send.newest(kind, scope, keys)` for the setting's newest record in the space: the same
+  words (its line, kept as the record's body) and value are that change, so its record and `seq` stay that change's;
+  only other words are a change at the file's revision now. An unrelated save after a claim or a try types nothing
+  again; a value that comes back (3, 4, 3 rounds) is a change of its own. Turned down: keying by the value alone
+  (Review's value stays `on` while its rounds move), and by a hash of the value in the id (a value that comes back
+  would be its old record, typed already).
+
+### The guard (`FanOutGuard`, widened)
+
+`test_a_task_s_conversation_is_recorded_only_at_its_start_and_messages_only_by_their_own_module`: a `task` message is
+made only in `task_conversation.py`, and `outbox.deliver` is called only by the modules that own a kind's send
+(`ask_outbox`, `fan_send`, `reconcile`, `settlement`, `task_conversation`).
+
+### Proof
+
+`test_task_conversation` (the record, its start, what names it), `test_fan_send.HeadsUps` (on a real throwaway repo:
+one record typed once, a dying pass never typing it again, a paste that failed owed, the newer superseding),
+`test_fan_send.SettingNews` (an unrelated save after a claim and after a try, a value that comes back), the guard.
+**Not proven here:** a live two-core run of the heads-up (the two-core proof stays the settings pass's).
+
+### Left for 10d, part 4 (also on #834)
+
+- **The hand-up card recorded with the sends,** so `alert --settled` withdraws it through settle: the contract's
+  `hand-up` requires `options` and `recommended`, and today's hand-ups may have no choices (`alert --task` without
+  `--choice`). A contract change first (options optional on a hand-up, or the card's own Answer and Keep as options).
+- Stalls one per cause (8c), the stall display and the sweep's repair counts on screen, the tick's other rounds as
+  the sweep, every clock that drops, sends or closes removed (one piece, with its UI).
+- Hold and resume to a scope (8b) once a live hold command exists; usage-limit notices (8e), `project-at-rest` news
+  (#696), reactions and switch offers.
+- The token rules' filter, coalescing and references, the budget replay, and setting news riding on the next message
+  (next-turn) with its proof; `changed_by` from layer 13.
 
 ## Part 10c: a project setting's request (#928)
 
