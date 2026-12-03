@@ -4,9 +4,14 @@
   "title": "Shared parts of the protocol",
   "definitions": {
     "id": {
-      "description": "A message id, made by the sender before the first try and the same on every retry. A natural key where the thing has one (question:<task>:<n>, review-result:<task>:<round>:<slot>:<attempt>).",
+      "description": "A message id, made by the sender before the first try and the same on every retry. A natural key where the thing has one (question:<task>:<n>, review-result:<task>:<round>:<slot>:<attempt>); else minted by Delivery on the first send as <machine>.<UUIDv7, 32 hex> (the minted definition), so two machines never make the same one, and a retry passes it back.",
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/#@+-]{0,199}$"
+    },
+    "minted": {
+      "description": "An id Delivery minted: the minting machine's name, a dot, a UUIDv7 in 32 hex digits.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\\.[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$"
     },
     "address": {
       "description": "Who a message is for, as a role and not a terminal. developer and shepherdr are built in; <role>:[<machine>:]<project or task>[#<slot>] for any role a profile names; topic:<name>[@<scope>] for subscribers.",

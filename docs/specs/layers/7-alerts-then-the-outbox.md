@@ -11,8 +11,8 @@ separate design round: the developer chose speed (2026-12-03).
 
 | Part | What | State |
 |---|---|---|
-| **7, alerts as rows** (this one) | Alerts as durable Needs rows: `need_rows` (`raise_need`, `clear_need`, `open_needs`) over a storage port; the reader (the service shows rows beside the old label, always); the writer (every `shepherdr.alert` writer and the machine's own alerts raise rows) behind the switch, off | this pull request |
-| 7, the outbox | The conversation store (SQLite): the scoped repository, its migrator and change log, the outbox and `deliver`/`state`, every message an envelope, one real Delivery write through a reader; the store in the owner's daily backup; its down step | next |
+| **7, alerts as rows** | Alerts as durable Needs rows: `need_rows` (`raise_need`, `clear_need`, `open_needs`) over a storage port; the reader (the service shows rows beside the old label, always); the writer (every `shepherdr.alert` writer and the machine's own alerts raise rows) behind the switch, off | merged (#940) |
+| **7, the outbox** | The conversation store (SQLite): the scoped repository, its migrator and change log, the outbox and `deliver`/`state`, every message an envelope, one real Delivery write through a reader; the store's backup and its down step; part 1's follow-ups, so `alert-rows` can go on | [below](#part-2-the-outbox) |
 | 7, contract | The `shepherdr.alert` label and its writers deleted, the switch gone, the guard at its final count | last, once Insiders proved the switch on |
 
 ## Part 1: alerts as rows
@@ -134,6 +134,7 @@ the labels return as the writers' path: no store is converted, so no down step; 
 
 ## Follow-ups from the review round
 
+All four are built in part 2 ([Part 1's follow-ups](#part-1s-follow-ups-so-alert-rows-can-go-on)).
 - The service marks an alert told (`alert-ledger.ts`) before its push and bell row are written: a restart between
   them tells it never. Today's ledger, for labels and rows alike; "told only after the commit" is part 2's outbox.
 - The rows ride in the task-list read's 8 MiB cap: 300 rows at the largest body can pass it. Budget them apart.
@@ -144,3 +145,110 @@ the labels return as the writers' path: no store is converted, so no down step; 
 
 Part 1 adds a file to each task-list read (bounded: at most 100 open and 200 closed rows) and no new process; layer
 1's flows stand. The ratchet: the new module adds lines; the label's writers stay until part 3.
+
+## Part 2: the outbox
+
+Communication.md's Delivery, its first slice (task D, slice 4): every message recorded as an envelope before its first
+try, with one mark per recipient, in the conversation store. Layer 7's live proof stops at the durable write and a
+reader (rebuild.md): typing into an agent stays today's path until layer 9's send gate.
+
+### The store (`shepherdr_task/outbox.py`)
+
+- **The file:** `STORE/.conversations.db` on each machine, SQLite through Python's `sqlite3`: the rollback journal,
+  `synchronous=EXTRA`, foreign keys on, a bounded busy timeout. A dot file beside the task lists, local disk only. Only
+  `outbox.py` names it and opens it to write (the guard); the service never writes it.
+- **Its tables (version 1):** `messages` (the id, its kind, act, sender, space, `re`, `made`, the envelope as canonical
+  JSON, its print, when it was recorded, its revision), `marks` (one per message and recipient: state, since, cause,
+  evidence) and `changes` (the change log: `seq`, kind, subject, revision, at; pointers only, no payload).
+- **The migrator:** numbered steps in `outbox.py` (the zipapp carries `.py` files only), each applied in one
+  transaction with its `PRAGMA user_version`. A store a newer Shepherdr wrote is refused with words, never written.
+- **The storage port:** `connect(write)` gives a connection. Adapters: `outbox.DbFile` (the real file; a read opens it
+  read-only and makes nothing, so a read-only sandbox reads too, and a missing store reads as empty) and
+  `MemoryConversations` (`test/memory_ports.py`: the same schema in memory, a commit that fails as data).
+
+### The interface
+
+- `deliver(id, kind, to, body="", re=None, *, sender, payload=None, made=None) -> record`: one envelope checked against
+  the contract (its schema, its kind's act, who may send and receive it: `Contract.envelope_refusal`, the same checks
+  `Conversations.take` runs, now shared), then recorded with a `pending` mark per recipient and one change row, in one
+  transaction, before any try. Refused before a row is written: `Refused(reason)`, a `kinds.json` refusal.
+  - **The same id again is the same message:** the same print returns the record and writes nothing; another print is
+    refused `same-id-other-print`. So a retry by any caller is safe, and a later writer never overwrites a pending row.
+  - **The id:** given, a natural key (`question:<task>:<ask id>`); none, `deliver` mints one on the first send,
+    `<machine>.<UUIDv7>` (`protocol/`'s `minted` id): never the same on two machines, and a retry passes it back.
+  - **The sender** is the caller check's answer, a required argument, never a field of the message.
+  - **The space** is stamped by `deliver`, from the space it resolved the recipient in (a task's address: its task's
+    space; a project's: the project), as the caller check stamps `from`. It travels in the envelope (`space`), outside
+    the print: a retry after a task moved is still the same message.
+- `state(id) -> record or None`: the envelope with every recipient's mark, its since, cause and evidence.
+- `mark(id, recipient, state, cause=None, evidence=None) -> record`: one recipient's mark moves, in its own
+  transaction, after the try it records ("told only after the commit"). Marks move forward only: `taken`,
+  `withdrawn` are final, `typed` never goes back to `pending` or `held`; a move the table refuses is `Refused`.
+- `changes(after) -> {"rows", "seq", "reset"}`: the change log after a cursor; a cursor past the log's end or before
+  its oldest kept row reads `reset` (read the records again). The log keeps 7 days or 100,000 rows, whichever is first;
+  a message never leaves with it (G2: no row leaves the outbox by age).
+- `backup(dest)`: SQLite's online backup (`Connection.backup`) into a temp file beside `dest`, synced, then renamed;
+  `restore(src)` the same way back. After a restore, a reader whose cursor is past the restored log reads `reset`.
+- After each commit `deliver` and `mark` touch the scheduler's wake file (`start_after.WAKE`), the one local wake.
+
+### The switch: `outbox`, off
+
+`outbox` in `service/next.ts` `PLUGINS`, `offByDefault`, read by `base.plugin_on`.
+- **The one real flow: a worker's typed ask** (`shepherdr-task ask`, "one question, its answer, one recipient"). On,
+  the ask is recorded as a `question` from `worker:<task>` to `assistant:<space>` under `question:<task>:<ask id>`,
+  first by `ask` after its save, and again (the same message) by the news pass before it types the line, so a crash
+  between the task's save and the row's commit is replayed once. The news pass then marks it: `typed` once the line
+  went in; `held`, cause `starting`, when its Assistant was started again with it, then `typed` once it took it up;
+  `held`, cause `no-agent`, while its space has no live Assistant ("no live Assistant reachable", a held, visible
+  state). These marks are the record `.asks-told.json`'s `told` and `pending` were: **on, the outbox is their one
+  writer and the file isn't written**; off, as today.
+- **The reader is not switched:** `wait-for <ask id>` (ask_wait.look) reads the outbox's mark first, then the file.
+  A `held` mark reads "queued" with its cause and since when, so the worker sees "no live Assistant reachable, since
+  14:02" instead of silence. `wait-for`'s "delivered" reads `typed` until layer 9's evidence gives `taken`.
+- **Turned down:** the person's `reply` as the first flow (it carries no id of its own yet); recording every send at
+  once (rebuild.md: one flow proven before anything else moves in).
+
+### Down step and rollback
+
+- **Switched off after writes:** the reader still reads the outbox, so an ask told while on still reads delivered.
+- **Rolled back to the previous tag:** that tag's `wait-for` reads only `.asks-told.json`. `outbox.down()` writes
+  every question's `typed` or `taken` mark into its `told` map (and `held`/`starting` into `pending`), merged, never
+  removing, idempotent; the store stays beside it, unread. Tested from a populated copy. The install step's rollback
+  runs it with layer 5's down step, once that wiring lands ([layer 5](5-the-task-store.md), "the rollback's down step
+  wired").
+- **Backups:** `backup()` and `restore()` are built and tested here; the owner's daily run is 5b's, which calls them.
+
+### Part 1's follow-ups, so `alert-rows` can go on
+
+- **Unconfirmed until the bell is durable:** the ledger (`alert-ledger.ts`) keeps each new alert `owed` from the
+  moment it is made; the bell's row is saved first, then the push goes, and only then is the alert paid. An alert
+  still owed after a restart is made again once: its push goes once more, and the bell, which has its row already
+  (`Inbox.record`'s `owed`), adds no second.
+- **The rows within the read budget:** the task-list read sends the rows file within its own budget (`NEEDS_BUDGET`,
+  1 MiB), counted in the read's whole cap; past it, the longest bodies are cut in the read (`cut`), never in the file.
+- **An open alert stays in the bell:** the bell's 7 days and 200 rows bound only rows that are no longer open.
+- **The guard counts raises and clears apart** (`NeedRowsGuard`).
+
+### Must-adds, each to its test
+
+| Item (#831, rebuild.md) | Where |
+|---|---|
+| A row before the first try; a crash before the commit and one after it before the wake, replayed once | `test_outbox.Table.test_a_row_before_the_first_try`, `Files.test_a_crash_before_the_commit_leaves_nothing`, `Flow.test_the_news_pass_replays_an_ask_the_crash_left_unrecorded` |
+| The same id twice sends once; the same id with other words refused | `Table.test_the_same_id_is_the_same_message`, `test_the_same_id_reworded_is_refused` |
+| A message that fails its schema or the registry refused before a row | `Table.test_a_message_the_contract_refuses_writes_nothing` |
+| Ids that never collide across machines, minted by `deliver`, a retry passing it back | `Table.test_minted_ids_name_their_machine`, `Files.test_two_machines_minting_at_once` |
+| The space in the envelope, stamped by `deliver` | `Table.test_a_task_address_gets_its_space` |
+| "Told" after the commit; a pending row never overwritten | `Table.test_marks_move_forward_only` |
+| A held message reports to its sender; "no live Assistant reachable" held and visible | `Flow.test_no_live_assistant_is_held_and_said` |
+| Enums for kinds, marks and conversation states | the generated `Kind`, `Mark`, `HeldCause` in every compare `outbox.py` and the flow make |
+| An interrupted migration runs again and changes nothing | `Files.test_a_migration_cut_half_way_runs_again` |
+| Switched off and rolled back after writes: none lost | `Switch.test_off_reads_what_on_wrote`, `Files.test_the_down_step_from_a_populated_copy` |
+| A backup restores, readers reset | `Files.test_a_backup_restores_and_readers_reset` |
+| Each alert told once, after the bell is durable | `service/alert-ledger.test.ts`, `service/inbox.test.ts` |
+
+### Not in this part
+
+- `settle`, conversations' moves and `messagesOf` (layer 9); the send gate and evidence of `taken` (layer 9); a
+  message Not delivered raising a need (layer 10). The enum migration of today's raw compares of marks and states in
+  other files stays with the layers that move those files (layer 9's send paths).
+- The bridge measurement on the real flow: no service reader reads the outbox yet (the reader here is `wait-for`).

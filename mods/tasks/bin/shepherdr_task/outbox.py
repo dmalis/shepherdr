@@ -1,0 +1,444 @@
+"""The outbox: Delivery's record of every message, before its first try (core rebuild layer 7, part 2;
+docs/specs/layers/7-alerts-then-the-outbox.md, "Part 2: the outbox"; communication.md, G1 to G3).
+
+The conversation store is SQLite (STORE/.conversations.db), written only here, through Python's sqlite3: one
+transaction per change, the rollback journal, numbered migrations by PRAGMA user_version. Its storage port has two
+adapters: DbFile, the real file, and MemoryConversations (test/memory_ports.py).
+
+- deliver(id, kind, to, body, re, sender=...) records one envelope, checked by the contract, with a pending mark per
+  recipient and one change row, in one transaction. The same id with the same print is the same message (nothing new is
+  written); with another print it is refused. No id: one is minted, <machine>.<UUIDv7>, never the same on two machines.
+- state(id) reads one message with every recipient's mark.
+- mark(id, recipient, state) moves one mark, forward only, after the try it records ("told after the commit").
+- changes(after) reads the change log from a cursor; reset when the cursor is outside the kept log.
+- backup(dest), restore(src): SQLite's online backup. down(told_file): the rollback's down step for the ask flow.
+
+Whether a real flow records here at all is the `outbox` switch (on()); every reader reads it whatever the switch says.
+No clock acts on a message: only the change log is bounded, by age and count, and a message never leaves with it."""
+
+import contextlib
+import json
+import os
+import re
+import socket
+import sqlite3
+import time
+from datetime import datetime, timezone
+
+from . import durable
+from .base import Fail, now, plugin_on, STORE
+from .protocol import canonical, Contract, print_of
+from .protocol_gen import HeldCause, Kind, Mark, Refusal, RoleScope
+
+FILE = ".conversations.db"
+SWITCH = "outbox"
+BUSY_MS = 10_000          # a write waits this long for another writer's transaction
+LOG_KEEP_ROWS = 100_000   # the change log keeps this many rows, at most
+LOG_KEEP_MS = 7 * 24 * 3600_000   # and none older than this (communication.md, "The change log")
+MINTED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\.[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$")  # protocol/'s minted
+
+# The schema, step by step: each step is applied once, in one transaction with its user_version. A step is never
+# changed once shipped; a change is a new step.
+MIGRATIONS = (
+    """create table messages (
+         id text primary key, kind text not null, act text not null, sender text not null, space text,
+         re text, made text not null, envelope text not null, print text not null, at integer not null,
+         revision integer not null);
+       create table marks (
+         message text not null references messages(id), recipient text not null, state text not null,
+         since integer not null, cause text, evidence text, primary key (message, recipient));
+       create table changes (
+         seq integer primary key autoincrement, kind text not null, subject text not null, revision integer not null,
+         at integer not null);
+       create index changes_at on changes(at)""",
+)
+
+FINAL = (Mark.TAKEN, Mark.WITHDRAWN)
+# where a mark may move from each state (communication.md, "The marks"): forward only, never back to a state a later
+# try already passed, never out of a final one. The same state again is no move.
+MOVES = {
+    Mark.PENDING: {Mark.HELD, Mark.TYPED, Mark.TAKEN, Mark.FAILED, Mark.UNKNOWN, Mark.WITHDRAWN},
+    Mark.HELD: {Mark.TYPED, Mark.TAKEN, Mark.FAILED, Mark.UNKNOWN, Mark.WITHDRAWN},
+    Mark.TYPED: {Mark.TAKEN, Mark.UNKNOWN, Mark.FAILED},
+    Mark.UNKNOWN: {Mark.TYPED, Mark.TAKEN, Mark.FAILED},
+    Mark.FAILED: {Mark.PENDING, Mark.TYPED, Mark.TAKEN, Mark.WITHDRAWN},   # Send again, or the cause ending
+    Mark.TAKEN: set(),
+    Mark.WITHDRAWN: set(),
+}
+
+
+class Refused(Fail):
+    """deliver or mark refused, with the contract's reason (a protocol_gen.Refusal) and words; nothing was written."""
+
+    def __init__(self, reason, words):
+        super().__init__(words)
+        self.reason = reason
+
+
+class NotSaved(durable.NotSaved):
+    """A write that didn't commit: nothing of it is kept."""
+
+
+def on():
+    """Real flows record their messages here (Settings › Plugins: Messages kept as records, off until switched on)."""
+    return plugin_on(SWITCH)
+
+
+# ---- the storage port -----------------------------------------------------------------------------------------------
+def _statements(sql):
+    return [s.strip() for s in sql.split(";") if s.strip()]
+
+
+def migrate(db):
+    """Applies each step this store hasn't had, each in its own transaction with its user_version: a step cut half way
+    leaves the step before, and runs again whole next time. A store a newer Shepherdr wrote is refused."""
+    have = db.execute("pragma user_version").fetchone()[0]
+    if have > len(MIGRATIONS):
+        raise NotSaved(f"Not saved: the message store here was written by a newer Shepherdr (version {have}), so "
+                       "nothing was written to it. Update Shepherdr on this machine.")
+    for n, step in enumerate(MIGRATIONS[have:], start=have + 1):
+        db.execute("begin immediate")
+        try:
+            for s in _statements(step):
+                db.execute(s)
+            db.execute(f"pragma user_version = {n}")
+            db.execute("commit")
+        except BaseException:
+            db.execute("rollback")
+            raise
+
+
+class DbFile:
+    """The real store: STORE/.conversations.db. A read opens it read-only and makes nothing (a missing store reads as
+    empty, and a read-only sandbox reads too); a write opens it, migrates it, and runs one transaction."""
+
+    commit_fault = False   # tests: the next commits fail, as a full disk would
+
+    def __init__(self, folder=None):
+        self.folder = folder or STORE
+
+    @property
+    def path(self):
+        return os.path.join(self.folder, FILE)
+
+    @contextlib.contextmanager
+    def reading(self):
+        if not os.path.exists(self.path):
+            yield None
+            return
+        db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=BUSY_MS / 1000, isolation_level=None)
+        try:
+            if db.execute("pragma user_version").fetchone()[0] < 1:
+                yield None
+            else:
+                yield db
+        finally:
+            db.close()
+
+    def transaction(self, fn):
+        """fn(db) in one write transaction, committed -> what fn returned. Any failure keeps nothing (NotSaved)."""
+        try:
+            os.makedirs(self.folder, exist_ok=True)
+            db = sqlite3.connect(self.path, timeout=BUSY_MS / 1000, isolation_level=None)
+        except (OSError, sqlite3.Error) as e:
+            raise NotSaved(f"Not saved: the message store couldn't be opened ({e}). Nothing was written.")
+        try:
+            db.execute("pragma journal_mode = delete")
+            db.execute("pragma synchronous = extra")
+            db.execute("pragma foreign_keys = on")
+            migrate(db)
+            db.execute("begin immediate")
+            try:
+                out = fn(db)
+                if self.commit_fault:
+                    raise sqlite3.OperationalError("disk I/O error")
+                db.execute("commit")
+            except BaseException:
+                db.execute("rollback")
+                raise
+            return out
+        except sqlite3.OperationalError as e:
+            busy = "locked" in str(e) or "busy" in str(e)
+            raise NotSaved("Not saved: the message store is busy, try again in a moment. Nothing was written." if busy
+                           else f"Not saved: the message store couldn't be written ({e}). Nothing was written.")
+        except sqlite3.Error as e:
+            raise NotSaved(f"Not saved: the message store couldn't be written ({e}). Nothing was written.")
+        finally:
+            db.close()
+
+    def backup_to(self, dest):
+        with self.reading() as db:
+            if db is None:
+                raise Fail("No message store here to back up.")
+            _copy(db, dest)
+
+    def restore_from(self, src):
+        _copy(sqlite3.connect(f"file:{src}?mode=ro", uri=True), self.path, close_source=True)
+
+
+def _copy(source, dest, close_source=False):
+    """source's database into dest whole, through a temp file beside dest (SQLite's online backup), synced, then
+    renamed over dest: a reader sees the old store or the new one, never half of one."""
+    tmp = f"{dest}.{os.getpid()}.tmp"
+    try:
+        out = sqlite3.connect(tmp)
+        try:
+            source.backup(out)
+        finally:
+            out.close()
+        fd = os.open(tmp, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        durable.move(tmp, dest)
+        durable.confirm_dir(os.path.dirname(os.path.abspath(dest)))
+    except (OSError, sqlite3.Error) as e:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise NotSaved(f"Not saved: the message store's copy couldn't be written ({e}).")
+    finally:
+        if close_source:
+            source.close()
+
+
+# ---- ids, spaces, envelopes -----------------------------------------------------------------------------------------
+_contract = None
+
+
+def contract():
+    global _contract
+    if _contract is None:
+        _contract = Contract.load()
+    return _contract
+
+
+def machine():
+    """This machine's name, as ids carry it: Herdr's name for it, else its host name."""
+    from .settings import machine_name
+    name = machine_name() or socket.gethostname() or "machine"
+    name = re.sub(r"[^A-Za-z0-9_-]+", "-", name.split(".")[0]).strip("-_")[:63]
+    return name or "machine"
+
+
+def uuid7():
+    """A UUIDv7 in 32 hex digits (RFC 9562): the time in milliseconds, then random bits (Python's uuid.uuid7 is 3.14's;
+    the zipapp runs on 3.8 and up)."""
+    b = bytearray(int(time.time() * 1000).to_bytes(6, "big") + os.urandom(10))
+    b[6] = (b[6] & 0x0F) | 0x70
+    b[8] = (b[8] & 0x3F) | 0x80
+    return b.hex()
+
+
+def mint():
+    return f"{machine()}.{uuid7()}"
+
+
+def iso(ms):
+    """A time in ms as the envelope's `made` (RFC 3339, UTC)."""
+    return datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _space(parties, tasks):
+    """The space deliver stamps: the space of the first task-scoped party (the recipients, then the sender) its task
+    store knows, else the first project-scoped recipient's project, else the sender's. None: no party has one."""
+    from . import task_store
+    for p in parties:
+        if p.scope == RoleScope.TASK and p.home:
+            try:
+                t = task_store.find(p.home, storage=tasks)
+            except Fail:
+                t = None
+            if t and t.get("space"):
+                return str(t["space"])
+    for p in parties:
+        if p.scope == RoleScope.PROJECT and p.home:
+            return p.home
+    return None
+
+
+# ---- the record -----------------------------------------------------------------------------------------------------
+def _record(db, mid):
+    row = db.execute("select envelope, print, at, revision from messages where id = ?", (mid,)).fetchone()
+    if row is None:
+        return None
+    marks = {}
+    for to, state, since, cause, evidence in db.execute(
+            "select recipient, state, since, cause, evidence from marks where message = ? order by rowid", (mid,)):
+        marks[to] = {"state": state, "since": since, **({"cause": cause} if cause else {}),
+                     **({"evidence": json.loads(evidence)} if evidence else {})}
+    return {"id": mid, "envelope": json.loads(row[0]), "print": row[1], "at": row[2], "revision": row[3], "marks": marks}
+
+
+def _log(db, kind, subject, revision, at):
+    db.execute("insert into changes (kind, subject, revision, at) values (?, ?, ?, ?)", (kind, subject, revision, at))
+    db.execute("delete from changes where at < ?", (at - LOG_KEEP_MS,))
+    last = db.execute("select max(seq) from changes").fetchone()[0] or 0
+    db.execute("delete from changes where seq <= ?", (last - LOG_KEEP_ROWS,))
+
+
+def _after_insert():
+    """Nothing: a test's place to stop a process inside deliver's transaction, before its commit."""
+
+
+def _wake():
+    from .start_after import wake
+    wake()
+
+
+def deliver(id, kind, to, body="", re=None, *, sender, payload=None, made=None, refs=None, supersedes=None,
+            storage=None, tasks=None):
+    """Records one message before its first try -> its record (state()'s shape). sender: the caller check's answer,
+    never a field of the message. id None: minted (a retry passes the returned id back). made: when it was made (its
+    record's own time, so a retry is the same bytes); now by default. tasks: the task store's storage, where a
+    task's address finds its space. Refused (Refused) before any row is written when the contract refuses it, or when
+    the id is known with another print; NotSaved when the write didn't commit."""
+    c = contract()
+    book = c.conversations()
+    mid = id or mint()
+    m = {"v": c.registry["version"], "id": mid, "act": c.kinds[kind]["act"] if kind in c.kinds else "inform",
+         "kind": kind, "to": list(to), "made": made or iso(now())}
+    for k, v in (("re", re), ("supersedes", supersedes), ("body", body), ("refs", refs), ("payload", payload)):
+        if v not in (None, ""):
+            m[k] = v
+    checked, bad = book.refusal(m, sender)
+    if bad:
+        reason = Refusal(bad.refused) if bad.refused else Refusal.INVALID
+        limit = "".join(f" {x['field']} is {x['got']} long, at most {x['limit']}." for x in bad.limit or [])
+        raise Refused(reason, f"Not sent: the message was refused ({reason}).{limit} Nothing was recorded.")
+    space = _space([book.party(a) for a in checked["to"]] + [book.party(sender)], tasks)
+    if space:
+        checked["space"] = space
+    printed = print_of(checked)
+
+    def write(db):
+        had = db.execute("select print from messages where id = ?", (mid,)).fetchone()
+        if had:
+            if had[0] != printed:
+                raise Refused(Refusal.SAME_ID_OTHER_PRINT, f"Not sent: a message {mid} with other words is recorded "
+                              "already. A retry is the same message; a new one needs a new id. Nothing was changed.")
+            return _record(db, mid), False
+        at = now()
+        db.execute("insert into messages (id, kind, act, sender, space, re, made, envelope, print, at, revision) "
+                   "values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                   (mid, checked["kind"], checked["act"], sender, space, checked.get("re"), checked["made"],
+                    canonical(checked), printed, at))
+        for r in checked["to"]:
+            db.execute("insert into marks (message, recipient, state, since) values (?, ?, ?, ?)",
+                       (mid, r, Mark.PENDING.value, at))
+        _log(db, "message", mid, 1, at)
+        _after_insert()
+        return _record(db, mid), True
+    rec, new = (storage or DbFile()).transaction(write)
+    if new:
+        _wake()
+    return rec
+
+
+def state(id, storage=None):
+    """One message with every recipient's mark, as read now (no lock), else None."""
+    with (storage or DbFile()).reading() as db:
+        return _record(db, id) if db is not None else None
+
+
+def mark(id, recipient, to_state, cause=None, evidence=None, storage=None):
+    """Moves one recipient's mark -> the record as saved. Forward only (MOVES): a move back, out of a final state, of a
+    message or recipient it doesn't know, or a held mark without its cause, is refused. The same state again changes
+    nothing, and a held mark keeps its since when it is held again for the same cause."""
+    to_state = Mark(to_state)
+    cause = HeldCause(cause).value if cause else None
+    if (to_state == Mark.HELD) != bool(cause):
+        raise Refused(Refusal.INVALID, "A held mark says why (its cause), and only a held one does. Nothing was changed.")
+
+    def write(db):
+        row = db.execute("select state, since, cause from marks where message = ? and recipient = ?",
+                         (id, recipient)).fetchone()
+        if row is None:
+            raise Refused(Refusal.WRONG_TARGET, f"No message {id} to {recipient} is recorded here. Nothing was changed.")
+        was = Mark(row[0])
+        if was == to_state and (row[2] or None) == cause:
+            return _record(db, id), False
+        if was != to_state and to_state not in MOVES[was]:
+            raise Refused(Refusal.CLOSED, f"{id} to {recipient} is {was.value} already: it never goes back to "
+                          f"{to_state.value}. Nothing was changed.")
+        at = now()
+        db.execute("update marks set state = ?, since = ?, cause = ?, evidence = ? where message = ? and recipient = ?",
+                   (to_state.value, at, cause, json.dumps(evidence, sort_keys=True) if evidence else None, id, recipient))
+        db.execute("update messages set revision = revision + 1 where id = ?", (id,))
+        rev = db.execute("select revision from messages where id = ?", (id,)).fetchone()[0]
+        _log(db, "mark", id, rev, at)
+        return _record(db, id), True
+    rec, moved = (storage or DbFile()).transaction(write)
+    if moved:
+        _wake()
+    return rec
+
+
+def held(cause, kind=None, storage=None):
+    """[(message id, recipient, mark)] of every mark held for this cause (of this kind's messages), oldest first."""
+    with (storage or DbFile()).reading() as db:
+        if db is None:
+            return []
+        q = ("select k.message, k.recipient, k.since, k.evidence from marks k join messages m on m.id = k.message "
+             "where k.state = ? and k.cause = ?" + (" and m.kind = ?" if kind else "") + " order by k.since")
+        args = (Mark.HELD.value, HeldCause(cause).value) + ((str(kind),) if kind else ())
+        return [(mid, to, {"state": Mark.HELD.value, "since": since, "cause": HeldCause(cause).value,
+                           **({"evidence": json.loads(ev)} if ev else {})}) for mid, to, since, ev in db.execute(q, args)]
+
+
+def changes(after=0, storage=None):
+    """The change log after `after` -> {"rows": [{seq, kind, subject, revision, at}], "seq": the cursor to read from
+    next, "reset": the cursor is outside the kept log (older than its oldest row, or past its end, as after a restore):
+    read the records again, then from "seq"}."""
+    with (storage or DbFile()).reading() as db:
+        if db is None:
+            return {"rows": [], "seq": 0, "reset": after > 0}
+        first, last = db.execute("select min(seq), max(seq) from changes").fetchone()
+        top = db.execute("select seq from sqlite_sequence where name = 'changes'").fetchone()
+        top = top[0] if top else 0
+        rows = [{"seq": s, "kind": k, "subject": sub, "revision": r, "at": at} for s, k, sub, r, at in db.execute(
+            "select seq, kind, subject, revision, at from changes where seq > ? order by seq", (after,))]
+        reset = after > top or (first is not None and after < first - 1)
+        return {"rows": rows, "seq": last or top, "reset": reset}
+
+
+def backup(dest, storage=None):
+    """A copy of the store at dest, whole (SQLite's online backup), taken while writers carry on."""
+    (storage or DbFile()).backup_to(dest)
+
+
+def restore(src, storage=None):
+    """The store replaced whole by the copy at src. Readers whose cursor is past its log read `reset`."""
+    (storage or DbFile()).restore_from(src)
+
+
+def down(told_file, storage=None):
+    """The rollback's down step to the tag before the outbox, whose wait-for reads only .asks-told.json: each typed ask's
+    question marked typed or taken goes into its `told` map, one held while its Assistant starts into `pending`; merged
+    with what is there, never removing, and the same when run again. The store stays beside it, unread there."""
+    told, pending = {}, {}
+    with (storage or DbFile()).reading() as db:
+        if db is not None:
+            for mid, since, state_, cause, ev in db.execute(
+                    "select k.message, k.since, k.state, k.cause, k.evidence from marks k join messages m on "
+                    "m.id = k.message where m.kind = ? and m.id like 'question:%'", (Kind.QUESTION.value,)):
+                ask = mid.rsplit(":", 1)[1]
+                if state_ in (Mark.TYPED.value, Mark.TAKEN.value):
+                    told[ask] = since
+                elif state_ == Mark.HELD.value and cause == HeldCause.STARTING.value:
+                    pending[ask] = {**(json.loads(ev) if ev else {}), "at": since}
+    with durable.Lock(told_file + ".lock"):
+        try:
+            with open(told_file) as f:
+                rec = json.load(f)
+        except FileNotFoundError:
+            rec = {}
+        rec = rec if isinstance(rec, dict) else {}
+        for part, add in (("told", told), ("pending", pending)):
+            have = rec.get(part) if isinstance(rec.get(part), dict) else {}
+            for k, v in add.items():
+                have.setdefault(k, v)
+            rec[part] = have
+        rec["pending"] = {k: v for k, v in rec["pending"].items() if k not in rec["told"]}
+        durable.write_json(told_file, rec, sync=True)
+    return {"told": len(told), "pending": len(pending)}

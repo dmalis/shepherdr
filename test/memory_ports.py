@@ -219,3 +219,41 @@ class MemoryNeeds:
         self.data = work
         self.saves += 1
         return out
+
+
+class MemoryConversations:
+    """The conversation store in memory (layer 7, docs/specs/layers/7-alerts-then-the-outbox.md, part 2):
+    outbox.DbFile's interface over the same schema, migrated by the same migrator, in an in-memory database. It keeps the
+    real one's rules: a write is one transaction, committed whole or not at all, and a commit can fail (`fail_commit`),
+    keeping nothing."""
+
+    def __init__(self):
+        import sqlite3
+        from shepherdr_task import outbox
+        self.db = sqlite3.connect(":memory:", isolation_level=None)
+        self.db.execute("pragma foreign_keys = on")
+        outbox.migrate(self.db)
+        self.fail_commit = False
+        self.commits = 0
+
+    def reading(self):
+        import contextlib
+        return contextlib.nullcontext(self.db)
+
+    def transaction(self, fn):
+        import sqlite3
+        from shepherdr_task import outbox
+        self.db.execute("begin immediate")
+        try:
+            out = fn(self.db)
+            if self.fail_commit:
+                raise sqlite3.OperationalError("disk I/O error")
+            self.db.execute("commit")
+        except sqlite3.Error as e:
+            self.db.execute("rollback")
+            raise outbox.NotSaved(f"Not saved: the message store couldn't be written ({e}). Nothing was written.")
+        except BaseException:
+            self.db.execute("rollback")
+            raise
+        self.commits += 1
+        return out

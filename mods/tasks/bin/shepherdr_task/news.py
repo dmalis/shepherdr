@@ -528,6 +528,12 @@ def news_pass(report, folder=None):
         if now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:
             continue
         to = coordinator_in(space)
+        if not to:
+            try:  # layer 7's outbox: a typed ask here is held, "no live Assistant reachable", visible to its worker
+                from .ask_wait import unreachable
+                unreachable(batch, now())
+            except Exception:  # never stops the news
+                pass
         k = hc_json("get", to) if to else None
         batch = [x for x in batch if ask_closed.can_send(x, k)]  # dmalis/shepherdr#639: never into the held queue
         # dmalis/shepherdr#653: one its Assistant's session already carries (a restart took it, the save after failed)
