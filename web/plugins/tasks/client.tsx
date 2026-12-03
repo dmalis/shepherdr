@@ -638,8 +638,9 @@ function TaskRecord({ t }: { t: Task }) {
   const [open, setOpen] = useState(linked)
   useLayoutEffect(() => { if (linked) setOpen(true) }, [linked])
   // its hand-in stays once it merged or closed, archived too: what it did and its proof, with no choices left, from
-  // whatever it handed in (its words, its proof, its pull request or merge: their files and commits are its record)
-  const ended = taskEnded(t) && !!(t.summary || t.details || t.proof || t.pr || t.merged)
+  // whatever it handed in (its words, its proof, its pull request or merge: their files and commits are its record).
+  // One closed without merging may keep none of those: the time it was handed in says it was (a quiet run never was)
+  const ended = taskEnded(t) && !!(t.summary || t.details || t.proof || t.pr || t.merged || (t.needsAtWas && !t.quiet))
   const handIn = tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || onHoldCard(t) || ended
   const cards = [
     handIn && <ReviewCard key="review" t={t} ctx="thread" />,

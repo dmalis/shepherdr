@@ -126,6 +126,20 @@ test("merged: the task's record still holds what it did and its proof, with no c
   }
 })
 
+test("a hand-in closed without merging keeps its record: the saved hand-in time says it was handed in; a quiet run does not", () => {
+  const s = day()
+  Object.assign(getState(), { snap: s })
+  const { views } = setup()
+  // closed unmerged, with nothing saved of its words or proof but the time it was handed in
+  const closed = { ...s.tasks.find((x) => x.id === 'SHOP-12')!, status: 'done', state: 'done', merged: false, pr: undefined, summary: undefined, details: undefined, proof: undefined, doneAt: Date.now(), needsAtWas: Date.now() - 60_000 } as Task
+  expect(text(render(<views.taskTop task={closed} />))).toContain('Hand-in and status')
+  // a scheduled run that only had something to say never handed anything in: no record, as before
+  const quiet = { ...closed, quiet: 'told' } as Task
+  expect(text(render(<views.taskTop task={quiet} />))).not.toContain('Hand-in and status')
+  // and with no hand-in time either, nothing was handed in
+  expect(text(render(<views.taskTop task={{ ...closed, needsAtWas: undefined } as Task} />))).not.toContain('Hand-in and status')
+})
+
 test("a hand-in's files open in Changes while it waits; once merged they are words, as Changes holds no finished task", () => {
   const s = day()
   const t = s.tasks.find((x) => x.id === 'SHOP-12')!
