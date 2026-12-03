@@ -2297,6 +2297,8 @@ class OneHeadOneDestination(Base):
                 if seen:
                     self.ended()
                     self.assertEqual(self.scheduler(self.DONE, auto=None), (False, []), "never on the Accept it read away")
+                    self.ended()   # a new ask: Ready for the developer's Accept, nothing left to merge it on its own
+                    self.assertEqual(landing.card(self.task)["head"], a, "its card shows a, to accept again")
                 else:
                     self.assertEqual(bound(self.task), {"head": a, "base": "main"}, "a stale read keeps the Accept")
                     self.assertTrue(self.scheduler(self.DONE, auto=None)[0], "merged once GitHub shows a")
