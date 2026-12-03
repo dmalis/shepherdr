@@ -35,6 +35,7 @@ import urllib.request
 from . import layout
 
 RELEASES, CURRENT, COMPLETE, HEALTHY = "releases", "current", ".complete", ".healthy"
+FAILED = ".failed"       # a release the record lists failed: the unit's boot condition reads it (#846's must-keep 2)
 RECORD = "installed.json"
 KEEP = 3
 UNIT_DIR = os.path.join(".config", "systemd", "user")
@@ -93,6 +94,10 @@ class Root:
             json.dump(rec, f, indent=1, sort_keys=True)
             f.write("\n")
         os.replace(tmp, self.record_path)
+        bad = rec.get("failed") or []
+        for rid in [bad] if isinstance(bad, str) else bad:      # a failed release is marked where the unit can see it
+            if os.path.isdir(self.release(rid)):
+                open(os.path.join(self.release(rid), FAILED), "w").close()
 
     def complete(self, rid):
         return os.path.isfile(os.path.join(self.release(rid), COMPLETE))
@@ -283,7 +288,7 @@ def unit_text(inst, r, bun):
            "HERDR_APP_HOME": os.path.join(r.root, "herdr-app"), "SHEPHERDR_PORT": str(r.ch["port"])}
     lines = "".join(f"Environment={k}={v}\n" for k, v in env.items())
     return (f"[Unit]\nDescription={'Shepherdr ' + r.name.capitalize()}: background work and the web app\n"
-            f"After=network-online.target\n\n[Service]\nExecStart={bun} {main}\n{lines}Restart=always\nRestartSec=2\n\n"
+            f"After=network-online.target\nConditionPathExists=!{r.current}/{FAILED}\n\n[Service]\nExecStart={bun} {main}\n{lines}Restart=always\nRestartSec=2\n\n"
             "[Install]\nWantedBy=default.target\n")
 
 
@@ -434,6 +439,9 @@ def install(inst, a, home):
     inst.build_web(run, src, r.real, a)
     files = files_of(inst, src)
     rid = release_id(inst, src, files)
+    bad = r.record().get("failed") or []
+    if rid in ([bad] if isinstance(bad, str) else bad):     # never started again, whatever asks (#846's must-keep 2)
+        raise Refused(f"release {rid} failed on this channel and is never started again: nothing was installed")
     new = template_files(r, src)
     no = templates_problem(r, new)
     if no:

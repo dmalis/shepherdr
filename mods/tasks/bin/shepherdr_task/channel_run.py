@@ -282,7 +282,9 @@ def stop_both(root, timeout=None, confirm=False):
         r = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True, env=env, timeout=timeout)
         try:
             ks = json.loads(r.stdout).get("terminals") if r.returncode == 0 else None
-            rows = [k for k in ks if not isinstance(k, dict) or k.get("name") == SCHEDULER]
+            # a list of named rows, or no answer: anything else says nothing about the scheduler (#846's must-keep 1)
+            ok = isinstance(ks, list) and all(isinstance(k, dict) and isinstance(k.get("name"), str) for k in ks)
+            rows = [k for k in ks if k["name"] == SCHEDULER] if ok else None
         except (ValueError, AttributeError, TypeError):
             rows = None
         if rows:
@@ -392,10 +394,16 @@ def cmd_child(args):
     code, tail = None, ""
     started = []
     try:
-        stop_both(root)
-        booted = boot(root)     # the first install: its activation needs the core up (the service connects only to it)
-        started += [booted] if booted else []
-        code, tail = install(root, os.path.realpath(args.source), log)
+        try:
+            still = stop_both(root, confirm=True)
+        except (layout.RootRefused, subprocess.TimeoutExpired, OSError) as e:
+            still = f"it can't be seen stopped ({type(e).__name__})"
+        if still:       # current moves only after a confirmed stop (#846): nothing is installed, and the way back stays
+            code, tail = 1, f"{still}: nothing was installed"
+        else:
+            booted = boot(root)     # the first install: its activation needs the core up (the service connects only to it)
+            started += [booted] if booted else []
+            code, tail = install(root, os.path.realpath(args.source), log)
     finally:
         started += start_safe(root, ok=code == 0)
         u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)
