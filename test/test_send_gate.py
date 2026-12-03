@@ -231,6 +231,28 @@ class SendPaths(unittest.TestCase):
         self.assertTrue(overdue.late(rows[0], later))
         self.assertEqual(self.held_list(), ["a task's note"])
 
+    def test_off_an_unreadable_record_drops_what_waits_as_before(self):
+        news.hold("t3", "a task's note")
+        self.k = None
+        news.held_pass({})
+        self.assertEqual(self.held_list(), [])
+
+    def test_on_one_unreadable_record_never_drops_a_startup_hold(self):
+        """Review round 1's blocker: one hc get that failed read as gone, and the held pass dropped the note."""
+        self.gate = True
+        t0 = 1_000_000
+        with mock.patch.object(news, "now", lambda: t0):
+            self.assertEqual(news.send_or_hold("t3", "a task's note"), "held")
+        news.held_pass({})
+        self.k = None
+        news.held_pass({})
+        self.assertEqual(self.held_list(), ["a task's note"])
+        self.assertEqual(overdue.of_held({})[0]["since"], t0)
+        self.k = dict(RESTING)
+        news.held_pass({})
+        news.held_pass({})
+        self.assertEqual(self.sent, ["a task's note"])
+
 
 if __name__ == "__main__":
     unittest.main()

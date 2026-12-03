@@ -16,7 +16,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import ask_outbox, ask_wait, outbox, settle_shadow  # noqa: E402
+from shepherdr_task import ask_outbox, ask_wait, outbox, send_gate, settle_shadow  # noqa: E402
 from shepherdr_task.protocol_gen import Refusal  # noqa: E402
 from memory_ports import MemoryConversations, MemoryLists  # noqa: E402
 
@@ -423,6 +423,9 @@ class Flow(unittest.TestCase):
             p = mock.patch.object(module, "plugin_on", lambda name: on and name in ("outbox", "safe-delivery"))
             p.start()
             self.addCleanup(p.stop)
+        p = mock.patch.object(send_gate, "on", lambda: on)
+        p.start()
+        self.addCleanup(p.stop)
 
     def mid(self):
         return f"question:SHOP-7:{self.ASK}"
@@ -553,6 +556,17 @@ class Delivered(Flow):
         ask_outbox.cited("SHOP-7", self.ASK)
         self.assertEqual(self.answer_mark()["state"], "pending")
         self.assertEqual(outbox.state(self.mid())["marks"][ASSISTANT]["state"], "pending")
+
+    def test_the_store_on_and_safe_delivery_off_moves_no_mark(self):
+        """Review round 1: a citation moved a mark to taken with only the outbox switch on."""
+        line = self.answer()
+        ask_wait.told([{"ask": self.ASK}], True, 1_700_000_100_000)
+        with mock.patch.object(send_gate, "on", lambda: False):
+            ask_outbox.answers_typed(line)
+            ask_outbox.cited("SHOP-7", self.ASK)
+            ask_outbox.answer_reached("SHOP-7", self.ASK)
+        self.assertEqual(self.answer_mark()["state"], "pending")
+        self.assertEqual(outbox.state(self.mid())["marks"][ASSISTANT]["state"], "typed")
 
 
 FAKE_HC = """#!/bin/sh

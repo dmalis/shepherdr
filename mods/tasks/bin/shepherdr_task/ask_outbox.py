@@ -135,8 +135,10 @@ def cited(ref, ask_id):
 
 
 def _confirm(mid, to):
-    """mid's mark for `to` (None: its one recipient) checked against evidence 3, cited; never stops the command."""
-    if not outbox.on():
+    """mid's mark for `to` (None: its one recipient) checked against evidence 3, cited; never stops the command. Behind
+    layer 9's switch too (safe-delivery), not only the store's."""
+    from .send_gate import on as safe_delivery
+    if not outbox.on() or not safe_delivery():
         return
     try:
         rec = outbox.state(mid)
@@ -158,8 +160,9 @@ def answer_id(ref, ask_id):
 def answers_typed(text):
     """The held queue typed text into a worker's terminal: each <shepherdr-answer> in it that the store holds as the
     answer to its ask (settle wrote it) gets one try on its worker's mark (typed), tied to the ask's id. A store that
-    can't record it, or no such answer: nothing, and the send stands."""
-    if not outbox.on():
+    can't record it, or no such answer: nothing, and the send stands. Behind safe-delivery too."""
+    from .send_gate import on as safe_delivery
+    if not outbox.on() or not safe_delivery():
         return
     for ref, ask_id in dict.fromkeys(ANSWER_OPEN.findall(str(text or ""))):
         try:

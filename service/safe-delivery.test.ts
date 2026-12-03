@@ -193,3 +193,79 @@ test("on: the last dispatch reads the agent afresh right before it types: a prom
   await tick();
   expect(w.sent).toEqual(["hello"]);
 });
+
+// ---- review round 1's blockers ---------------------------------------------------------------------------------------
+
+test("on: a page asking before herdr-core's list is read never fails a restored hold; it goes once the list comes", async () => {
+  switchTo(true);
+  onDisk([row("b-1", Date.now() - 60_000, { gated: true })]);
+  const w = space(RESTING);
+  const list = new Map(w.hub.terminals);
+  w.hub.terminals.clear();   // the service's start: the page asks first, herdr-core's list not read yet
+  expect(await act(w.hub, { type: "send-state", cid: "b-1" }, w.compat)).toMatchObject({ state: "waiting" });
+  await tick();
+  await tick();
+  expect(await act(w.hub, { type: "send-state", cid: "b-1" }, w.compat)).toMatchObject({ state: "waiting" });
+  expect(w.tries).toEqual([]);
+  for (const [k, v] of list) w.hub.terminals.set(k, v);
+  await tick();
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["words of b-1"]);
+});
+
+test("on: a held message refused for good stays failed across a restart, never unknown", async () => {
+  switchTo(true);
+  onDisk([row("b-2", Date.now() - 60_000, { gated: true })]);
+  const w = space({ ...RESTING, state: "finished" });   // herdr-core's list read: its agent has ended
+  await act(w.hub, { type: "send-state", cid: "b-2" }, w.compat);
+  await tick();
+  await tick();
+  const st: any = await act(w.hub, { type: "send-state", cid: "b-2" }, w.compat);
+  expect(st.state).toBe("failed");
+  forgetHeld();   // the service restarts: what it knew in memory is gone
+  forgetAll();
+  expect(await act(w.hub, { type: "send-state", cid: "b-2" }, w.compat)).toMatchObject({ state: "failed", error: st.error });
+});
+
+test("on: a hold whose save fails is not acknowledged as waiting, and one whose going-in mark can't be saved is not typed", async () => {
+  switchTo(true);
+  const { chmodSync } = await import("node:fs");
+  const data = join(dir, "data");
+  const w = space(STARTING);
+  chmodSync(data, 0o555);
+  try {
+    await expect(act(w.hub, { type: "send", chat: "p:sp1", text: "build the shop", cid: "v-1" }, w.compat)).rejects.toThrow(/not saved/i);
+  } finally { chmodSync(data, 0o755); }
+  expect(await act(w.hub, { type: "send-state", cid: "v-1" }, w.compat)).toMatchObject({ state: "failed" });
+  // held and saved; then its going-in mark can't be saved as it would leave: it stays held, nothing typed
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "fix the cart", cid: "v-2" }, w.compat)).toMatchObject({ waiting: true });
+  chmodSync(data, 0o555);
+  try {
+    w.become(RESTING);
+    await tick();
+    await tick();
+    expect(w.tries).toEqual([]);
+    expect(await act(w.hub, { type: "send-state", cid: "v-2" }, w.compat)).toMatchObject({ state: "waiting" });
+  } finally { chmodSync(data, 0o755); }
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["fix the cart"]);
+});
+
+test("a going-in row is refused before any route (an ended Assistant's restart too), and kept so with the switch off", async () => {
+  switchTo(true);
+  onDisk([row("g-1", Date.now() - 60_000, { gated: true, going: Date.now() - 30_000 })]);
+  const w = space({ ...RESTING, state: "finished" });   // a send to it would start the Assistant again
+  await expect(act(w.hub, { type: "send", chat: "p:sp1", text: "words of g-1", cid: "g-1" }, w.compat)).rejects.toThrow(MAY_HAVE_GONE);
+  switchTo(false);
+  forgetHeld();
+  forgetAll();
+  w.become(RESTING);
+  expect(await act(w.hub, { type: "send-state", cid: "g-1" }, w.compat)).toMatchObject({ state: "failed", error: MAY_HAVE_GONE });
+  await tick();
+  await tick();
+  expect(w.tries).toEqual([]);
+  await expect(act(w.hub, { type: "send", chat: "p:sp1", text: "words of g-1", cid: "g-1" }, w.compat)).rejects.toThrow(MAY_HAVE_GONE);
+  expect(w.tries).toEqual([]);
+});

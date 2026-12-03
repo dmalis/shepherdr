@@ -1183,6 +1183,11 @@ def held_pass(report, only=None):
                 continue
             # dmalis/shepherdr#580: an answer whose save never came, its notices given back (dmalis/shepherdr#591)
             k = hc_json("get", addr) if items else None
+            from . import send_gate
+            if items and k is None and send_gate.on():
+                # layer 9d: a record that couldn't be read says nothing of its agent: what waits stays (its age and
+                # since when kept), never dropped as gone, and is looked at again next pass
+                continue
             # layer 9c (switch safe-delivery): what waits for an agent that hasn't begun is never dropped by its age (the
             # overdue row shows it waiting, since when and why), and its keep counts again from the gate's last hold
             from .send_gate import held as gate_holds

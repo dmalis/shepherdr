@@ -396,6 +396,25 @@ Behind `safe-delivery` (`send-gate.ts`'s `safeDelivery()`); off, each path is to
 | U2's delivery mark (#861) | `test_settle.Delivered` |
 | Delivered only from evidence, at the store | `test_outbox.Table`'s confirm cases |
 
+### Review round 1 (its blockers fixed after it, not reviewed again)
+
+- **Before herdr-core's list is read** (a page asking first), a restored hold is never failed as "not running": it
+  waits for the list (`listed`). One the held line refused for good stays failed across a restart (`failed` rows in
+  `held.json`), never unknown.
+- **Only what is saved is acknowledged or typed:** a new hold whose save fails is refused (`NOT_KEPT`), never answered
+  as waiting; a going-in mark that can't be saved keeps the message in its place, untyped, for the next pass.
+- **A going-in row is refused by every route** (an ended Assistant's restart, a stopped task's reply), checked first in
+  `act`, and is kept as such whatever the switch says after.
+- **The engine:** one `hc get` that couldn't be read never drops what waits (switch on).
+- **Switch isolation:** the cited marks and the answer's typed mark need `safe-delivery` as well as the store's switch;
+  `resumeHeld` does nothing with the switch off.
+- **Left (below the bar):** `--re` forgets an operation when `outbox.applied` fails after its effect, so a retry can do
+  it again (forget only refusals proven to come before the effect); a worker's `wait-for` that marks the answer taken
+  before the held line types it loses the typed try, and the runner stops reading once an answer is recorded; the last
+  look in `Hub.send` comes before its screen read (up to five seconds), reactions don't take it, and a Claude Retry's
+  Enter (`hc keys`) skips it; the page polls only `start` and `answer` holds, so a `turn` hold's `stalledSince` doesn't
+  reach its bubble yet (layer 12).
+
 ### Left after 9d
 
 Each send through the harness adapter's type-in (the guard's `LEFT` list, with evidence 1 and 2 read there and
