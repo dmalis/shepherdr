@@ -21,13 +21,19 @@ class Observed:
         self.t0 = time.time()
         self.events = []            # [{at, what, who}]: the timeline
         self.waits = []             # [{from, to, on, why, kind}]: each wait, who it waited on, and card|screen|inferred
-        self.questions = []         # [{at, text, by, answer, repeated, before_task}]
+        self.questions = []         # [{at, text, by, answer, repeated, before_task}]; a worker's typed ask also has its
+                                    # id, its state (the ask module's: queued, delivered, answered, settled, closed) and
+                                    # handed_up {at, why} once Needs shows it as the developer's
         self.person_actions = []    # [{at, what}]
         self.by_hand = []           # what the driver did that Shepherdr should have: flags (never an answer to a prompt)
         self.stopped_on_prompt = None   # {where, address, cwd, text, cards}: the run met a prompt and stopped; nothing answered it
         self.unresolved = []        # prompt checks that never finished by the setup's end (an agent still on its way to
                                     # "held", a screen or the terminal list that couldn't be read): no PASS while any is open
         self.reached_accept = None  # {at, why}: the card where the developer's Accept is next (the run never accepts)
+        self.reached_answer = None  # {at, why, id}: a worker's question handed up to the developer (the run never answers)
+        self.reached_step = None    # {at, why, id}: a step of the developer's own the Assistant showed in its space
+        self.setting = None         # a setup that changes a setting by talking (U6): {key, label, want, was, now, from,
+                                    # shows, shown_at}: its value in the settings and on the service's page
         self.sends = []             # the person's messages and their delivered state
         self.stalls = []            # [{at, for_s, state}]
         self.problems = []          # [{what, evidence}]
@@ -216,6 +222,61 @@ def ask_text(req):
 def ask_options(req):
     qs = (req.get("tool_input") or {}).get("questions") or []
     return [o.get("label") for o in (qs[0].get("options") or [])] if qs else []
+
+
+# ---- a worker's typed asks (U2) ---------------------------------------------------------------------------------
+
+def typed_asks(raw):
+    """The ids of a task's typed asks (shepherdr-task ask) on its record, oldest first: an answered one a newer one
+    replaced keeps only its id on the newer one's `prev`. -> [{id, q}] (no q for a replaced one). Only the ids are read
+    here: what became of each is the ask module's answer (run.py look_ask), never worked out from this record."""
+    a = (raw or {}).get("ask")
+    if not isinstance(a, dict) or not a.get("id"):
+        return []
+    prev = a.get("prev") if isinstance(a.get("prev"), dict) else {}
+    return ([{"id": prev["id"], "q": prev.get("q")}] if prev.get("id") else []) + [{"id": a["id"], "q": a.get("q")}]
+
+
+FINAL_ASK = ("answered", "settled", "closed")   # the ask module's last states: nothing changes after them
+
+
+def handed_up(snapshot, task_id, ask_id):
+    """Why the typed ask `ask_id` of task `task_id` is the developer's, as Needs answers (snapshot.ts "asked"): its
+    Assistant handed its wait up (`alert --task --wait`), and the need is wait:<the ask's id>. Else None."""
+    for n in _asked(snapshot, "person", task_id) or []:
+        if isinstance(n, dict) and n.get("source") == "hand-up" and n.get("id") == f"wait:{ask_id}":
+            return str(n.get("why") or "handed up")
+    return None
+
+
+# ---- a setting changed by talking (U6) --------------------------------------------------------------------------
+
+def place_needs(snapshot, space):
+    """The needs of space `space` that are the developer's (snapshot.ts "asked": Needs' needsYou for the space), [{id,
+    source, why}]."""
+    got = ((((snapshot or {}).get("asked") or {}).get("place") or {}).get(space)) if space else None
+    return [n for n in got if isinstance(n, dict)] if isinstance(got, list) else []
+
+
+def setting_value(config, key):
+    """A setting's effective value for a folder and where it comes from, from `shepherdr-task config --json` (the settings
+    module's answer: settings_for and setting_sources): ("tasks.review_rounds" -> (2, "repo")), or (None, None)."""
+    section, _, name = str(key).partition(".")
+    part = ((config or {}).get("settings") or {}).get(section)
+    value = part.get(name) if isinstance(part, dict) else None
+    return value, ((config or {}).get("from") or {}).get(key)
+
+
+def applies_value(snapshot, folder, row):
+    """What the service's page shows for a folder's setting: its What applies here row `row` (config.repos[].applies,
+    web/shared/applies.ts), else None. The repo is its folder, by real path."""
+    real = os.path.realpath(folder)
+    for r in (((snapshot or {}).get("config") or {}).get("repos") or []):
+        if isinstance(r, dict) and r.get("folder") and os.path.realpath(r["folder"]) == real and not r.get("machine"):
+            for a in r.get("applies") or []:
+                if isinstance(a, dict) and a.get("id") == row:
+                    return a.get("value")
+    return None
 
 
 # ---- the task's life ------------------------------------------------------------------------------------------

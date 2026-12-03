@@ -153,9 +153,9 @@ class Judges(unittest.TestCase):
 
 
 class Setups(unittest.TestCase):
-    def test_five_in_order_and_by_name(self):
+    def test_all_in_order_and_by_name(self):
         self.assertEqual([s["name"] for s in setups.pick(["all"])],
-                         ["hands-off", "careful", "mvp", "ask-first", "main-breaks"])
+                         ["hands-off", "careful", "mvp", "ask-first", "main-breaks", "questions", "settings-by-talk"])
         self.assertEqual([s["name"] for s in setups.pick(["mvp", "careful"])], ["careful", "mvp"])
         with self.assertRaises(SystemExit):
             setups.pick(["nope"])

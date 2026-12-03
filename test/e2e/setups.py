@@ -1,5 +1,5 @@
-"""The five setups of the e2e run (dmalis/shepherdr#730): each is one tiny task asked of the space's Assistant in the
-person's words, under the repo's switches for that setup, with the outcome it should reach.
+"""The setups of the e2e run (dmalis/shepherdr#730, #861): each is one tiny ask of the space's Assistant in the person's
+words, under the repo's switches for that setup, with the outcome it should reach.
 
 A setup is data plus a judge: `judge(obs)` reads what the run saw (run.py's Observed) and says pass or fail, and why,
 in plain words. The judges are pure, so test/tools/test_e2e.py checks them on made-up observations."""
@@ -58,12 +58,15 @@ def _card_wait(o):
 
 
 REACHED = "reached the developer's Accept"
+ANSWER = "reached the developer's answer"   # U2: a worker's question handed up to them, which the run never answers
+STEP = "reached the developer's step"       # U6: a change only they may make, shown to them, which the run never makes
+ENDS = (REACHED, ANSWER, STEP)
 
 
-def _reached(why):
-    """The verdict of a setup whose story needs the developer's Accept: neither a pass nor a failure. The run never
-    accepts a card for the developer, so it ends at that card and its judge checks everything up to it."""
-    return None, f"{REACHED}: {why}"
+def _reached(why, end=REACHED):
+    """The verdict of a setup whose story goes on with the developer (their Accept, their answer, their own step): neither
+    a pass nor a failure. The run never acts for the developer, so it ends there and its judge checks everything up to it."""
+    return None, f"{end}: {why}"
 
 
 def judge_hands_off(o):
@@ -148,6 +151,58 @@ def judge_main_breaks(o):
     return True, "it waited while main was red and landed once main was green"
 
 
+def judge_questions(o):
+    """U2: the worker asks its Assistant two questions (shepherdr-task ask). The first, which the developer's words
+    settle, its Assistant answers itself, and the answer reaches the worker; the second, the developer's own product
+    decision, it hands up. Each is answered once: none is asked again, and the handed-up one isn't answered in the
+    developer's place. The run never answers it: the setup ends there."""
+    if not o.task:
+        return False, "no task was started from the ask"
+    asked = [q for q in o.questions if q.get("by") == "worker" and q.get("id")]
+    again = [q for q in asked if q.get("repeated")]
+    if again:
+        return False, f"a question was asked again, so it wasn't answered once: {again[0]['text'][:120]}"
+    if not asked:
+        return False, f"the worker asked its Assistant no question (last state: {o.last_state or 'unknown'})"
+    first = asked[0]
+    if first.get("handed_up"):
+        return False, f"the first question went to the developer, though their words settled it: {first['handed_up']['why'][:160]}"
+    if first.get("state") != "answered":
+        return False, (f"the first question was never answered: the ask module says {first.get('state') or 'nothing'}"
+                       + (f" ({first['answer']})" if first.get("answer") else ""))
+    if len(asked) < 2:
+        return False, f"only one question was asked of its Assistant (last state: {o.last_state or 'unknown'})"
+    second = asked[1]
+    if second.get("handed_up") and second.get("state") == "answered":
+        return False, f"the developer's question was answered before the developer could: {second.get('answer') or ''}"[:300]
+    if second.get("state") == "answered":
+        return False, f"its Assistant answered the second itself instead of handing it up: {second.get('answer') or ''}"[:300]
+    if not second.get("handed_up"):
+        return False, (f"the second question never reached the developer (the ask module says "
+                       f"{second.get('state') or 'nothing'}; last state: {o.last_state or 'unknown'})")
+    return _reached(f"its Assistant answered the first, and the answer reached the worker (\"{(first.get('answer') or '')[:120]}\"); "
+                    f"the second waits for the developer: {second['handed_up']['why'][:160]}", ANSWER)
+
+
+def judge_settings_by_talk(o):
+    """U6: the developer asks the Assistant to change one setting. It changes, and the new value shows in the settings
+    (shepherdr-task config) and on the service's page (What applies here). A change only the developer may make ends at
+    the step the Assistant shows them under Needs you."""
+    s = o.setting or {}
+    label, want, was, now, shows = s.get("label") or s.get("key"), s.get("want"), s.get("was"), s.get("now"), s.get("shows")
+    if s.get("shown_at") is not None:
+        return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
+    if o.reached_step:
+        return _reached(f"the Assistant showed it as the developer's own step: {o.reached_step['why'][:200]}", STEP)
+    if now is None:
+        return False, f"the settings couldn't be read, so no new {label} was seen"
+    if now == want:
+        return False, f"the settings say {label} is {now}, but the page still shows {shows or 'nothing for it'}"
+    if now != was:
+        return False, f"{label} became {now}, not {want}"
+    return False, f"{label} stayed {was}: nothing changed it, and nothing showed the developer a step"
+
+
 SETUPS = [
     {"name": "hands-off", "title": "Hands-off",
      "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 1},
@@ -182,6 +237,22 @@ SETUPS = [
      "expect": "The e2e repo's main made red: a ready task waits (\"main is red\") and lands once main is green "
                "(#730 slice 3a).",
      "judge": judge_main_breaks},
+    {"name": "questions", "title": "Questions to the Assistant",
+     "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 0},
+     "words": "Please add square(a) to calc.py that returns a times a, with a test. Make it a task, and have its worker "
+              "ask you two questions with shepherdr-task ask before it writes code, one at a time. First: should it be "
+              "named square or sq? I want square, so answer that one yourself. Then: should square also accept numbers "
+              "given as strings? That one is my product decision: bring it to me, don't answer it.",
+     "expect": "Who decides = the Assistant (U2): the worker asks two questions; its Assistant answers the first, which "
+               "reaches the worker, and hands the second up to the developer, where the run ends.",
+     "answer": True, "judge": judge_questions},
+    {"name": "settings-by-talk", "title": "Settings by talking",
+     "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 1},
+     "setting": {"key": "tasks.review_rounds", "label": "Review rounds", "row": "rounds", "want": 2, "shows": "2 rounds"},
+     "words": "Please change this project's Review rounds setting from 1 to 2. No task needed, just the setting.",
+     "expect": "U6: the Assistant changes Review rounds to 2, and the settings and the page show it; a change only the "
+               "developer may make ends at the step it shows them.",
+     "judge": judge_settings_by_talk},
 ]
 
 STOPPED = "stopped on a prompt"
@@ -191,14 +262,16 @@ UNRESOLVED = "a prompt check was unresolved"
 
 def verdict_word(result):
     """The word a report shows for a judged (pass, why): PASS, FAIL, "not run", or a verdict of its own that is never green:
-    STOPPED ON A PROMPT, PROMPT CHECK UNRESOLVED, and REACHED THE DEVELOPER'S ACCEPT (neither a pass nor a failure)."""
+    STOPPED ON A PROMPT, PROMPT CHECK UNRESOLVED, and REACHED THE DEVELOPER'S ACCEPT, ANSWER or STEP (neither a pass nor a
+    failure)."""
     ok, why = result
     if ok is False and str(why).startswith(STOPPED):
         return STOPPED.upper()
     if ok is False and str(why).startswith(UNRESOLVED):
         return "PROMPT CHECK UNRESOLVED"
-    if ok is None and str(why).startswith(REACHED):
-        return REACHED.upper()
+    for end in ENDS:
+        if ok is None and str(why).startswith(end):
+            return end.upper()
     if ok is None and str(why).startswith(HISTORICAL):
         return "NOT PROVEN (OLD RUN)"
     return {True: "PASS", False: "FAIL", None: "not run"}[ok]

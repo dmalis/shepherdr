@@ -63,9 +63,14 @@ class World:
         self.list_fails = lambda calls: False   # whether hc ls fails at its Nth call (1-based)
         self.ls_calls = 0
         self.fail_with = ("", 1)                # what a failing hc ls gives: (stdout, exit code)
-        self.hc_calls, self.api, self.task, self.raw = [], [], None, {}
+        self.hc_calls, self.api, self.task, self.raw, self.task_calls = [], [], None, {}, []
         self.accept = {}   # the snapshot's asked.accept (snapshot.ts: Needs' acceptOf), {task id: {holds, does}}
-        self.person = {}   # its asked.person (Needs' needsYou), {task id: [{source, hold, why}]}
+        self.person = {}   # its asked.person (Needs' needsYou), {task id: [{id, source, hold, why}]}
+        self.place = {}    # its asked.place, {space id: [{id, source, why}]}: a space's needs of the person's (U6)
+        self.looks = {}    # the ask module's answer per ask id (ask_wait.look, what `wait-for <id>` prints)
+        self.config = {"tasks": {"review_rounds": 1}}   # what `shepherdr-task config --json` reads (effective settings)
+        self.config_from = {"tasks.review_rounds": "repo"}
+        self.applies = [{"id": "rounds", "label": "Review rounds", "value": "1 round", "from": "repo"}]   # the page's rows
         self.slot_root = os.path.join(self.tmp, "slot")
         self.clone = os.path.join(self.slot_root, "e2e-" + name)
         os.makedirs(self.clone)
@@ -102,10 +107,25 @@ class World:
         if accept is not None:
             self.accept = {"E-1": accept} if accept else {}
         if person is not None:
-            self.person = {"E-1": [{"source": "hold", "why": why} for why in person]} if person else {}
+            self.person = {"E-1": [{"id": f"hold:{i}", "source": "hold", "why": why} for i, why in enumerate(person)]} if person else {}
         self.task.update(kw)
         self.raw.update(raw or {})
         self.write_raw()
+
+    def ask(self, ask_id, q, prev=None):
+        """The worker asks its Assistant (shepherdr-task ask): its record on the task, queued until its Assistant has it."""
+        self.raw["ask"] = {"id": ask_id, "q": q, "at": self.clock.now * 1000, **({"prev": prev} if prev else {})}
+        self.looks[ask_id] = {"wait": ask_id, "task": "x#1", "state": "queued"}
+        self.write_raw()
+
+    def look(self, ask_id, state, **more):
+        self.looks[ask_id] = {"wait": ask_id, "task": "x#1", "state": state, **more}
+
+    def hand_up(self, ask_id, what):
+        """The Assistant hands the ask's wait up (alert --task --wait): Needs says it is the person's, as wait:<id>."""
+        need = {"id": f"wait:{ask_id}", "source": "hand-up", "why": what}
+        self.person = {"E-1": [need]}
+        self.place = {"sp1": [need]}
 
     def write_raw(self):
         with open(os.path.join(self.tmp, "store", "x-" + os.path.basename(self.clone) + ".json"), "w") as f:
@@ -129,6 +149,14 @@ class World:
         raise AssertionError(f"the run called hc {args}: it may only list and read")
 
     def tasks_cmd(self, folder, *args, timeout=120):
+        self.task_calls.append(args)
+        if args[0] == "wait-for":   # the ask module's answer (ask_wait.look), at once when it is final
+            got = self.looks.get(args[1])
+            return types.SimpleNamespace(stdout=json.dumps(got or {"wait": args[1], "state": "unknown", "why": "gone"}),
+                                         returncode=0 if got and got["state"] in ("answered", "settled") else 3)
+        if args[0] == "config":
+            out = {"folder": folder, "settings": self.config, "from": self.config_from, "worktrees": True}
+            return types.SimpleNamespace(stdout=json.dumps(out), returncode=0)
         out = {"tasks": [self.task] if self.task else []} if args[0] == "list" else {}
         return types.SimpleNamespace(stdout=json.dumps(out), returncode=0)
 
@@ -161,8 +189,11 @@ class World:
         r.person = person_mod.Person(1, "tok", app)
         r.person.call = self.person_call
         r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
+                                                      "config": {"repos": [{"key": self.clone, "folder": self.clone, "machine": None,
+                                                                            "applies": [dict(a) for a in self.applies]}]},
                                                       "asked": {"accept": dict(self.accept) if self.task else {},
-                                                                "person": dict(self.person) if self.task else {}}}
+                                                                "person": dict(self.person) if self.task else {},
+                                                                "place": dict(self.place)}}
         return r
 
     def play(self, setup=None):
@@ -729,6 +760,181 @@ class ARerunNeverInheritsAnEarlierRunsPullRequest(unittest.TestCase):
             branches.append(r.settings["repos"][w.clone]["tasks"]["branch"])
             self.assertTrue(branches[-1].startswith("task/{slug}-"))
         self.assertEqual(len(set(branches)), 2, "two runs never name a task's branch alike")
+
+
+Q1, Q2 = "a" * 16, "b" * 16   # two typed asks' ids (shepherdr-task ask: 16 hex)
+
+
+class QuestionsToTheAssistant(unittest.TestCase):
+    """U2 (docs/specs/rebuild.md, "Proving it in Insiders"): a worker asks its Assistant two questions, one the Assistant
+    answers itself and one it hands up to the developer. Baseline: each is answered once and reaches its asker. The run
+    never answers the handed-up one: the setup ends at it, the developer's."""
+    def asked_twice(self, w, second=None):
+        """The worker's two asks: the first answered by the Assistant, then the second; `second` what becomes of it."""
+        w.at(15, lambda w: w.add_task())
+        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
+        w.at(45, lambda w: w.look(Q1, "delivered", told_at=1))
+        w.at(60, lambda w: w.look(Q1, "answered", told_at=1, answer="square, as the developer said"))
+        w.at(75, lambda w: w.ask(Q2, "Should square accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}}))
+        w.at(90, second or (lambda w: (w.look(Q2, "delivered", told_at=2), w.hand_up(Q2, "Should square accept strings?"))))
+
+    def test_the_first_answered_and_the_second_handed_up_reaches_the_developers_answer(self):
+        w = World("questions")
+        self.asked_twice(w)
+        o, r = w.play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER")
+        self.assertIsNone(o.result[0], "neither a pass nor a failure")
+        self.assertIn("square, as the developer said", o.result[1])
+        self.assertIn("Should square accept strings?", o.result[1])
+        asked = [q for q in o.questions if q.get("by") == "worker"]
+        self.assertEqual([(q["id"], q["state"]) for q in asked], [(Q1, "answered"), (Q2, "delivered")])
+        self.assertTrue(asked[1]["handed_up"])
+        self.assertFalse(asked[0].get("handed_up"))
+        # the run answers nothing and accepts nothing: it only reads
+        self.assertLessEqual(set(w.action_types()), {"send", "send-state", "evidence", "close"})
+        self.assertEqual({c[0] for c in w.task_calls}, {"tick", "list", "wait-for"})   # reads, and the scheduler's pass
+        self.assertLess(o.reached_answer["at"], 200, "it ends at the hand-up, not after a 3-minute wait")
+        out = os.path.join(w.tmp, "out")
+        report.write(out, [o], [], "x/y")
+        with open(os.path.join(out, "report.md")) as f:
+            md = f.read()
+        self.assertIn("handed up to the developer", md)
+        self.assertIn("REACHED THE DEVELOPER'S ANSWER", md)
+
+    def test_the_answer_is_the_ask_modules_never_worked_out_from_the_task_record(self):
+        """The ask closed on the task's record (the next one replaced it), but its own module says it closed unanswered:
+        the run reports that, never "answered"."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[3][1] = lambda w: w.look(Q1, "closed", how="replaced")
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("the first question was never answered", o.result[1])
+
+    def test_a_first_question_seen_only_as_the_seconds_prev_is_still_read(self):
+        """Asked and answered between two looks: its id is on the next ask's prev, and its module has its answer."""
+        w = World("questions")
+        w.at(15, lambda w: w.add_task())
+        w.at(30, lambda w: (w.look(Q1, "answered", answer="square"),
+                            w.ask(Q2, "Should square accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}})))
+        w.at(45, lambda w: w.hand_up(Q2, "Should square accept strings?"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER")
+
+    def test_the_assistant_answering_the_developers_question_itself_fails(self):
+        w = World("questions")
+        self.asked_twice(w, lambda w: w.look(Q2, "answered", answer="no strings"))
+        w.at(120, lambda w: w.update(state="ready", status_text="Ready"))
+        w.at(140, lambda w: w.update(raw={"merged": True, "pr": {"number": 7, "head_sha": "abc"}}, state="done", merged=True))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("answered the second itself", o.result[1])
+
+    def test_a_first_question_handed_up_fails_and_ends_there(self):
+        w = World("questions")
+        w.at(15, lambda w: w.add_task())
+        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
+        w.at(45, lambda w: w.hand_up(Q1, "Name it square or sq?"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("the first question went to the developer", o.result[1])
+
+    def test_one_question_only_fails(self):
+        w = World("questions")
+        w.at(15, lambda w: w.add_task())
+        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
+        w.at(60, lambda w: w.look(Q1, "answered", answer="square"))
+        w.at(80, lambda w: w.update(state="ready", status_text="Ready"))
+        w.at(100, lambda w: w.update(raw={"merged": True, "pr": {"number": 7, "head_sha": "abc"}}, state="done", merged=True))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("only one question", o.result[1])
+
+    def test_a_question_asked_again_fails(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[4][1] = lambda w: w.ask(Q2, "Name it square or sq?", prev={"id": Q1, "outcome": {"how": "answered"}})
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("asked again", o.result[1])
+
+    def test_a_handed_up_question_answered_before_the_developer_fails(self):
+        """The run never answers the developer's question: an answer to it means the Assistant answered it in their place."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[-1][1] = lambda w: (w.hand_up(Q2, "Should square accept strings?"), w.look(Q2, "answered", answer="no"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("answered before the developer", o.result[1])
+
+    def test_the_developers_question_on_the_assistants_own_card_still_stops_as_a_prompt(self):
+        """An open card of an agent of the setup stays a prompt the run stops on, the Assistant's too: nothing answers it."""
+        w = World("questions")
+        w.at(15, lambda w: w.add_task())
+        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
+        w.at(45, lambda w: AnUnresolvedPromptCheckIsNeverAPass.card_file(
+            w, "t1.1.2", json.dumps({"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Strings?"}]}})))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
+
+
+class SettingsChangedByTalking(unittest.TestCase):
+    """U6: the person asks the Assistant to change a setting (this project's review rounds, 1 to 2). Baseline: it changes
+    and the new value shows, read from the settings (effective settings: `shepherdr-task config`) and the service's state
+    (the page's What applies here row). A change that needs the developer's own step ends there."""
+    @staticmethod
+    def changed(w, rounds=2, shows="2 rounds"):
+        if rounds is not None:
+            w.config = {"tasks": {"review_rounds": rounds}}
+        if shows is not None:
+            w.applies = [{"id": "rounds", "label": "Review rounds", "value": shows, "from": "repo"}]
+
+    def test_the_new_value_read_from_both_passes(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: self.changed(w))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "PASS")
+        self.assertIn("2 rounds", o.result[1])
+        self.assertEqual((o.setting["was"], o.setting["now"]), (1, 2))
+        self.assertEqual(o.setting["from"], "repo")
+        self.assertLessEqual(set(w.action_types()), {"send", "send-state"})
+        self.assertLess(o.setting["shown_at"], 120)
+
+    def test_the_settings_changed_but_the_service_shows_the_old_value_fails(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: self.changed(w, shows=None))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("1 round", o.result[1])
+
+    def test_another_value_fails(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: self.changed(w, 3, "3 rounds"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("3", o.result[1])
+
+    def test_a_step_the_assistant_brings_to_the_developer_ends_there(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: setattr(w, "place", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Set Review rounds to 2 in Settings"}]}))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S STEP")
+        self.assertIn("Set Review rounds to 2 in Settings", o.result[1])
+
+    def test_a_need_the_space_had_before_the_ask_is_not_the_step(self):
+        w = World("settings-by-talk")
+        w.place = {"sp1": [{"id": "old", "source": "alert", "why": "An older alert"}]}
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("nothing showed the developer a step", o.result[1])
+
+    def test_nothing_changed_and_nothing_shown_fails_after_a_quiet_while(self):
+        w = World("settings-by-talk")
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("stayed 1", o.result[1])
+        self.assertLess(w.clock.now - w.start, run.STUCK_S, "it ends once quiet, not stuck")
+
 
 
 if __name__ == "__main__":
