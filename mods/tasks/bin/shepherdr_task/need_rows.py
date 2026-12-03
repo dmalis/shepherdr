@@ -1,6 +1,6 @@
 """Alerts as durable Needs rows (core rebuild layer 7, docs/specs/layers/7-alerts-then-the-outbox.md, part 1).
 
-Three calls over a storage port with two adapters: NeedsFile, the real one (STORE/.needs.json, written whole and
+Three calls over a storage port with two adapters: NeedsFile, the real one (STORE/.need-rows.json, written whole and
 confirmed under its own lock, only here), and MemoryNeeds (test/memory_ports.py).
 
 - raise_need(need) records that something needs someone: a new row, or, raised again under the same id, that row with
@@ -22,7 +22,7 @@ import secrets
 from . import durable
 from .base import Fail, now, plugin_on, STORE
 
-FILE = ".needs.json"
+FILE = ".need-rows.json"
 SOURCES = ("alert", "machine", "triage")
 HOWS = ("answered", "settled", "moved-on", "gone", "cleared")
 OPEN_MAX = 100      # open rows on one machine; past it the oldest one-off is set aside, counted (overflow)
@@ -42,7 +42,7 @@ def _empty():
 
 
 class NeedsFile:
-    """The rows on disk: STORE/.needs.json, replaced whole and synced (a confirmed save) under STORE/.needs.lock."""
+    """The rows on disk: STORE/.need-rows.json, replaced whole and synced (a confirmed save) under STORE/.need-rows.lock."""
 
     def __init__(self, folder=None):
         self.folder = folder or STORE
@@ -64,7 +64,7 @@ class NeedsFile:
         """fn(data) under the lock, then the file saved whole and synced -> what fn returned. fn raising, or
         returning None (it changed nothing), saves nothing; a lock not had within `wait` seconds or a save that fails
         is refused with words."""
-        with durable.Lock(os.path.join(self.folder, ".needs.lock"), wait=wait) as lock:
+        with durable.Lock(os.path.join(self.folder, ".need-rows.lock"), wait=wait) as lock:
             if not lock.held:
                 raise Fail("Not saved: the alerts here are busy, try again in a moment. Nothing was changed.")
             d = self.load()

@@ -29,6 +29,7 @@ import { exec } from "./model.ts";
 import { FIND } from "../core/chat-log.js";
 import { spawn } from "./spawn.ts";
 import { midTurn } from "./agent-state.ts";
+import { rowTerminals } from "./alert-rows.ts";
 import { askRecap } from "./recap.ts";
 import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { tipCopied } from "./trust-tip.ts";
@@ -460,7 +461,8 @@ export const REVIVE_WAIT = { ms: 120_000, every: 500 };
  *  started meanwhile (a message to it, its own Restart) is skipped; the alert goes at that machine's next tick. */
 export async function restartAll(hub: Hub, id: string, compat: Compat) {
   const alertOf = (t: any) => { try { return JSON.parse(t?.labels?.["shepherdr.alert"] ?? "null"); } catch { return null; } };
-  const k: any = [...hub.terminals.values()].find((t: any) => alertOf(t)?.id === id);
+  // layer 7: a restart notice kept as a row (service/alert-rows.ts) is found as its label is
+  const k: any = [...hub.terminals.values(), ...rowTerminals(hub.terminals)].find((t: any) => alertOf(t)?.id === id);
   const list = alertOf(k)?.restart;
   if (!k || !Array.isArray(list)) throw new Error("That alert isn't here any more.");
   if (!compat.agents?.revive) throw new Error("Restart isn't available here.");

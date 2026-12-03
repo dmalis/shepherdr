@@ -55,6 +55,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // layer 3d (docs/specs/layers/3d-start-intent.md): off until its Insiders proof, then removed with its off path
   { id: "start-intent", name: "Start and Add for later", offByDefault: true, about: "A task added for later says so on its row, with who added it, and nothing starts it until a start." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
+  // core rebuild layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): the writers' switch; the reader is always on
+  { id: "alert-rows", name: "Alerts kept as records", offByDefault: true, about: "Keeps each alert as a record on its machine, so two alerts at once both stay and an alert from a timer needs no agent. Off, alerts work as before; ones kept while it was on still show until they’re cleared." },
 ];
 
 function file(): any { try { return readSettings(); } catch { return {}; } }

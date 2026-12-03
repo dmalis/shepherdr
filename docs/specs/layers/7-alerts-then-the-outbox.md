@@ -25,10 +25,11 @@ process with no terminal can only raise the machine's own kind. deep-modules.md 
 store's `needs.json`, under the same lock", read by the service with that machine's task lists, which is where
 [Where it is stored](../deep-modules.md#where-it-is-stored-and-why) and the plan's "alerts as durable Needs rows" meet.
 
-- **The file:** `STORE/.needs.json` on each machine, `{"v": 1, "needs": [row, …], "overflow": {...}}`. A dot file, as
+- **The file:** `STORE/.need-rows.json` on each machine (not `needs.json`: analytics already keeps a `.needs.json`, the
+  times a task's Needs you began, in its own folder; one word per thing), `{"v": 1, "needs": [row, …], "overflow": {...}}`. A dot file, as
   `.news.json` and `.machine-alerts.json`, so it is never a folder's task list (`is_task_list` needs `folder` and
   `tasks`). Written whole (`durable.write_json(sync=True)`: a confirmed save) under its own lock
-  (`durable.Lock(STORE/.needs.lock)`), only by `need_rows.py`.
+  (`durable.Lock(STORE/.need-rows.lock)`), only by `need_rows.py`.
 - **Turned down:** herdr-core documents (deep-modules.md's "What herdr-core already offers"): versioned and
   compare-and-set, but kept by the core, not on the machine's disk with its task lists, and lost with the core's state
   folder; a row a crash or a core restart can lose is not durable. The conversation store (SQLite) for alerts now: it
@@ -79,7 +80,7 @@ or while its task waits on you; a terminal that ended is "ended") is read over a
 
 A plugin switch until 3c (rebuild.md, "Every layer has these"): `alert-rows` in `service/next.ts` `PLUGINS`,
 `offByDefault` (Settings › Plugins, kept in `everywhere.plugins_on`), read in Python by `base.plugin_on`.
-- **Off (the default):** every writer writes the label as today. Nothing writes `.needs.json`.
+- **Off (the default):** every writer writes the label as today. Nothing writes `.need-rows.json`.
 - **On:** every writer above raises and clears rows instead. **One writer per record:** a writer that raises a row
   writes no label; a switch moves the writer, never adds one.
 - **The reader is not switched:** the service always reads rows beside the labels ("the reader ships before the
@@ -88,7 +89,7 @@ A plugin switch until 3c (rebuild.md, "Every layer has these"): `alert-rows` in 
 
 ### The reader (the service)
 
-- `core/tasklists.js`: `READ_CHANGES` and `READ_LISTS` carry `.needs.json` whole beside the lists (it is small: the
+- `core/tasklists.js`: `READ_CHANGES` and `READ_LISTS` carry `.need-rows.json` whole beside the lists (it is small: the
   bound above), "=" when unchanged; `changedLists`/`readTaskLists` return `needs`, that machine's rows. One read for
   every machine, here and linked, as the task lists are; a machine that can't be read keeps its last rows, as its
   lists.
@@ -104,12 +105,12 @@ A plugin switch until 3c (rebuild.md, "Every layer has these"): `alert-rows` in 
 ### Down step and rollback
 
 Part 1 adds one file and changes no existing layout. The reader's install tag is the rollback target (rebuild.md):
-rolled back to it with the switch on, rows still show and clear. Rolled back past it, `.needs.json` is ignored and
+rolled back to it with the switch on, rows still show and clear. Rolled back past it, `.need-rows.json` is ignored and
 the labels return as the writers' path: no store is converted, so no down step; the switch is turned off first.
 
 ### The guard (`test/test_repo.py`, `NeedRowsGuard`)
 
-- Only `need_rows.py` names `.needs.json` among shepherdr_task's files.
+- Only `need_rows.py` names `.need-rows.json` among shepherdr_task's files.
 - `shepherdr.alert` is written (an `hc label` of it) in no file beyond today's count; part 3 takes it to zero.
 
 ### Must-adds, each to its test or its part

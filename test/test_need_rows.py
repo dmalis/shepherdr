@@ -130,7 +130,7 @@ class Files(Table, unittest.TestCase):
 
     def test_a_row_is_on_disk_when_raise_returns(self):
         row = need_rows.raise_need(alert("Deploy is down", "Checks fail"), self.storage)
-        with open(os.path.join(self.dir, ".needs.json")) as f:
+        with open(os.path.join(self.dir, ".need-rows.json")) as f:
             d = json.load(f)
         self.assertEqual([(r["id"], r["why"], r["body"]) for r in d["needs"]], [(row["id"], "Deploy is down", "Checks fail")])
         self.assertFalse(need_rows.FILE.endswith(".json") and not need_rows.FILE.startswith("."), "never a folder's list name")
@@ -156,7 +156,7 @@ class Files(Table, unittest.TestCase):
 
     def test_a_missing_or_broken_file_reads_as_none(self):
         self.assertEqual(need_rows.open_needs(self.storage), [])
-        with open(os.path.join(self.dir, ".needs.json"), "w") as f:
+        with open(os.path.join(self.dir, ".need-rows.json"), "w") as f:
             f.write('{"folder": "/x", "tasks": []}')
         self.assertEqual(need_rows.open_needs(self.storage), [])
 
@@ -252,7 +252,7 @@ class Writers(unittest.TestCase):
         r = self.th.ht("alert", "Deploy is down", "--body", "Checks fail", terminal="w1")
         self.assertEqual(r["code"], 0, r["err"])
         self.assertEqual(json.loads(self.labels("w1")["shepherdr.alert"])["title"], "Deploy is down")
-        self.assertFalse(os.path.exists(os.path.join(self.th.store, ".needs.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.th.store, ".need-rows.json")))
 
     def test_switched_off_after_rows_the_rows_stay_and_still_clear(self):
         self.switch(True)
