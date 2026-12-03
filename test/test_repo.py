@@ -1665,7 +1665,7 @@ class OneAgentWord(unittest.TestCase):
     (agent_word.MID_TURN, rests_clean(); midTurn() or the Hub's word() in the service)."""
 
     RAW = re.compile(r"status_word\(|status_state\(|status\??\.state\b"
-                     r"|get\(\"status\"[^)]*\)(?:\s*or\s*\{\}\))*\.get\(\"state\"\)")
+                     r"|get\([\"']status[\"'][^)]*\)(?:\s*or\s*\{\}\))*\.get\([\"']state[\"']\)")
     OWNERS = {"mods/tasks/bin/shepherdr_task/agent_word.py", "service/agent-state.ts"}
     # file -> its raw reads now (layer 6b moves the rest behind the word)
     PINNED = {
@@ -1709,7 +1709,9 @@ class OneAgentWord(unittest.TestCase):
         self.assertEqual(len(self.RAW.findall('if status_word(k) == "working" or t.status?.state === "blocked":')), 2)
         # part 1's follow-up: the record's own dict reads, whichever way they are spelled
         for line in ('k.get("status", {}).get("state")', '(k.get("status") or {}).get("state")',
-                     '((old or {}).get("status") or {}).get("state")'):
+                     '((old or {}).get("status") or {}).get("state")',
+                     # layer 6c: single-quoted too (6b's review round 1)
+                     "k.get('status', {}).get('state')", "(k.get('status') or {}).get('state')"):
             with self.subTest(line):
                 self.assertEqual(len(self.RAW.findall(line)), 1)
 
