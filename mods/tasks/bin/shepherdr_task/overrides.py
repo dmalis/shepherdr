@@ -13,6 +13,14 @@ How a task's work goes is set by the developer's settings. Two things may change
   terminal: their shell, Shepherdr's app), or their confirmation of the exact change an agent asked for (a request
   kept on the task, its card in Needs you: `override --request <id> --yes`). Triage's own rules are attributed to
   them. Brief prose, an agent's quote or a role label alone is no authority. Kept as `overrides[<field>]`.
+- **With the switch `settlement` on** (layer 10b part 2, dmalis/shepherdr#920; docs/specs/layers/10-authority-fan-out-
+  and-wakeups.md, "Part 10b, part 2"): who calls is caller.caller(), and every path above (add/edit --set, answer
+  --final-check, a schedule's --set) asks one rule, authority.may_set, with Proof guarded too. The task's own
+  Assistant sets Review, Review rounds, Final check and Proof itself, no card, listed as its own ("set by the
+  Assistant" on the Settings line, add's reply and the hand-in), when Who decides in its folder's settings is the
+  Assistant, the task hasn't said ready, the same edit moves it nowhere, no review hold of the developer's is open,
+  and no rounds are added once review is used up (review-more's allowance takes those). A move checks each such
+  value again at the destination (after_move). Off, everything here is as before.
 
 Nothing here reads a screen or types into an agent: it writes the task list (AGENTS.md "Nothing that risks a ban")."""
 
@@ -27,9 +35,10 @@ LABEL = "Rounds the Assistant may add"
 GUARDED = ("review", "review_rounds", "final_check", "merge", "decides", "review_not_green")   # #730: the last one too
 # the Settings block's label of each (settings.task_settings)
 FIELD_OF = {"Review": "review", "Review rounds": "review_rounds", "Final check": "final_check", "Merge": "merge",
-            "Who decides": "decides", "When review isn't fully green": "review_not_green"}
+            "Who decides": "decides", "When review isn't fully green": "review_not_green", "Proof": "proof"}
 NAMES = {"review": "Review", "review_rounds": "Review rounds", "final_check": "Final check", "merge": "Merge",
-         "decides": "Who decides", "review_not_green": "When review isn't fully green"}
+         "decides": "Who decides", "review_not_green": "When review isn't fully green", "proof": "Proof"}
+GUARDED_ON = GUARDED + ("proof",)   # 10b part 2: with the switch on, Proof is guarded too (authority.ASSISTANT_SETS)
 ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off",
         "Merge anyway": "land_merge"}   # dmalis/shepherdr#730: the `ask` card's (answer --land merge)
 
@@ -117,7 +126,7 @@ def refusal(argv):
             sets.append(val if eq else opts[i + 1] if i + 1 < len(opts) else "")
         elif "--review-more".startswith(name) or "--final-check".startswith(name):
             other = True
-    guarded = any(SET_KEYS.get(p.split("=", 1)[0].strip().lower()) in GUARDED for p in sets)
+    guarded = any(SET_KEYS.get(p.split("=", 1)[0].strip().lower()) in guarded_fields() for p in sets)
     if guarded or other or rest[:1] in (["review-more"], ["override"]):
         return ("A task's Review, Review rounds, Final check, Merge, Who decides or When review isn't fully green, and its "
                 "extra rounds, are changed on "
@@ -128,33 +137,33 @@ def refusal(argv):
 
 # ---- a task override --------------------------------------------------------------------------------------------
 
-def changes(before, after):
+def changes(before, after, fields=GUARDED):
     """The guarded fields whose task value an edit changes: set, cleared back to Settings' or written as it is now."""
     b, a = before.get("set") or {}, after.get("set") or {}
-    return [f for f in GUARDED if (f in a or f in b) and (a.get(f) != b.get(f) or (f in a and f not in b))]
+    return [f for f in fields if (f in a or f in b) and (a.get(f) != b.get(f) or (f in a and f not in b))]
 
 
-def trial(s, t, args, space=None):
+def trial(s, t, args, space=None, fields=GUARDED):
     """add/edit's --set pairs tried on a copy of task t ({} for a new one). -> (the guarded fields it touches, the
     copy)."""
     import copy
     from .settings import SET_KEYS, set_opts
     t2 = copy.deepcopy(t or {})
     set_opts(t2, args, s, space)
-    fields = changes(t or {}, t2)
+    got = changes(t or {}, t2, fields)
     # a pin: --set of a value the task already holds, written again, is the person's too
     for pair in getattr(args, "set", None) or []:
         f = SET_KEYS.get(str(pair).split("=", 1)[0].strip().lower())
-        if f in GUARDED and f not in fields:
-            fields.append(f)
-    return [f for f in GUARDED if f in fields], t2
+        if f in fields and f not in got:
+            got.append(f)
+    return [f for f in fields if f in got], t2
 
 
-def named(args):
+def named(args, fields=GUARDED):
     """The guarded fields add/edit's --set pairs name (by any alias), a pin of the value it holds now too."""
     from .settings import SET_KEYS
     got = {SET_KEYS.get(str(p).split("=", 1)[0].strip().lower()) for p in getattr(args, "set", None) or []}
-    return [f for f in GUARDED if f in got]
+    return [f for f in fields if f in got]
 
 
 def stricter(s, before, after, fields):
@@ -171,9 +180,141 @@ def agents(labels):
     return {"by": kind(labels), "how": "stricter", "asked_by": asker(labels), "at": now()}
 
 
+# ---- 10b part 2: the switch on (authority.may_set on caller()) --------------------------------------------------
+
+def on():
+    """The layer's switch, `settlement` (authority.on), read from the settings file now. Off: as before."""
+    from . import authority, settings
+    return authority.on(settings.SETTINGS)
+
+
+def guarded_fields():
+    return GUARDED_ON if on() else GUARDED
+
+
+def who_calls():
+    """caller.caller(): "developer", "assistant:<project>", "worker:<task>", "reviewer:<task>" or "unplaced"."""
+    from .caller import caller
+    return caller()
+
+
+def by_words(who):
+    """Who asked, in the words a request and the Settings line use (asker's, from caller())."""
+    who = str(who or "")
+    return {"assistant": "the Assistant", "worker": "its worker", "reviewer": "its reviewer"}.get(
+        who.split(":", 1)[0], "an agent")
+
+
+BY_ASSISTANT, HOW_OWN = "assistant", "own"
+OWN = {"by": BY_ASSISTANT, "how": HOW_OWN}   # the task's own Assistant set it itself (authority.may_set: ASSISTANT)
+
+
+def own():
+    return {**OWN, "at": now()}
+
+
+def is_own(r):
+    """Whether override record r is the task's own Assistant's (own())."""
+    return isinstance(r, dict) and all(r.get(k) == v for k, v in OWN.items())
+
+
+def handed_in():
+    from .store import TaskState
+    return (TaskState.READY, TaskState.DONE)
+
+
+def moves(t, args):
+    """Whether edit's args move task t to another project (--space) or folder (--move-to) in the same edit."""
+    from .settings import bare
+    sp = getattr(args, "space", None) if args is not None else None
+    return bool(args is not None and getattr(args, "move_to", None)) or (sp is not None and bare(sp) != (t or {}).get("space"))
+
+
+def developers_hold(t):
+    """Whether a review decision of task t waits for the developer now: When review isn't fully green: Ask me's wait
+    (review_decide.wait, person), or a review wait handed up to them and not settled. Never cleared by the Assistant."""
+    a = wait_record.open_ask(t)
+    if not (a and a.get("review")):
+        return False
+    if a.get("person"):
+        return True
+    w = wait_record.open_wait(t)
+    return bool(w and w.get("id") == a.get("id") and isinstance(w.get("up"), dict) and not w["up"].get("settled"))
+
+
+def more_rounds(s, t, t2):
+    """Whether the change t -> t2 raises task t's Review rounds once its review is used up (its rounds ran out, or a
+    review decision is open): those go through review-more's allowance."""
+    from .settings import review_limits
+    from .review_ledger import rounds_used
+    was, then = review_limits(s, t)[1], review_limits(s, t2)[1]
+    if not (isinstance(then, int) and isinstance(was, int) and then > was):
+        return False
+    a = wait_record.open_ask(t)
+    used = rounds_used(t)
+    return bool((used and used >= was) or (a and a.get("review")) or t.get("review_out"))
+
+
+def set_facts(s, t, t2, args=None, space=None):
+    """authority.may_set's facts for the change task t -> t2, read now from the task's folder's settings."""
+    import copy
+    from .who_decides import decides
+    base = copy.deepcopy(t or {})
+    if space:
+        base["space"] = space
+    return {"decides": decides(s, base, fresh=True)[0],
+            "ready": bool(base.get("ready_at") or base.get("auto_merge") or base.get("state") in handed_in()),
+            "moves": moves(t, args), "hold": developers_hold(base), "more_rounds": more_rounds(s, base, t2)}
+
+
+def verdict(s, t, t2, fields, who, args=None):
+    """authority.may_set for this change -> (verdict, why)."""
+    from . import authority
+    return authority.may_set(fields, (t or {}).get("space") or (t2 or {}).get("space"), who,
+                             set_facts(s, t, t2, args, (t2 or {}).get("space") if not (t or {}).get("space") else None))
+
+
+def not_own_words(why):
+    from .authority import NOT_OWN
+    return f" (It is the developer's here: {NOT_OWN[why]}.)" if why in NOT_OWN else ""
+
+
+def allowance_refusal(s, t):
+    return Fail(f"{s.name(t)}'s review rounds are used, so a round is added through review-more (or answer "
+                "--review-more), as its settings allow, never by an edit of its Review rounds. Nothing was changed.")
+
+
+def check_edit_on(args):
+    """check_edit with the switch on: the developer's, the task's own Assistant's (authority.may_set), or asked of the
+    developer on its card, as before."""
+    from . import authority
+    fields_named = named(args, GUARDED_ON)
+    if not fields_named:
+        return None
+    who = who_calls()
+    if who == authority.DEVELOPER:
+        return {"by": "person", "how": "direct", "at": now()}
+    from .store import open_store
+    with open_store(args) as s:
+        t = s.find(args.id)
+        fields, t2 = trial(s, t, args, fields=GUARDED_ON)
+        v, why = verdict(s, t, t2, fields or fields_named, who, args)
+        if v == authority.ASSISTANT:
+            return own()
+        if v == authority.ALLOWANCE:
+            raise allowance_refusal(s, t)
+        if fields and stricter(s, t, t2, fields) and not moves(t, args):
+            return {"by": "assistant" if who.startswith("assistant:") else "agent", "how": "stricter",
+                    "asked_by": by_words(who), "at": now()}
+        raise request(s, t, fields or fields_named, t2, None, getattr(args, "why", None), by=by_words(who),
+                      why=not_own_words(why))
+
+
 def check_edit(args):
     """edit, before it moves, saves or tells anything: its guarded --set pairs are the person's. -> their authority
     (None: it names none). An agent's: Asked, its requests for the person saved, nothing else changed."""
+    if on():
+        return check_edit_on(args)
     if not named(args):
         return None
     from .launch import caller_labels
@@ -193,7 +334,8 @@ def after_set(was, t, args, auth, s=None):
     """edit/add, once its --set pairs are on task t (was: its `set` before): who set each guarded one it touched."""
     if not auth:
         return
-    fields = [f for f in GUARDED if f in changes({"set": was}, t) or f in named(args)]
+    g = GUARDED_ON if on() else GUARDED
+    fields = [f for f in g if f in changes({"set": was}, t, g) or f in named(args, g)]
     keep(t, fields, auth)
     if s is not None and "decides" in fields:
         decides_now(s, t)
@@ -201,8 +343,10 @@ def after_set(was, t, args, auth, s=None):
 
 def guard_new(s, t, args):
     """add's guarded --set pairs on new task t, already applied: the person's stay theirs; Triage's merge=ask on its
-    fix is its rule; an agent's are taken off and asked of the person on its card. -> words for add's reply."""
-    fields = named(args)
+    fix is its rule; with the switch on, the task's own Assistant's (authority.may_set) are kept as its own; an
+    agent's are taken off and asked of the person on its card. -> words for add's reply."""
+    switch = on()
+    fields = named(args, GUARDED_ON if switch else GUARDED)
     if not fields:
         return ""
     from . import triage_fix
@@ -211,9 +355,15 @@ def guard_new(s, t, args):
         fields.remove("merge")
         if not fields:
             return ""
-    from .launch import caller_labels
-    labels = caller_labels()
-    if kind(labels) == "person":
+    from . import authority
+    if switch:
+        who, labels = who_calls(), None
+        mine = who == authority.DEVELOPER
+    else:
+        from .launch import caller_labels
+        labels = caller_labels()
+        who, mine = None, kind(labels) == "person"
+    if mine:
         keep(t, fields, {"by": "person", "how": "direct", "at": now()})
         return ""
     import copy
@@ -222,12 +372,23 @@ def guard_new(s, t, args):
         (t.get("set") or {}).pop(f, None)
     if "set" in t and not t["set"]:
         t.pop("set")
+    why = None
+    if switch:
+        v, why = verdict(s, t, t2, fields, who)
+        if v == authority.ASSISTANT:   # 10b part 2: the task's own Assistant's, kept and listed as its own
+            if t2.get("set"):
+                t["set"] = t2["set"]
+            keep(t, fields, own())
+            return ""
     if stricter(s, t, t2, fields):   # dmalis/shepherdr#882: asks more of the developer: kept, as the agent's
         if t2.get("set"):
             t["set"] = t2["set"]
-        keep(t, fields, agents(labels))   # a cleared Merge on a new task (Settings' value): nothing to keep
+        keep(t, fields, agents(labels) if not switch else {
+            "by": "assistant" if who.startswith("assistant:") else "agent", "how": "stricter",
+            "asked_by": by_words(who), "at": now()})   # a cleared Merge on a new task (Settings' value): nothing to keep
         return ""
-    asked = request(s, t, fields, t2, labels, getattr(args, "why", None), new=True)
+    asked = request(s, t, fields, t2, labels, getattr(args, "why", None), new=True,
+                    **({"by": by_words(who), "why": not_own_words(why)} if switch else {}))
     return str(asked)
 
 
@@ -236,6 +397,24 @@ def authority(labels, what):
     if kind(labels) == "person":
         return {"by": "person", "how": "direct", "at": now()}
     raise Fail(what)
+
+
+def final_check_auth(s, t, final, labels, refused):
+    """answer --final-check: who may set task t's Final check now -> the authority kept with it, else Fail(refused).
+    The developer's; with the switch on, its own Assistant's too when authority.may_set says so."""
+    if not on():
+        return authority(labels, refused)
+    from . import authority as rule
+    import copy
+    who = who_calls()
+    if who == rule.DEVELOPER:
+        return {"by": "person", "how": "direct", "at": now()}
+    t2 = copy.deepcopy(t)
+    t2.setdefault("set", {})["final_check"] = final
+    v, why = verdict(s, t, t2, ["final_check"], who)
+    if v == rule.ASSISTANT:
+        return own()
+    raise Fail(refused + not_own_words(why))
 
 
 def keep(t, fields, auth):
@@ -265,14 +444,15 @@ def value_words(field, v):
     return str(v)
 
 
-def request(s, t, fields, t2, labels, words=None, new=False):
+def request(s, t, fields, t2, labels, words=None, new=False, by=None, why=""):
     """An agent's guarded change: kept on task t as one request per field for the developer to confirm (its card),
-    nothing else changed. -> Asked (saved: the requests), to raise; new: add's, which adds it without them."""
+    nothing else changed. -> Asked (saved: the requests), to raise; new: add's, which adds it without them. by: who
+    asked, in words (the switch on: from caller(), else asker(labels)); why: the words saying why it is theirs."""
     said = " ".join(str(words or "").split())   # kept whole (dmalis/shepherdr#598)
     asks = [r for r in t.get("override_asks") or [] if isinstance(r, dict) and r.get("field") not in fields]
     made = []
     for f in fields:
-        r = {"id": secrets.token_hex(6), "field": f, "value": (t2.get("set") or {}).get(f), "by": asker(labels),
+        r = {"id": secrets.token_hex(6), "field": f, "value": (t2.get("set") or {}).get(f), "by": by or asker(labels),
              "at": now(), **({"words": said} if said else {})}
         asks.append(r)
         made.append(r)
@@ -282,15 +462,15 @@ def request(s, t, fields, t2, labels, words=None, new=False):
     if new:
         return Asked(f"Its {', '.join(NAMES[f] for f in fields)} {'are' if len(fields) > 1 else 'is'} the person's to "
                      f"change, so it follows the settings: its card asks them to change {what} (request "
-                     f"{', '.join(r['id'] for r in made)}), and it applies once they confirm.")
+                     f"{', '.join(r['id'] for r in made)}), and it applies once they confirm.{why}")
     return Asked(f"Only the person changes a task's {', '.join(NAMES[f] for f in fields)}: nothing in this edit was "
                  f"changed. {s.name(t)} now asks them on its card to change {what} "
                  f"(request {', '.join(r['id'] for r in made)}); once they confirm, it applies, and its worker is "
-                 "told. Run the rest of your edit again without those settings.")
+                 f"told. Run the rest of your edit again without those settings.{why}")
 
 
 def asks_of(t):
-    return [r for r in t.get("override_asks") or [] if isinstance(r, dict) and r.get("id") and r.get("field") in GUARDED]
+    return [r for r in t.get("override_asks") or [] if isinstance(r, dict) and r.get("id") and r.get("field") in GUARDED_ON]
 
 
 def confirm(s, t, rid, yes):
@@ -353,6 +533,8 @@ def describe(t, field):
         return None
     r = (t.get("overrides") or {}).get(field)
     if not isinstance(r, dict):
+        if field == "proof":
+            return None   # 10b part 2: guarded only with the switch on; before it, a task's own Proof said no more
         if field == "review_rounds" and t.get("brief_rounds") == (t.get("set") or {}).get(field):
             return "its brief's words, before settings decided"
         if t.get("automation") and field in (t.get("automation_set") or {}):
@@ -362,6 +544,8 @@ def describe(t, field):
 
 
 def auth_words(r, private=False, field=None):
+    if is_own(r):   # 10b part 2 (#920): plainly, whatever Merge says
+        return "set by the Assistant"
     if r.get("how") == "stricter":   # dmalis/shepherdr#882
         return f"set for this task by {r.get('asked_by') or 'an agent'}: it asks more of the developer"
     if r.get("by") == "triage":
@@ -381,30 +565,49 @@ def auth_words(r, private=False, field=None):
     return "set for this task by the person"
 
 
-def schedule_sets(a, pairs):
+def schedule_sets(a, pairs, s=None):
     """schedule add/edit --set: its guarded pairs (a value, a clear) are the person's; who set each is kept on the
-    schedule (`set_by`), for the tasks its runs add. An agent's: Fail, nothing changed."""
+    schedule (`set_by`), for the tasks its runs add. With the switch on (10b part 2), the schedule's own project's
+    Assistant sets Review, Review rounds, Final check and Proof itself when Who decides there is the Assistant
+    (authority.may_set; s: the schedule's list, for its settings). An agent's: Fail, nothing changed."""
     from .settings import SET_KEYS
-    fields = [f for f in GUARDED if f in {SET_KEYS.get(str(p).split("=", 1)[0].strip().lower()) for p in pairs or []}]
+    switch = on()
+    fields = [f for f in (GUARDED_ON if switch else GUARDED)
+              if f in {SET_KEYS.get(str(p).split("=", 1)[0].strip().lower()) for p in pairs or []}]
     if not fields:
         return
-    from .launch import caller_labels
-    if kind(caller_labels()) != "person":
-        raise Fail(f"A schedule's {', '.join(NAMES[f] for f in fields)} {'are' if len(fields) > 1 else 'is'} the "
-                   "person's to set: nothing was changed. Add or edit it without those, and the person sets them in "
-                   "Shepherdr (or its tasks follow the settings).")
+    auth = {"by": "person", "how": "direct", "at": now()}
+    if switch:
+        from . import authority
+        who = who_calls()
+        if who != authority.DEVELOPER:
+            from .who_decides import decides
+            space = a.get("space")
+            v, why = authority.may_set(fields, space, who, {"decides": decides(s, {"space": space}, fresh=True)[0]
+                                                            if s is not None and space else None})
+            if v != authority.ASSISTANT:
+                raise Fail(f"A schedule's {', '.join(NAMES[f] for f in fields)} {'are' if len(fields) > 1 else 'is'} "
+                           "the person's to set: nothing was changed. Add or edit it without those, and the person sets "
+                           f"them in Shepherdr (or its tasks follow the settings).{not_own_words(why)}")
+            auth = own()
+    else:
+        from .launch import caller_labels
+        if kind(caller_labels()) != "person":
+            raise Fail(f"A schedule's {', '.join(NAMES[f] for f in fields)} {'are' if len(fields) > 1 else 'is'} the "
+                       "person's to set: nothing was changed. Add or edit it without those, and the person sets them in "
+                       "Shepherdr (or its tasks follow the settings).")
     by = a.setdefault("set_by", {})
     for f in fields:
-        by[f] = {"by": "person", "how": "direct", "at": now()}
+        by[f] = dict(auth)
 
 
 def from_schedule(t, a):
     """A task a schedule's run added: who set each guarded value it got (Triage's scoring run by its rule, a value set
     before this rule as such)."""
     sets = t.get("set") or {}
-    for f in GUARDED:
-        if f not in sets:
-            continue
+    for f in GUARDED_ON:
+        if f not in sets or (f == "proof" and f not in (a.get("set_by") or {})):
+            continue   # a schedule's Proof is kept only once the switch guarded it (10b part 2)
         then = (a.get("set_by") or {}).get(f)
         if a.get("triage") and f == "review":
             then = {"by": "triage", "rule": "its scoring run reads only, so it has no review"}
@@ -417,6 +620,73 @@ def triage_rule(t, link=None, why=None):
     rule = why or ("an outside issue's fix asks you first" if link.get("kind") == "outside"
                    else "Triage › Ask me before merging its fixes")
     keep(t, ["merge"], {"by": "triage", "rule": rule, "at": now()})
+
+
+# ---- 10b part 2: what the Assistant set, after a move and on the hand-in ------------------------------------------
+
+def setting_words(field, v):
+    """"Review off", "Review rounds 3", "Proof on": one of a task's own values, plainly."""
+    if field == "review_rounds":
+        return f"Review rounds {v}"
+    return f"{NAMES.get(field, field)} {v}"
+
+
+def assistant_set(t):
+    """[(field, value)] the task's own Assistant set for it itself (authority.may_set's ASSISTANT), as it holds now."""
+    sets, own_ = t.get("set") or {}, t.get("overrides") or {}
+    return [(f, sets[f]) for f in GUARDED_ON if f in sets and isinstance(own_.get(f), dict)
+            and is_own(own_[f])]
+
+
+def assistant_words(t, short=False):
+    """add's and edit's reply (the Start card's settings), and the hand-in: "Review off, set by the Assistant; …"
+    (short: "Review off; …", under a heading that says who), with what a move put back to its new folder's settings;
+    "" for none."""
+    said = [setting_words(f, v) + ("" if short else ", set by the Assistant") for f, v in assistant_set(t)]
+    said += [f"{NAMES.get(b.get('field'), b.get('field'))} back to its settings after the move (was "
+             f"{b.get('value')}, set by the Assistant: {b.get('why')})" for b in t.get("assistant_set_back") or []
+             if isinstance(b, dict)]
+    return "; ".join(said)
+
+
+def after_move(s, t):
+    """Task t just moved to another project or folder (edit --space, --move-to; s: its list there): each value its
+    Assistant set is checked again against the destination's settings (authority.may_set, as that project's
+    Assistant setting it now); one that fails goes back to the destination's setting, kept for the hand-in. -> words
+    for the move's reply, "" when nothing went back."""
+    from . import authority
+    back = []
+    for f, v in assistant_set(t):
+        ok, why = authority.may_set([f], t.get("space"), f"assistant:{t.get('space')}", set_facts(s, t, t))
+        if ok == authority.ASSISTANT:
+            continue
+        (t.get("set") or {}).pop(f, None)
+        (t.get("overrides") or {}).pop(f, None)
+        back.append({"field": f, "value": v, "why": authority.NOT_OWN.get(why, why), "at": now()})
+    if not back:
+        return ""
+    if "set" in t and not t["set"]:
+        t.pop("set")
+    if "overrides" in t and not t["overrides"]:
+        t.pop("overrides")
+    t["assistant_set_back"] = [b for b in t.get("assistant_set_back") or [] if isinstance(b, dict)
+                               and b.get("field") not in {x["field"] for x in back}] + back
+    s.dirty = True
+    return (" " + "; ".join(f"{NAMES[b['field']]} is back to its settings here ({b['why']}): it was "
+                            f"{b['value']}, set by the Assistant" for b in back) + ".")
+
+
+def with_assistant_note(t, text):
+    """ready's details with one line listing what the task's own Assistant set (VISION promise 4): swapped for this
+    hand-in's, none when it set nothing."""
+    head = "- Set by the Assistant: "
+    keep = [x for x in str(text or "").split("\n") if not x.startswith(head)]
+    text = "\n".join(keep).rstrip()
+    said = assistant_words(t)
+    if not said:
+        return text or None
+    line = head + assistant_words(t, short=True)
+    return f"{text}\n{line}" if text else line
 
 
 # ---- an extra round ---------------------------------------------------------------------------------------------
@@ -660,6 +930,12 @@ def row(cfg):
     other = ("Any change of a task's Review, Review rounds, Final check, Merge or Who decides (add/edit --set, answer "
              "--final-check) is the person's: run edit --set as they asked and Herdr asks them to confirm it on the "
              "task's card (it applies once they do); without that the settings decide")
+    if on():   # 10b part 2 (#920): the settlement switch on
+        other = ("You set a task's Review, Review rounds, Final check and Proof yourself (add/edit --set, answer "
+                 "--final-check), no card, when Who decides in its folder is you, before it says ready and not in an "
+                 "edit that moves it; each shows as set by you on its Settings line, its Start card and its hand-in. Its "
+                 "Merge, Who decides and When review isn't fully green stay the person's: run edit --set as they asked "
+                 "and Herdr asks them to confirm it on the task's card; without that the settings decide")
     if n:
         # dmalis/shepherdr#730: an older setting, kept only for tasks started before the landing switches (allowance)
         text = ("only for a task started before When review isn't fully green (an older setting, kept for those): "

@@ -101,12 +101,14 @@ def cmd_add(args):
     if t["state"] == "queued" and not waits:
         wake()  # nothing left to wait for: the scheduler's next round starts it now
     said = "; ".join(f"{x['label']} {x['text'].split(':')[0]} ({SET_BY[x['by']]})" for x in got)
+    own = overrides.assistant_words(t, short=True)   # 10b part 2 (#920): what its own Assistant set, plainly
     v["ref"] = s.ref(t)
     say(args, v, f"{s.name(t)} added (its key, for commands only: {s.ref(t)})" + (f": {v['why']}" if at else "")
         + ("" if at or t["state"] == "queued" or not launch_gate.on() else "\nNot started: nothing starts it until a start (add --start starts it now).")
         + (f"\nIt is queued ({waits}) and starts by itself when it can: no start needed." if waits else
            "\nIt is queued and starts by itself in a moment: no start needed." if t["state"] == "queued" else "")
         + (f"\nIts settings: {said}." if said else "")
+        + (f"\nSet by the Assistant (listed on its Start card and hand-in): {own}." if own else "")
         + (f"\nIts brief names {rounds} review round{'s' if rounds > 1 else ''}: its Review rounds are {rounds} "
            "(--set review.rounds sets others)." if rounds else "")
         + (f"\n{asked}" if asked else "")
@@ -573,6 +575,8 @@ def cmd_edit(args):
         was = dict(t.get("set") or {})
         set_opts(t, args, s)
         overrides.after_set(was, t, args, auth, s)
+        # 10b part 2: what its Assistant set, checked again at the project or folder it moved to
+        put_back = overrides.after_move(s, t) if moved or getattr(args, "space", None) is not None else ""
         if args.prompt is not None or args.prompt_file:
             brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
         if [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")] != pick:
@@ -614,7 +618,8 @@ def cmd_edit(args):
     say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {}),
                **({"worker_told": told.strip()} if told else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
-        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + told + moved_words(s, t, restacked)
+        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + told + put_back + moved_words(s, t, restacked)
+        + (f"\nSet by the Assistant: {own}." if (own := overrides.assistant_words(t, short=True)) and overrides.is_own(auth) else "")
         + (f"\nHeads-up: {heads}" if heads else ""))
 
 

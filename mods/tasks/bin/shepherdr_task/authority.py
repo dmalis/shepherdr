@@ -271,3 +271,51 @@ def cmd_save(_args):
     except (outbox.NotSaved, Fail, ValueError, OSError) as e:
         print(json.dumps({"ok": False, "error": str(e)}))
     sys.exit(1)
+
+
+# ---- who may set a task's Review, rounds and proof (10b, part 2; dmalis/shepherdr#920) ------------------------------
+# What a task's own Assistant may set for it itself (Review, with its Final check; Review rounds; Proof). Merge, Who
+# decides and When review isn't fully green stay the developer's (#882's stricter Merge exception: overrides.stricter).
+ASSISTANT_SETS = ("review", "review_rounds", "final_check", "proof")
+DEVELOPER, ASSISTANT, CARD, ALLOWANCE = "developer", "assistant", "card", "allowance"
+# why it isn't the Assistant's own, in words (may_set's second value)
+NOT_OWN = {
+    "staff": "a task's worker, reviewer or helper asks for it",
+    "other": "only the task's own project's Assistant sets it",
+    "field": "Merge, Who decides and When review isn't fully green are the developer's",
+    "decides": "Who decides is the developer in its project's settings",
+    "ready": "it already said ready",
+    "moves": "the same edit moves it to another project or folder",
+    "hold": "its review waits for the developer (When review isn't fully green: Ask me)",
+    "allowance": "its review rounds are used: an extra round goes through review-more, as its settings allow",
+}
+
+
+def may_set(fields, space, who, facts):
+    """Whether `who` (caller.caller()'s answer: "developer", "assistant:<project>", "worker:<task>", ...) may set the
+    guarded `fields` of a task in project `space` itself -> (verdict, why). The rule from data only, nothing read here;
+    the facts (overrides.set_facts reads them, from the task's folder's settings at that moment): decides (Who decides
+    there: "assistant" or "person"), ready (the task said ready), moves (the same edit moves it to another project or
+    folder), hold (its review waits for the developer: When review isn't fully green: Ask me), more_rounds (the edit
+    raises its Review rounds once they are used).
+
+    - DEVELOPER: theirs, always. ASSISTANT: the task's own Assistant sets it, listed as its own (no card).
+    - CARD: asked of the developer, as before (a request on the task's card; #882's stricter Merge stays apart).
+    - ALLOWANCE: rounds once review is used up go through review-more's allowance (overrides.plan), never an edit."""
+    if who == DEVELOPER:
+        return DEVELOPER, None
+    if not str(who or "").startswith("assistant:"):
+        return CARD, "staff"
+    if not space or who.split(":", 1)[1].split("/")[-1] != str(space).split("/")[-1]:
+        return CARD, "other"   # by project id, never by folder: a project sharing the folder is another project
+    if not fields or any(f not in ASSISTANT_SETS for f in fields):
+        return CARD, "field"
+    from .who_decides import ASSISTANT as DECIDES_ASSISTANT
+    if facts.get("decides") != DECIDES_ASSISTANT:
+        return CARD, "decides"
+    for k in ("ready", "moves", "hold"):
+        if facts.get(k):
+            return CARD, k
+    if "review_rounds" in fields and facts.get("more_rounds"):
+        return ALLOWANCE, "allowance"
+    return ASSISTANT, None
