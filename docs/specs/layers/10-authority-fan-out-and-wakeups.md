@@ -371,3 +371,30 @@ asker with the Assistant down: the closing is the store's, to the worker, pendin
 | Proof: the settle under a revocation, the synced revocation, the Stable peer's fence, the crash between save and copy, the keeper's stale whole file | 10b |
 | Proof: the cutover (every open wait migrated and answerable once, the readers' shadows clean, a card pinned until answered, an answer reaching its asker with the Assistant down) | 10c: the migration, answerable once, and the answer to its asker in part 1 (`test_settlement`); the readers' shadows and the pinned card in part 2 |
 | Proof: one answer wakes every eligible recipient, a dropped wake recovered by the sweep and counted, the budget table on a recorded day; numbers | 10d |
+
+## Part 10c: a project setting's request (#928)
+
+Beside 10c part 2 (the readers through `needsOf`): only the request's raise, show and clear. On the live path, no
+switch: it is a kind of the Assistant's own question card (`person-asks`, #756), which that plugin already switches.
+
+- **The word:** a **setting request** is an Assistant's question card that names one project setting and the value it
+  recommends. The settings stay the developer's: no agent writes them, so the card's yes is the developer's own write.
+- **Raise:** `shepherdr-task alert "<the question>" --ask --setting <key>=<value> [--body "<why>"]`, from a space's
+  Assistant only (`person_ask.py`). The key is a project setting the card can set through Settings' own write
+  (`SETTABLE`: Review rounds, Must fix, Merge, Who decides, Proof, When review isn't fully green, Ban risk); the value is
+  read by its declaration (`effective_settings`). It is kept on the space's task list as before, with
+  `setting: {key, value, was}`: `was` is the project's value when asked (the list's folder, `Repo(folder)`). A value
+  it already has asks nothing; an open request for the same key in the space is the same card, asked again.
+- **Show:** one need, source `override` (the rule's row 1: the developer's, and `may_settle` gives it only to the
+  developer), in that space's chat and under Needs you: the question, the setting with its value now and the
+  recommended value, the project, why. Its actions: **Set to <value>** (Settings' own `config` write for that repo,
+  then the answer), **Keep <was>**, or the developer's own words.
+- **Clear:** answered on the card (as any ask, by `ask-answer`, never from an agent's terminal), withdrawn by its
+  Assistant (`--settled`), or **the setting changed**: the news pass finds the project's value no longer `was` and
+  closes it with what it is now, told to the Assistant as an answer. The service hides one whose value already moved,
+  so the card goes as soon as the page knows, before that pass.
+- Turned down: a setting request on its own list or a second card type (two paths to the developer for an Assistant's
+  question); an Assistant writing the setting itself on a yes in chat (the settings are the developer's, promise 8).
+- Proof: `test/test_person_ask.py` (`SettingRequest`), `web/shared/needs.test.ts` (the need, its row and owner, cleared
+  when the value moves), `service/person-asks.test.ts`, the card's test, and the end-to-end runner's U6, which now reads
+  the request through Needs (`test/e2e/snapshot.ts`'s `asked.settings`).

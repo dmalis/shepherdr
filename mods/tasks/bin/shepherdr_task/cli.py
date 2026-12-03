@@ -622,6 +622,11 @@ def main():
     c.add_argument("--ask", nargs="?", const="", metavar="ID",
                    help="Assistant: ask the person your own question as a card under Needs you; returns at once, their answer "
                         "comes as a <shepherdr-news event=\"answer\"> line. With its id: ask that one again (same card)")
+    # #928 (person_ask.py): the card asks the developer to change one project setting, showing its value now
+    c.add_argument("--setting", metavar="KEY=VALUE",
+                   help="with --ask: a project setting only the developer changes and the value you recommend "
+                        "(review_rounds=2, must_fix=blocker, merge=checks, decides, proof, review_not_green, ban_risk); "
+                        "its card shows the value now and closes when they answer or the setting changes")
     c = cmd("ask-answer", cmd_ask_answer, "the person: answer an Assistant's question card (alert --ask): ask-answer <id> "
             "\"<the answer>\" (a Ready task's Accept stays on its own card). Never from an agent's terminal", id=False)
     c.add_argument("ask_id", help="the question's id")

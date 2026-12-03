@@ -522,6 +522,127 @@ class PersonAsks(unittest.TestCase):
             self.assertIn(words, src)
 
 
+class SettingRequest(unittest.TestCase):
+    """#928: an Assistant's request for a project setting only the developer changes (alert --ask --setting): one card
+    under Needs you with the value now and the one it recommends, closed when the developer answers it or the setting
+    moves (docs/specs/layers/10-authority-fan-out-and-wakeups.md, "Part 10c: a project setting's request")."""
+    setUp = PersonAsks.setUp
+    run_cmd, add, task = PersonAsks.run_cmd, PersonAsks.add, PersonAsks.task
+    answered, asks, refused = PersonAsks.answered, PersonAsks.asks, PersonAsks.refused
+
+    def asked(self, q="Two review rounds for this project?", **kw):
+        kw.setdefault("setting", "review_rounds=2")
+        return PersonAsks.asked(self, q, **kw)
+
+    def rounds(self, n, *, where=None):
+        import shepherdr_task.settings as settings
+        with open(settings.SETTINGS, "w") as f:
+            json.dump(where if where is not None else {"repos": {self.folder: {"tasks": {"review_rounds": n}}}}, f)
+
+    def passed_news(self):
+        import shepherdr_task.store as store
+        with store.Store(store.locate(self.folder)) as s:
+            self.pa.tell_pass(s)
+
+    def test_it_keeps_the_setting_its_value_now_and_the_value_asked_for(self):
+        self.rounds(1)
+        out = self.asked(body="One round let two bugs through this week.")
+        self.assertEqual((out["setting"], out["again"]), ({"key": "tasks.review_rounds", "value": 2, "was": 1}, False))
+        [x] = self.asks()
+        self.assertEqual((x["q"], x["why"], x["setting"], x["space"]),
+                         ("Two review rounds for this project?", "One round let two bugs through this week.",
+                          {"key": "tasks.review_rounds", "value": 2, "was": 1}, "sp1"))
+        self.assertTrue(self.pa.is_open(x))
+        self.assertNotIn("choices", x)   # the card's own Set and Keep, never an agent's buttons
+        self.assertEqual(self.held, [])  # nothing sent to anyone: it waits on the developer
+
+    def test_its_value_is_read_by_the_settings_declaration(self):
+        self.rounds(None, where={})   # nothing set: Shepherdr's default (no review)
+        for given, key, value in (("tasks.must_fix=blocker", "tasks.must_fix", "blocker"),
+                                  ("Must fix=Everything", "tasks.must_fix", "minor"),
+                                  ("merge=On its own when checks pass", "tasks.merge", "checks"),
+                                  ("proof=off", "tasks.proof", False),
+                                  ("decides=assistant", "tasks.decides", "assistant")):
+            out = self.asked(f"Change {key}?", setting=given)
+            self.assertEqual((out["setting"]["key"], out["setting"]["value"]), (key, value), given)
+
+    def test_only_a_setting_its_card_can_set_and_only_a_change(self):
+        self.rounds(1)
+        self.refused(self.asked, "isn't a project setting", "Nothing was asked.", setting="tasks.nonsense=1")
+        self.refused(self.asked, "Base branch", "can't be set from a card", setting="tasks.base=dev")
+        self.refused(self.asked, "Review rounds", "takes", "Nothing was asked.", setting="review_rounds=9")
+        self.refused(self.asked, "Must fix", "takes", setting="must_fix=whatever")
+        self.refused(self.asked, "key=value", setting="review_rounds")
+        self.refused(self.asked, "Review rounds is 1 already", "Nothing was asked.", setting="review_rounds=1")
+        self.refused(self.asked, "its own Set and Keep", setting="review_rounds=2", choice=["Yes", "No"])
+        self.assertEqual(self.asks(), [])
+
+    def test_settings_that_cant_be_read_ask_nothing(self):
+        import shepherdr_task.settings as settings
+        with open(settings.SETTINGS, "w") as f:
+            f.write("{not json")
+        self.refused(self.asked, "couldn't be read", "Nothing was asked.")
+        self.assertEqual(self.asks(), [])
+
+    def test_the_same_setting_asked_again_is_one_card(self):
+        self.rounds(1)
+        first = self.asked()["ask"]
+        again = self.asked("Three rounds, then?", setting="review_rounds=3")
+        self.assertEqual((again["ask"], again["again"]), (first, True))
+        [x] = self.asks()
+        self.assertEqual((x["q"], x["setting"]["value"]), ("Three rounds, then?", 3))
+        # another setting is another card
+        self.assertNotEqual(self.asked("Blockers only?", setting="must_fix=blocker")["ask"], first)
+        self.assertEqual(len(self.asks()), 2)
+
+    def test_the_setting_moving_closes_it_and_tells_its_assistant(self):
+        self.rounds(1)
+        a = self.asked()["ask"]
+        self.passed_news()   # nothing moved: it stays open, nothing told
+        self.assertTrue(self.pa.is_open(self.asks()[0]))
+        self.assertEqual(self.held, [])
+        self.rounds(3)       # the developer chose another value in Settings: settled all the same
+        self.passed_news()
+        [x] = self.asks()
+        self.assertFalse(self.pa.is_open(x))
+        self.assertEqual((x["answered"]["how"], x["answered"]["text"]), ("setting", "Review rounds is 3 now: changed in Settings."))
+        self.assertEqual(self.held, [("t5", f'<shepherdr-news event="answer" ask="{a}">The person answered your question '
+                                            '“Two review rounds for this project?”: Review rounds is 3 now: changed in '
+                                            'Settings.</shepherdr-news>', "news")])
+        self.passed_news()   # once
+        self.assertEqual(len(self.held), 1)
+
+    def test_settings_that_cant_be_read_close_nothing(self):
+        self.rounds(1)
+        self.asked()
+        import shepherdr_task.settings as settings
+        with open(settings.SETTINGS, "w") as f:
+            f.write("{not json")
+        self.passed_news()
+        self.assertTrue(self.pa.is_open(self.asks()[0]))
+
+    def test_the_developers_answer_on_its_card_settles_it(self):
+        self.rounds(1)
+        a = self.asked()["ask"]
+        self.answered(a, "Keep Review rounds at 1.")
+        [x] = self.asks()
+        self.assertEqual((self.pa.is_open(x), x["answered"]["how"]), (False, "words"))
+        # an answer already given is never replaced by the setting's later move
+        self.rounds(2)
+        self.passed_news()
+        self.assertEqual(self.asks()[0]["answered"]["text"], "Keep Review rounds at 1.")
+
+    def test_the_news_pass_reads_a_list_with_an_open_request_to_write(self):
+        import inspect
+        import shepherdr_task.news as news
+        self.assertIn("person_ask.any_open_setting(d)", inspect.getsource(news.news_pass))
+        self.rounds(1)
+        self.asked()
+        import shepherdr_task.store as store
+        [path] = store.store_files(self.folder)
+        self.assertTrue(self.pa.any_open_setting(store.read_list(path)))
+
+
 class AHeldSendIsNoDelivery(unittest.TestCase):
     """Shepherdr's hold on #756: the held queue's send found the Assistant's agent gone from the front just then
     (news_send "held"): its marked lines stay held as they are, never recorded as sent, and nothing is held twice.

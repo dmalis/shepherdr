@@ -157,8 +157,10 @@ def deliver(x):
 
 
 def tell_pass(s):
-    """news.news_pass, for each list it reads with a write lock: each untold answer delivered (deliver), the new ones
-    held for their space's running Assistant (news_pass's held_pass right after sends them)."""
+    """news.news_pass, for each list it reads with a write lock: each setting request whose setting moved closed
+    (moved_pass), then each untold answer delivered (deliver), the new ones held for their space's running Assistant
+    (news_pass's held_pass right after sends them)."""
+    moved_pass(s)
     for x in asks_of(s):
         if deliver(x)[0]:
             s.dirty = True
@@ -168,6 +170,93 @@ def any_untold(d):
     """news_pass's read of a list's raw data: whether it has an answer to tell (it then opens the list to write)."""
     xs = d.get(KEY) if isinstance(d, dict) else None
     return isinstance(xs, list) and any(untold(x) for x in xs)
+
+
+# ---- #928: a setting request, an Assistant's card asking the developer to change one project setting ---------------
+# The settings are the developer's: no agent writes them. The card's Set is the developer's own write through Settings'
+# own path (service/next.ts setConfig), so a setting is asked for only where that path can set it: these keys.
+SETTABLE = ("tasks.review_rounds", "tasks.must_fix", "tasks.merge", "tasks.decides", "tasks.proof",
+            "tasks.review_not_green", "tasks.ban_risk")
+ON, OFF_WORDS = ("on", "true", "yes"), ("off", "false", "no")
+
+
+def setting_words(key, value):
+    """A value as its Settings row says it: its declared words, else On or Off."""
+    from . import effective_settings as E
+    w = E.words(key, value)
+    if w is not None:
+        return w
+    return ("On" if value else "Off") if isinstance(value, bool) else str(value)
+
+
+def label_of(key):
+    from . import effective_settings as E
+    return (E.row(key) or {}).get("label") or key
+
+
+def setting_of(given):
+    """--setting's `<key>=<value>`, read by the settings declaration: (key, value). The key as declared, without its
+    section, or as its row's label; the value as declared, or as its row's words."""
+    from . import effective_settings as E
+    k, sep, v = str(given or "").partition("=")
+    k, v = words(k), words(v)
+    if not sep or not k or not v:
+        raise Fail("Name the setting and the value you recommend, as key=value: --setting review_rounds=2. Nothing was asked.")
+    rw = E.row(k) or E.row(f"tasks.{k}") or next((r for r in E.ROWS if r.get("label", "").casefold() == k.casefold()), None)
+    if not rw or "repo" not in (rw.get("scopes") or []) or rw.get("retired"):
+        raise Fail(f"{k} isn't a project setting Shepherdr knows (web/shared/settings-schema.json). Nothing was asked.")
+    key, label = rw["key"], rw.get("label") or rw["key"]
+    if key not in SETTABLE:
+        raise Fail(f"{label} can't be set from a card: ask in words instead (--ask without --setting). A card sets "
+                   f"{', '.join(label_of(x) for x in SETTABLE)}. Nothing was asked.")
+    declared = rw.get("values") or []
+    if rw["type"] == "bool":
+        low = v.casefold()
+        value = True if low in ON else False if low in OFF_WORDS else None
+        takes = "on or off"
+    else:
+        value = next((x for x, w in declared if str(x).casefold() == v.casefold() or str(w).casefold() == v.casefold()), None)
+        takes = ", ".join(f"{x}" if str(x) == str(w) else f"{x} ({w})" for x, w in declared)
+    if value is None:
+        raise Fail(f"{label} takes {takes}. Nothing was asked.")
+    return key, value
+
+
+def setting_now(r, folder, space, key):
+    """The project's value of key now (its effective value for the folder), or raise ValueError when the settings file
+    can't be trusted: never the defaults read as its value."""
+    from . import effective_settings as E
+    if not E.trusted(r):
+        raise ValueError("unreadable")
+    return E.effective(r, E.Repo(folder, space), key).value
+
+
+def moved_pass(s):
+    """Each open setting request whose project's value is no longer the one it was asked over is closed with what it
+    is now, as an answer its Assistant is told (deliver). Settings that can't be read close nothing."""
+    xs = [x for x in asks_of(s) if isinstance(x, dict) and is_open(x) and isinstance(x.get("setting"), dict)]
+    if not xs:
+        return
+    from . import effective_settings as E
+    r = E.read()
+    for x in xs:
+        st = x["setting"]
+        try:
+            v = setting_now(r, s.loc["folder"], x.get("space"), st.get("key"))
+        except (KeyError, ValueError):
+            continue
+        if v == st.get("was") and type(v) is type(st.get("was")):
+            continue
+        key = st.get("key")
+        x["answered"] = {"at": now(), "text": f"{label_of(key)} is {setting_words(key, v)} now: changed in Settings.",
+                         "how": "setting", "told": False}
+        s.dirty = True
+
+
+def any_open_setting(d):
+    """news_pass's read of a list's raw data: whether a setting request is open (its setting may have moved)."""
+    xs = d.get(KEY) if isinstance(d, dict) else None
+    return isinstance(xs, list) and any(isinstance(x, dict) and is_open(x) and isinstance(x.get("setting"), dict) for x in xs)
 
 
 def esc(text):
@@ -209,6 +298,10 @@ def cmd_ask_person(args):
         raise Fail(f"Keep --body to a line or two, at most {WHY_MAX} characters.")
     from .hand_up import choices_of
     choices = choices_of(getattr(args, "choice", None))
+    # #928: a setting request: the card's own Set and Keep, never an agent's buttons
+    setting = setting_of(args.setting) if getattr(args, "setting", None) else None
+    if setting and choices:
+        raise Fail("A setting request has its own Set and Keep buttons: leave out --choice. Nothing was asked.")
     at = now()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
@@ -225,13 +318,26 @@ def cmd_ask_person(args):
                         raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))
             xs = asks_of(s)
             mine = [x for x in xs if isinstance(x, dict) and is_open(x) and x.get("space") == space]
+            was = None
+            if setting:
+                from . import effective_settings as E
+                try:
+                    was = setting_now(E.read(), s.loc["folder"], space, setting[0])
+                except ValueError:
+                    raise Fail("The settings file couldn't be read, so the setting's value now isn't known: try "
+                               "again in a moment. Nothing was asked.")
+                if was == setting[1] and type(was) is type(setting[1]):
+                    raise Fail(f"{label_of(setting[0])} is {setting_words(setting[0], was)} already here. Nothing was asked.")
+            # one card per question: a setting request by its setting, any other by its words
+            same = ((lambda x: (x.get("setting") or {}).get("key") == setting[0]) if setting else
+                    (lambda x: not x.get("setting") and words(x.get("q")).casefold() == q.casefold()))
             if ask_id:
                 x = next((x for x in mine if x.get("id") == ask_id), None)
                 if not x:
                     raise Fail(f"Ask {ask_id} isn't open in this space (answered, withdrawn or never asked): nothing was "
                                "asked. Leave out the id to ask a new question.")
             else:
-                x = next((x for x in mine if words(x.get("q")).casefold() == q.casefold()), None)
+                x = next((x for x in mine if same(x)), None)
             again = x is not None
             if not x:
                 x = {"id": secrets.token_hex(6), "at": at}
@@ -239,7 +345,8 @@ def cmd_ask_person(args):
                 s.data[KEY] = xs
             x.update({"q": q, "space": space, "by": os.environ.get("HC_TERMINAL_ID") or x.get("by")})
             x.pop("accept", None)   # a card from before: its Accept is the task's own card's now
-            for k, v in (("why", why), ("choices", choices)):
+            for k, v in (("why", why), ("choices", choices),
+                         ("setting", setting and {"key": setting[0], "value": setting[1], "was": was})):
                 if v:
                     x[k] = v
                 else:
@@ -250,9 +357,13 @@ def cmd_ask_person(args):
             s.dirty = True
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
-    say(args, {"ask": x["id"], "again": again, "q": q, **({"choices": choices} if choices else {})},
+    st = x.get("setting")
+    say(args, {"ask": x["id"], "again": again, "q": q, **({"choices": choices} if choices else {}),
+               **({"setting": st} if st else {})},
         (f'Asked again (ask {x["id"]}): the same card under Needs you has the new words.' if again else
          f'Asked the person (ask {x["id"]}): its card shows under Needs you.') +
+        (f' It shows {label_of(st["key"])} at {setting_words(st["key"], st["was"])} now, and your '
+         f'{setting_words(st["key"], st["value"])}; it closes when they answer or the setting changes.' if st else '') +
         f' This returns now: carry on with your tasks. Their answer comes as a <shepherdr-news event="answer" '
         f'ask="{x["id"]}"> line; withdraw it with shepherdr-task alert --ask {x["id"]} --settled.')
 
