@@ -148,10 +148,12 @@ def mid_turn_agents(records, look=None):
     there. #1022: an agent that died mid-turn (crashed, killed) leaves its plain shell, and hc keeps
     the status it last reported ("working" for good, its ls even naming the dead agent), holding its
     task in Working. So a record that says mid-turn is read in full (look: hc get) for what is in
-    front: a plain shell is no agent; fish running its agent (#780) still is."""
+    front: a plain shell is no agent; fish running its agent (#780) still is. A record without its foreground (hc ls's,
+    or a full read that failed) is judged by its status alone: the program ls names (fish, say) can't tell."""
     from .agent_word import agent_state, MID_TURN
-    full = lambda k: k if (k.get("foreground") or {}).get("name") else (look or detail)(k)  # noqa: E731
-    return [k for k in (full(k) for k in records if agent_state(k).state in MID_TURN) if agent_state(k).state in MID_TURN]
+    seen = lambda k: (k.get("foreground") or {}).get("name")  # noqa: E731
+    mid = lambda k: agent_state(k if seen(k) else dict(k, agent=None)).state in MID_TURN  # noqa: E731
+    return [k for k in (k if seen(k) else (look or detail)(k) for k in records if mid(k)) if mid(k)]
 
 
 def status_of(task, live):

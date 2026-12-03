@@ -5,7 +5,9 @@ import home_guard  # noqa: F401  (first: every test on a throwaway home, never t
 import json
 import os
 import sys
+import types
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
@@ -70,6 +72,26 @@ class Predicates(unittest.TestCase):
         ls = {"address": "t1", "state": "live", "status": "working", "turn": 1}
         self.assertEqual(agents.mid_turn_agents([ls], lambda k: self.DEAD), [])
         self.assertEqual(len(agents.mid_turn_agents([ls], lambda k: self.WORKING)), 1)
+
+    def test_an_ls_row_naming_fish_is_read_in_full_before_it_is_judged(self):
+        """Review round 1's blocker: hc ls names fish for a worker fish runs (#780); only its full record tells that
+        from a plain shell. Dropped unread, its task's folder was cleaned up mid-turn, losing its saved files."""
+        ls = {"address": "t1", "state": "live", "status": "working", "turn": 1, "agent": "fish"}
+        fish = dict(ls, foreground={"name": "fish", "argv": ["fish", "-ic", "claude go; exec fish -i"]})
+        plain = dict(ls, foreground={"name": "fish", "argv": ["fish"]})
+        self.assertEqual(agents.mid_turn_agents([ls], lambda k: fish), [fish])
+        self.assertEqual(agents.mid_turn_agents([ls], lambda k: plain), [])
+        self.assertEqual(agents.mid_turn_agents([ls], lambda k: k), [ls], "a failed full read: its status alone, as before")
+
+    def test_merge_cleanup_keeps_the_folder_of_a_worker_fish_runs(self):
+        """The same through github.mid_turn, which merge cleanup (github.finish) asks before removing a folder."""
+        from shepherdr_task import github
+        ls = {"address": "t1", "state": "live", "status": "working", "turn": 1, "agent": "fish"}
+        fish = dict(ls, foreground={"name": "fish", "argv": ["fish", "-ic", "claude go; exec fish -i"]})
+        store = types.SimpleNamespace(key=lambda t: "shop#7")
+        with mock.patch.object(github, "live_agents", lambda key: [ls]), mock.patch.object(github, "live_helpers", lambda key: []), \
+                mock.patch.object(github, "detail", lambda k: fish):
+            self.assertTrue(github.mid_turn(store, {"id": 7}))
 
     def test_busy_and_codex_busy(self):
         for k, busy, codex in ((self.WORKING, True, False), (self.CODEX, True, True), (self.BLOCKED, False, False),

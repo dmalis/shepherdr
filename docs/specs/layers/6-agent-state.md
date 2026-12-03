@@ -11,8 +11,8 @@ contract's own, `AgentState`).
 
 | Part | The plan's task | What it builds |
 |---|---|---|
-| **6** (this one) | B, slice 2's table | Agent state: one word per agent from herdr-core's record, in both languages; one list of a task's agents; the predicates become one-word compares |
-| **6b** | C, and slice 2's real-agent half | The one subscription's word per terminal (the Hub's, below); the harness port (start, type in, taken, prompts, wait limit, ended or could not work, limit menu); the prompts table filled from real Claude Code and Codex on throwaway cores; the screen reads, the reviewer timers and the turn-0 workaround deleted where that table proves herdr-core reports the prompt |
+| **6** (this one) | B's state classifier, slice 2's table | Agent state: one word per agent from herdr-core's record, in both languages; one list of a task's agents; the predicates become one-word compares |
+| **6b** | B's rest, C, and slice 2's real-agent half | The one subscription's word per terminal (B's per-machine subscription and its observations: the Hub's, below); the harness port (start, type in, taken, prompts, wait limit, ended or could not work, limit menu); the prompts table filled from real Claude Code and Codex on throwaway cores; the screen reads, the reviewer timers and the turn-0 workaround deleted where that table proves herdr-core reports the prompt |
 
 Why the cut there: everything in part 6 is decided from herdr-core's record alone and is proven by tables; everything
 in 6b needs a real agent's signals recorded first (rebuild.md's proof: "on Claude Code, Codex, pi and opencode, each
@@ -65,6 +65,7 @@ the two can't drift:
 | `status.state: working` | working |
 | no status yet at turn 0, or idle or done at turn 0 with a first message not yet taken | starting, "launching" |
 | no status, and a record that doesn't give its turn | resting, "it reports no status" |
+| `status.state: error`, even at turn 0 with its first message not taken | resting, its error the cause |
 | `status.state: idle`, `done` or `error` | resting |
 
 A shell that runs its agent's command (fish keeps the agent its child, #780) is the agent, not a shell. Another

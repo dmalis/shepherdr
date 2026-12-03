@@ -57,7 +57,7 @@ def agent_state(k, screen=None):
     if state is None:   # no report yet: starting at turn 0; a record that doesn't give its turn can't say
         return Word(AgentState.STARTING, since, LAUNCHING) if k.get("turn") == 0 else Word(AgentState.RESTING, since, QUIET)
     first = k.get("first_message")
-    if state is AgentState.RESTING and not k.get("turn") and isinstance(first, dict) and not first.get("started"):
+    if word != "error" and state is AgentState.RESTING and not k.get("turn") and isinstance(first, dict) and not first.get("started"):
         return Word(AgentState.STARTING, since, LAUNCHING if first.get("sent") else
                     f"its first message wasn't sent: {first.get('reason') or 'no reason given'}")
     if state is AgentState.WORKING:

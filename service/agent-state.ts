@@ -41,7 +41,7 @@ export function agentState(k: any): Word {
   const state = FROM_STATUS[said] ?? AgentState.RESTING;
   if (state === AgentState.ASKING) return word(state, since, null, (typeof st === "object" && ASKS[st?.kind]) || null);
   const first = k.first_message;
-  if (state === AgentState.RESTING && !k.turn && first && typeof first === "object" && !first.started) {
+  if (said !== "error" && state === AgentState.RESTING && !k.turn && first && typeof first === "object" && !first.started) {
     return word(AgentState.STARTING, since, first.sent ? LAUNCHING : `its first message wasn't sent: ${first.reason || "no reason given"}`);
   }
   if (state === AgentState.WORKING) return word(state, since, null, null, since);
