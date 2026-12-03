@@ -4,7 +4,6 @@
 import type { Automation, Catalog, Chat, Config, MachineLimits, Message, PersonAsk, Place, Question, SettingRow, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
 import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
-import { marksDay } from './marks.ts'
 import * as CW from '../../core/checks-wait.js'
 import { ON_HOLD_NEXT } from '../../core/tasks.js'
 import { repoApplies } from '../shared/applies.ts'
@@ -688,8 +687,7 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'marks' = 'normal'): Snapshot {
-  if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883

@@ -446,8 +446,7 @@ const Bubble = memo(function Bubble({ msg, chat, thread, gap, pending, mark, onR
           <QuickBar msg={msg} chat={chat} thread={thread} mine={mine} wrap={wrap.current} y={bar.y} done={() => { setQuick(null); setHover(false) }} more={full} reply={reply} />
         )}
       </div>
-      {/* layer 12: a message with Delivery's record has its marks instead (plugin conversations) */}
-      {mark && !msg.delivery && <div className="seen" role="status">{mark === 'read' ? 'Read' : 'Sent'}</div>}
+      {mark && <div className="seen" role="status">{mark === 'read' ? 'Read' : 'Sent'}</div>}
     </>
   )
 }, sameBubble)

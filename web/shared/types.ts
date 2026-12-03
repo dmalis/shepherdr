@@ -3,7 +3,6 @@
 import type { BrowserNote } from './browser.ts'
 import type { ChatPatch, SnapPatch, FeedStep } from './patch.ts'
 import type { Stamp } from './build-stamp.ts'
-import type { PageConversation, PageMark } from './marks.ts'
 import type { Attention, TaskAction } from './attention.ts'
 import type { PlainAsk } from './plain-ask.ts'
 import type { HandUpAnswer } from './hand-up-answer.ts'
@@ -824,9 +823,6 @@ export interface Reaction {
 export interface Message {
   id: string
   who: 'you' | 'agent'
-  /** layer 12, behind its switch: Delivery's record of this message, each recipient's mark (web/shared/marks.ts); the
-   *  page draws its marks from it and works none out */
-  delivery?: { to: string[]; marks: Record<string, PageMark> }
   /** a `!` command you ran in the agent's own shell (its text is the command, with its `!`): running until what it
    *  printed comes back, then done or failed; out: what it printed (its end, when long) */
   command?: { state: 'running' | 'done' | 'failed'; out?: string }
@@ -1488,9 +1484,6 @@ export interface InboxItem {
 }
 
 export interface Snapshot {
-  /** layer 12, behind its switch: Delivery's conversations (messagesOf), each drawn as its quiet line or its pinned
-   *  answered card (web/shared/marks.ts lineOf); the demo fills it until layer 12b reads the conversation store */
-  conversations?: PageConversation[]
   /** 3.2: each chat's and task's screen where its agent has one open or needs the person's hands, by "chat:<space>",
    *  "task:<id>" or "machine:<key>" (none: idle, and yours to use) */
   screens?: Record<string, ScreenInfo>

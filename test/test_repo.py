@@ -2292,13 +2292,13 @@ class PageGuard(unittest.TestCase):
     """Layer 12 (docs/specs/layers/12-the-page.md): the page over revisioned patches and Delivery's record. A page's
     revision and its steps go through patch.ts's Feed (the service's one feed, live.ts) and follow() (the page's one
     adapter, kernel.ts): no second resume. And the page draws a message's delivery state only from what Delivery says
-    its sender sees (a mark's `seen`), through web/shared/marks.ts and the plugin that draws it: no page file outside
-    them reads `Seen` or a mark's `seen`, so none works a delivery state out of its own."""
+    its sender sees (a mark's `seen`), through web/shared/marks.ts: no other page file reads `Seen` or a mark's `seen`,
+    so none works a delivery state out of its own (12b's plugin joins SEEN_HOMES)."""
 
     FEED = re.compile(r"\bnew Feed\(|\bfollow\(\{")
     FEED_HOMES = {"service/live.ts", "web/src/kernel.ts"}
     SEEN = re.compile(r"\bSeen\.[A-Z]|\.seen\s*[!=]==")
-    SEEN_HOMES = {"web/shared/marks.ts", "web/plugins/conversations/client.tsx"}
+    SEEN_HOMES = {"web/shared/marks.ts"}
 
     def page_files(self):
         return {rel: s for rel, s in ClosedSets.code_files().items() if rel.startswith("web" + os.sep) or rel.startswith("web/")}
