@@ -78,13 +78,7 @@ def cmd_stop(args):
         if withdrawn:
             s.dirty = True
         if not live and withdrawn:
-            triage_fix.block(s, t, "you stopped it")
-            from .reviewers import stop_hold
-            stop_hold(t)
-            s.save()
-            v = view(s, t, [])
-            say(args, {**v, "stopped": [], "withdrawn": t.get("merge_withdrawn")}, f"{s.name(t)} stopped. {withdrawn}")
-            return
+            return _merge_stopped(args, s, t, withdrawn)
         if not live:
             raise Fail(f"{s.name(t)} has no agent at work; there is nothing to stop. `shepherdr-task resume {s.ref(t)}` starts it again.")
         out = []
@@ -126,6 +120,17 @@ def cmd_stop(args):
         v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
     say(args, {**v, "stopped": out, **({"withdrawn": t.get("merge_withdrawn")} if withdrawn else {})},
         f"{s.name(t)} stopped: its agent waits. The next message to it carries on." + (f" {withdrawn}" if withdrawn else ""))
+
+
+def _merge_stopped(args, s, t, withdrawn):
+    """Layer 8 (#832): Stop on a Ready task with no agent at work, whose merge withdraw() just withdrew."""
+    triage_fix.block(s, t, "you stopped it")
+    from .reviewers import stop_hold
+    stop_hold(t)
+    s.dirty = True
+    s.save()
+    v = view(s, t, [])
+    say(args, {**v, "stopped": [], "withdrawn": t.get("merge_withdrawn")}, f"{s.name(t)} stopped. {withdrawn}")
 
 
 def cmd_reply(args):
