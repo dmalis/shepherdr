@@ -282,6 +282,26 @@ yet), a need for a hold (Needs, later), and `caller()` from the kernel (5b).
 | An inert `--after` row dropped who added it | section 6: both facts on the row |
 | Follow-ups: the launch seam, the timing claim | sections 4 and 9 |
 
-## Measured
+## As built (2026-12-03: the developer chose speed: one review round, proof off)
 
-(filled in after the build)
+Built smaller than sections 1 to 7; what differs, and why:
+- **`add --start` is one store write, all or nothing** (`start_gate.add_start` → `start_in`, `start`'s own body): the
+  add and its start share one lock, so the scheduler never sees it half done and a refused or failed start adds
+  nothing (its words say why). The launch inside the lock before the save is the window every `start` has today. The
+  launch claim and its reconcile (section 4) are a follow-up.
+- **The intent:** `launch_gate.intend` (`now`, `at`, `after`), written by `start_in`, `schedule()`, `add --after`,
+  a schedule's run (`automations.fire`) and a follow-up (`after_merge`); `unschedule()` and a change of state
+  (`task_records`) drop it. `added_by` by `launch_gate.added`. A queued or scheduled task counts as intended, any
+  record (round 2's rollback finding). Who: `launch_gate.caller(args)` (`--by-agent` → agent, else
+  `overrides.kind` of the caller's labels); Triage's start is `triage` from its task's `triage_fix`.
+- **The gate:** `launch_gate.may_start`, asked first in `begin()` and in `switch` on a task not started (`begin`
+  and `switch` set `started` before the launch, so `task_start` would never see one unstarted). The switch
+  `start-intent` (Settings › Plugins, off by default) turns the entry on; off it holds nothing.
+- **The row:** `service/next.ts` sends `addedBy` only while the switch is on; `web/shared/view.ts` says
+  "Not started · added by …".
+- **Not built here (follow-ups):** the launch claim and reconcile; the herdr-core `run` seam; the template's
+  `add --start` lines and `test/flow/differences/829.json` (they go with switching it on); `move_into` keeping
+  `added_by` and `created`; `person()` reading `caller()` (the #754 tests stand in for `vision_hold.by_person`);
+  demo screenshots and the timing rerun (proof off).
+- **The ratchet:** 3d stands about 61 code lines above the ceiling (main 2 more), within the rebuild's shared open
+  budget (SD-727), never by folding unrelated duplicates.
