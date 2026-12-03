@@ -351,6 +351,9 @@ def cmd_wait_for(args):
     from .ask_wait import ASK_ID, cmd_wait_for_ask
     if ASK_ID.fullmatch(args.name or ""):  # its own typed ask's id: queued, delivered, then its answer (ask_wait.py)
         return cmd_wait_for_ask(args, timeout)
+    from .task_wait import KEY, cmd_wait_for_task
+    if KEY.fullmatch(args.name or "") and not HELPER.fullmatch(args.name):  # another task's key: until it lands (10d part 6)
+        return cmd_wait_for_task(args, timeout)
 
     def ended(signum, _frame):
         raise Ended(signum)
