@@ -435,7 +435,7 @@ def hand_up_settle(args, refs):
     except Busy:
         # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved. Layer 5: an agent's is
         # kept, its questions pinned as they are now, so done again it takes back these, never one asked meanwhile
-        pins = {} if wait else {"wait": sorted(_questions(args, refs))}
+        pins = {"wait": sorted(_questions(args, refs))} if not wait and kept_writes.keeping() else {}
         raise Missed(pins=pins, words=f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
                    + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
                    + ". Try again in a moment.")
