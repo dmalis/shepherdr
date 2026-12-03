@@ -106,7 +106,10 @@ def cmd_add(args):
     own = overrides.assistant_words(t, short=True)   # 10b part 2 (#920): what its own Assistant set, plainly
     v["ref"] = s.ref(t)
     say(args, v, f"{s.name(t)} added (its key, for commands only: {s.ref(t)})" + (f": {v['why']}" if at else "")
-        + ("" if at or t["state"] == "queued" or not launch_gate.on() else "\nNot started: nothing starts it until a start (add --start starts it now).")
+        # Feedback f073dac835: an Assistant ran only add and said its worker would do it. A plain add starts nothing,
+        # with start-intent's switch on or off (off, nothing starts a To do task either): it says so, and how
+        + ("" if at or t["state"] != "todo" else f"\nNot started: nothing starts it until a start (shepherdr-task start "
+                                                  f"{s.name(t)}, or add --start to add and start in one).")
         + (f"\nIt is queued ({waits}) and starts by itself when it can: no start needed." if waits else
            "\nIt is queued and starts by itself in a moment: no start needed." if t["state"] == "queued" else "")
         + (f"\nIts settings: {said}." if said else "")
