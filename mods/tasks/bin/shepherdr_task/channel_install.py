@@ -32,7 +32,7 @@ import sys
 import time
 import urllib.request
 
-from . import layout
+from . import durable, layout
 
 RELEASES, CURRENT, COMPLETE, HEALTHY = "releases", "current", ".complete", ".healthy"
 RECORD = "installed.json"
@@ -88,11 +88,7 @@ class Root:
             return {}
 
     def save(self, rec):
-        tmp = self.record_path + f".tmp-{os.getpid()}"
-        with open(tmp, "w") as f:
-            json.dump(rec, f, indent=1, sort_keys=True)
-            f.write("\n")
-        os.replace(tmp, self.record_path)
+        durable.write(self.record_path, json.dumps(rec, indent=1, sort_keys=True) + "\n")
 
     def complete(self, rid):
         return os.path.isfile(os.path.join(self.release(rid), COMPLETE))
@@ -130,7 +126,7 @@ def point(r, rid):
     if os.path.lexists(tmp):
         os.remove(tmp)
     os.symlink(os.path.join(RELEASES, rid), tmp)
-    os.replace(tmp, r.current)
+    durable.move(tmp, r.current)
 
 
 def files_of(inst, src):
@@ -234,7 +230,7 @@ def put_templates(r, new):
             tmp = p + f".tmp-{os.getpid()}"
             with open(tmp, "wb") as f:
                 f.write(data)
-            os.replace(tmp, p)
+            durable.move(tmp, p)
         out[name] = hashlib.sha256(data).hexdigest()
     return out
 
@@ -270,7 +266,7 @@ def link_commands(r):
         with open(tmp, "w") as f:
             f.write(text)
         os.chmod(tmp, 0o755)
-        os.replace(tmp, p)
+        durable.move(tmp, p)
 
 
 def unit_text(inst, r, bun):
@@ -456,10 +452,7 @@ def install(inst, a, home):
         raise Refused("the service needs bun (https://bun.sh): install it, then run this again; nothing was switched")
     os.makedirs(os.path.dirname(r.unit), exist_ok=True)
     text = unit_text(inst, r, bun)
-    tmp = r.unit + f".tmp-{os.getpid()}"
-    with open(tmp, "w") as f:
-        f.write(text)
-    os.replace(tmp, r.unit)
+    durable.write(r.unit, text)
     point(r, rid)
     link_commands(r)
     for d in ("config", "data", "state", "cache"):

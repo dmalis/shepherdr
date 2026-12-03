@@ -10,9 +10,9 @@ hold was lost before it reached the Assistant (its terminal gone, a hold run out
 then, at most TRIES times in all; once delivered it is done.
 """
 
-import json
 import os
 
+from . import durable
 from .base import STORE, hc_json, now, json_dict
 
 STATE = os.path.join(STORE, ".switch-offer.json")   # {repo folder: {"mark", "tries", "at"} while going, {"done"} once there}
@@ -67,10 +67,7 @@ def read_state():
 
 
 def write_state(st):
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(st, f)
-    os.replace(tmp, STATE)
+    durable.write_json(STATE, st)
 
 
 def repo_of(space, d):

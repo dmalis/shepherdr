@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import re
+from . import durable
 from .base import STORE, now
 from .agents import from_person
 
@@ -115,12 +116,10 @@ def _entry(rec, n):
 def _change(edit):
     """Runs edit(entries) on the record's entries under its lock (False: nothing changed), the old ones dropped, and
     saves it. False when it can't be written (an id it lacks leaves an ask open then: _own)."""
-    import fcntl
     p, at = _record_path(), now()
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p + ".lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with durable.Lock(p + ".lock"):
             _read[0] = None
             rec = _record() or {"since": at, "n": {}}  # none yet, or unreadable: a new one from now
             got = {n: _entry(rec, n) for n in rec["n"]}
@@ -130,10 +129,7 @@ def _change(edit):
             keep = sorted(((e["at"], n) for n, e in got.items()), key=lambda x: x[0])  # (stable: made in one ms, in order)
             for _, n in keep[:max(0, len(keep) - RECORD_MAX)] + [x for x in keep if x[0] < at - RECORD_KEEP_MS]:
                 got.pop(n, None)
-            tmp = f"{p}.{os.getpid()}.tmp"
-            with open(tmp, "w") as f:
-                json.dump({"since": rec["since"], "n": got}, f)
-            os.replace(tmp, p)
+            durable.write_json(p, {"since": rec["since"], "n": got})
             _read[0] = None
             return True
     except OSError:

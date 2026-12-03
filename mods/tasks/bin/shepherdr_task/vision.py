@@ -30,7 +30,7 @@ import shlex
 import stat
 
 from .base import Fail, git, now, plugin_off, STORE
-from . import ghbudget
+from . import durable, ghbudget
 
 PLUGIN, KEY, LABEL = "vision", "vision", "Vision"
 DEFAULT = "VISION.md"
@@ -231,7 +231,7 @@ def take(s, t, space=None):
             tmp = f"{p}.{os.getpid()}.tmp"
             with open(tmp, "w", encoding="utf-8", newline="") as f:
                 f.write(got["text"])
-            os.replace(tmp, p)
+            durable.move(tmp, p)
             snap["copy"] = p
         except OSError:
             snap["inline"] = got["text"]   # the store can't hold a file: the task keeps the text itself

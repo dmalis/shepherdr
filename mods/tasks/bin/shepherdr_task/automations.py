@@ -2,7 +2,6 @@
 
 import contextlib
 import datetime
-import fcntl
 import fnmatch
 import json
 import os
@@ -14,7 +13,7 @@ import sys
 import threading
 import time
 
-from . import analytics, rename
+from . import analytics, durable, rename
 from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, later, layout, LIVE_ENTRY, now, plugin_off, STORE, WHERE
 from .durable import SaveError  # dmalis/shepherdr#599: a list that can't be saved ends its own turn, never the round
 from .when import parse_at
@@ -1098,19 +1097,6 @@ SEEN = os.path.join(STORE, ".seen.json")
 LOCK_WAIT_S = 60  # a round waits this long for a tick to finish (one takes about a second)
 
 
-def take_lock(f, wait):
-    """f's lock, waiting up to `wait` seconds for whoever holds it; False if still held."""
-    end = time.monotonic() + wait
-    while True:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except OSError:
-            if time.monotonic() >= end:
-                return False
-            time.sleep(0.2)
-
-
 # What the round does after the folders, in this order: (the label its error is printed under, the step). One that raises
 # is said and the rest run.
 ROUND_AFTER = (
@@ -1130,8 +1116,8 @@ def one_pass(report):
     waits for a tick that holds the lock rather than skipping: the window's (or the service's)
     tick also comes every 15 s, and once in step with it a round that gave way skipped every time
     (SHEP-34: no automations ran for as long as they stayed in step)."""
-    lock = open(os.path.join(STORE, ".tick.lock"), "a")
-    if not take_lock(lock, LOCK_WAIT_S):
+    lock = durable.Lock(os.path.join(STORE, ".tick.lock"), wait=LOCK_WAIT_S)
+    if not lock.held:
         lock.close()
         return
     try:
@@ -1168,12 +1154,8 @@ def one_pass(report):
                 run_step(report)
             except (Exception, SaveError) as e:  # never stops the scheduler
                 print(f"{time.strftime('%H:%M:%S')} {label}: {e}", flush=True)
-        tmp = f"{SEEN}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(seen_all, f)
-        os.replace(tmp, SEEN)
+        durable.write_json(SEEN, seen_all)
     finally:
-        fcntl.flock(lock, fcntl.LOCK_UN)
         lock.close()
 
 
@@ -1190,10 +1172,8 @@ def cmd_scheduler(args):
         say(args, out, f"This scheduler ran outside Shepherdr's own herdr-core session ({base.SESSION}). {out['note']}")
         return
     os.makedirs(STORE, exist_ok=True)
-    me = open(os.path.join(STORE, ".scheduler.lock"), "a")
-    try:
-        fcntl.flock(me, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    me = durable.Lock(os.path.join(STORE, ".scheduler.lock"), wait=0)
+    if not me.held:
         say(args, {"running": True}, "Another scheduler is running.")
         return
     started = script_hash()
@@ -1256,7 +1236,7 @@ def cmd_scheduler(args):
         if follow(started) or (not test and WHERE.migrated != on_layout):
             if schedule_gate.busy():
                 continue  # dmalis/shepherdr#229: not while a schedule's check runs or settles (its run could start twice)
-            fcntl.flock(me, fcntl.LOCK_UN)
+            me.release()
             os.execv(sys.executable, [sys.executable, LIVE_ENTRY, "scheduler"])
 
 

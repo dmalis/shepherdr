@@ -2,13 +2,13 @@
 stopped: nothing restarts an agent by itself)."""
 
 import contextlib
-import fcntl
 import json
 import os
 import secrets
 import subprocess
 import time
 
+from . import durable
 from .base import Fail, git, guard, hc_json, later, now, PR_EVERY, run, SHELLS, STORE, stop_note
 from .settings import check_automatic_agent, machine_name, worker_argv
 from .agents import (
@@ -883,10 +883,7 @@ def memory_guard(report):
     if run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))]).returncode == 0:
         g["alerted"] = now()
         report["memory_guard"]["alert"] = alert["title"]
-    tmp = f"{GUARD_FILE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(g, f)
-    os.replace(tmp, GUARD_FILE)
+    durable.write_json(GUARD_FILE, g)
 
 
 # ---- stopped, never restarted (3.2, step 38) ----------------------------------------------------
@@ -1173,10 +1170,8 @@ def cmd_tick(args):
     """Starts queued tasks that can go now and finds merged ones. Cheap when nothing waits; one
     at a time (a second tick while one runs does nothing)."""
     os.makedirs(STORE, exist_ok=True)
-    lock = open(os.path.join(STORE, ".tick.lock"), "a")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
+    lock = durable.Lock(os.path.join(STORE, ".tick.lock"), wait=0)  # held to the end of the tick
+    if not lock.held:
         say(args, {"busy": True}, "Another tick is running.")
         return
     report = {"started": [], "done": [], "attention": [], "fired": []}

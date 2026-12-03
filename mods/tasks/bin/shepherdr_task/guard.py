@@ -41,6 +41,7 @@ template (an Assistant revived or restarted from the stock one), and writing a f
 """
 import os
 
+from . import durable
 from .base import SESSION
 from .wait_words import wait_line
 
@@ -503,7 +504,7 @@ def guard_dir(store=None):
         with open(tmp, "w") as f:
             f.write(SCRIPT)
         os.chmod(tmp, 0o755)
-        os.replace(tmp, main)
+        durable.move(tmp, main)
     for name in (*GUARDED, "shepherdr-guard"):
         p = os.path.join(d, name)
         if os.path.islink(p) and os.readlink(p) == "guard.sh":

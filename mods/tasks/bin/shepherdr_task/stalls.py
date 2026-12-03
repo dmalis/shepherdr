@@ -16,6 +16,7 @@ the tick and every task-list lock, so this file is the only thing the stall view
 import json
 import os
 
+from . import durable
 from .base import now, plugin_off, STORE
 
 STALLS = os.path.join(STORE, ".stall-view", "stalls.json")
@@ -105,14 +106,7 @@ def keep(found, read, unknown, waits=None):
 def write(path, text):
     """Whole or not at all: a temp file, then a rename."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    try:
-        with open(tmp, "w") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
+    durable.write(path, text)
 
 
 def load_all():

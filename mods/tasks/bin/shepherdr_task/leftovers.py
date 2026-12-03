@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 
+from . import durable
 from .base import WHERE
 
 DIR = os.environ.get("SHEPHERDR_TASK_LEFTOVERS") or os.path.join(WHERE.roots["state"], "leftovers")
@@ -54,10 +55,7 @@ def _read_json(p, dflt):
 
 def _write_json(p, d):
     os.makedirs(DIR, exist_ok=True)
-    tmp = p + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, p)
+    durable.write_json(p, d)
 
 
 def _log(entry):

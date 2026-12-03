@@ -7,6 +7,7 @@ from .base import hc_json, now
 from .settings import settings_for
 from .agents import status_word
 from .store import locate, read_list, Store, store_files
+from .task_store import set_archived
 
 
 # ---- archive --------------------------------------------------------------------------------
@@ -79,6 +80,5 @@ def archive_pass(report, folder=None):
                     unarchive(s, t)
                     report.setdefault("unarchived", []).append(s.ref(t))
                 elif due(t):
-                    t["archived"] = t0
-                    s.dirty = True
+                    set_archived(t, at=t0)
                     report.setdefault("archived", []).append(s.ref(t))

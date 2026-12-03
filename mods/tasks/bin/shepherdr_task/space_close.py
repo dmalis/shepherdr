@@ -23,10 +23,9 @@ one file beside the task lists. It is replaced whole, so a read needs no lock.
 """
 
 import contextlib
-import fcntl
 import os
 
-from . import store
+from . import durable, store
 from .store import lock_path, read_list, write_list
 
 
@@ -51,8 +50,7 @@ def of(space):
 def held():
     """This file's lock, for a save that must not miss a close counted meanwhile (see the module)."""
     os.makedirs(store.STORE, exist_ok=True)
-    with open(lock_path(path()), "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    with durable.Lock(lock_path(path())):
         yield
 
 

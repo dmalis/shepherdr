@@ -2038,3 +2038,44 @@ class NoHomePathsInTrackedFiles(unittest.TestCase):
     def test_a_review_record_is_ignored(self):
         out = subprocess.run(["git", "check-ignore", "-q", ".review-last.md"], cwd=ROOT)
         self.assertEqual(out.returncode, 0, ".review-last.md is in .gitignore")
+
+
+class TaskStoreGuard(unittest.TestCase):
+    """Layer 5 (docs/specs/layers/5-the-task-store.md): every file shepherdr-task keeps is locked and replaced through
+    durable.py's one lock and one write (durable.Lock, durable.write, durable.move), never with its own fcntl or
+    os.replace (#734: a write that skipped the store's lock lost a save). A task list's confirmed save (durable.replace)
+    is store.Store's, and rename.py's migration's, which runs over another install's store before a Store can open it.
+    LEFT holds the files still on their own calls, each with why: its count only goes down (lower it as you remove
+    one; a file not in it may have none)."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+    CALL = re.compile(r"\bfcntl\.flock\(|\bos\.replace\(")
+    LEFT = {
+        "durable.py": 5,     # the one lock and the one write themselves
+        "layout.py": 15,     # the layout migration's own lock, journal and link swaps, step by step
+        "machines.py": 4,    # inside INSTALL, the script it sends to another machine to run there (a string)
+        "task_tmp.py": 3,    # a shared lock on a task's temp folder, also taken from a shell line it builds
+    }
+
+    def calls(self):
+        out = {}
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    n = len(self.CALL.findall(fh.read()))
+                if n:
+                    out[f] = n
+        return out
+
+    def test_every_lock_and_whole_file_write_goes_through_durable(self):
+        self.assertEqual(self.calls(), self.LEFT, "a file's own fcntl.flock or os.replace: use durable.Lock, durable.write "
+                         "or durable.move (a removal lowers its LEFT count)")
+
+    def test_a_task_list_is_saved_only_by_the_store(self):
+        bad = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f not in ("durable.py", "store.py", "rename.py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    if re.search(r"\bdurable\.replace\(|\bfrom \.durable import [^\n]*\breplace\b", fh.read()):
+                        bad.append(f)
+        self.assertEqual(bad, [], "a task list is saved by store.Store (task_store.change), never written around it")

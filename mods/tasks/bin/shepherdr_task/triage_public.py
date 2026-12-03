@@ -13,12 +13,12 @@ found and on which line, never the text. Its answer is pass, unsure or hit.
 
 What the daily reads found is kept in the store, owner-only (`.triage-deny.json`): it never leaves this machine."""
 
-import json
 import os
 import re
 import socket
 import subprocess
 
+from . import durable
 from .base import HOME, hc_json, now, STORE, json_dict
 from .feedback import task_keys
 
@@ -59,11 +59,7 @@ def _write_private(path, d):
     """Owner-only, written whole: the deny list's daily reads never leave this machine."""
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = f"{path}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(d, f)
-        os.replace(tmp, path)
+        durable.write_json(path, d, private=True)
     except OSError:
         pass
 

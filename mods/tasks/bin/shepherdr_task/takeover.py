@@ -1,10 +1,9 @@
 """Which agent CLIs a machine can run: installed and signed in (cli-check.json). Until 3.1 this also held the
 backup agent that took a task over by itself; from 3.2 nothing restarts an agent on its own (step 38)."""
 
-import json
-import os
 import re
 
+from . import durable
 from .base import beside_store, now, run, json_dict
 
 
@@ -52,10 +51,7 @@ def read_checks():
 
 
 def write_checks(d):
-    tmp = f"{CLI_CHECK}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f, indent=1)
-    os.replace(tmp, CLI_CHECK)
+    durable.write_json(CLI_CHECK, d, indent=1)
 
 
 def cli_check_pass(report=None, force=False):

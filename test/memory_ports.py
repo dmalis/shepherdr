@@ -1,4 +1,5 @@
-"""The in-memory adapters of the two ports (layer 3b, docs/specs/layers/3b-split-and-ports.md, 6): herdr-core and GitHub as data.
+"""The in-memory adapters of the ports (layer 3b, docs/specs/layers/3b-split-and-ports.md, 6; the task store's, layer
+5): herdr-core, GitHub and the task lists as data.
 A rebuilt module's tests are tables over these, never a patch of hc or gh. They keep the rules a module must meet:
 herdr-core refuses a document written at a stale version, cuts an exec's output at 8 MiB and says `truncated` (the
 must-keep of #820), lists no finished terminal unless asked, and never types into a blocked program; GitHub merges
@@ -153,3 +154,32 @@ class MemoryForge:
 
     def base(self, repo, branch):
         return None if self.limited else copy.deepcopy(self.base_reads.get((repo, branch)))
+
+
+class MemoryLists:
+    """The task store's storage in memory (layer 5, docs/specs/layers/5-the-task-store.md): task_store.JsonFiles's
+    interface. It keeps the rules the real one keeps: a change is saved whole or not at all, a list another writer
+    holds refuses a change (`busy`), and a save can fail (`fail_save`), leaving the list as it was."""
+
+    def __init__(self, lists=()):
+        self.data = {d["prefix"]: copy.deepcopy(d) for d in lists}
+        self.busy = set()        # prefixes whose lock another writer holds
+        self.fail_save = False   # the next saves fail before the list is replaced
+        self.saves = 0
+
+    def lists(self):
+        return [copy.deepcopy(d) for d in self.data.values()]
+
+    def edit(self, prefix, fn, wait=None):
+        from shepherdr_task import durable, store
+        if prefix not in self.data:
+            raise base.Fail(f"No task list here has the key {prefix}.")
+        if prefix in self.busy:
+            raise store.Busy(f"Not saved: busy, try again. The task list {prefix} is busy.")
+        work = copy.deepcopy(self.data[prefix])
+        out = fn(work)
+        if self.fail_save:
+            raise durable.NotSaved(f"Not saved: the task list {prefix} couldn't be written.")
+        self.data[prefix] = work
+        self.saves += 1
+        return out

@@ -17,12 +17,12 @@ the tasks already keep: their landing records (`landings`, landing.record), foll
   record) have their line too; nothing writes it yet.
 """
 
-import json
 import os
 import time
 import types
 from datetime import date, datetime, timedelta
 
+from . import durable
 from .base import STORE, now, json_dict
 
 KEY = "daily_note"
@@ -173,10 +173,7 @@ def read_state():
 
 
 def write_state(st):
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(st, f)
-    os.replace(tmp, STATE)
+    durable.write_json(STATE, st)
 
 
 def daily_pass(report, folder=None, at=None):

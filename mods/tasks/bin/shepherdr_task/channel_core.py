@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-from . import layout
+from . import durable, layout
 
 RECORD = "core.json"   # <root>/state/core.json: {"id", "session", "xdg"}
 
@@ -153,12 +153,8 @@ def start(root, env=None, home=None, wait=20, deadline=None):
     if not cid:
         raise layout.RootRefused(f"the core of {session} started but wrote no core.json in {ce['XDG_STATE_HOME']}")
     os.makedirs(os.path.dirname(record_path(root)), exist_ok=True)
-    tmp = record_path(root) + f".tmp-{os.getpid()}"
-    with open(tmp, "w") as f:
-        json.dump({"id": cid, "session": session, "xdg": {k: v for k, v in ce.items() if k.startswith("XDG_")},
-                   "at": int(time.time())}, f, indent=1)
-        f.write("\n")
-    os.replace(tmp, record_path(root))
+    durable.write(record_path(root), json.dumps({"id": cid, "session": session, "xdg": {
+        k: v for k, v in ce.items() if k.startswith("XDG_")}, "at": int(time.time())}, indent=1) + "\n")
     return f"Started the core of {session} ({cid}) and recorded it."
 
 

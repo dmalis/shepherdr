@@ -11,6 +11,7 @@ import json
 import os
 import re
 
+from . import durable
 from .base import APP_HOME, STORE, now
 
 END = os.path.join(APP_HOME, "data", "chat-asks", "end")
@@ -43,11 +44,8 @@ def _told():
 
 
 def _save(told):
-    tmp = f"{TOLD}.{os.getpid()}.tmp"
     try:
-        with open(tmp, "w") as f:
-            json.dump({k: v for k, v in told.items() if now() - v < KEEP_MS}, f)
-        os.replace(tmp, TOLD)
+        durable.write_json(TOLD, {k: v for k, v in told.items() if now() - v < KEEP_MS})
     except OSError:
         pass
 

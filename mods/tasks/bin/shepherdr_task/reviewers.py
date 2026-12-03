@@ -10,7 +10,7 @@ import shutil
 from .ask_closed import notice
 from .base import hc_json, now, run, STORE, json_dict
 from .agents import error_words, owner_of, status_word
-from . import refusals, reviewer_start
+from . import durable, refusals, reviewer_start
 from .settings import reviewer_command
 
 STATE = os.path.join(STORE, ".reviewers.json")
@@ -52,10 +52,7 @@ def _load():
 
 def _save(d):
     os.makedirs(STORE, exist_ok=True)
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, STATE)
+    durable.write_json(STATE, d)
 
 
 def verdict(k, seen, at, text):

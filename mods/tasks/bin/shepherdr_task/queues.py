@@ -8,7 +8,7 @@ import sys
 
 from .base import beside_store, ENTRY, Fail, guard, HOME, now
 from .store import parse_ref, prefixes_in_use, quoted, read_list, store_path
-from . import queue_stall  # dmalis/shepherdr#706
+from . import durable, queue_stall  # dmalis/shepherdr#706
 
 
 # ---- queues ---------------------------------------------------------------------------------
@@ -269,10 +269,7 @@ def set_hold(machine=None, limits=None):
         pass
     try:
         os.makedirs(os.path.dirname(HOLD_FILE), exist_ok=True)
-        tmp = f"{HOLD_FILE}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump({"machine": machine, "limits": limits}, f)
-        os.replace(tmp, HOLD_FILE)
+        durable.write_json(HOLD_FILE, {"machine": machine, "limits": limits})
     except OSError:
         pass
 
@@ -306,10 +303,7 @@ def disk_top(path):
 def write_disk_top(d):
     try:
         os.makedirs(os.path.dirname(DISK_TOP), exist_ok=True)
-        tmp = f"{DISK_TOP}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f)
-        os.replace(tmp, DISK_TOP)
+        durable.write_json(DISK_TOP, d)
     except OSError:
         pass
 

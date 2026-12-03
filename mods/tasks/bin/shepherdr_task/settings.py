@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import time
 
-from . import layout
+from . import durable, layout
 from .base import Fail, HOME, json_dict, now, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
@@ -82,10 +82,7 @@ def pass_due(settings, state, every_ms=60000):
     st = json_dict(state)
     if st.get("mtime") == mtime and now() - (st.get("at") or 0) < every_ms:
         return False
-    tmp = f"{state}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump({"mtime": mtime, "at": now()}, f)
-    os.replace(tmp, state)
+    durable.write_json(state, {"mtime": mtime, "at": now()})
     return True
 
 

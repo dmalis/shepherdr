@@ -15,6 +15,8 @@ import os
 import pwd
 import shutil
 
+from . import durable
+
 BACKUPS = 5
 MARKS = {"version", "pushed_from", "here"}
 
@@ -86,10 +88,7 @@ def checksum(text):
 
 
 def stamp(path, text):
-    t = f"{path}.sum.tmp"
-    with open(t, "w") as f:
-        f.write(checksum(text) + "\n")
-    os.replace(t, f"{path}.sum")
+    durable.write(f"{path}.sum", checksum(text) + "\n")
 
 
 def throwaway(env=None):
@@ -144,7 +143,7 @@ def back_up(path):
         pass
     for i in range(BACKUPS - 1, 0, -1):
         if os.path.exists(f"{path}.{i}"):
-            os.replace(f"{path}.{i}", f"{path}.{i + 1}")
+            durable.move(f"{path}.{i}", f"{path}.{i + 1}")
     shutil.copy2(path, f"{path}.1")
 
 
@@ -171,5 +170,5 @@ def write(path, d, reset=False, allow=(), tmp="triage-tmp"):
     text = json.dumps(d, indent=2) + "\n"
     with open(t, "w") as f:
         f.write(text)
-    os.replace(t, path)
+    durable.move(t, path)   # its own temp name (`tmp`): the service's write uses another
     stamp(path, text)
