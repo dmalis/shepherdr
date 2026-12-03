@@ -135,7 +135,7 @@ test('its choices are the decision card’s rows: each the card’s width, what 
   const css = readFileSync(new URL('../../src/decision-card.css', import.meta.url), 'utf8')
   expect(css).toContain('.dc-opt{display:grid;grid-template-columns:var(--ic) minmax(0,1fr)')
   expect(css).toContain('.dc-c{grid-column:2;')
-  expect(readFileSync(new URL('./review-card.css', import.meta.url), 'utf8')).toContain('.card.holdcard>.holdr{white-space:pre-line}')
+  expect(css).toMatch(/\.dc-why\{[^}]*white-space:pre-line/)
 })
 
 test('the demo’s ?case=more has two hold cards that recommend different things', () => {
@@ -203,5 +203,5 @@ test('review blocker 5: Merge anyway names the hold’s own risk: its sentence a
 
 test('review blocker 3: a why’s own lines reach the card whole: the first its heading, each other on its own line', () => {
   const h = html(held('Its fix is unreviewed.\nIt rounds refunds down.\nI recommend one more review round.'))
-  expect(h).toMatch(/class="s holdr"[^>]*>It rounds refunds down\.\nI recommend one more review round\.</)
+  expect(h).toMatch(/class="dc-why"[^>]*>It rounds refunds down\.\nI recommend one more review round\.</)
 })

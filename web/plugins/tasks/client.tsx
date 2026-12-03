@@ -9,7 +9,7 @@ import { definePlugin, getState, go, has, type Command, maximize, sideHidden, mi
 import { confirm, openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, PickSummary, reportedPick, useCatalog, type Pick } from '@client/picker.tsx'
 import { edge } from '@client/resize.ts'
-import { DecisionCard, Options, type DecisionOption } from '@client/decision-card.tsx'
+import { DecisionCard, type DecisionOption } from '@client/decision-card.tsx'
 import { ActBtn, ActError, Btn, type CardActs, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuGroup, Row, useCardActs } from '@client/ui.tsx'
 import { waiting } from '@client/pending.ts'
 import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
@@ -51,7 +51,6 @@ import { cantCheck, tierLabel } from '@shared/needs-words.ts'
 import { AskRow, listNeeds, needsAsks } from '@client/needs-count.tsx'
 import { chipsOf, choices, clean, filterCount, filterOn, filterTasks, GROUPS, groupNarrows, NO_FILTER, pickView, toggle, type GroupKey, type TaskFilter, type View } from '@shared/task-filter.ts'
 import { Views } from './views.tsx'
-import './review-card.css'
 import './chat-line.css'
 
 export { StatusIcon }
@@ -417,17 +416,17 @@ export function ReviewCard({ t, ctx, flat }: { t: Task; ctx: 'thread' | 'pin'; f
       )}
     </>
   )
+  // the decision card, the same on its pin and in its thread: the hold's first line is the question, the rest of its
+  // why under it, its own lines kept; once merged or closed, nothing to ask
+  const asks = ended ? {} : {
+    title: hw ? hw.heading : rw.ask, why: hw ? hw.rest || undefined : t.waitsWhy, since: t.needsAt, readOnly,
+    options: holdOpts, own: hw ? ownHold : null, actions: hw ? undefined : accept,
+  }
   // pinned (the chat's tray: dmalis/shepherdr#898): only the decision card, its detail a link away, as Slack's and
   // Linear's notifications link to the item that holds it
   if (pin) {
     if (ended) return null
-    return (
-      <DecisionCard id={`review:${t.id}`} kind="hand-in" title={hw ? hw.heading : rw.ask} who={t.name} since={t.needsAt} flat={flat} acts={acts} readOnly={readOnly}
-        why={hw ? hw.rest || undefined : t.waitsWhy}
-        options={holdOpts} own={hw ? ownHold : null} actions={hw ? undefined : accept}>
-        {decision}
-      </DecisionCard>
-    )
+    return <DecisionCard id={`review:${t.id}`} kind="hand-in" who={t.name} flat={flat} acts={acts} {...asks}>{decision}</DecisionCard>
   }
   const where = branch ? 'On its own branch' : t.repo === 'folder' ? 'Changed in the folder, no branch' : 'Not a repo'
   const files = ev?.diff?.list ?? []
@@ -439,20 +438,8 @@ export function ReviewCard({ t, ctx, flat }: { t: Task; ctx: 'thread' | 'pin'; f
   // keeps its first sentence and folds the rest)
   const said = saidWords({ summary: t.summary ?? ev?.summary, details: t.details ?? ev?.details }) as { summary: string; details: string }
   return (
-    <div className={cx('card rvcard', hw && 'holdcard')} data-card={`review:${t.id}`}>
-      {/* the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence */}
-      {hw ? (
-        <>
-          {/* the hold's first line is the question; the rest of its why under it, its own lines kept */}
-          <span className="t holdh">{hw.heading}</span>
-          {hw.rest && <span className="s holdr">{hw.rest}</span>}
-        </>
-      ) : (
-        <>
-          {!ended && <span className="t">{rw.ask}</span>}
-          {!ended && t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
-        </>
-      )}
+    // the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence
+    <DecisionCard id={`review:${t.id}`} kind="hand-in" acts={acts} {...asks}>
       <span className="s">{where}</span>
       {(said.summary || !ended) && <span>{said.summary || 'Ready for you to look at.'}</span>}
       {t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
@@ -472,21 +459,7 @@ export function ReviewCard({ t, ctx, flat }: { t: Task; ctx: 'thread' | 'pin'; f
       )}
       {fold && <HandInFiles t={t} files={files} />}
       {decision}
-      {ended ? null : down ? (
-        <span className="s">{readOnly}</span>
-      ) : hw ? (
-        <>
-          <Options options={holdOpts!} several={false} acts={acts} readOnly={false} />
-          <ActError acts={acts} />
-          <button type="button" className="dc-own" onClick={ownHold.onOpen}><I n="pen" /><span>{ownHold.label}</span></button>
-        </>
-      ) : (
-        <>
-          <div className="acts">{accept}</div>
-          <ActError acts={acts} />
-        </>
-      )}
-    </div>
+    </DecisionCard>
   )
 }
 

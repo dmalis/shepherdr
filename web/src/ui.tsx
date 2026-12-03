@@ -51,15 +51,13 @@ export function useCardActs(card: string, at: string): CardActs {
 
 /** A card's button that asks the server: pressed at once, then (past a moment) a spinner and `busy` words in its place,
  *  the card's other buttons waiting meanwhile; a no comes back as ActError under them. `run`: null for yes, else the
- *  error words (kernel attempt()). `hold` false: a yes lets go at once (nothing on the card changes from it).
- *  `chip`: a quick answer's round chip instead of a button. */
-export function ActBtn({ acts, id, run, busy, hold, chip, kind, small, className, children, disabled, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'id'> & {
+ *  error words (kernel attempt()). `hold` false: a yes lets go at once (nothing on the card changes from it). */
+export function ActBtn({ acts, id, run, busy, hold, kind, small, className, children, disabled, ...rest }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'id'> & {
   acts: CardActs
   id: string
   run: () => Promise<string | null>
   busy: string
   hold?: boolean
-  chip?: boolean
   kind?: 'pri' | 'str' | 'danger'
   small?: boolean
 }) {
@@ -69,7 +67,7 @@ export function ActBtn({ acts, id, run, busy, hold, chip, kind, small, className
   return (
     <button
       type="button"
-      className={cx(chip ? 'chip' : 'btn', !chip && kind, !chip && small && 's', mine && 'going', shown && 'busy', className)}
+      className={cx('btn', kind, small && 's', mine && 'going', shown && 'busy', className)}
       disabled={disabled || (waiting(p) && !mine)}
       aria-disabled={mine || undefined}
       aria-busy={shown || undefined}

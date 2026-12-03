@@ -5,9 +5,11 @@
    height on touch, its text on the card's own left edge (the rows reach 8 px past it on each side, their padding).
    "Recommended" is words in a quiet pill beside the choice's, never colour alone. Your own words open from a
    field-shaped row (--well, --edge), as a message box. On a phone, and in a narrow card, the buttons share the
-   card's width, the primary last, as a sheet's do (review-card.css' rule, for every kind). Nothing moves but the
+   card's width, the primary last, as a sheet's do (iOS alerts, GitHub's mobile merge box). Nothing moves but the
    folded row's chevron, which turns in --dur-m and is instant under either reduced-motion switch. */
-.card.dc{gap:8px;container:dc/inline-size}
+/* one column the card's own width, never its widest line's: a long path or link wraps inside it on a phone */
+.card.dc{gap:8px;grid-template-columns:minmax(0,1fr);container:dc/inline-size}
+.card.dc>span{overflow-wrap:anywhere}
 .dc-k{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
 .dc-k>.i{width:var(--ic-sm);height:var(--ic-sm)}
 .dc-k>span{flex:none;white-space:nowrap}

@@ -25,7 +25,6 @@
 .qtray-list>li.on{background:var(--well)}
 .qtray-chev{color:var(--muted)}.qtray-chev.up{transform:rotate(180deg)}
 .qtray-p{display:grid;gap:8px;min-width:0;padding:0 8px 12px;padding-inline-start:32px}
-.qtray-p .chips{margin-top:0}
 /* a phone: the task under its question, the list shorter so the chat still shows above it */
 .app.phone .qtray-list{max-height:min(34svh,280px)}
 .app.phone .qtray-p{padding-inline-start:8px}

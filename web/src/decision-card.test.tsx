@@ -7,7 +7,7 @@ import { mockModule } from '@client/mock-module.ts'
 
 await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t }))
 ;(globalThis as { location?: unknown }).location ??= new URL('http://127.0.0.1/')
-const { DecisionCard } = await import('./decision-card.tsx')
+const { DecisionCard, DecisionRow } = await import('./decision-card.tsx')
 const { QuestionCard } = await import('@plugins/chat/cards.tsx')
 
 const html = (n: React.ReactNode) => renderToStaticMarkup(<>{n}</>)
@@ -59,4 +59,10 @@ test('a card being sent is never marked busy as a whole, so its status words are
   const h = html(<DecisionCard id="q" kind="question" title="Deploy now?" options={[{ id: 'a', label: 'Ship it', going: true }]} />)
   expect(h).not.toMatch(/<section[^>]*aria-busy/)
   expect(h).toContain('<span class="vh" role="status">Ship it: Sending…</span>')
+})
+
+test('a folded row with no time it waited from shows its question alone, never a stray 0', () => {
+  const h = html(<DecisionRow kind="hand-in" title="On hold: its last fix changes the refund rules" since={0} open={false} toggle={() => {}} />)
+  expect(words(h)).toBe('On hold: its last fix changes the refund rules')
+  expect(h).not.toContain('dc-rw')
 })

@@ -16,25 +16,16 @@
 /* rows: in the chat's smaller line, each with its own air */
 .msgs>:is(.fold,.ref,.donerow){gap:8px;min-height:0;margin:0;padding-block:var(--c-pad);font-size:var(--chat2);line-height:var(--chat2l)}
 .msgs>.fold.quiet .i{margin-top:calc((var(--chat2l) - 16px) / 2)}
-.msgs>:not(.fold,.ref,.donerow,.time,.chips,.mend)+:is(.fold,.ref,.donerow),
-.msgs>:is(.fold,.ref,.donerow)+:not(.fold,.ref,.donerow,.time,.quietb,.files,.chips,.mend){margin-top:calc(var(--c-rowair) - var(--c-run) - var(--c-pad))}
+.msgs>:not(.fold,.ref,.donerow,.time,.mend)+:is(.fold,.ref,.donerow),
+.msgs>:is(.fold,.ref,.donerow)+:not(.fold,.ref,.donerow,.time,.quietb,.files,.mend){margin-top:calc(var(--c-rowair) - var(--c-run) - var(--c-pad))}
 .msgs>:is(.fold,.ref,.donerow)+:is(.fold,.ref,.donerow){margin-top:calc(var(--c-rowair) - var(--c-run) - 2 * var(--c-pad))}
 /* the last row's words end the air above the message box, as a bubble's edge does */
 .msgs>:is(.fold,.ref,.donerow):nth-last-child(2){margin-bottom:calc(-1 * var(--c-pad))}
 
 /* cards, the working sign and banners stand apart: the air on both sides */
 .msgs>:is(.card,.wsign,.wrow,.banner){margin:0}
-.msgs>:not(.fold,.ref,.donerow,.time,.chips,.mend)+:is(.card,.wsign,.wrow,.banner),
-.msgs>.card+:not(.fold,.ref,.donerow,.time,.chips,.mend){margin-top:calc(var(--c-air) - var(--c-run))}
-
-/* a question and its choices are one group: the chips sit right under what asks (in a bubble's run, or a row's own
-   air, never into it: a chip's touch area reaches past its edge), and what comes next starts a row's air further than
-   the usual, so the answers never read as the next message's. A question that takes several answers puts its chips
-   in a card with its Send: that card is the same group. */
-.msgs>.chips{margin:0}
-.msgs>*+.card[data-ask]:has(>.chips:first-child){margin-top:0}
-.msgs>:is(.chips,.card[data-ask]:has(>.chips:first-child))+:not(.fold,.ref,.donerow,.time,.mend){margin-top:calc(var(--c-air) + var(--c-pad) - var(--c-run))}
-.msgs>:is(.chips,.card[data-ask]:has(>.chips:first-child))+:is(.fold,.ref,.donerow){margin-top:calc(var(--c-air) - var(--c-run))}
+.msgs>:not(.fold,.ref,.donerow,.time,.mend)+:is(.card,.wsign,.wrow,.banner),
+.msgs>.card+:not(.fold,.ref,.donerow,.time,.mend){margin-top:calc(var(--c-air) - var(--c-run))}
 
 /* a day's line: a break before it, then it belongs to what follows (a new speaker's own gap gives way to it); at the
    chat's top, the air under the header */

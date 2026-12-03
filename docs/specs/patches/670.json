@@ -15,7 +15,7 @@
     "service/compat.ts",
     "web/shared/types.ts",
     "web/plugins/chat/cards.tsx",
-    "web/plugins/chat/only-terminal.css",
+    "web/src/decision-card.css",
     "docs/agents-and-terms.md"
   ],
   "tests": [

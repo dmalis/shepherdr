@@ -58,7 +58,7 @@ export function PersonAskCard({ a }: { a: PersonAsk }) {
     ...choices.map((c, i) => ({ id: `c${i}`, label: c, recommended: i === 0 && choices.length > 1, run: say(c) })),
   ]
   return (
-    <DecisionCard id={askKey(a)} kind="proposal" who="Shepherdr" since={a.again ?? a.at} title={a.q} acts={acts} className="pa-card" data={{ 'data-ask': '' }}
+    <DecisionCard id={askKey(a)} kind="proposal" who="Shepherdr" since={a.again ?? a.at} title={a.q} acts={acts} data={{ 'data-ask': '' }}
       why={a.why || 'Shepherdr waits for your answer: only you can settle it.'}
       options={other === null ? options : []}
       own={{

@@ -82,7 +82,7 @@ test('new files left uncommitted: the card says closing deletes them', () => {
 })
 
 // fork UI 15 (dmalis/shepherdr#184): the why line is a sentence naming the card's own action, never a setting's name
-// and value; on a phone or in a narrow card its buttons share the card's width, the primary last (review-card.css).
+// and value; on a phone or in a narrow card its buttons share the card's width, the primary last (decision-card.css).
 test('the why line says what waits on you, right under the question', () => {
   const why = 'Waits for you to merge it: in this repo, tasks merge only when you say so.'
   const s = text({ repo: 'branch', base: 'main', summary: 'Faster search.', waitsWhy: why })
@@ -97,12 +97,11 @@ test('the why line says what waits on you, right under the question', () => {
 
 test('its buttons: Not now first, the primary last, in a card that can share its width', () => {
   const html = renderToStaticMarkup(<ReviewCard t={{ ...ready, repo: 'branch', base: 'main', summary: 'x' }} ctx="thread" />)
-  expect(html).toContain('class="card rvcard"')
+  expect(html).toContain('class="card dc"')
   const acts = html.slice(html.indexOf('class="acts"'))
   expect(acts.indexOf(LATER)).toBeLessThan(acts.indexOf('Merge into main'))
-  const css = readFileSync(new URL('./review-card.css', import.meta.url), 'utf8')
-  expect(css).toContain('.card.rvcard{container:rvcard/inline-size}')
-  expect(css).toContain('.app.phone .card.rvcard>.acts>.btn{flex:1 1 0;min-width:fit-content')
-  expect(css).toContain('@container rvcard (max-width:420px)')
-  expect(readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')).toContain("import './review-card.css'")
+  const css = readFileSync(new URL('../../src/decision-card.css', import.meta.url), 'utf8')
+  expect(css).toContain('.card.dc{gap:8px;grid-template-columns:minmax(0,1fr);container:dc/inline-size}')
+  expect(css).toContain('.app.phone .card.dc>.acts>.btn{flex:1 1 0;min-width:fit-content')
+  expect(css).toContain('@container dc (max-width:420px)')
 })

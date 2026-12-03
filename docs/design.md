@@ -322,9 +322,9 @@ Use these before making anything new; each has its states in `ds.css`.
 - **Cards** (`.card`): the question or title, at most two quiet lines, the content, then its buttons (`.acts`, a row
   at the end that wraps). A quiet line that says why a card waits is a sentence naming what waits on you ("Waits for
   you to merge it: in this repo, tasks merge only when you say so"), never a setting's name and value. On a phone, and
-  in a narrow card (a task's pane), the review card's two buttons share its width, the primary last, as a sheet's do:
-  side by side when both fit, else each the card's whole width (`web/plugins/tasks/review-card.css`); a decision
-  card's do the same (`web/src/decision-card.css`). Target: every card's buttons do.
+  in a narrow card (a task's pane), a decision card's buttons (a hand-in's Not now and Accept among them) share its
+  width, the primary last, as a sheet's do: side by side when both fit, else each the card's whole width
+  (`web/src/decision-card.css`). Target: every card's buttons do.
 - **The decision card** (`DecisionCard`, `web/src/decision-card.tsx`; ui-rebuild.md, slice 1): one card for whatever
   is the person's to decide: a question, a hand-up, a landing, a proposal (a space's Assistant asking, a setting
   request), a prompt only they may answer, a held command and a hand-in's decision. Each kind keeps its own actions
@@ -345,7 +345,6 @@ Use these before making anything new; each has its states in `ds.css`.
   for slice 2's pinned bar. Target (ui-rebuild.md, slice 6): the Start card is one too.
 - **Marks:** Target (ui-rebuild.md, slice 3): a message's marks sit inside its bubble at its end, in a fixed box (a
   clock, one check, two), and words come under a bubble only when it needs a look, under the last one it concerns.
-- **Chips** (`.chip`): suggested replies and choices.
 - **Counts** (`.cnt`): quiet; `.needs` is red.
 - **Banners** (`.banner`): its words first, one button. On a phone the words wrap to two lines and the button goes
   under them, at the end, before the words are cut; words short enough keep it beside them. Why it is there comes
@@ -448,8 +447,8 @@ Motion shows where something came from or went. It is short, it stops, and it ne
 - **A press shows at once** on every control, by finger, mouse or keyboard, with no transition: one press style
   (`ds.css`, after the touch reset). A control drawn as a surface (a row, an icon button, a tab, a tile) lays `--press`
   over its own fill, whatever that fill is (`--control2`, or a dark bar's own), as a state layer does (a sheet's rows
-  and its Cancel too); a filled round button, a chip or a picture dims to .6; a word that rests quiet (`--muted`,
-  `--sub`) lifts to `--fg`, as its hover does, so it keeps 4.5:1 while held. `.btn` and `.chip` darken and shrink a
+  and its Cancel too); a filled round button or a picture dims to .6; a word that rests quiet (`--muted`,
+  `--sub`) lifts to `--fg`, as its hover does, so it keeps 4.5:1 while held. `.btn` darkens and shrinks a
   touch (to .97), by `--press-scale`, which is 1 (no shrink) under either reduced-motion switch. A new control joins one of the three lists,
   never a press of its own.
 - **Easings** come from `web/src/motion.ts` (`OUT`, `AWAY`, `IOS`, `SPRING`), not new curves.

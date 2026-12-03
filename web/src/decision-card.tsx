@@ -277,7 +277,7 @@ export function DecisionRow({ kind, title, who, since, note, open, toggle, contr
       <I n={mark.n} c={mark.c} />
       <span className="dc-rt">
         <span className="dc-rq">{title}</span>
-        {(who || note || since) && (
+        {(who || note || !!since) && (
           <span className="dc-rw">
             {note ?? who}
             {since && !note ? <>{who ? ' · ' : ''}<Since at={since} /></> : null}
