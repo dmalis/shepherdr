@@ -1924,6 +1924,29 @@ class TaskFlow(unittest.TestCase):
         shown[0] = screen  # never read once it reports
         self.assertEqual(agents.task_status(self.task, live)[0], "working")
 
+    def test_claude_codes_auto_mode_screen_needs_you(self):
+        """dmalis/shepherdr#925: a worker stopped at turn 0 on Claude Code's Auto mode opt-in (the shared screens) is Needs
+        you at once, in the menu's words (not "Agent hasn't started" a minute on, with a key line); only read."""
+        import json
+        from shepherdr_task import agents, base
+        with open(os.path.join(os.path.dirname(__file__), "agent-menu-screens.json")) as f:
+            screen = "\n".join(next(s["text"] for s in json.load(f)["screens"] if s["menu"] == "auto-mode"))
+        reads = []
+        self.patch(agents, "_startup_seen", {})
+        self.patch(base, "run", lambda argv, **k: reads.append(argv) or subprocess.CompletedProcess(argv, 0, screen, ""))
+        self.task.update(started=base.now() - 10000, agents=[{"address": "t1", "at": base.now() - 10000}])
+        live = [{"address": "t1", "status": None, "turn": 0, "labels": {"shepherdr.agent": "claude"}}]
+        why = "Waits on Claude Code's Auto mode screen"
+        self.assertEqual(agents.startup_reason("claude", screen), why)
+        self.assertEqual(agents.task_status(self.task, live), ("needs", "asks", why))
+        self.assertEqual(agents.startup_asked(live, self.task), ("t1", why))
+        self.assertLessEqual(len(why), 40)
+        self.assertEqual({a[1] for a in reads}, {"read"}, "only read, never a key")
+        # answered in its terminal: its prompt back
+        agents._startup_seen.clear()
+        screen = "● Auto mode is now your default.\n\n❯ "
+        self.assertEqual(agents.task_status(self.task, live)[0], "working")
+
     def test_a_reviewers_add_dir_trust_screen_is_a_trust_ask(self):
         """dmalis/shepherdr#62: Claude Code's --add-dir screen (a reviewer's templates folder) asks to trust a folder too."""
         from shepherdr_task import agents

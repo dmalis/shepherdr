@@ -146,8 +146,11 @@ function dialogScreen(text, k) {
     const after = lines.slice(end).map((l) => l.trim()).filter(Boolean);
     const before = wordsAbove(lines, menu.top, MOST_WORDS);
     // A menu in scrollback does not count once the normal input prompt is visible below it.
+    // A known menu of an agent's own that draws no key line until a key is pressed (agentMenuOf: the Auto mode opt-in,
+    // dmalis/shepherdr#925) is open while it ends the screen.
+    const known = !after.some((l) => /^[❯›>](?:\s|$)/.test(l)) && !!agentMenuOf(lines.join("\n"));
     if ((after.length <= 3 && after.some((l) => DIALOG_FOOTER.test(l)) && !after.some((l) => /^[❯›>](?:\s|$)/.test(l))) ||
-        (!after.length && BASH_CONFIRM.test(before))) {
+        (!after.length && BASH_CONFIRM.test(before)) || known) {
       return lines.slice(Math.max(0, menu.top - MOST_WORDS), end).join("\n");
     }
   }
@@ -219,37 +222,67 @@ export const TRUST = {
 // An agent's own in-session menu that waits on the person (dmalis/shepherdr never-stalls 4a): read only from what its
 // screen shows, as the trust screen is. Shepherdr and its agents never answer one, press a key in it or read the plan
 // usage behind it (AGENTS.md "Nothing that risks a ban"): the card names who waits, on what, and opens the terminal.
-// Two menus now: Codex's rate-limit model switch ("Approaching rate limits" / "Switch to <model> for lower credit
+// Three menus now: Codex's rate-limit model switch ("Approaching rate limits" / "Switch to <model> for lower credit
 // usage?" over "Switch to …", "Keep current model", "Keep current model (never show again)"), the words Codex draws
-// (0.172 seen live: footer "enter select · esc back"); and Claude Code's usage-limit menu ("You've hit your session
-// limit · resets 4pm" over "Stop and wait for limit to reset" and the rest, footer "Enter to confirm · Esc to cancel";
-// layer 6b, from Claude Code 2.1.335's own program text, not yet seen live), with when its limit resets. Only while it
-// is open: its heading line, then its choices with the selection cursor on one, then its footer among the screen's last
-// lines with no input prompt after the choices (Claude Code draws its input box under any answer, so its footer last is
-// enough), so an agent's own words about the menu (quoted findings, an echoed prompt) or a menu already answered are
-// never it. Python's twin, for wait-for and news: mods/tasks/bin/shepherdr_task/agent_menu.py (the same table); both
-// read test/agent-menu-screens.json.
+// (0.172 seen live: footer "enter select · esc back"); Claude Code's usage-limit menu ("You've hit your session limit
+// · resets 4pm" over "Stop and wait for limit to reset" and the rest, footer "Enter to confirm · Esc to cancel"; layer
+// 6b, from Claude Code 2.1.335's own program text, not yet seen live), with when its limit resets; and Claude Code's
+// Auto mode opt-in (2.1.334, dmalis/shepherdr#925, layer 6c: "Make auto mode your default permission mode?" over "Yes,
+// set auto mode as my default permission mode" and "No, keep <its mode>", unnumbered, no key line until a key is
+// pressed; a new space's Assistant stops on it). Only while it is open: its heading line, then its choices with the
+// selection cursor on one, then its footer among the screen's last lines (a menu with none: its choices end the
+// screen) with no input prompt after the choices (Claude Code draws its input box under any answer, so its footer last
+// is enough), so an agent's own words about the menu (quoted findings, an echoed prompt) or a menu already answered
+// are never it. A screen as narrow as Shepherdr draws one (20 columns) wraps every phrase: a heading is read with the
+// lines it wrapped onto, and a menu's `own` words are matched on its heading made whole, so a draft that looks like it
+// ("Yes, set the color…" over "No, keep the size") is no menu, whatever a reply above it quotes. Python's twin, for
+// wait-for and news: mods/tasks/bin/shepherdr_task/agent_menu.py (the same table); both read
+// test/agent-menu-screens.json.
 const MENU_FOOTER = /press enter to confirm|^\s*enter select\b/i;
 const CURSOR_CHOICE = /^\s*[❯›▶►➤→>]\s*\d{1,2}[.)]\s/;
 const PROMPT_LINE = /^\s*[❯›>](?!\s*\d{1,2}[.)]\s)/;
+// A menu with no footer draws no key line until a key is pressed (the Auto mode opt-in: its hints "↑/↓ to choose · Esc
+// to cancel", "Not answered yet" come after): it is open while its choices end the screen, with at most this many lines
+// of hints under them and no input prompt.
+const BARE_AFTER = 6;
+// head: its heading's first words (the Auto mode opt-in: its first choice, for its title scrolls off a short pane);
+// choice: a choice only it has, its first words; foot: its key line (null: none, BARE_AFTER); cursor: the selection
+// cursor on a choice; prompt: the input prompt that shows it answered (null: its footer last is enough); reset: where
+// its heading says when the limit resets; own: what its heading, made whole, must say; option: how a choice starts, so
+// a wrapped line of one is no choice of its own (menuChoices)
 const AGENT_MENUS = [
   { id: "rate-limit", cli: "Codex", what: "its rate-limit menu",
     head: /^\s*Approaching rate limits\s*$/, choice: /^\s*(?:[❯›▶►➤→>]\s*)?\d{1,2}[.)]\s+Keep current model\b/,
     foot: MENU_FOOTER, cursor: CURSOR_CHOICE, prompt: PROMPT_LINE, reset: null },
   { id: "usage-limit", cli: "Claude Code", what: "its usage-limit menu",
-    head: /^\s*(?:You've hit your .*\blimit\b|Usage limit reached\b)/, choice: /^\s*(?:❯\s*)?(?:\d{1,2}[.)]\s+)?Stop and wait for limit to reset\b/,
+    head: /^\s*(?:You've hit your\b|Usage limit reached\b)/, choice: /^\s*(?:❯\s*)?(?:\d{1,2}[.)]\s+)?Stop and wait\b/,
     foot: /^\s*Enter to confirm\b/i, cursor: /^\s*❯\s*\S/, prompt: null, reset: /\bresets\s+(.+?)\s*$/ },
+  { id: "auto-mode", cli: "Claude Code", what: "its Auto mode screen",
+    head: /^\s*(?:[❯›▶►➤→>]\s*)?Yes, set\b/, choice: /^\s*(?:[❯›▶►➤→>]\s*)?No, keep\b/,
+    foot: null, cursor: /^\s*[❯›▶►➤→>]\s+(?:Yes, set|No, keep)\b/, prompt: PROMPT_LINE, reset: null,
+    own: /^Yes, set auto mode as my default\b/, option: /^(?:Yes|No),\s/ },
 ];
-// Its heading line when the menu is open on these lines, else null. picked: the selection cursor is known to be there
-// (a card whose picker readScreen found: its text drops the mark)
-const menuOpen = (m, lines, picked = false) => {
+// A heading made whole: its line and those it wrapped onto, up to a blank line or the choice, cursor and indent dropped.
+const wholeHead = (lines, h, c) => {
+  const out = [];
+  for (let i = h; i < c && lines[i].trim(); i++) out.push(lines[i].replace(/^\s*[❯›▶►➤→>]?\s*/, ""));
+  return out.join(" ").replace(/\s+/g, " ").trim();
+};
+// Its heading made whole when the menu is open on these lines, else null. picked: the selection cursor is known to be
+// there (a card whose picker readScreen found: its text drops the mark); dialog: a dialog card, the dialog alone (its
+// footer already found and left out)
+const menuOpen = (m, lines, picked = false, dialog = false) => {
   const filled = lines.flatMap((l, i) => (l.trim() ? [i] : []));
-  const f = filled.slice(-3).findLast((i) => m.foot.test(lines[i]));
+  const f = dialog || !m.foot ? lines.length : filled.slice(-3).findLast((i) => m.foot.test(lines[i]));
   if (f === undefined) return null;
   const c = lines.slice(0, f).findLastIndex((l) => m.choice.test(l));
-  if (c < 0 || (m.prompt && lines.slice(c + 1).some((l) => m.prompt.test(l)))) return null;
+  if (c < 0 || (!dialog && m.prompt && lines.slice(c + 1).some((l) => m.prompt.test(l)))) return null;
+  if (!dialog && !m.foot && filled.filter((i) => i > c).length > BARE_AFTER) return null;
   const h = lines.slice(0, c).findLastIndex((l) => m.head.test(l));
-  return h >= 0 && (picked || lines.slice(h + 1, f).some((l) => m.cursor.test(l))) ? lines[h] : null;
+  if (h < 0) return null;
+  const head = wholeHead(lines, h, c);
+  if (m.own && !m.own.test(head)) return null;
+  return dialog || picked || lines.slice(h, f).some((l) => m.cursor.test(l)) ? head : null;
 };
 // The known menu an agent shows ({ id, cli, what }, and reset: when its limit resets, in its own words, where its
 // heading says), else null. text: its visible screen (the menu open now), or a screen card: a dialog card's `all` is the
@@ -261,12 +294,18 @@ export function agentMenuOf(text) {
   const card = typeof text === "string" ? null : text;
   const lines = cleaned(card ? card.all : text).slice(-40);
   for (const m of AGENT_MENUS) {
-    const head = card?.dialog ? (lines.some((l) => m.choice.test(l)) ? lines.find((l) => m.head.test(l)) : null)
-      : menuOpen(m, lines, !!card?.choices?.length);
+    const head = menuOpen(m, lines, !!card?.choices?.length, !!card?.dialog);
     const reset = head && m.reset ? m.reset.exec(head)?.[1] : null;
     if (head) return { id: m.id, cli: m.cli, what: m.what, ...(reset ? { reset } : {}) };
   }
   return null;
+}
+// A menu card's choices, whole: an unnumbered menu's wrapped line sits where a choice of its own would, so the lines
+// that don't start a choice (the menu's `option`) are joined to the choice before them. Else as read.
+export function menuChoices(menu, choices) {
+  const option = AGENT_MENUS.find((m) => m.id === menu?.id)?.option;
+  if (!option || !Array.isArray(choices)) return choices;
+  return choices.reduce((out, c) => (out.length && !option.test(c.label) ? [...out.slice(0, -1), { ...out.at(-1), label: `${out.at(-1).label} ${c.label}` }] : [...out, c]), []);
 }
 // The menu card's words: plain, the same on the web card, the phone and the watch.
 export const MENU = {
@@ -284,9 +323,11 @@ export const MENU = {
     : `${menu.cli} waits on ${menu.what}`),
   says: (menu) => (menu.id === "rate-limit" ? `${menu.cli} asks whether to switch to a cheaper model as it nears its rate limit.`
     : menu.id === "usage-limit" ? `${menu.cli} stopped at its usage limit${menu.reset ? `, which resets ${menu.reset}` : ""}, and asks what to do.`
+    : menu.id === "auto-mode" ? `${menu.cli} asks whether to make Auto mode its default permission mode.`
     : `${menu.cli} asks you something on its screen.`),
   yours: "Only you answer it, in its terminal: Shepherdr and its agents never do.",
-  where: (name) => (name ? `It waits in the terminal ${name}.` : ""),
+  // where it waits: its terminal and the folder it runs in (dmalis/shepherdr#925), whichever is known
+  where: (name, folder) => (name && folder ? `It waits in the terminal ${name}, in ${folder}.` : name ? `It waits in the terminal ${name}.` : folder ? `It waits in ${folder}.` : ""),
 };
 
 // Watches agents' screens: one per chat copy (the window's) or one for the web app (the service's). io: { hc(args)

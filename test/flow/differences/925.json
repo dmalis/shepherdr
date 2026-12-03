@@ -1,0 +1,4 @@
+{
+  "menu.actions.actions.0.need.question.menu.folder": "#925: a menu's card also names the folder its terminal runs in, so a held agent is found by where it works",
+  "menu.actions.actions.0.need.question.screen": "#925: a menu's card says, after its terminal, the folder that terminal runs in"
+}

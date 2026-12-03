@@ -4,6 +4,7 @@
 // terminal and nothing answers it (no press, no message typed into it). Fake data, made-up paths.
 import { expect, test } from "bun:test";
 import { Compat } from "./compat.ts";
+import { ScreenWatch } from "../core/screens.js";
 import { alertsOf } from "./push.ts";
 import { act, asking, onOwnMenu } from "./actions.ts";
 import { attentionOf } from "../web/shared/attention.ts";
@@ -114,4 +115,74 @@ test("words about the menu (quoted findings) are no menu: the send goes", async 
   const { hub, calls } = linkedOn(QUOTED);
   expect((await hub.send("t7", "hi")).code).toBe(0);
   expect(calls).toEqual(["terminal.get", "terminal.read", "terminal.send"]);
+});
+
+// Claude Code's Auto mode opt-in (dmalis/shepherdr#925): a new space's Assistant, or a task's worker, stopped on it is
+// one red Needs you item naming the prompt, the agent and the folder it waits in; the screen's own words come from the
+// real watch reading the shared screen, and nothing is typed into the terminal.
+const AUTO = screens.find((s: any) => s.menu === "auto-mode")!.text.join("\n");
+const autoCard = async (addr: string, k: any, text = AUTO) => {
+  const store = new Map<string, any[]>(), sent: string[][] = [];
+  const io = { hc: async (a: string[]) => (a[0] === "read" ? { code: 0, stdout: text } : (sent.push(a), { code: 0, stdout: "{}" })),
+    cards: (x: string) => store.get(x) ?? [], save: (x: string, l: any[]) => store.set(x, l) };
+  const w = new ScreenWatch(io), t = { address: addr, state: "live", agent: "claude", created_ms: 1, ...k };
+  await w.tick(addr, t, 100000);
+  await w.tick(addr, t, 102500);
+  return { card: store.get(addr)![0], sent, w };
+};
+const claudeAssistant = { address: "t3", name: "shop-assistant", state: "live", agent: "claude", labels: { "shepherdr.agent": "claude" },
+  status: { state: "idle", app: "claude" }, foreground: { name: "claude", argv: ["claude"], pid: 11, cwd: "/home/me/dev/shop" } };
+const claudeWorker = { address: "t7", name: "shop-1", state: "live", agent: "claude", labels: { "shepherdr.task": "dev-shop#1", "shepherdr.agent": "claude" },
+  status: null, foreground: { name: "claude", argv: ["claude"], pid: 12, cwd: "/home/me/.local/share/shepherdr/worktrees/shop/task-fix-login" } };
+
+test("a new space's Assistant on the Auto mode screen: Needs you names the prompt, the agent and its folder; nothing typed", async () => {
+  // the screen at 80 columns and at 28 (review round 1: its heading wraps, and a status-reporting terminal's card is
+  // cut to the lines around its choices), on a terminal with no status yet and one with a status
+  const ks = [{ status: null, turn: 0 }, { status: { state: "idle" }, turn: 0 }, { status: { state: "idle" }, turn: 1 }];
+  const shown = screens.filter((s: any) => s.menu === "auto-mode" && !/inside a box/.test(s.why)).map((s: any) => s.text.join("\n"));
+  expect(shown.length).toBeGreaterThan(5); // 80, 28 and 20 columns, the cursor on either choice
+  for (const [text, k] of shown.flatMap((t: string) => ks.map((k) => [t, k])) as [string, any][]) {
+    const { card, sent } = await autoCard("t3", k, text);
+    expect(card).toMatchObject({ state: "open", cli: "Claude Code" });
+    const spaces = [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: "t3" }];
+    const c = compatOf([claudeAssistant], [card]);
+    const snap = c.snapshot({ host: "mini", user: "me", machines: [], spaces, sections: [], rows: [] });
+    expect(snap.needs).toHaveLength(1);
+    expect(snap.needs[0]).toMatchObject({ id: card.id, chat: "p:sp1" });
+    const q = snap.needs[0].question;
+    expect(q).toMatchObject({ title: "Claude Code waits on its Auto mode screen", press: true, menu: { id: "auto-mode", cli: "Claude Code", terminal: "shop-assistant", folder: "~/dev/shop" } });
+    expect(q.screen).toBe("Claude Code asks whether to make Auto mode its default permission mode.\n" +
+      "Only you answer it, in its terminal: Shepherdr and its agents never do.\nIt waits in the terminal shop-assistant, in ~/dev/shop.");
+    // two complete choices, whatever the width wrapped them to
+    expect(q.choices.map((x: any) => x.label.replace(/Default|Accept Edits/, "<mode>"))).toEqual(["Yes, set auto mode as my default permission mode", "No, keep <mode>"]);
+    expect(attentionOf(snap).actions).toMatchObject([{ owner: "you", kind: "prompt", what: q.title }]);
+    expect(sent.filter((a) => a[0] !== "get")).toEqual([]);
+  }
+});
+
+test("a task's worker on the Auto mode screen: its task is under Needs you, named, with its folder; nothing typed", async () => {
+  const { card, sent } = await autoCard("t7", { status: null, turn: 0 });
+  const snap = snapOf([claudeWorker], [card]);
+  expect(snap.needs).toHaveLength(1);
+  expect(snap.needs[0]).toMatchObject({ id: card.id, chat: "SHOP-1/worker", task: "SHOP-1" });
+  const q = snap.needs[0].question;
+  expect(q).toMatchObject({ title: "Fix login waits on Claude Code's Auto mode screen", menu: { id: "auto-mode", cli: "Claude Code", terminal: "shop-1" } });
+  expect(q.screen).toContain("It waits in the terminal shop-1, in ~/.local/share/shepherdr/worktrees/shop/task-fix-login.");
+  expect(snap.tasks[0]).toMatchObject({ status: "need", sub: "Claude Code waits on its Auto mode screen" });
+  expect(sent.filter((a) => a[0] !== "get")).toEqual([]);
+});
+
+test("nothing answers it: its card's answer is refused, a message to its agent waits, no send types into it", async () => {
+  const { card } = await autoCard("t7", { status: null, turn: 0 });
+  const c = compatOf([claudeWorker], [card]);
+  expect(onOwnMenu(c, "t7")).toBe(true);
+  const hub: any = { terminals: new Map([["t7", claudeWorker]]) };
+  expect(asking(hub, c, "t7")).toBe(true);
+  await expect(act(hub, { type: "answer", chat: "SHOP-1/worker", question: card.id, choice: 0 }, c)).rejects.toThrow("Answer it in its terminal.");
+  // the screen on the terminal now: hub.send reads it last thing and types nothing
+  const real = new Hub("hc"), calls: string[] = [];
+  (real as any).client = { call: async (m: string) => { calls.push(m); return m === "terminal.get" ? claudeWorker : m === "terminal.read" ? { text: AUTO } : { started: true }; } };
+  real.terminals.set("t7", claudeWorker as any);
+  expect(refusal(await real.send("t7", "how is it going?"))).toEqual({ kind: "blocked", message: "It waits on its own menu: answer that in its terminal first." });
+  expect(calls.filter((m) => m === "terminal.send")).toEqual([]);
 });

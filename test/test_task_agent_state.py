@@ -4239,6 +4239,8 @@ class AgentOnItsMenu(unittest.TestCase):
         from shepherdr_task.agent_menu import menu_of
         for s in self.screens():
             self.assertEqual((menu_of("\n".join(s["text"])) or {}).get("id"), s["menu"], s["why"])
+            if s.get("reset"):  # layer 6c: when its limit resets, its heading wrapped or not
+                self.assertEqual(menu_of("\n".join(s["text"]))["reset"], s["reset"], s["why"])
         self.assertIsNone(menu_of(None))
         self.assertEqual(menu_of(self.menu_text()), {"id": "rate-limit", "cli": "Codex", "what": "its rate-limit menu"})
 
@@ -4374,6 +4376,25 @@ class AgentOnItsMenu(unittest.TestCase):
         with mock.patch.object(news, "screen_raw", lambda address, there=None: raw):
             self.assertEqual(news.typing("t2", k), "asking")
         prompt = "\x1b[2J\x1b[1;1H• Keeping the current model.\x1b[3;1H› \x1b[2mWrite tests\x1b[22m"
+        with mock.patch.object(news, "screen_raw", lambda address, there=None: prompt):
+            self.assertNotEqual(news.typing("t2", k), "asking")
+
+
+    def test_claude_codes_auto_mode_screen_is_its_own_menu(self):
+        """dmalis/shepherdr#925: a new space's Assistant (or a worker) stops on Claude Code's Auto mode opt-in: the person's
+        to answer in its terminal, so what's sent waits and nothing is typed (the shared screens, the service's twin)."""
+        from unittest import mock
+        from shepherdr_task import news
+        from shepherdr_task.agent_menu import menu_of
+        auto = [s for s in self.screens() if s["menu"] == "auto-mode"]
+        self.assertGreater(len(auto), 3)
+        for s in auto:
+            self.assertEqual(menu_of("\n".join(s["text"])), {"id": "auto-mode", "cli": "Claude Code", "what": "its Auto mode screen"}, s["why"])
+        k = {"state": "live", "status": {"app": "claude", "state": "idle"}, "labels": {}, "foreground": {"name": "claude"}}
+        raw = "\x1b[2J" + "".join(f"\x1b[{i + 1};1H{line}" for i, line in enumerate(auto[0]["text"]))
+        with mock.patch.object(news, "screen_raw", lambda address, there=None: raw):
+            self.assertEqual(news.typing("t2", k), "asking")
+        prompt = "\x1b[2J\x1b[1;1H● Auto mode is now your default.\x1b[3;1H❯ \x1b[2mWrite tests\x1b[22m"
         with mock.patch.object(news, "screen_raw", lambda address, there=None: prompt):
             self.assertNotEqual(news.typing("t2", k), "asking")
 
