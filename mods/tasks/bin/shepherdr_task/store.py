@@ -5,19 +5,36 @@ import json
 import os
 import re
 import shlex
+import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
+from enum import Enum
 
 from . import analytics, durable
-from .base import beside_store, Fail, git, hc_json, HOME, LEGACY, now, run, STORE
+from .base import beside_store, Fail, git, hc_json, HOME, LEGACY, now, plugin_opted_in, run, STORE
 from .agents import agent_running, live_agents, live_helpers
 from .sessions import session_of
 from .launch import retag_tabs
 from .layout import PY
 
 ARTIFACTS = beside_store("artifacts", "artifacts")
+
+
+class TaskState(str, Enum):
+    """A task's state, as its list keeps it (layer 5, from layer 2's closed sets): the words on disk, so a list reads
+    and saves the same. Compare through it, never the raw word."""
+    TODO = "todo"
+    SCHEDULED = "scheduled"
+    QUEUED = "queued"
+    RUNNING = "running"
+    READY = "ready"
+    DONE = "done"
+    FAILED = "failed"
+
+    def __str__(self):
+        return self.value
 
 
 # ---- where a folder's tasks live ------------------------------------------------------------
@@ -75,29 +92,79 @@ def project_id(folder, make=False):
     return new if git(folder, "config", "--local", "shepherdr.id", new)[0] else None
 
 
-def folder_store_path(folder, root, pid=None):
+# ---- a plain folder's id (rename-safe keys, layer 5) ------------------------------------------
+# The same for a folder outside git, recorded in its list as "folder_id", so a renamed or moved plain folder keeps its
+# list, its key and its tasks' numbers. On Linux it is an extended attribute of the folder (user.shepherdr.id: no file
+# in it, moved with it, gone with it); where Python can't set one (macOS), the file system's id for the folder, which
+# APFS never gives a deleted folder's to a new one. Turned down: the inode on Linux (ext4 hands a deleted folder's to
+# the next one made, which would take over its list) and a marker file in the folder (the developer's files are theirs).
+# A file system without user attributes keeps a plain folder by its path, as before.
+
+ID_ATTR = "user.shepherdr.id"
+
+
+def folder_id(folder, make=False):
+    """A plain folder's id (None: none, or none can be given); make: give it one when it has none."""
+    if not hasattr(os, "setxattr"):
+        try:
+            st = os.stat(folder)
+        except OSError:
+            return None
+        return f"i:{st.st_dev}:{st.st_ino}"
+    try:
+        return "x:" + os.getxattr(folder, ID_ATTR).decode("ascii", "replace")
+    except OSError:
+        pass
+    if not make:
+        return None
+    new = uuid.uuid4().hex
+    try:
+        os.setxattr(folder, ID_ATTR, new.encode("ascii"))
+    except OSError:
+        return None
+    return "x:" + new
+
+
+def identity(folder):
+    """(the list's field, its value) that names this folder's list wherever the folder goes: its repo's project_id, a
+    plain folder's folder_id; (None, None) when it has neither."""
+    if os.path.exists(os.path.join(folder, ".git")):
+        pid = project_id(folder)
+        return ("project_id", pid) if pid else (None, None)
+    fid = folder_id(folder)
+    return ("folder_id", fid) if fid else (None, None)
+
+
+def moved_here(d, ident):
+    """List d is this folder's own, moved with it: the same id, and its old folder gone."""
+    key, value = ident
+    return bool(value) and d.get(key) == value and not os.path.isdir(d["folder"])
+
+
+def folder_store_path(folder, root, ident=(None, None)):
     """The filename for a folder, disambiguated when two paths produce the same slug."""
     slug = slug_of(folder)
     p = os.path.join(root, slug + ".json")
     data = read_list(p)
     if isinstance(data, dict) and data.get("folder") not in (None, folder):
-        if not pid or data.get("project_id") != pid or os.path.isdir(data["folder"]):
+        if not (is_task_list(data) and moved_here(data, ident)):
             slug = f"{slug}-{hashlib.sha1(folder.encode()).hexdigest()[:6]}"
             p = os.path.join(root, slug + ".json")
     return slug, p
 
 
 def resolve_store(folder):
-    """Canonical task list and, when the repo moved, the older file it still lives in."""
-    pid = project_id(folder) if os.path.exists(os.path.join(folder, ".git")) else None
-    slug, path = folder_store_path(folder, STORE, pid)
+    """Canonical task list and, when the folder moved (a repo, or a plain folder with its id), the older file it still
+    lives in."""
+    ident = identity(folder)
+    slug, path = folder_store_path(folder, STORE, ident)
     data = read_list(path)
     if is_task_list(data) and data["folder"] == folder:
         return slug, path, None
-    if pid:
+    if ident[1]:
         for p in store_files():
             d = read_list(p)
-            if is_task_list(d) and d.get("project_id") == pid and (
+            if is_task_list(d) and d.get(ident[0]) == ident[1] and (
                     d["folder"] == folder or not os.path.isdir(d["folder"])):
                 return slug, path, p
     return slug, path, None
@@ -246,6 +313,47 @@ def prefixes_in_use(skip=None):
     return out
 
 
+# ---- keys: picked under one lock across lists (layer 5) ---------------------------------------
+# A list's prefix (HAT, SHOP2) is picked once, under the store's one keys lock, and kept in STORE/.keys.json
+# ({prefix: folder}) before anyone is told a key with it, so two lists opened at once never get the same one (#933's
+# review: each held only its own list's lock while it picked, and two first saves both got AO-1). A list keeps its
+# prefix for good, in its own file; .keys.json only keeps a prefix from being picked again for another folder before
+# that folder's list is saved. Turned down: holding the keys lock until the new list's first save (a lock held across a
+# whole command, and a second list's open inside it would wait on itself).
+
+def keys_path():
+    return os.path.join(STORE, ".keys.json")
+
+
+def pick_prefix(folder, path, claim=False, want=None):
+    """A prefix for the list at path (folder's): `want` when no other list has it, else the one kept for this folder,
+    else the folder's own (auto_prefix) or the first free one after it (SHOP2). claim: picked under the keys lock and
+    kept for this folder (.keys.json) before it returns; else only a look (a list that may never be saved)."""
+    def pick():
+        kept = read_list(keys_path())
+        kept = kept if isinstance(kept, dict) else {}
+        taken = set(prefixes_in_use(path)) | {p for p, f in kept.items() if f != folder}
+        mine = [p for p, f in kept.items() if f == folder and p not in taken]
+        if want and want not in taken:
+            got = want
+        elif mine:
+            got = mine[0]
+        else:
+            base, n = auto_prefix(os.path.basename(folder)), 1
+            while (base if n == 1 else f"{base}{n}") in taken:
+                n += 1
+            got = base if n == 1 else f"{base}{n}"
+        return got, kept
+    if not claim:
+        return pick()[0]
+    with durable.Lock(lock_path(keys_path())):
+        got, kept = pick()
+        if kept.get(got) != folder:
+            kept[got] = folder
+            durable.write_json(keys_path(), kept, sync=True, separators=(",", ":"))
+    return got
+
+
 def parse_ref(ref):
     """"HAT-1", "hat-1", "#1", "1" or a label key "<slug>#1" -> (prefix or None, number); else Fail (a title: find())."""
     r = str(ref).strip()
@@ -291,6 +399,113 @@ class Busy(Fail):
 # dmalis/shepherdr#599: a save's failure is only about the task list
 OUTSIDE = ("Anything this command already did outside the list (git, GitHub, an agent) still stands. Look at the "
            "task (shepherdr-task show) before running it again.")
+
+
+# ---- the archive: archived Done tasks out of the live list (layer 5; #821, redone narrowly) ------------------------
+# Behind the layer's switch (Settings › Plugins › Task archive, off until switched on: everywhere.plugins_on), a save
+# sets aside each archived Done task nothing here reads in the list any more: archived at least SET_ASIDE_AFTER ago (the
+# news pass, which reads an archived task's closed ask or untold notice in its list, has long told it), and no open
+# task in the list waits after it. Its whole record goes to the list's archive, a JSON Lines file beside it named in the
+# list ("archive"), and only then leaves the list:
+# - The record is appended and confirmed on disk (durable.append: synced, and its size checked, so a zero-byte copy is
+#   never a save) before the list is saved without it. A failed append keeps it in the list; a list save that fails
+#   after it leaves it in both, read once.
+# - The live list wins: a record the list holds again (brought back by a change, or unarchived) is the one read, and its
+#   archive line is only an old copy. A change to a set-aside task brings it back into the list (Store.find), where it
+#   is saved; still set aside, it goes out again as a new line, read last.
+# - Readers read both: task_store's tasks(archived=True) and find(), Store.find(), Store.archived_tasks(),
+#   queues.ext_state, feedback_tie, and the service's reader (core/tasklists.js), which puts each list back together.
+# - Off again, nothing new is set aside and every reader still reads the archive. fold_archive() is the down step: the
+#   archive back in the list, for the install tag before this one, whose reader knows no archive.
+# Turned down: #826's light rows (every reader's done task changed shape) and one file per task (a folder of files
+# that can each be lost or left behind). The file lives in STORE under its own name, so a moved list keeps it.
+
+ARCHIVE_SWITCH = "task-archive"
+SET_ASIDE_AFTER = 24 * 3600 * 1000
+LIST_BOUND = 4 * 1024 * 1024    # past this, a save says so: half herdr-core's 8 MiB exec cut (#820)
+_ARCHIVE_NAME = re.compile(r"\.archive-[0-9a-f]{12}\.jsonl")
+
+
+def archive_on():
+    return plugin_opted_in(ARCHIVE_SWITCH)
+
+
+def archive_file(path, d):
+    """The archive of list d (at path), or None when it has none."""
+    name = d.get("archive") if isinstance(d, dict) else None
+    return os.path.join(os.path.dirname(path), name) if isinstance(name, str) and _ARCHIVE_NAME.fullmatch(name) else None
+
+
+def read_archive(path, d):
+    """{id: task} kept in list d's archive, each id's last line; a line that can't be read (a torn last one) is left
+    out. {} when it has none; Fail when it names one that can't be read (never read as empty)."""
+    f, out = archive_file(path, d), {}
+    if not f:
+        return out
+    try:
+        with open(f, "rb") as fh:
+            for line in fh:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                t = r.get("task") if isinstance(r, dict) else None
+                if isinstance(t, dict) and type(t.get("id")) is int:
+                    out[t["id"]] = t
+    except OSError as e:
+        raise Fail(f"Can't read the archive of the task list for {d.get('folder')} ({f}: {e.strerror or e}). "
+                   "Nothing was changed. Fix it first.")
+    return out
+
+
+def set_aside_tasks(path, d):
+    """The tasks of list d (at path) that are set aside in its archive, but those its live list holds again."""
+    live = {t.get("id") for t in d.get("tasks") or [] if isinstance(t, dict)}
+    return [t for n, t in read_archive(path, d).items() if n not in live]
+
+
+def fold_archive(path):
+    """The down step: the archive of the list at path put back in the list, under its lock, saved and confirmed whole,
+    then the archive file removed -> how many tasks came back. The list is then what the install tag before the archive
+    reads. Cut short, nothing is lost: the list as it was, its archive still named in it, and it can run again."""
+    with durable.Lock(lock_path(path)):
+        d = read_list(path)
+        if not is_task_list(d) or "archive" not in d:
+            return 0
+        f = archive_file(path, d)
+        back = set_aside_tasks(path, d) if f else []
+        d["tasks"].extend(back)
+        d.pop("archive")
+        rev = d.get("revision")
+        d["revision"], d["operation_id"] = (rev if type(rev) is int and rev > 0 else 0) + 1, uuid.uuid4().hex
+        try:
+            durable.replace(path, json.dumps(d, separators=(",", ":")) + "\n", sync_top(path))
+        except durable.Failed as e:
+            why = e.err.strerror or str(e.err)
+            if e.replaced:
+                raise durable.NotConfirmed(f"Save not confirmed: the task list {path} took its archive back but couldn't "
+                                           f"be confirmed on disk ({why}). Its archive file is kept.", d["revision"],
+                                           d["operation_id"])
+            raise durable.NotSaved(f"Not saved: the task list {path} couldn't take its archive back ({why}). The list "
+                                   "and its archive are as they were.")
+        if f:
+            try:
+                os.remove(f)
+            except FileNotFoundError:
+                pass
+            durable.sync_dir(os.path.dirname(path))
+    return len(back)
+
+
+def sync_top(path):
+    """Where the folders that lead to a list stop being confirmed: the person's home folder (there long before
+    shepherdr-task) when the list is inside it; else None, the root of its file system (a store set elsewhere:
+    SHEPHERDR_HOME, SHEPHERDR_TASK_STORE). SHEPHERDR_TASK_SYNC_TOP names another such folder: the tests' own run folder
+    (test/home_guard.py), whose guard refuses opening the shared temp folder above it."""
+    for top in (HOME, os.environ.get("SHEPHERDR_TASK_SYNC_TOP")):
+        if top and path.startswith(os.path.abspath(top) + os.sep):
+            return top
+    return None
 
 
 def progress_dir(path):
@@ -366,22 +581,26 @@ class Store:
         d.setdefault("next", 1)
         d.setdefault("tasks", [])
         self.before = analytics.snapshot(d["tasks"]) if self.write else None
-        self.new_prefix = False
+        self.new_prefix = self.unclaimed = False
         if self.write and self.loc["kind"] == "repo" and not d.get("project_id"):
             pid = project_id(self.loc["folder"], make=True)
             if pid:
                 d["project_id"] = pid
                 self.dirty = self.dirty or os.path.exists(self.path)
+        if self.write and self.loc["kind"] == "folder":
+            fid = folder_id(self.loc["folder"], make=True)   # rename-safe: the list follows the folder (folder_id())
+            if fid and d.get("folder_id") != fid:
+                d["folder_id"] = fid
+                self.dirty = self.dirty or os.path.exists(self.path)
         if self.write:
-            self.migrate()
             if not d.get("prefix"):
-                # Its id prefix, unique on this machine; lists made before prefixes get one too.
-                taken, base = prefixes_in_use(self.path), auto_prefix(os.path.basename(self.loc["folder"]))
-                n = 1
-                while (base if n == 1 else f"{base}{n}") in taken:
-                    n += 1
-                d["prefix"] = base if n == 1 else f"{base}{n}"
-                self.dirty = self.new_prefix = bool(d["tasks"]) or os.path.exists(self.path)
+                # Its id prefix, unique on this machine; lists made before prefixes get one too. A list that is saved
+                # now claims it under the keys lock; a new one only once it gets its first task (claim()).
+                kept = bool(d["tasks"]) or os.path.exists(self.path)
+                d["prefix"] = pick_prefix(self.loc["folder"], self.path, claim=kept)
+                self.dirty = self.new_prefix = kept
+                self.unclaimed = not kept
+            self.migrate()
         self.read_as = self.text() if self.write else None
         if self.write:
             durable.hold()
@@ -416,15 +635,15 @@ class Store:
         folder = d.get("folder") if isinstance(d, dict) else None
         if not isinstance(folder, str):
             return True
-        pid = project_id(self.loc["folder"]) if os.path.exists(os.path.join(self.loc["folder"], ".git")) else None
+        ident = identity(self.loc["folder"])
         if folder == self.loc["folder"]:
-            why = other_repo_words(self.path, d, pid)
+            why = other_repo_words(self.path, d, ident[1] if ident[0] == "project_id" else None)
             if why:
                 self.let_go()
                 raise OtherRepo(why)
             return True
-        # the same repo, its old folder gone: its own list, moved with it (folder_store_path())
-        return bool(pid) and d.get("project_id") == pid and not os.path.isdir(folder)
+        # the same repo or plain folder, its old folder gone: its own list, moved with it (folder_store_path())
+        return moved_here(d, ident)
 
     def move(self, source):
         """Move under both locks. A reader can still use the old file until the move completes."""
@@ -542,7 +761,7 @@ class Store:
             said, shown = (p.get("set") or 0) if isinstance(p, dict) else 0, ((t or {}).get("progress") or {}).get("set") or 0
             # a leftover the same as its task shows was saved before its holder went: its task's line may have moved on
             # since (paused_at, the time left), so it is only let go
-            if isinstance(p, dict) and t.get("state") in ("running", "ready") and (said > shown or said == shown and not left):
+            if isinstance(p, dict) and t.get("state") in (TaskState.RUNNING, TaskState.READY) and (said > shown or said == shown and not left):
                 t["progress"] = p
                 changed = True
         return changed
@@ -560,11 +779,14 @@ class Store:
             self.dirty = True
         from .landing import keep_cards   # dmalis/shepherdr#882: each Ready card's approval record, as the app reads it
         keep_cards(self.data.get("tasks"))
+        if self.lock and archive_on():
+            self.set_aside()
         text = self.text()
         wrote = self.dirty or text != self.read_as
         receipt = None
         if wrote:
             receipt = self.commit()
+            self.bound(text)
         elif self.lock and (self.taken or not self.best_effort):
             # dmalis/shepherdr#599: nothing to write, so the list as it is (maybe a save whose holder was gone before it
             # was confirmed) is what this command and its kept lines count on: confirmed on disk first
@@ -588,6 +810,7 @@ class Store:
 
     def commit(self):
         """dmalis/shepherdr#599: the list written and confirmed on disk, with the next revision and a new operation id."""
+        self.claim()
         d = self.data
         before = {k: d[k] for k in ("revision", "operation_id") if k in d}
         rev = d.get("revision")
@@ -634,14 +857,61 @@ class Store:
             raise self.failed
 
     def top(self):
-        """Where the folders that lead to the list stop being confirmed: the person's home folder (there long before
-        shepherdr-task) when the list is inside it; else None, the root of its file system (a store set elsewhere:
-        SHEPHERDR_HOME, SHEPHERDR_TASK_STORE). SHEPHERDR_TASK_SYNC_TOP names another such folder: the tests' own run folder
-        (test/home_guard.py), whose guard refuses opening the shared temp folder above it."""
-        for top in (HOME, os.environ.get("SHEPHERDR_TASK_SYNC_TOP")):
-            if top and self.path.startswith(os.path.abspath(top) + os.sep):
-                return top
-        return None
+        return sync_top(self.path)
+
+    # ---- the archive (above): set aside, found and listed --------------------------------------------------------
+
+    def set_aside(self):
+        """Each archived Done task nothing here still reads in the list, out to its archive (the archive's rule above);
+        one whose write to the archive fails stays, said on stderr."""
+        tasks, t0 = self.data["tasks"], now()
+        waited = {i for o in tasks if isinstance(o, dict) and o.get("state") != TaskState.DONE for i in o.get("after") or []}
+        out = [t for t in tasks if isinstance(t, dict) and type(t.get("id")) is int and t.get("state") == TaskState.DONE
+               and type(t.get("archived")) in (int, float) and t0 - t["archived"] >= SET_ASIDE_AFTER and t["id"] not in waited]
+        if not out:
+            return
+        named = "archive" in self.data
+        self.data.setdefault("archive", f".archive-{uuid.uuid4().hex[:12]}.jsonl")
+        f = archive_file(self.path, self.data)
+        try:
+            kept = read_archive(self.path, self.data) if os.path.exists(f) else {}
+        except Fail:
+            return   # never written over: its readers say why
+        lines = "".join(json.dumps({"task": t}, separators=(",", ":")) + "\n" for t in out if kept.get(t["id"]) != t)
+        try:
+            if lines:
+                durable.append(f, lines, self.top())
+        except OSError as e:
+            if not named and not os.path.exists(f):
+                self.data.pop("archive")
+            print(f"Kept in the task list for {self.loc['name']}: {len(out)} archived task(s) couldn't be written to its "
+                  f"archive ({e.strerror or e}).", file=sys.stderr)
+            return
+        gone = {id(t) for t in out}
+        tasks[:] = [t for t in tasks if id(t) not in gone]
+
+    def bring_back(self, n):
+        """Task n, set aside in the archive, back in this list (where a change to it is saved) -> it; None when it
+        isn't there."""
+        t = {x["id"]: x for x in set_aside_tasks(self.path, self.data)}.get(n) if self.data.get("archive") else None
+        if t is not None:
+            self.data["tasks"].append(t)
+        return t
+
+    def archived_tasks(self):
+        """Every archived task of this list: in it, and set aside in its archive."""
+        return [t for t in self.data["tasks"] if isinstance(t, dict) and t.get("archived")] + (
+            set_aside_tasks(self.path, self.data) if self.data.get("archive") else [])
+
+    def archived_count(self):
+        return len(self.archived_tasks())
+
+    def bound(self, text):
+        """The size bound: a list past LIST_BOUND says so (saved all the same: never refused)."""
+        if len(text) > LIST_BOUND:
+            print(f"The task list for {self.loc['name']} is {len(text) / 1048576:.1f} MB, past its "
+                  f"{LIST_BOUND / 1048576:g} MB bound: Settings › Plugins › Task archive sets its archived Done tasks "
+                  "aside.", file=sys.stderr)
 
     @contextmanager
     def released(self):
@@ -700,6 +970,16 @@ class Store:
                         old.update(t)
                         t = old
                     tasks.append(t)
+                # one the caller holds that the save before the release set aside: back in the list, so the caller's
+                # `t` is still the list's and what it changes next is saved
+                have = {t.get("id") for t in tasks if isinstance(t, dict)}
+                if fresh.get("archive") and any(i not in have for i in mine):
+                    aside = {t["id"]: t for t in set_aside_tasks(self.path, fresh)}
+                    for i, old in mine.items():
+                        if i not in have and i in aside:
+                            old.clear()
+                            old.update(aside[i])
+                            tasks.append(old)
                 fresh["tasks"] = tasks
                 self.data.clear()
                 self.data.update(fresh)
@@ -754,7 +1034,15 @@ class Store:
             for t in self.data["tasks"]:
                 if t["id"] == n:
                     return t
+            t = self.bring_back(n)   # set aside in the archive: back in the list, where a change to it is saved
+            if t is not None:
+                return t
         hits = by_title(self.data["tasks"], ref)
+        if not hits and self.data.get("archive"):
+            aside = by_title(set_aside_tasks(self.path, self.data), ref)
+            if len(aside) == 1:
+                return self.bring_back(aside[0]["id"])
+            hits = aside
         if len(hits) == 1:
             return hits[0]
         if hits:
@@ -764,11 +1052,18 @@ class Store:
                                   for t in hits[:12]) + (f"\n  … and {len(hits) - 12} more" if len(hits) > 12 else ""))
         raise Fail(f"No task {quoted(ref)} in {self.loc['folder']}.")
 
+    def claim(self):
+        """A new list's prefix kept under the keys lock (pick_prefix()) before any key with it is said or saved."""
+        if self.unclaimed:
+            self.data["prefix"] = pick_prefix(self.loc["folder"], self.path, claim=True, want=self.data.get("prefix"))
+            self.unclaimed = False
+
     def new(self, title, prompt="", mode="here"):
+        self.claim()
         d = self.data
         if d["next"] == 1 and not d["tasks"] and d.get("kind") == "repo":
             d["next"] = peer_next(d["folder"], d.get("project_id"))
-        t = {"id": d["next"], "title": title, "prompt": prompt, "mode": mode, "state": "todo",
+        t = {"id": d["next"], "title": title, "prompt": prompt, "mode": mode, "state": TaskState.TODO.value,
              "created": now(), "agents": []}
         d["next"] += 1
         d["tasks"].append(t)

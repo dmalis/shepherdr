@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from .base import beside_store, ENTRY, Fail, guard, HOME, now
-from .store import parse_ref, prefixes_in_use, quoted, read_list, store_path
+from .store import parse_ref, prefixes_in_use, quoted, read_list, set_aside_tasks, store_path
 from . import durable, queue_stall  # dmalis/shepherdr#706
 
 
@@ -74,10 +74,13 @@ def ext_state(x):
         folder = prefixes_in_use().get(x["prefix"])
         if not folder:
             return None
-        d = read_list(store_path(folder)[1])
+        path = store_path(folder)[1]
+        d = read_list(path)
         if d is None:
             raise Fail(f"Couldn't read {ref}'s list.")
         t = next((t for t in d.get("tasks") or [] if t.get("id") == x["id"]), None)
+        if t is None and d.get("archive"):   # set aside in its list's archive (store.py, "the archive"): still there
+            t = next((t for t in set_aside_tasks(path, d) if t["id"] == x["id"]), None)
         from .start_after import follow  # dmalis/shepherdr#54: moved to another folder, it is still there
         if not t and follow(x, d):
             return ext_state(x)

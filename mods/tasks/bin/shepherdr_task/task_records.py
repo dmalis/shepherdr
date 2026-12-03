@@ -55,9 +55,11 @@ def cmd_list(args):
                 print(e, file=sys.stderr)
                 continue
             out = []
-            archived = sum(1 for t in s.data["tasks"] if t.get("archived"))
-            for t in s.data["tasks"]:
-                if bool(t.get("archived")) != args.archived:
+            # the archived ones: in the list, and set aside in its archive (store.py, "the archive")
+            kept = s.archived_tasks()
+            archived = len(kept)
+            for t in kept if args.archived else s.data["tasks"]:
+                if t.get("archived") and not args.archived:
                     continue
                 # dmalis/shepherdr#560: its reviewers too (task_agents), as news reads it
                 mine, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])

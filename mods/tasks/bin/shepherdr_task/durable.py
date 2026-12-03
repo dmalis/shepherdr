@@ -118,6 +118,32 @@ def write_json(path, data, sync=False, private=False, **dump):
     write(path, json.dumps(data, **dump), sync=sync, private=private)
 
 
+def _write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def append(path, text, top=None):
+    """`text` added at the end of `path` (a JSON Lines file: the task archive), synced with the folders that lead to it,
+    then confirmed by its size: a write that left fewer bytes than it was given (a zero-byte copy) is never taken for a
+    save. A file whose last line was cut short (a crash mid-write) gets a line break first, so the torn line stays one
+    line, read as not there. Raises OSError; what was there before stays as it was either way."""
+    data = text.encode("utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        start = os.fstat(fd).st_size
+        if start and os.pread(fd, 1, start - 1) != b"\n":
+            data = b"\n" + data
+        step("append", path)
+        _write_all(fd, data)
+        os.fsync(fd)
+        if os.fstat(fd).st_size != start + len(data):
+            raise OSError(5, f"the archive {path} didn't take the whole write")
+    finally:
+        os.close(fd)
+    dirs(os.path.dirname(path), top)
+
+
 def move(src, dst):
     """`src` renamed over `dst` in one step (a file set aside, a rotation, a staged copy put in place)."""
     os.replace(src, dst)

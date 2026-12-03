@@ -3,9 +3,13 @@ same table over both adapters (the JSON files on a scratch store, and test/memor
 only the files can show: a read that needs nothing writable, two writers that can't interleave, the one lock and the
 one write (durable.Lock, durable.write)."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import contextlib
+import copy
+import io
 import json
 import multiprocessing
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -98,11 +102,35 @@ class Table:
         self.assertEqual(task_store.archive("SHOP-3", self.storage)["archived"], first, "archived once, its time kept")
 
 
+    def test_a_task_in_the_archive_file_is_listed_found_and_changed_back_in_its_list(self):
+        """A record set aside out of the live list (the archive part) reads as before, and a change to it puts it back:
+        the live list wins."""
+        self.set_aside("SHOP", {"id": 7, "title": "Long done", "state": "done", "archived": 1, "merged": True})
+        self.assertNotIn("SHOP-7", [t["ref"] for t in task_store.tasks(storage=self.storage)])
+        self.assertIn("SHOP-7", [t["ref"] for t in task_store.tasks(self.shop, storage=self.storage, archived=True)])
+        self.assertEqual(task_store.find("SHOP-7", self.storage)["title"], "Long done")
+        got = task_store.change("SHOP-7", lambda t: t.update(title="Renamed"), self.storage)
+        self.assertEqual(got["title"], "Renamed")
+        self.assertEqual(task_store.find("SHOP-7", self.storage)["title"], "Renamed")
+        self.assertEqual([t["ref"] for t in task_store.tasks(self.shop, storage=self.storage, archived=True)].count("SHOP-7"), 1)
+
+    def test_a_list_from_before_prefixes_reads_by_its_folders_own_key(self):
+        self.drop_prefix("BLOG")
+        refs = [t["ref"] for t in task_store.tasks(self.blog, storage=self.storage)]
+        self.assertEqual(refs, [store.auto_prefix(os.path.basename(self.blog)) + "-1"])
+
+
 class InMemory(Table, unittest.TestCase):
     def setUp(self):
         self.shop, self.blog = "/w/shop", "/w/blog"
         self.storage = MemoryLists([{"folder": self.shop, "prefix": "SHOP", "tasks": SHOP},
                                     {"folder": self.blog, "prefix": "BLOG", "tasks": BLOG}])
+
+    def set_aside(self, prefix, record):
+        self.storage.out.setdefault(prefix, {})[record["id"]] = copy.deepcopy(record)
+
+    def drop_prefix(self, prefix):
+        self.storage.data[prefix].pop("prefix")
 
     def held(self, prefix):
         test = self
@@ -144,6 +172,20 @@ class Files(Table, unittest.TestCase):
 
     def path(self, prefix):
         return next(p for p in store.store_files() if store.read_list(p).get("prefix") == prefix)
+
+    def set_aside(self, prefix, record):
+        with archive_on(self.root):
+            folder = self.shop if prefix == "SHOP" else self.blog
+            with store.Store(store.locate(folder)) as s:
+                s.data["tasks"].append(dict(record, archived=1))
+                s.data["next"] = max(s.data["next"], record["id"] + 1)
+        self.assertNotIn(record["id"], [t["id"] for t in store.read_list(self.path(prefix))["tasks"]], "set aside")
+
+    def drop_prefix(self, prefix):
+        p = self.path(prefix)
+        d = store.read_list(p)
+        d.pop("prefix")
+        store.write_list(p, d)
 
     def held(self, prefix):
         return durable.Lock(store.lock_path(self.path(prefix)))   # another writer's own open of the lock
@@ -221,6 +263,277 @@ def _bump(tasks_dir, ref, times):
 def read(p):
     with open(p) as f:
         return json.load(f)
+
+
+@contextlib.contextmanager
+def archive_on(root, on=True):
+    """The layer's switch (Settings › Plugins, Task archive: everywhere.plugins_on), on or off, for what runs inside."""
+    path = os.path.join(root, "settings-on.json" if on else "settings-off.json")
+    with open(path, "w") as f:
+        json.dump({"everywhere": {"plugins_on": ["task-archive"] if on else []}}, f)
+    with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}):
+        yield
+
+
+def done(n, at=1, **more):
+    """A done task, archived at `at` (ms; 1: long ago), with a long brief as real runs have."""
+    return {"id": n, "title": f"Run {n}", "state": "done", "done_at": at, "archived": at, "merged": True,
+            "prompt": "x" * 2000, **more}
+
+
+class Scratch(unittest.TestCase):
+    """A scratch store (store.STORE patched) and folders under one root."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.tasks_dir = os.path.join(self.root, "tasks")
+        p = mock.patch.object(store, "STORE", self.tasks_dir)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def path(self, folder):
+        return next(p for p in store.store_files() if store.read_list(p)["folder"] == os.path.realpath(folder))
+
+    def live_ids(self, folder):
+        return [t["id"] for t in store.read_list(self.path(folder))["tasks"]]
+
+    def save(self, folder, fn=None):
+        with store.Store(store.locate(folder)) as s:
+            if fn:
+                fn(s)
+        return s
+
+
+class Archive(Scratch):
+    """Archived Done tasks leave the live list for its archive file (JSON Lines, beside it) behind the layer's switch,
+    and every reader still finds each (#821, redone narrowly; #826's review's failure cases)."""
+
+    def test_with_the_switch_off_set_aside_tasks_stay_in_the_live_list(self):
+        """The old behaviour, pinned: off (the default), an archived Done task keeps its whole record in the list."""
+        shop = seed(self.root, "shop", [done(n) for n in range(1, 6)])
+        with archive_on(self.root, on=False):
+            self.save(shop, lambda s: s.data["tasks"][0].update(title="touched"))
+        self.assertEqual(self.live_ids(shop), [1, 2, 3, 4, 5])
+        self.assertFalse([n for n in os.listdir(self.tasks_dir) if n.endswith(".jsonl")], "no archive file")
+
+    def test_hundreds_of_done_tasks_end_small_and_every_reader_finds_each(self):
+        from shepherdr_task import feedback_tie, queues
+        shop = seed(self.root, "shop", [done(n) for n in range(1, 301)] +
+                    [{"id": n, "title": f"Open {n}", "state": "todo"} for n in range(301, 321)])
+        before = os.path.getsize(self.path(shop))
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        after = os.path.getsize(self.path(shop))
+        self.assertLess(after, before / 20, f"the live list ends small: {before} -> {after} bytes")
+        self.assertEqual(self.live_ids(shop), list(range(301, 321)))
+        for n in (1, 150, 300):
+            self.assertEqual(task_store.find(f"SHOP-{n}")["title"], f"Run {n}")
+            with store.Store(store.locate(shop), write=False) as s:
+                self.assertEqual(s.find(f"SHOP-{n}")["title"], f"Run {n}")
+            self.assertEqual(queues.ext_state({"prefix": "SHOP", "id": n}), "done")
+        with store.Store(store.locate(shop), write=False) as s:
+            self.assertEqual(sorted(t["id"] for t in s.archived_tasks()), list(range(1, 301)))
+            self.assertEqual(s.archived_count(), 300)
+        self.assertEqual(len(task_store.tasks(shop, archived=True)), 320)
+        self.assertEqual(len(task_store.tasks(shop)), 20)
+        here = feedback_tie.tasks_here()
+        self.assertTrue(all(here[f"SHOP-{n}"]["archived"] for n in range(1, 301)))
+        self.assertEqual(here["SHOP-7"]["state"], "done")
+
+    def test_a_task_something_still_waits_on_stays_in_the_list(self):
+        """A queued task after a Done one still reads it in its list (queues.blockers: not there would mean removed)."""
+        shop = seed(self.root, "shop", [done(1, merged=False), done(2), {"id": 3, "title": "Then", "state": "queued", "after": [1]}])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1, 3])
+
+    def test_a_task_archived_lately_stays_until_its_news_is_told(self):
+        """The news pass reads an archived task in its list (a closed ask, an untold notice) for a while after."""
+        recent = time.time() * 1000
+        shop = seed(self.root, "shop", [done(1, at=recent), done(2)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1])
+
+    def test_a_failed_archive_write_keeps_the_task_in_the_list(self):
+        shop = seed(self.root, "shop", [done(1), done(2)])
+
+        def step(name, path):
+            if name == "append":
+                raise OSError(28, "No space left on device")
+        with archive_on(self.root), mock.patch.object(durable, "step", step):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1, 2], "nothing left the list")
+        self.assertEqual(len(task_store.tasks(shop, archived=True)), 2)
+
+    def test_a_zero_byte_write_is_never_taken_for_a_save(self):
+        shop = seed(self.root, "shop", [done(1)])
+        with archive_on(self.root), mock.patch.object(durable, "_write_all", lambda fd, data: None):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1])
+        self.assertEqual(task_store.find("SHOP-1")["title"], "Run 1")
+
+    def test_a_list_save_that_fails_after_the_archive_write_loses_nothing(self):
+        shop = seed(self.root, "shop", [done(1), {"id": 2, "title": "Open", "state": "todo"}])
+
+        def step(name, path):
+            if name == "replace":
+                raise OSError(5, "Input/output error")
+        with archive_on(self.root), mock.patch.object(durable, "step", step):
+            with self.assertRaises(durable.NotSaved):
+                self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1, 2], "the list as it was")
+        self.assertEqual([t["ref"] for t in task_store.tasks(shop, archived=True)], ["SHOP-1", "SHOP-2"], "once each")
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=2))
+        self.assertEqual(self.live_ids(shop), [2])
+        self.assertEqual(task_store.find("SHOP-1")["title"], "Run 1")
+
+    def test_a_torn_last_line_is_left_out_and_the_next_write_starts_clean(self):
+        shop = seed(self.root, "shop", [done(1), done(2, archived=None)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+            arch = os.path.join(self.tasks_dir, store.read_list(self.path(shop))["archive"])
+            with open(arch, "a") as f:
+                f.write('{"id": 9, "task": {"id": 9, "tit')   # a crash mid-line
+            self.save(shop, lambda s: s.find("SHOP-2").update(archived=1))
+        with store.Store(store.locate(shop), write=False) as s:
+            self.assertEqual(sorted(t["id"] for t in s.archived_tasks()), [1, 2])
+        self.assertEqual(task_store.find("SHOP-2")["title"], "Run 2")
+
+    def test_a_change_to_a_task_set_aside_is_kept_and_unarchive_brings_it_back(self):
+        from shepherdr_task.archive import unarchive
+        shop = seed(self.root, "shop", [done(1), done(2)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+            self.assertEqual(self.live_ids(shop), [])
+            self.save(shop, lambda s: s.find("SHOP-1").update(title="Renamed"))
+            self.assertEqual(task_store.find("SHOP-1")["title"], "Renamed")
+            self.assertEqual(self.live_ids(shop), [], "still set aside, its change kept")
+            self.save(shop, lambda s: unarchive(s, s.find("SHOP-2")))
+        self.assertEqual(self.live_ids(shop), [2])
+        self.assertEqual([t["ref"] for t in task_store.tasks(shop)], ["SHOP-2"])
+        self.assertEqual([t["ref"] for t in task_store.tasks(shop, archived=True)].count("SHOP-2"), 1)
+
+    def test_the_down_step_folds_the_archive_back_for_the_previous_reader(self):
+        shop = seed(self.root, "shop", [done(n) for n in range(1, 51)] + [{"id": 51, "title": "Open", "state": "todo"}])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [51])
+        self.assertEqual(store.fold_archive(self.path(shop)), 50)
+        d = read(self.path(shop))   # what the previous install tag reads: the list file alone
+        self.assertEqual(sorted(t["id"] for t in d["tasks"]), list(range(1, 52)))
+        self.assertNotIn("archive", d)
+        self.assertFalse([n for n in os.listdir(self.tasks_dir) if n.endswith(".jsonl")], "its archive file gone")
+        self.assertEqual(store.fold_archive(self.path(shop)), 0, "again: nothing left to fold")
+
+    def test_a_down_step_cut_short_loses_nothing(self):
+        shop = seed(self.root, "shop", [done(1), done(2)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+
+        def step(name, path):
+            if name == "replace":
+                raise OSError(5, "Input/output error")
+        with mock.patch.object(durable, "step", step), self.assertRaises(durable.NotSaved):
+            store.fold_archive(self.path(shop))
+        self.assertEqual(sorted(t["ref"] for t in task_store.tasks(shop, archived=True)), ["SHOP-1", "SHOP-2"])
+        self.assertEqual(store.fold_archive(self.path(shop)), 2)
+
+    def test_a_moved_folder_keeps_its_archive(self):
+        shop = seed(self.root, "shop", [done(1)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        moved = os.path.join(self.root, "shop-renamed")
+        os.rename(shop, moved)
+        self.save(moved)
+        self.assertEqual(task_store.find("SHOP-1")["folder"], moved)
+        self.assertEqual(task_store.find("SHOP-1")["title"], "Run 1")
+
+
+class Keys(Scratch):
+    """A task's key (its list's prefix and number) is the store's: two lists never get one key, and a renamed or moved
+    folder keeps its list, its key and its ids (rename-safe keys; ids kept on a re-add, from layer 2)."""
+
+    def test_two_new_lists_opened_at_once_never_get_one_key(self):
+        """#933's follow-up: each held only its own list's lock while it picked one (AO-1 twice)."""
+        a, b = os.path.join(self.root, "alphaone"), os.path.join(self.root, "alphatwo")
+        os.makedirs(a)
+        os.makedirs(b)
+        with store.Store(store.locate(a)) as sa:
+            first = sa.ref(sa.new("A's task"))
+            with store.Store(store.locate(b)) as sb:
+                second = sb.ref(sb.new("B's task"))
+        self.assertNotEqual(first.split("-")[0], second.split("-")[0])
+        self.assertEqual(sorted(t["ref"] for t in task_store.tasks()), sorted([first, second]))
+        with store.Store(store.locate(a)) as sa:
+            self.assertEqual(sa.ref(sa.new("again")).split("-")[0], first.split("-")[0], "its own key kept")
+
+    def test_a_renamed_plain_folder_keeps_its_tasks_and_keys(self):
+        shop = seed(self.root, "shop", SHOP)
+        renamed = os.path.join(self.root, "store-front")
+        os.rename(shop, renamed)
+        with store.Store(store.locate(renamed)) as s:
+            self.assertEqual([s.ref(t) for t in s.data["tasks"]], ["SHOP-1", "SHOP-2", "SHOP-3"])
+            added = s.ref(s.new("After the rename"))
+        self.assertEqual(added, "SHOP-4")
+        self.assertEqual([t["ref"] for t in task_store.tasks(renamed, archived=True)], ["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4"])
+        self.assertEqual(len(store.store_files()), 1, "one list, moved: never a second, empty one")
+
+    def test_a_folder_moved_away_and_back_keeps_its_ids(self):
+        shop = seed(self.root, "shop", SHOP)
+        away = os.path.join(self.root, "elsewhere", "shop")
+        os.makedirs(os.path.dirname(away))
+        os.rename(shop, away)
+        self.save(away)
+        os.rename(away, shop)
+        self.save(shop)
+        self.assertEqual([t["ref"] for t in task_store.tasks(shop, archived=True)], ["SHOP-1", "SHOP-2", "SHOP-3"])
+        self.assertEqual(len(store.store_files()), 1)
+
+    def test_a_new_folder_where_one_was_deleted_never_takes_its_list(self):
+        shop = seed(self.root, "shop", SHOP)
+        shutil.rmtree(shop)
+        fresh = os.path.join(self.root, "fresh")
+        os.makedirs(fresh)   # may take the deleted folder's inode
+        with store.Store(store.locate(fresh)) as s:
+            self.assertEqual(s.data["tasks"], [])
+            s.new("Its own")
+        self.assertEqual(len(store.store_files()), 2)
+
+
+class States(unittest.TestCase):
+    """A task's state as the store's enum (from layer 2): its values are the words on disk, so a saved list reads the
+    same, and the store's own files compare through it."""
+
+    def test_the_states_are_the_words_on_disk(self):
+        self.assertEqual({s.value for s in store.TaskState},
+                         {"todo", "scheduled", "queued", "running", "ready", "done", "failed"})
+        self.assertEqual(json.dumps({"state": store.TaskState.DONE}), '{"state": "done"}')
+        self.assertTrue({"state": "done"}["state"] == store.TaskState.DONE)
+
+
+class SizeBound(Scratch):
+    """#820's 8 MiB case and the size bound: a 200-task, 8 MiB list still reads fast, and a list past the bound says
+    so where the developer sees it."""
+
+    def test_a_200_task_8_mib_list_reads_fast(self):
+        big = [dict(done(n, archived=None), prompt="y" * (42 * 1024)) for n in range(1, 201)]
+        shop = seed(self.root, "shop", big)
+        self.assertGreater(os.path.getsize(self.path(shop)), 8 * 1024 * 1024)
+        t0 = time.perf_counter()
+        self.assertEqual(len(task_store.tasks(shop)), 200)
+        self.assertIsNotNone(task_store.find("SHOP-200"))
+        self.assertLess(time.perf_counter() - t0, 2.0)
+
+    def test_a_list_past_its_bound_says_so(self):
+        shop = seed(self.root, "shop", [{"id": 1, "title": "Small", "state": "todo"}])
+        err = io.StringIO()
+        with mock.patch.object(store, "LIST_BOUND", 1000), mock.patch("sys.stderr", err):
+            self.save(shop, lambda s: s.data["tasks"][0].update(prompt="z" * 2000))
+        self.assertIn("past its", err.getvalue())
+        self.assertIn("shop", err.getvalue())
+        self.assertEqual(task_store.find("SHOP-1")["prompt"], "z" * 2000, "saved all the same: never refused")
 
 
 class OneLockOneWrite(unittest.TestCase):
