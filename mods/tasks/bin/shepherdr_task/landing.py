@@ -1453,7 +1453,7 @@ def answer(s, t, wid, how, words, by):
             "fix": f"(Shepherdr asked for one targeted fix: {words}." + (f" A check failed on its pull request: {a['red']}."
                                                                           if a.get("red") else "") +
                    " " + (FIX_ROUND if a.get("landing_rounds_left") else FIX_NEXT + " on the new commit") + ".)",
-            "hold": f"(Shepherdr put {s.name(t)} on hold for the person: {words}. Say ready again: it hands in and waits "
+            "hold": f"(Shepherdr put {s.name(t)} on hold for the person: {ended(words)} Say ready again: it hands in and waits "
                     "On hold, its branch and pull request kept.)"}[how]
 
 
@@ -1507,6 +1507,13 @@ UNDECIDED = "its Assistant couldn't decide its landing"
 ON_HOLD_NEXT = "the person reads it and merges it from its card, or closes it"
 
 
+def ended(words):
+    """words as a sentence: its own closing period kept, one added only when it has none (Feedback 0742d09781: a why
+    that ended in its own read 'fixes these three first..' in ready's words and on the hold line)."""
+    words = str(words or "").rstrip()
+    return words if words.endswith((".", "!", "?")) else words + "."
+
+
 def on_hold_line(t):
     """"On hold: <why>" while the task is On hold at its commit (agents.ready_wait, core/tasks.js onHoldLine), else
     None, on one line (its why keeps its own lines for its card). Its next step is ON_HOLD_NEXT, said where it is handed in."""
@@ -1540,7 +1547,7 @@ def merge_hold(s, t, head, accept=False):
     if (accept or accepted(t, head)) and on_hold_line(t) and not hold_seen(t):
         # layer 8 (a go-live hold merged on a Mark as done): an Accept passes its On hold only from the card that showed
         # that hold (accept --on-hold, kept as landing_accepted's "held"); one given before it, never
-        return hold_it(t, on_hold_line(t) + ".")
+        return hold_it(t, ended(on_hold_line(t)))
     if accept or accepted(t, head):
         # the person's Accept of this commit (kept by merge_gate.cmd_accept as landing_accepted, so a merge that first
         # waits on its checks, the tick's retry, still merges what they accepted, and nothing else)
@@ -1553,7 +1560,7 @@ def merge_hold(s, t, head, accept=False):
         # retry (Merge changed to Ask the developer first since, On hold, Ask me first, proof), still hold
         return hold_it(t, why.rstrip(".") + ".")
     if t.get("landing_held") or on_hold_line(t):
-        return hold_it(t, (t.get("landing_held") or {}).get("why") or on_hold_line(t) + ".")
+        return hold_it(t, (t.get("landing_held") or {}).get("why") or ended(on_hold_line(t)))
     checked = t.get("landing_checked")
     if checked and head and head != checked:
         from .review_ledger import moved_reviewed

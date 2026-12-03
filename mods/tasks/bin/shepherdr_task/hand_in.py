@@ -668,13 +668,13 @@ def finalize(s, t):
         vision_why = vision_hold.card_words(t)
         held = landing.on_hold_line(t)   # dmalis/shepherdr#730: On hold, its next step the person's
         t["waits_why"] = risky or vision_why or (proof_hold.WHY if t.get("proof_held") else None) or \
-            (held + "." if held else None) or (landing.unbound_words(was, t.get("head"), landing.shown(t)) if was
+            (landing.ended(held) if held else None) or (landing.unbound_words(was, t.get("head"), landing.shown(t)) if was
                                                else waits_why(s, t, policy))
         if risky:
             return msg + f" {risky}" + (landing.TOLD if landing.new(t) else review_risk.TOLD)
         if vision_why:
             return msg + f" {vision_why}" + vision_hold.TOLD
         if held:
-            return msg + f" {held}. It keeps its branch and pull request; the person reads it and merges it from its " \
+            return msg + f" {landing.ended(held)} It keeps its branch and pull request; the person reads it and merges it from its " \
                          "card, or closes it."
     return msg + " The person marks it as done on its card, which merges it."
