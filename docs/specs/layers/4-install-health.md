@@ -1,0 +1,139 @@
+# Layer 4a: install health
+
+Core rebuild, layer 4, first pull request. Part of #846 and #850. Plan: [rebuild.md](../rebuild.md), "Layer 4: Install
+health, and the logs"; the idea and the channels' rules: [channels.md](../channels.md), [sync-pipeline.md](../sync-pipeline.md)
+("Health", "Rollback"). Built with the repo's skills: **codebase-design** (one module, one interface),
+**domain-modeling** (one word per thing), **tdd** (the pinned behaviour first), **ci-cd-and-automation** (the install
+step).
+
+Layer 4 is two pull requests. **4a (this note)** is the install health check: one ordered list of named checks, a
+deadline instead of one try, the note that names the task. **4b** is the logs and the operations clean-up
+(Pino and the Python JSON formatter, the screenshot retry, the PipeWire probes, `emojibase-data`, Python 3.11); it
+gets its own note section when it starts.
+
+## 1. What is already in main, and what 4a is left with
+
+The plan was written on 1 December. Since then the install step changed under it (#848's Insiders install, #900,
+#901, #916, #866, and the web line's retry for feedback 64d43ebc83 / #782). Read again on main:
+
+| The plan's item | State on main | What 4a does |
+|---|---|---|
+| The check waits for the service, not one 5-second try | **Done for the web line** (`install.web_served`: asks again until `health_wait_s()`, each request cut to the time left; layer 1 measured it passing at 2 002 ms). **Not done** for the rest: `tasks` and `doctor` are one try each (a doctor that asks the service once with a 3 s timeout, `bin/shepherdr`, rolls a good install back on a slow moment), `assistants` and the web line each own a loop, the scheduler line a third, Insiders' activation (`channel_install.answers`) a fourth whose "30 s" is up to 75 s (2 s request + 0.5 s nap, 60 turns) | One runner owns "not yet, ask again until the deadline"; every check that can be slow answers through it |
+| One ordered list of named checks, each with its words when it fails | Two lists written as two functions with the same `line()` helper (`install.health_lines`, `channel.health_lines`), and the "first failed, its words" read written out four times (`health`, `rollback`, `stand_down`, `recover`) | One `Check` type, one `Result` (`ok`, `failed(check, words)`), the two lists as data, the four reads gone |
+| The note names the task, not only the commit | Insiders' notes do (`channel.rolled_back_words`, titles recorded in the rollback). **Stable's do not**: `gate.rolled_back_words` and `install.report` print `<sha12>` | Stable's rollback records the same titles; both notes name the task |
+| Deletes the single-try check | `tasks` and `doctor` (above), and Insiders' loop | Deleted by the runner |
+| The owner's check, from 5b | Layer 5b | Left out: a new `Check` row then |
+
+Where this note differs from the plan: the plan's "one 5-second try" is the symptom #782 reported and is fixed for
+the web line already; 4a finishes it for the checks that still are one try and puts all waiting in one place, so the
+next check (5b's owner) is one more row and cannot bring its own loop.
+
+## 2. The interface
+
+`tools/sync/health.py` owns it (the install step's own code: `tools/` is not shipped and not in the ratchet's trees).
+
+```python
+class Pending(str): ...          # a probe's answer "not yet": ask again; its text is what it says if the wait runs out
+
+class Check(NamedTuple):
+    name: str                    # the line's name in the record, the quarantine and the note: "web", "doctor"
+    probe: Callable[[], str | None]   # None holds; a Pending is not yet; any other str is a failure, at once
+    wait: Callable[[], float] | None  # how long Pending may last; None: asked once (it waits inside, see 5)
+
+class Result(NamedTuple):
+    lines: list                  # [(name, ok, words)], ordered; stops at the first failure
+    ok -> bool
+    failed -> (name, words) | None
+    record -> [{"line", "ok", "why"?}]   # what the install's state keeps
+
+def health(checks, sleep=time.sleep, clock=...) -> Result
+```
+
+- **Order is the list's order** and the first failure ends the run (doctor never runs on an install another check
+  failed, so it can't let go of the sync hold: unchanged).
+- **A Pending is asked again** every step (2 s, the old `until` step) until its check's `wait` has passed on `clock`,
+  each probe call given the time left to stay inside it. Then it fails with the probe's last words and how long and
+  how many times it asked ("… after 30 s, 14 tries"). A failure that isn't Pending (a wrong app on the port, a
+  missing token, a hash that is not the candidate's) fails at once: a real failure still rolls back, and fast.
+- **The deadlines keep the numbers in `sync-pipeline.md`**: `FORK_SYNC_HEALTH_WAIT_S` (30 s) for the web line, the
+  Assistants, `tasks` and `doctor`; the scheduler's own 30 s / 5 min stay with its state machine (section 5).
+- **Words are fixed words from the state**: no path, no output of a program, no pinned socket (#846's must-keep 4):
+  a test asks every failing check's words for none of them.
+- The two lists: `install.checks(s, repo, sha, ins, update, candidate)` (Stable, a root's own home: hooks on the
+  candidate, record, files, web, tasks, assistants, scheduler on the real home, the rehearsal's forced failure,
+  doctor) and `channel.checks(s, sha, update, candidate)` (update on the candidate, release, doctor). Callers:
+  `install.health`, `rollback`, `stand_down` and `recover` each run one and read the `Result`. `health_lines` and
+  `NotUp`, `until` are deleted.
+- **The channel contract is unchanged**: Insiders' rollback by tag, the stop and start safety (#846's comment), the
+  runner-only stop. 4a doesn't touch `channel_run.py`, the unit, the core or `current`.
+
+## 3. The note that names the task
+
+- `rollback` records `titles = {"from", "back"}` for both channels (today only a channel's), from
+  `channel.title(s, sha)` (the merge's subject, which the install folder has once the candidate is fetched).
+- `gate.rolled_back_words` for Stable: "Rolled back: the install of <title> failed at <step>; back on <title or
+  version>." The sha stays only where there is no title (a commit the checkout can't say: "the latest merged work",
+  the channel's own fallback); `install.report` (the pipeline issue's comment) names the title too and keeps its
+  version and commits, which are not private.
+- Nothing private enters: titles are merged pull requests' public subjects (`merged.subject` keeps what mustn't go
+  public out already).
+
+## 4. Each must-add mapped to a test
+
+| Must add | Test (new = written first, in `test/tools/test_health.py`; kept = exists and must still pass) |
+|---|---|
+| A slow restart passes | new: through `health.health` and through the install on `installworld`: the service refuses for 6 s, then serves; the install passes, no rollback (the `web` case of `WebWaits` moves here); also `tasks` and `doctor` slow once and then pass |
+| A real failure still rolls back | new: a wrong app on the port fails at once (0 s waited); never up fails at the deadline, never past it; a persistent `doctor` failure fails after its wait, and the install ends `rolled-back` on `installworld` |
+| One ordered list, each with words | new: the Stable list's names and order, the channel list's; the first failure ends the run; every failing check's words are fixed words with no path |
+| The note names the task | new: Stable's rollback record has titles, `rolled_back_words` and `report` name the task and print no sha where a title exists; kept: the channel's |
+| #774 gap 3, #619, #782 | the slow-restart and the deadline tests above; #619 (a break after a passing health) is not this layer's: its `recover` command exists and its health reads the same `Result` |
+| Layer 1's "service answers after restart" | `test/timing.py flows` restart flow, run again (section 6) |
+| #846 must-keep 1 (current moves after a confirmed stop, malformed `hc ls` is not stopped) | kept: `test_channel_install` `test_both_are_seen_stopped_only_on_a_positive_answer` |
+| 2 (a failed release never starts, at boot or by a direct install) | kept: `test_a_release_the_pipeline_found_failed_is_never_run_again`, `test_after_a_failed_install_the_runner_starts_only_a_release_that_passed_doctor` |
+| 3 and 5 (stopped by the installing runner, never its own) | kept: `test_a_status_stops_a_release_the_record_lists_failed`, `test_a_child_whose_install_failed_leaves_a_failed_release_stopped` |
+| 4 (a hold's words are public) | kept: `test_a_pinned_socket_is_refused`; new: the words test above |
+
+The tests that fake what moves (`web_served`, `scheduler_line`, `tasks_answer`, `health_lines`, `service_page` in
+`test_install`, `test_merged`, `test_rehearse`, `installworld`, `timing_flows`) are changed with it, in the same pull
+request.
+
+## 5. What stays as it is, and why
+
+- **The scheduler line** keeps its own wait: its ceiling is a state machine over many looks (a live scheduler on old
+  code waits up to 5 minutes, a dead one 30 s from when it died), `BusyScheduler`'s 200 lines pin it. It is one
+  `Check` with `wait=None` (asked once, it waits inside, on `install.clock`). Moving its state into probes is a pure
+  refactor with no behaviour to gain, left as a follow-up (`tools/sync/install.py`, `scheduler_line`).
+- **Insiders' activation** (`channel_install.answers`, shipped code): it is the runner's own check of its release,
+  before the install step reads the mark. Its "30 s" becomes 30 s on a monotonic clock (today up to 75 s). A pure
+  deadline change, net lines at or below today's (the ratchet's `mods/tasks`).
+- **`shepherdr doctor`'s own single 3 s ask** (`bin/shepherdr`): not changed; `doctor` as a check is retried by the
+  runner instead. The doctor stays last and still lets go of the hold only on a pass.
+
+## 6. Proof and numbers
+
+- The tests above and `test_install`, `test_merged`, `test_rehearse`, `test_channel_install`, `test_repo` and the
+  ratchet (`python3 test/ratchet.py`, and `--not-above origin/main`).
+- **Restart flow against layer 1's number**: `python3 test/timing.py flows` restart on a throwaway core: the install's
+  check passing at 2 002 / 2 016 ms (communication.md, "Restart in detail"). The new runner keeps the 2 s step, so
+  its first answer after the first ask is the same; the number is recorded under "Measured" below when taken.
+- **Cheap end-to-end run** (smoke, after an install on a throwaway root): `./install.sh --root <scratch>` and the
+  install's health on it, never the live install, Insiders, their sessions or units (AGENTS.md, Tests).
+- The ratchet: `tools/` and tests are not counted; `mods/tasks` goes down or stays.
+
+## 7. Migration, switch, rollback
+
+- **No switch:** the change is the install step's own procedure, not what the developer sees or how agents are
+  reached; its way back is the previous install tag (channels.md), which still installs and passes the old way.
+- **Records:** `rollback.titles` is added for Stable (a channel's already has it); an older reader ignores it. The
+  recorded `health` lines keep their shape (`{"line", "ok", "why"}`). No migration.
+- The `sync-pipeline.md` "Health" section is updated in this pull request to say what waits and for how long.
+
+## 8. Left out
+
+The owner's check (5b); the logs and the operations clean-up (4b); the scheduler line's state moved into probes;
+`shepherdr doctor`'s own retry; #619's automatic roll back after a healthy install (its own issue: a setting and a
+decision).
+
+## Measured
+
+(Filled in when the restart flow is run, before ready.)
