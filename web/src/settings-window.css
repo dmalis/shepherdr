@@ -5,6 +5,8 @@
 /* the sidebar a little wider than ds.css's 200, for the search field and "Merge and landing" */
 .win.st{grid-template-columns:232px minmax(0,1fr)}
 .app.phone .win.st{grid-template-columns:minmax(0,1fr)}
+/* the sidebar, the page and a phone's window each scroll on their own: the end of one never scrolls the app behind */
+.win.st>.nav,.win.st>.pg,.app.phone .win.st{overscroll-behavior:contain}
 .win.st>.nav{display:block;padding:16px 8px 12px}
 .app.phone .win.st>.nav{padding:0 8px 16px}
 .win.st .st-t{margin:0;padding:0 8px 12px;font-size:var(--ui);line-height:var(--uil);font-weight:600}

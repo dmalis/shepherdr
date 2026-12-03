@@ -124,15 +124,15 @@ function useFindKey(box: RefObject<HTMLInputElement | null>, on: boolean) {
   }, [box, on])
 }
 
-function SearchBox({ q, setQ, box, onKey, list }: { q: string; setQ: (q: string) => void; box: RefObject<HTMLInputElement | null>; onKey: (e: KE<HTMLInputElement>) => void; list: boolean }) {
+function SearchBox({ q, setQ, box, onKey, list, lit }: { q: string; setQ: (q: string) => void; box: RefObject<HTMLInputElement | null>; onKey: (e: KE<HTMLInputElement>) => void; list: boolean; lit?: string }) {
   const ph = useUI((u) => u.phone)
   return (
     <div className="st-q" role="search">
       <I n="search" />
       <input ref={box} className="inp" type="search" name="settings-q" value={q} placeholder="Search settings" aria-label="Search settings" autoComplete="off" spellCheck={false}
-        role="combobox" aria-expanded={list} aria-controls="st-results" aria-autocomplete="list" enterKeyHint="go"
+        role="combobox" aria-expanded={list} aria-controls="st-results" aria-activedescendant={lit} aria-autocomplete="list" enterKeyHint="go"
         onChange={(e) => setQ(e.target.value)} onKeyDown={onKey} />
-      {q ? <IB icon="x" label="Clear search" onClick={() => { setQ(''); box.current?.focus() }} /> : !ph && <kbd className="st-k" aria-hidden="true">{mac() ? '⌘K' : 'Ctrl K'}</kbd>}
+      {q ? <IB icon="x" label="Clear search" onClick={() => { setQ(''); box.current?.focus() }} /> : !ph && <kbd className="st-k" aria-hidden="true">{mac() ? '⌘K' : 'Ctrl\u00a0K'}</kbd>}
     </div>
   )
 }
@@ -242,7 +242,7 @@ export function SettingsWindow({ snap }: { snap: Snapshot }) {
       <Section snap={snap} place={place} sec={cur} />
     </>
   )
-  const search = !space && <SearchBox q={q} setQ={(v) => { setQ(v); if (v) setShown(false) }} box={box} onKey={onKey} list={!!list} />
+  const search = !space && <SearchBox q={q} setQ={(v) => { setQ(v); if (v) setShown(false) }} box={box} onKey={onKey} list={!!list} lit={list?.length ? `st-r${active}` : undefined} />
   if (ph)
     return (
       <div className="win in st" role="dialog" aria-modal="true" aria-label={title}>
