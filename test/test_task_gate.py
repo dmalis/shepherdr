@@ -146,6 +146,40 @@ class AnAcceptBindsTheCheckedCommit(_Gate):
         self.gone()
         self.assertNotIn("dropped", self.task["base_hold"])
 
+    def test_the_merge_guards_own_read_of_another_head_ends_the_accept(self):
+        """2, any later read: a red base set the Accept's queue retry aside, and GitHub showed a; b is pushed outside
+        Shepherdr before the scheduler read it. The base turns green and the retry's merge (systemic.let_go: the one
+        merge call, reading GitHub itself) reads b: the Accept ends there too, before the checks' wait, so no retry of
+        it is kept, GitHub is never asked to merge, and its card says what the Accept was for and what it is now."""
+        from shepherdr_task import github, merge_guard, cutoff, issue_link, queue_owed, systemic, triage_fix
+        for older in (False, True):
+            with self.subTest(older=older):
+                self.setUp()
+                self.settings({"merge": "ask"})
+                self.round(NONE)
+                a = self.handed_in("ask")
+                self.task.pop("landing_v") if older else None
+                self.assertFalse(self.accept(self.pending(a), commit=a, into="main", card=True), "checks still run")
+                self.assertEqual(self.task["landing_accepted"].get("seen"), True, "GitHub showed a")
+                self.task["base_hold"] = {"since": 1, "dropped": a}
+                self.task.pop("auto_merge", None)
+                b, calls = "b" * 40, []
+                gh = test_landing.github_as(lambda: self.view(b), calls)
+                with mock.patch.object(github, "pr_view", lambda t: self.view(b)), \
+                        mock.patch.object(github, "gh", gh), mock.patch.object(merge_guard.github, "gh", gh), \
+                        mock.patch.object(systemic, "queue_entry", lambda t: None), \
+                        mock.patch.object(merge_guard, "read", lambda s, t, v: v), \
+                        mock.patch.object(cutoff, "read", lambda s, t, v, **k: v), \
+                        mock.patch.object(issue_link, "merge_hold", lambda *x: None), \
+                        mock.patch.object(queue_owed, "hold", lambda *x: None), \
+                        mock.patch.object(triage_fix, "queue_hold", lambda *x: None), \
+                        mock.patch("shepherdr_task.main_breaks.hold", lambda *x, **k: None):
+                    systemic.let_go(self.store, "main", {"tasks": {}, "told": []}, [self.task], True, {})
+                self.assertFalse(any(c[:2] == ("pr", "merge") for c in calls), "b never merges on a's Accept")
+                self.gone()
+                self.assertRegex(self.task.get("waits_why") or "", f"your Accept was for (commit )?{a[:7]}",
+                              "its card says the Accept is over, and why")
+
     def test_an_expired_accepts_queued_merge_expires_with_it(self):
         """3. The Accept put it in GitHub's merge queue; b is pushed, GitHub drops it from the queue: the Accept ends and
         its queue entry with it, so no retry reaches the merge call without a fresh Accept."""

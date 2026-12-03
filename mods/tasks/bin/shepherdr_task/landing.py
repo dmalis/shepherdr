@@ -1735,16 +1735,32 @@ def base_held(t, into, was=None, why=None):
     return HELD
 
 
+def accept_hold(s, t, v, accept=False):
+    """merge_gate.decide, the first thing it does with GitHub's view at the one merge call, before any wait of its
+    checks (layer 8, #923: any later read): the person's Accept binds its head and branch (unbound_hold, its commit
+    once GitHub has shown the one pushed). One this read ends is over with every merge it asked for, and the commit
+    GitHub shows now is its own landing policy's to decide here (merge_hold), its card saying what the Accept was for
+    and what it is now (unbound_words). -> the wait's words, or None."""
+    a = t.get("landing_accepted")
+    if not isinstance(v, dict) or not isinstance(a, dict):
+        return None   # #882: an older task's Accept too
+    from .merge_wait import head_waits
+    at, to = v.get("headRefOid") or t.get("head"), v.get("baseRefName")
+    if (held := unbound_hold(t, at, to, accept, s, head_waits(t, v))) or "landing_accepted" in t:
+        return held
+    if held := merge_hold(s, t, at):
+        t["waits_why"] = unbound_words(a, at, to or base_of(t))
+    return held
+
+
 def view_hold(t, v, accept=False, s=None):
     """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
     than the one its landing was decided (or the person's Accept given) for is held, and (SD-576) one whose base
-    commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
+    commit on GitHub (baseRefOid) moved under its decision in what it touches. The person's Accept was bound to this
+    view first (accept_hold). -> the wait's words, or None."""
     if not isinstance(v, dict):
         return None
-    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}   # #882: an older task's too
     into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
-    if a and (held := unbound_hold(t, at or t.get("head"), to, accept, s)):
-        return held   # dmalis/shepherdr#923: the person's Accept binds its head and branch, both compared with GitHub's now
     if new(t) and into and not accepted(t, at or t.get("head"), into):
         return base_held(t, to)
     if not new(t):

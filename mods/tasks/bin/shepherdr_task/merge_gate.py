@@ -223,7 +223,8 @@ def _vision(s, t, head, v, accept, call):
 
 def _checks(s, t, head, v, accept, call):
     from . import landing
-    return merge_guard.hold(t, head, v) or landing.view_hold(t, v, accept, s)
+    # #923 (layer 8): the person's Accept is bound to this read before the checks' own wait (a read of another head)
+    return landing.accept_hold(s, t, v, accept) or merge_guard.hold(t, head, v) or landing.view_hold(t, v, accept, s)
 
 
 def _main_red(s, t, head, v, accept, call):
