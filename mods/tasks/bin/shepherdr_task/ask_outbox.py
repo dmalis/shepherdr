@@ -141,14 +141,17 @@ def unreachable(batch):
 
 
 def went(batch):
-    """batch's typed ask lines whose question went in already (read whatever the switch says): told, never again."""
+    """batch's typed ask lines that went in already: their question was told after this very line was queued (read
+    whatever the switch says), so a pass that died before saving the news outbox never types it again. A line queued
+    after it was told (the ask is the task's wait again, after a conflict) is a new telling, and goes."""
     from .ask_wait import find, told_at
     from .news import ask_of
     out = []
     for x in batch:
         i = ask_of(x)
         got = find(i) if i else None
-        if got and got[3] and told_at(i, got[3]):
+        at = told_at(i, got[3]) if got and got[3] else None
+        if at and at >= (x.get("at") or 0):
             out.append(x)
     return out
 

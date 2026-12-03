@@ -503,7 +503,7 @@ class Crash(Flow):
             f.write(FAKE_HC)
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
         self.log = os.path.join(self.bin, "typed.log")
-        self.line = {"ask": self.ASK, "key": "shop#7", "text": f'<shepherdr-news ask="typed" wait="{self.ASK}">x</shepherdr-news>'}
+        self.line = {"ask": self.ASK, "key": "shop#7", "at": 1_700_000_050_000, "text": f'<shepherdr-news ask="typed" wait="{self.ASK}">x</shepherdr-news>'}
 
     def a_pass(self, die=None):
         """One news pass over the ask's line, as news_pass orders it: dropped when it went already, recorded, sent by
@@ -551,6 +551,13 @@ class Crash(Flow):
         self.assertEqual(self.a_pass(), "went already")
         self.assertEqual(len(self.typed()), 1)
         self.assertEqual(ask_wait.look(self.ASK)["state"], "delivered")
+
+    def test_a_line_queued_after_it_was_told_goes(self):
+        """The ask is the task's wait again (after a conflict) and is queued anew: a new telling, never dropped."""
+        self.assertEqual(self.a_pass(), "sent")
+        from shepherdr_task.base import now
+        self.line = dict(self.line, at=now() + 60_000)
+        self.assertEqual(self.a_pass(), "sent")
 
 
 if __name__ == "__main__":
