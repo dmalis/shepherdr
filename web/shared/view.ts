@@ -9,6 +9,7 @@ import { inSlots, type Slotted } from './group-slots.ts'
 import { answeredWords } from './answered.ts'
 import { checksLine } from './checks-wait.ts'
 import { day } from '../../core/tasks.js'
+import { redAccept } from './main-breaks.ts'
 
 export type Space = Place
 
@@ -263,6 +264,8 @@ function rowLine(t: Task): string {
   if (t.action?.up) return t.action.what
   if (s === 'ask' && t.queueHeld) return t.queueHeld  // dmalis/shepherdr#706: in Needs you, still why, never a reply
   if (t.stopped) return `Stopped${t.stopped.why ? ` · ${t.stopped.why}` : ''}`
+  // #934: under Needs you for its red main's Accept: what that Accept does, as its card and pin say it
+  if (t.action?.owner === 'you' && redAccept(t)) return redAccept(t)!.words
   if (s === 'ask') return t.report?.msg || (t.blocked === 'prompt' ? 'Waiting at a prompt' : t.blocked === 'permission' ? 'Wants to run a command' : 'Waits for your reply')
   if (t.checksWait) return checksLine(t.checksWait)
   if (s === 'working') {

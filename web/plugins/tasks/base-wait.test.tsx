@@ -46,3 +46,22 @@ test('merged while main was red, on the person’s Accept, with the run that was
   expect(early).toContain('Merged before main’s newest commit passed its checks, on your Accept')
   expect(early).not.toContain('href=')
 })
+
+test('#934: a fix for a red main asks for the person’s Accept on its card: the decision first, the run, one Merge', () => {
+  const words = 'Merges while main is red, on your Accept: its own checks pass'
+  const html = renderToStaticMarkup(<BaseWaitCard t={task({ baseWait: { ...red, accept: { head: 'abc1234def', words } } })} />)
+  expect(html.indexOf(words)).toBeLessThan(html.indexOf('Main is red since 14:05 (check)'))
+  expect(html).toContain('Main is red since 14:05 (check). Or it merges by itself once main is green.')
+  expect(html).toContain('See the failing run (check)')
+  expect(html).toMatch(/<button[^>]*class="btn pri"[^>]*>Merge into main<\/button>/)
+  expect(html.match(/<button/g)).toHaveLength(1)
+  expect(html).not.toContain('role="status"')
+  // in its chat's pin, the row above already says the decision
+  expect(renderToStaticMarkup(<BaseWaitCard t={task({ baseWait: { ...red, accept: { head: 'abc1234def', words } } })} pin />)).not.toContain(words)
+  // accepted already, or merging: back to the plain wait, no button
+  for (const more of [{ accepting: true }, { status: 'merging' as const }]) {
+    const plain = renderToStaticMarkup(<BaseWaitCard t={task({ baseWait: { ...red, accept: { head: 'abc1234def', words } }, ...more })} />)
+    expect(plain).not.toContain('<button')
+    expect(plain).toContain('It merges by itself once main is green.')
+  }
+})

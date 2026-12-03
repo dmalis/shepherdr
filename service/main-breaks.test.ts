@@ -47,6 +47,12 @@ test("#730: a task's base wait reaches the app only as shepherdr-task keeps it, 
   expect(baseWaitOf({ ...b, state: "fine" })).toBeNull();
   expect(baseWaitOf({ ...b, line: "" })).toBeNull();
   expect(baseWaitOf(null)).toBeNull();
+  // #934: the person's Accept it names: a commit and its words, else none
+  const accept = { head: "abc1234def", words: "Merges while main is red, on your Accept: its own checks pass" };
+  expect(baseWaitOf({ ...b, accept })).toEqual({ ...b, accept });
+  expect(baseWaitOf({ ...b, accept: { ...accept, head: "main" } })).toEqual(b);
+  expect(baseWaitOf({ ...b, accept: { head: accept.head, words: " " } })).toEqual(b);
+  expect(redMergeOf({ ...b, by: "person", accept })).toEqual({ by: "person", base: "main", state: "red", check: "check", url: b.url, since: 5 } as any);
 });
 
 test("#730: a merge the hold let through reaches the app as kept, only by the person's Accept, its link only to GitHub", () => {

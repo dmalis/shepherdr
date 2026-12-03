@@ -17,6 +17,7 @@
 import { attentionOf, holds, inScope, noShepherdr, staleOf, type Action } from './attention.ts'
 import type { HandUp, Need, Question, Snapshot, Task, TypedAsk } from './types.ts'
 import { holdWords, readyWords } from './ready-words.ts'
+import { redAccept } from './main-breaks.ts'
 
 export type QuestionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last'>>
 
@@ -51,8 +52,8 @@ export function pinnable(q: Question | undefined): q is Question {
 const cardWhat = (q: Question, n?: Need, said?: string) =>
   q.parts?.[0]?.title || q.title || (q.kind === 'Plan' || q.plan ? 'A plan to approve' : '') || n?.text || said?.replace(/\s+/g, ' ').trim() || 'A question for you'
 
-/** a hand-in's decision in one line: an On hold's heading, else what its Accept does ("Merge its changes into main?") */
-export const decisionWhat = (t: Task) => (t.settings?.onHold && holdWords(t)?.heading) || readyWords(t).ask
+/** a hand-in's decision in one line: an On hold's heading, a red main's Accept (#934), else what its Accept does ("Merge its changes into main?") */
+export const decisionWhat = (t: Task) => (t.settings?.onHold && holdWords(t)?.heading) || redAccept(t)?.words || readyWords(t).ask
 
 /** is a typed ask the person's to answer now, read live: its wait's action (web/shared/attention.ts) is the person's,
  *  never handed up (its hand-up row says it). An ask no wait holds has its own action there, the person's only with

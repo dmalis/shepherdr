@@ -3,7 +3,8 @@
 // `?case=empty` and `?case=down` in the page's address show "Nothing yet" and "Can't reach vm"; `?case=more` adds a
 // third warning (the warnings line coming back after it was closed); `?case=long` gives spaces, tasks and pages long names;
 // `?case=one` and `?case=five` show one machine only and five. `?case=dialog`: every send waits on its agent's own dialog.
-// `?case=mainred` (dmalis/shepherdr#730): shop's main is red: SHOP-21 waits for it, SHOP-15 still in the merge queue.
+// `?case=mainred` (dmalis/shepherdr#730): shop's main is red: SHOP-21 waits for it, SHOP-15 still in the merge queue;
+// `?case=mainfix` (#934): SHOP-21 is its fix, its Accept under Needs you.
 // `?case=gate` shows the filing gate's verdicts on Feedback rows (#235): being fixed, already open, fixed before, maybe.
 // `?case=post` gives the Feedback page a draft (File it…) and each step of a post after the yes (#94, slice 4).
 // `?case=handup` has Shepherdr's hand-up (with choices, one question over two tasks) and a wait past Late after, late (6b, #883).
@@ -62,7 +63,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }

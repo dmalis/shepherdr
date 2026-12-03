@@ -417,11 +417,13 @@ const stallsDay = (s: Snapshot): Snapshot => ({
 // ?case=mainred (dmalis/shepherdr#730, When main breaks): shop's main went red at 14:05. SHOP-21 said ready, its own
 // checks passed, and it waits for main, its card linking the failing run; SHOP-15 was in GitHub's merge queue, and
 // GitHub refused to take it out, said on its row and card until it's out. SHOP-20 merged
-// while main was red, on the person's own Accept, kept on its card.
+// while main was red, on the person's own Accept, kept on its card. ?case=mainfix (#934): SHOP-21 is the fix for that
+// red main, so the hold names your Accept: under Needs you, its card asking for it.
 const MAIN_RED = { line: 'Waits: main is red since 14:05 (check)', base: 'main', state: 'red' as const, check: 'check', url: 'https://github.com/example/shop/actions/runs/4182', since: NOW - 25 * min }
-const mainRedDay = (s: Snapshot): Snapshot => ({
+const mainRedDay = (s: Snapshot, fix = false): Snapshot => ({
   ...s,
-  tasks: s.tasks.map((t) => (t.id === 'SHOP-21' ? { ...t, checksWait: undefined, pr: { ...t.pr!, checks: 'passed' }, baseWait: MAIN_RED, report: { msg: MAIN_RED.line, progress: 100 } }
+  tasks: s.tasks.map((t) => (t.id === 'SHOP-21' ? { ...t, checksWait: undefined, pr: { ...t.pr!, checks: 'passed' }, report: { msg: MAIN_RED.line, progress: 100 },
+    baseWait: fix ? { ...MAIN_RED, accept: { head: '4c1d2e8f00', words: 'Merges while main is red, on your Accept: its own checks pass' } } : MAIN_RED }
     : t.id === 'SHOP-15' ? { ...t, baseWait: MAIN_RED, unqueueFailed: true, report: { msg: `Couldn’t leave the merge queue. ${MAIN_RED.line}`, progress: 100 } }
     : t.id === 'SHOP-20' ? { ...t, redMerge: { by: 'person' as const, base: 'main', state: 'red' as const, check: 'check', url: MAIN_RED.url, since: MAIN_RED.since } }
     : t)),
@@ -685,7 +687,7 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
@@ -695,7 +697,7 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))
   if (mode === 'law') return lawDay(snapshot('normal'))   // dmalis/shepherdr#617
-  if (mode === 'mainred') return mainRedDay(snapshot('normal'))   // dmalis/shepherdr#730
+  if (mode === 'mainred' || mode === 'mainfix') return mainRedDay(snapshot('normal'), mode === 'mainfix')   // dmalis/shepherdr#730, #934
   if (mode === 'radar') return radarDayOf(snapshot('normal'))
   if (mode === 'triage') return triageDay(snapshot('normal'))
   if (mode === 'drafts') return draftsDay(snapshot('triage'))
