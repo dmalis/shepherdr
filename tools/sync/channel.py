@@ -222,6 +222,9 @@ def note(p, rid, failed):
         new.pop("healthy")
     if new != rec:
         r.save(new)
+    for bad in new["failed"]:       # a failed release is marked where the unit's boot condition reads it (#846)
+        if os.path.isdir(r.release(bad)):
+            open(os.path.join(r.release(bad), ".failed"), "w").close()
 
 
 def unmark(p, sha):

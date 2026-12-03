@@ -276,9 +276,8 @@ def stop_both(root, timeout=None, confirm=False):
     # seen stopped only on a positive answer (the Assistant's check of 0786f21): systemd's not-running exit with
     # inactive or failed, and hc's list (live terminals only) with no scheduler; any other answer is not stopped
     r = subprocess.run(["systemctl", "--user", "is-active", ch["unit"]], capture_output=True, text=True, timeout=timeout)
-    unloaded = r.returncode == 4 and subprocess.run(        # a fresh root's first install: no unit yet, so nothing runs
-        ["systemctl", "--user", "show", "-p", "LoadState", "--value", ch["unit"]], capture_output=True, text=True,
-        timeout=timeout).stdout.strip() == "not-found"
+    unloaded = r.returncode == 4 and "not-found" in subprocess.run(     # a fresh root's first install: no unit, nothing runs
+        ["systemctl", "--user", "show", "-p", "LoadState", ch["unit"]], capture_output=True, text=True, timeout=timeout).stdout
     still = [] if unloaded or r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
         "its service still runs" if r.returncode == 0 else "its service can't be seen stopped"]
     if booted:
@@ -286,8 +285,8 @@ def stop_both(root, timeout=None, confirm=False):
         try:
             ks = json.loads(r.stdout).get("terminals") if r.returncode == 0 else None
             # a list of named rows, or no answer: anything else says nothing about the scheduler (#846's must-keep 1)
-            rows = ([k for k in ks if k["name"] == SCHEDULER]
-                    if isinstance(ks, list) and all(isinstance(k, dict) and isinstance(k.get("name"), str) for k in ks) else None)
+            rows = [k for k in ks if k["name"] == SCHEDULER] if isinstance(ks, list) and all(
+                isinstance(k, dict) and isinstance(k.get("name"), str) for k in ks) else None
         except (ValueError, AttributeError, TypeError):
             rows = None
         if rows:
@@ -397,13 +396,10 @@ def cmd_child(args):
     code, tail = None, ""
     started = []
     try:
-        still = stop_both(root, confirm=True)
-        if still:       # current moves only after a confirmed stop (#846): nothing is installed, and the way back stays
-            code, tail = 1, f"{still}: nothing was installed"
-        else:
-            booted = boot(root)     # the first install: its activation needs the core up (the service connects only to it)
-            started += [booted] if booted else []
-            code, tail = install(root, os.path.realpath(args.source), log)
+        still = stop_both(root, confirm=True)       # current moves only after a confirmed stop (#846)
+        booted = None if still else boot(root)      # the first install: its activation needs the core up
+        started += [booted] if booted else []
+        code, tail = (1, f"{still}: nothing was installed") if still else install(root, os.path.realpath(args.source), log)
     finally:
         started += start_safe(root, ok=code == 0)
         u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)

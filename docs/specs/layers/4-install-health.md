@@ -151,6 +151,8 @@ decision).
 - **A slow restart passes, a real failure rolls back**: on the install step's own world (`test_install.Outcomes`), a
   service refusing for 6 s on a fake clock passes with no rollback; one never up fails at 30 s (15 tries) and the
   install rolls back; another app on the port fails at 0 s and rolls back.
-- **The cheap end-to-end run**: `test_channel_install` runs the real `shepherdr install --channel insiders` and
-  `doctor` into a scratch home with the real runner code, and `test_install.ChannelInstall` runs the pipeline's install,
-  health and rollback over that runner's calls: throwaway roots only, never the live install, Insiders or their units.
+- **The cheap end-to-end run**: `./install.sh --root <scratch>` installed Shepherdr into a scratch root (540 files, the
+  web app built, "the install is whole"), then the install step's own `doctor` check, run through `health.health`
+  against that root, passed. Throwaway root only, removed after; never the live install, Insiders or their units. The
+  installer and pipeline paths are also covered by `test_channel_install` (a real `shepherdr install --channel
+  insiders` into a scratch home) and `test_install.ChannelInstall` (the pipeline over that runner's calls).

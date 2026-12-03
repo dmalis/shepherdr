@@ -35,7 +35,6 @@ import urllib.request
 from . import layout
 
 RELEASES, CURRENT, COMPLETE, HEALTHY = "releases", "current", ".complete", ".healthy"
-FAILED = ".failed"       # a release the record lists failed: the unit's boot condition reads it (#846's must-keep 2)
 RECORD = "installed.json"
 KEEP = 3
 UNIT_DIR = os.path.join(".config", "systemd", "user")
@@ -94,13 +93,10 @@ class Root:
             json.dump(rec, f, indent=1, sort_keys=True)
             f.write("\n")
         os.replace(tmp, self.record_path)
-        for rid in self.failed(rec):        # a failed release is marked where the unit can see it
-            if os.path.isdir(self.release(rid)):
-                open(os.path.join(self.release(rid), FAILED), "w").close()
 
-    def failed(self, rec=None):
+    def failed(self):
         """The record's `failed` ids (a list; #901 wrote one id)."""
-        bad = (self.record() if rec is None else rec).get("failed") or []
+        bad = self.record().get("failed") or []
         return [bad] if isinstance(bad, str) else bad
 
     def complete(self, rid):
@@ -331,7 +327,7 @@ def answers(r, wait=30):
             why = f"no answer on port {r.ch['port']} ({e.__class__.__name__})"
         if time.monotonic() >= end:
             return False, why
-        time.sleep(min(0.5, max(0.0, end - time.monotonic())))
+        time.sleep(0.5)
 
 
 def health(r, rid):
@@ -352,12 +348,6 @@ def health(r, rid):
     return (True, None) if ok else (False, words)
 
 
-def stopped(r):
-    """None when both the service and the scheduler are seen stopped (real home only), else why not (channel_run)."""
-    from . import channel_run
-    return channel_run.stop_both(r.root, confirm=True) if r.real else None
-
-
 def activate(r, rid):
     """The service on the release current names, then its health: marked healthy, or current pointed back at the last
     healthy release and the service started there again. -> (ok, why)."""
@@ -373,7 +363,8 @@ def activate(r, rid):
         return True, None
     back, no = r.way_back(rid)
     if back:
-        still = stopped(r)      # the candidate was restarted: current moves only once it is seen stopped (#846)
+        from . import channel_run
+        still = channel_run.stop_both(r.root, confirm=True) if r.real else None     # restarted: seen stopped first (#846)
         if still:
             return False, f"{why}; current stays on {rid}: {still}"
         point(r, back)
@@ -483,8 +474,7 @@ def install(inst, a, home):
         f.write(text)
     os.replace(tmp, r.unit)
     os.makedirs(r.unit + ".d", exist_ok=True)       # a drop-in: an older installer's rollback rewrites the unit, not this
-    with open(os.path.join(r.unit + ".d", "failed-release.conf"), "w") as f:
-        f.write(f"[Unit]\nConditionPathExists=!{r.current}/{FAILED}\n")
+    open(os.path.join(r.unit + ".d", "failed-release.conf"), "w").write(f"[Unit]\nConditionPathExists=!{r.current}/.failed\n")     # the mark of a release the pipeline found failed
     point(r, rid)
     link_commands(r)
     for d in ("config", "data", "state", "cache"):

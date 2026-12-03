@@ -2824,6 +2824,26 @@ class ChannelInstall(unittest.TestCase):
                     self.assertNotIn("/home/", text)
                     self.assertIn("may still run", text)
 
+    def test_a_failed_id_stays_in_the_record_after_its_release_is_pruned(self):
+        """Review of 46563a1 (#846's must-keep 2): the record's `failed` kept only releases still on disk, so a pruned
+        failed release could be installed again by its id. Failed ids are kept, whatever is on disk."""
+        self.plan("ok")
+        self.go(self.B)
+        root = channel.root(self.p)
+        root.save(dict(root.record(), failed=["pruned-long-ago"]))
+        channel.note(self.p, self.B[:12], failed=False)
+        channel.note(self.p, "another", failed=True)
+        self.assertEqual(root.record()["failed"], ["pruned-long-ago", "another"])
+        self.assertIn(self.B[:12], root.record()["passed"])
+
+    def test_a_failed_release_is_marked_where_the_units_boot_condition_reads_it(self):
+        """The pipeline's unmark (a release that failed) leaves `.failed` in the release; the installer's unit has a
+        drop-in with the condition that keeps `current` from starting at boot while it carries that mark."""
+        self.plan("ok")
+        self.go(self.B)
+        channel.unmark(self.p, self.B)
+        self.assertTrue(os.path.isfile(os.path.join(self.croot, "releases", self.B[:12], ".failed")))
+
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
         self.go(self.B)

@@ -190,7 +190,7 @@ class InstallUnderItsRoot(Home):
         r = channel_install.Root(self.root, self.home)
         r.save(dict(r.record(), failed=[rid], passed=[]))
         os.remove(self.r("releases", rid, ".healthy"))
-        self.assertTrue(os.path.isfile(self.r("releases", rid, ".failed")), "the record's save marks the release failed")
+        open(self.r("releases", rid, ".failed"), "w").close()       # what the pipeline's note leaves (test_install)
         guard = self.p(UNIT + ".d", "failed-release.conf")
         with open(self.p(UNIT)) as f:       # an older installer's rollback writes its own unit: the guard is a drop-in
             plain = f.read().replace("ConditionPathExists", "x")
@@ -662,11 +662,12 @@ class Recovery(Home):
         self.release("a", age=1)
         self.release("b", healthy=False, age=2)
         channel_install.point(self.R, "b")
-        order = []
-        stops = ["its service still runs", None]
+        from shepherdr_task import channel_run
+        order, stops = [], ["its service still runs", None]
+        self.R.real = True
         with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
                 mock.patch.object(channel_install, "service", lambda r, act: order.append(act)), \
-                mock.patch.object(channel_install, "stopped", lambda r: order.append("stop") or stops.pop(0)):
+                mock.patch.object(channel_run, "stop_both", lambda root, **kw: order.append("stop") or stops.pop(0)):
             ok, why = channel_install.activate(self.R, "b")
             self.assertEqual((ok, self.R.current_id(), order), (False, "b", ["restart", "stop"]))
             self.assertIn("its service still runs", why)
