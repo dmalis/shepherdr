@@ -19,8 +19,8 @@ One task's brief splits 5b in three, each handed in when it is whole (the brief,
 | Part | What | State |
 |---|---|---|
 | 1, the owner and its reads | `owner.py`: the local API on a Unix socket in the store's folder, served by the scheduler behind the switch `task-owner` (off); `tasks` and `find` answered from memory; `task_store`'s reads go through it, and fall back to the files read-only when it is down; only the same Unix user is served; the owner's start rules (always wanted when on, the rollback's fence, one start admitted at a time) | merged (#945) |
-| **2, writes through it** | `change` and `archive` served as named changes; `list`, `show` and `status` its clients; a write with the owner down refused with words, never done around it; daily backups and the tested `restore` ([Writes](#writes-part-2), [Backups](#backups-part-2)) | this pull request |
-| 3, `caller()` | the caller from kernel evidence (below); person-only commands accept only `developer` through the owner | next |
+| 2, writes through it | `change` and `archive` served as named changes; `list`, `show` and `status` its clients; a write with the owner down refused with words, never done around it; daily backups and the tested `restore` ([Writes](#writes-part-2), [Backups](#backups-part-2)) | #961 |
+| **3, `caller()`** | the caller from kernel evidence ([below](#caller-part-3)); `restore`, the first person-only command through the owner, accepts only `developer` | this pull request |
 | The wiring task | the install step's pieces: the per-minute timer, `--ensure` before the health check, the fenced rollback with its down steps ([below](#left-for-the-wiring-task)) | after part 2 (the Assistant, 2026-12-03) |
 
 `list` and `show` are not part 1's: both save while they read (a refreshed session, a task back at work), so moving
@@ -154,13 +154,37 @@ The install step's own pieces (the Assistant, 2026-12-03), started after part 2 
   health check reads `.scheduler.json`; install health (layer 4) already reads the scheduler's record, which is the
   owner's.
 
-## `caller()` (part 3), as settled by the plan
+## `caller()` (part 3)
 
-From evidence the caller can't forge, never an argument: the peer's pid from the kernel; herdr-core's terminal that
-runs it names `worker:<task>`, `reviewer:<task>` or `assistant:<project>`; else #695's slice 1 ancestry rule
-(`caller.py`'s chain): outside herdr-core's family is `developer`, inside it with no agent's terminal, or unreadable,
-is `unplaced`. The web adapter is known by the pid in the service's run file and an ancestry outside herdr-core's
-family; it says who is behind each request by slice 1's rule. A call over `--on` is never the developer.
+`caller.caller(pid=None)` -> `developer`, `worker:<task>`, `reviewer:<task>`, `assistant:<project>` or `unplaced`,
+from evidence the caller can't forge, never an argument:
+- **The process chain from the kernel** (`caller.chain`: `/proc`, the pid and each parent up to pid 1, pid 1
+  included, with each one's environment where it can be read). In the owner, the pid is the peer's, from
+  `SO_PEERCRED`. A pid outside the kernel's first pid namespace (a sandbox, a container) has ancestors the walk
+  can't see, an agent among them, so its chain can't be read: `unplaced` (review of part 3: a sandbox's agent ran
+  as pid 1, which the walk had skipped).
+- **A herdr-core terminal counts only when its root process is one of the caller's ancestors:** the terminal ids
+  the chain's environments name (`HC_TERMINAL_ID`) are only where to look; herdr-core's record of each (`hc get`)
+  gives its root pid, which must be in the chain. So a process that names another terminal (an Assistant's) is
+  still its own terminal's. The terminal's labels name the agent (`caller.role_of`): `shepherdr.role=coordinator`
+  is `assistant:<its space>`, `reviewer` with `shepherdr.task` is `reviewer:<task>`, `shepherdr.task` alone is
+  `worker:<task>`; a helper, a shell or any other terminal is `unplaced`.
+- **No such terminal:** outside herdr-core's family and every agent's CLI (slice 1's `agent_caller`) is the
+  developer's own shell, `developer`; under them (an `env -i`, a command another machine sent over herdr-core's
+  link), or with ancestry that can't be read, `unplaced`. A call over `--on` is never the developer.
+- **The developer's own Herdr shell is `unplaced`** (the Assistant, 2026-12-03, over #844's must-keep): herdr-core
+  records nothing about who opened a terminal that a process can't set. A shell the app's drawer opens carries
+  `shepherdr.shell` (service/shells.ts) and no parent, but `hc label` sets any label and `hc run --no-parent` leaves
+  no parent, so an agent could make the same. **The herdr-core gap**, on #844: a record of the client that created
+  a terminal (an attached person's client, not `hc run` from another terminal), written by herdr-core alone; with
+  it, `role_of` gives that shell `developer` and #844's must-keep is met. Until then the developer runs a
+  person-only command from a terminal outside Herdr.
+- **Through the owner:** `restore` accepts only `developer` (`backups.person_only`, in the CLI and again in the
+  owner by the peer's pid). The other person-only commands (accept, `reviewed --go-ahead`, settings overrides) keep
+  `overrides.kind` until they move into the owner as named changes; `test_repo.CallerGuard` keeps the old rule from
+  gaining users, and only `caller.py` reads another process's environment to tell who calls.
+- **Not yet:** the web adapter (the service's run-file pid and slice 1's rule per request) and each named change's
+  accepted callers; each comes with the command that moves.
 
 ## Must-adds and must-keeps, each to its test or its part
 
@@ -177,7 +201,9 @@ family; it says who is behind each request by slice 1's rule. A call over `--on`
 | The owner with no user manager and no CLI traffic; the install step starts it before its health check | settled above; wired in part 2 |
 | A daily backup restores | `test_task_backups` (every list and its archive back, the store before it kept, a damaged backup restores nothing, one a day, the 7 newest kept, through the owner) |
 | The owner killed comes back (timer, no client); a rollback after writes | the wiring task |
-| `caller()`'s proofs (a worker's terminal is that worker, the data folder's token is never the developer, a process posing as the service is `unplaced`, a person-only command from the developer's shell and refused from an agent's) | part 3 |
+| `caller()`'s proofs: a worker's terminal is that worker whatever it passes; a person-only command from the developer's shell and refused from an agent's | `test_caller` (11, and checked live from a worker's terminal, naming the Assistant's), `test_task_backups.test_a_restore_from_an_agents_terminal_is_refused` |
+| The data folder's token is never the developer; a process posing as the service is `unplaced` | the web adapter, with the service's move into the owner |
+| #844's must-keep: the developer's own Herdr shell counts as theirs | waits on the herdr-core gap above (a record of who created a terminal); until then `unplaced` |
 | 3d's launch claim saved before a worker starts | with `start` through the owner (its named change), before the switch goes on |
 | The key allocation across lists | done in layer 5's second part (`store.pick_prefix`); the owner keeps it, as the store's writer |
 | The archive's down step in the fenced rollback before its switch goes on | the wiring task; `owner.fence` is the fence it uses |

@@ -58,16 +58,18 @@ def run(home, *args, ok=True, env=None):
     return p
 
 
-def fake_proc(d, procs):
-    """A fake /proc: each (pid, name, environment or None: unreadable), each the parent of the one before; the first
-    is the caller (self-pid)."""
+def fake_proc(d, procs, ns="pid:[4026531836]"):
+    """A fake /proc: each (pid, name, environment or None: unreadable), each the parent of the one before, up to the
+    last (as pid 1, whose parent is 0); the first is the caller (self-pid). ns: each one's pid namespace (default the
+    kernel's first)."""
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, "self-pid"), "w") as f:
         f.write(str(procs[0][0]))
     for i, (pid, name, env) in enumerate(procs):
-        parent = procs[i + 1][0] if i + 1 < len(procs) else 1
+        parent = procs[i + 1][0] if i + 1 < len(procs) else 0
         p = os.path.join(d, str(pid))
-        os.makedirs(p, exist_ok=True)
+        os.makedirs(os.path.join(p, "ns"), exist_ok=True)
+        os.symlink(ns, os.path.join(p, "ns", "pid"))
         with open(os.path.join(p, "stat"), "w") as f:
             f.write(f"{pid} ({name}) S {parent} 0 0\n")
         with open(os.path.join(p, "comm"), "w") as f:

@@ -15,6 +15,7 @@ import os
 AGENT_NAMES = ("herdr-core", "claude", "codex", "hc")
 AGENT_VARS = ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE", "CLAUDECODE")
 PROC_VAR = "SHEPHERDR_CALLER_PROC"   # a test's fake process table (honoured only off the live home: agent_caller)
+PID_INIT_NS = "pid:[4026531836]"     # the kernel's first pid namespace (PROC_PID_INIT_INO, fixed in the kernel)
 
 
 def _read(path, binary=False):
@@ -27,12 +28,19 @@ def _read(path, binary=False):
 
 
 def chain(proc="/proc", pid=None):
-    """[(pid, name, environment or None)] from pid (this process) up to pid 1, or None when it can't be walked."""
+    """[(pid, name, environment or None)] from pid (this process) up to pid 1, pid 1 included, or None when it can't
+    be walked. A pid outside the kernel's first pid namespace (PID_INIT_NS: a sandbox or container) has ancestors
+    this walk can't see, an agent among them, so its chain can't be walked either."""
     if not os.path.isdir(proc):
         return None
     if pid is None:
         own = _read(os.path.join(proc, "self-pid"))
         pid = int(own) if own and own.strip().isdigit() else os.getpid()
+    try:
+        if os.readlink(os.path.join(proc, str(pid), "ns", "pid")) != PID_INIT_NS:
+            return None
+    except OSError:
+        return None
     out, seen = [], set()
     while pid and pid not in seen:
         seen.add(pid)
@@ -48,8 +56,6 @@ def chain(proc="/proc", pid=None):
             pid = int(stat[stat.rindex(")") + 2:].split()[1])
         except (IndexError, ValueError):
             return None
-        if pid <= 1:
-            break
     return out
 
 
@@ -72,3 +78,46 @@ def agent_caller(env=None, procs=None, live=True):
         if found:
             return f"process {pid} ({name}) above it is an agent's terminal ({found[0]})"
     return None
+
+
+# ---- caller() (layer 5b part 3, docs/specs/layers/5b-the-owner.md, "caller()") ----------------------------------
+
+DEVELOPER, UNPLACED = "developer", "unplaced"
+
+
+def _terminal(tid):
+    from .base import hc_json
+    return hc_json("get", tid)
+
+
+def role_of(labels):
+    """The agent a terminal's labels name: worker:<task>, reviewer:<task>, assistant:<project>; else unplaced (a
+    helper, a shell, a terminal with no agent)."""
+    task, role = labels.get("shepherdr.task"), labels.get("shepherdr.role") or "worker"
+    space = labels.get("shepherdr.coordinator.space") or labels.get("shepherdr.space")
+    return {"coordinator": space and f"assistant:{space}", "reviewer": task and f"reviewer:{task}",
+            "worker": task and f"worker:{task}"}.get(role) or UNPLACED
+
+
+def caller(pid=None, procs=False, terminal=None):
+    """Who is calling, from evidence it can't forge, never an argument -> DEVELOPER, worker:<task>,
+    reviewer:<task>, assistant:<project> or UNPLACED. procs: the process chain from pid (default: this process) up,
+    from the kernel (chain(), read here when not given; None, as chain() gives, is a chain that can't be read);
+    terminal: herdr-core's record of a terminal id.
+
+    - A herdr-core terminal counts only when its root process (its record's pid) is one of the caller's ancestors:
+      the terminal ids the chain's environments name are only where to look, so a process that names another
+      terminal is still its own terminal's. That terminal's labels name the agent (role_of).
+    - No such terminal: outside herdr-core's family and every agent's CLI (agent_caller) is the developer's own
+      shell; under them, or with ancestry that can't be read, unplaced. A terminal with no agent is unplaced too,
+      the app's own shell included: herdr-core records nothing a process can't set about who opened a terminal (its
+      labels and its parent are set by whoever starts it), so no terminal is proof of the developer."""
+    procs, terminal = chain(pid=pid) if procs is False else procs, terminal or _terminal
+    if not procs:
+        return UNPLACED
+    pids = {p for p, _, _ in procs}
+    for tid in dict.fromkeys((env or {}).get("HC_TERMINAL_ID") for _, _, env in procs):
+        k = terminal(tid) if tid else None
+        if k and k.get("pid") in pids:
+            return role_of(k.get("labels") or {})
+    return UNPLACED if agent_caller(env={}, procs=procs) else DEVELOPER

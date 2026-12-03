@@ -247,7 +247,7 @@ class Backups(Scratch):
         with mock.patch.object(caller, "chain", lambda pid=None, proc=None: [(10, "zsh", {}), (1, "systemd", {})]):
             self.assertIsNone(backups.person_only(pid=10))
         with mock.patch.object(caller, "chain", lambda pid=None, proc=None: None):
-            self.assertIn("can't be told", backups.person_only(pid=10))
+            self.assertIn("unplaced", backups.person_only(pid=10))
 
 
 if __name__ == "__main__":
