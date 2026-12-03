@@ -4322,7 +4322,8 @@ class AgentOnItsMenu(unittest.TestCase):
                     mock.patch.object(sys, "argv", ["shepherdr-task", "_on-menu", "t5"]), mock.patch("sys.stdout", new=io.StringIO()) as out:
                 self.assertEqual(cli.main(), code)
             self.assertEqual(out.getvalue(), said)
-            read.assert_called_once_with("t5")
+            # layer 6c: with the history above its screen (a short pane's heading scrolls off its visible rows)
+            read.assert_called_once_with("t5", history=40)
 
     def test_a_restart_handoff_held_on_the_menu_waits_for_the_person(self):
         """#495's sync review: restart.sh's late handoff to an agent on its own menu is held with `_hold <t> --long`:
@@ -4379,6 +4380,23 @@ class AgentOnItsMenu(unittest.TestCase):
         with mock.patch.object(news, "screen_raw", lambda address, there=None: prompt):
             self.assertNotEqual(news.typing("t2", k), "asking")
 
+
+    def test_a_short_pane_still_shows_the_auto_mode_screen_to_a_send(self):
+        """Layer 6c, review round 1: a pane 8 or 5 rows tall whose Auto mode heading and first choice scrolled off: the
+        read that decides a send (`_on-menu`, the guard's) takes the history above the screen, so it is still the menu."""
+        import subprocess
+        from unittest import mock
+        from shepherdr_task import helper_wait
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.stopall()   # the real read, over a fake hc
+        whole = next(s["text"] for s in self.screens() if "20 columns, No selected" in s["why"])
+        for rows in (8, 5):
+            def run(argv, **k):
+                history = int(argv[argv.index("--lines") + 1])
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"text": "\n".join(whole[-(rows + history):])}), "")
+            with mock.patch.object(helper_wait, "run", run):
+                self.assertEqual((helper_wait.menu_shown("t2") or {}).get("id"), "auto-mode", rows)
+                self.assertIsNone(helper_wait.menu_of(helper_wait.read_screen("t2")), "its visible rows alone don't show it")
 
     def test_claude_codes_auto_mode_screen_is_its_own_menu(self):
         """dmalis/shepherdr#925: a new space's Assistant (or a worker) stops on Claude Code's Auto mode opt-in: the person's

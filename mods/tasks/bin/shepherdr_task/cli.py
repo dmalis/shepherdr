@@ -302,12 +302,10 @@ def main():
         # never-stalls 4a: whether terminal argv[1] shows its agent's own menu open now (agent_menu.py): exit 0 and its
         # id, 1 when its screen was read and shows none, 3 when it can't be read. The guard's `hc send`/`hc keys` and
         # shepherdr-artifact's note ask it (only 0 stops them); restart.sh's late handoff types only on 1.
-        from .agent_menu import menu_of
-        from .helper_wait import read_screen
-        text = read_screen(argv[1])
-        if text is None:
+        from .helper_wait import menu_shown
+        m = menu_shown(argv[1])
+        if m is False:
             return 3
-        m = menu_of(text)
         if m:
             print(m["id"])
         return 0 if m else 1

@@ -6,7 +6,7 @@ import { coreProblem } from "./channel.ts";
 import { CoreClient } from "./hc/client.ts";
 import type { CoreNotification, CoreTerminal } from "./hc/protocol.ts";
 import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
-import { agentMenuOf, dialogOpen } from "../core/screens.js";
+import { agentMenuOf, dialogOpen, MENU_HISTORY } from "../core/screens.js";
 import { DIALOG_FIRST } from "../core/asking.js";
 import { agentState, type Screen, type Word } from "./agent-state.ts";
 
@@ -139,7 +139,8 @@ export class Hub {
   /** never-stalls 4a: whether its screen shows its agent's own menu open now (core/screens.js agentMenuOf), or another
    *  dialog of its own (dialogOpen); false when it can't be read (as before). Only reads. */
   async onMenu(terminal: string): Promise<"menu" | "dialog" | false> {
-    const r = await this.call<{ text?: string }>("terminal.read", { terminal, lines: 0 }, 5000).catch(() => null);
+    // with history above the screen: a short pane's menu heading may have scrolled off its visible rows (layer 6c)
+    const r = await this.call<{ text?: string }>("terminal.read", { terminal, lines: MENU_HISTORY }, 5000).catch(() => null);
     return !r?.text ? false : agentMenuOf(r.text) ? "menu" : dialogOpen(r.text) ? "dialog" : false;
   }
 

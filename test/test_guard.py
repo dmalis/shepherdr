@@ -162,7 +162,7 @@ class Refuses(Stand):
         # shepherdr-task's `_on-menu` (it refuses hc under this test's HOME): the same read and menu_of
         with open(os.path.join(self.fake, "shepherdr-task"), "w") as f:
             f.write('#!/bin/sh\n[ "$1" = _on-menu ] || exit 2\n'
-                    f'hc read "$2" --lines 0 --json 2>/dev/null | PYTHONPATH="{os.path.join(ROOT, "mods", "tasks", "bin")}" '
+                    f'hc read "$2" --lines 40 --json 2>/dev/null | PYTHONPATH="{os.path.join(ROOT, "mods", "tasks", "bin")}" '
                     f'"{sys.executable}" -c \'import json, sys\nfrom shepherdr_task.agent_menu import menu_of\n'
                     'try:\n    t = json.load(sys.stdin).get("text")\nexcept ValueError:\n    t = None\n'
                     "sys.exit(0 if menu_of(t) else 1)'\n")

@@ -186,3 +186,22 @@ test("nothing answers it: its card's answer is refused, a message to its agent w
   expect(refusal(await real.send("t7", "how is it going?"))).toEqual({ kind: "blocked", message: "It waits on its own menu: answer that in its terminal first." });
   expect(calls.filter((m) => m === "terminal.send")).toEqual([]);
 });
+
+// layer 6c, review round 1: a short pane (8 or 5 rows) whose Auto mode heading and first choice scrolled off its visible
+// rows: the send's read takes the history above the screen, so it still refuses, and nothing is typed
+test("a short pane on the Auto mode screen: the send reads above its visible rows and types nothing", async () => {
+  const whole = screens.find((s: any) => /20 columns, No selected/.test(s.why))!.text as string[];
+  for (const rows of [8, 5]) {
+    const real = new Hub("hc"), calls: string[] = [];
+    (real as any).client = { call: async (m: string, p: any) => {
+      calls.push(m);
+      if (m === "terminal.get") return claudeWorker;
+      // herdr-core's read: the visible rows, and `lines` of history above them
+      if (m === "terminal.read") return { text: whole.slice(-(rows + (p.lines ?? 0))).join("\n") };
+      return { started: true };
+    } };
+    real.terminals.set("t7", claudeWorker as any);
+    expect(refusal(await real.send("t7", "how is it going?")), `${rows} rows`).toEqual({ kind: "blocked", message: "It waits on its own menu: answer that in its terminal first." });
+    expect(calls.filter((m) => m === "terminal.send")).toEqual([]);
+  }
+});

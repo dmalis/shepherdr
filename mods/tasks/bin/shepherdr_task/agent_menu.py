@@ -31,6 +31,10 @@ MARK = re.compile(r"^\s*[❯›▶►➤→>]?\s*")
 # to cancel", "Not answered yet" come after): it is open while its choices end the screen, with at most this many lines
 # of hints under them and no input prompt.
 BARE_AFTER = 6
+# What a read that decides a send takes (helper_wait.menu_shown, the service's Hub.onMenu: core/screens.js
+# MENU_HISTORY): the screen and this many lines of history above it, so a short pane whose menu heading scrolled off
+# the visible rows still shows it (layer 6c, review round 1). menu_of reads the last 40 lines it is given.
+HISTORY = 40
 # Each menu: its heading's first words (the Auto mode opt-in: its first choice, for its title scrolls off a short
 # pane), a choice only it has (its first words), its footer (None: none, BARE_AFTER), its selection cursor, the input
 # prompt that shows it answered (None: its footer last is enough, as Claude Code draws its input box under any

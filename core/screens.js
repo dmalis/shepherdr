@@ -245,6 +245,9 @@ const PROMPT_LINE = /^\s*[❯›>](?!\s*\d{1,2}[.)]\s)/;
 // to cancel", "Not answered yet" come after): it is open while its choices end the screen, with at most this many lines
 // of hints under them and no input prompt.
 const BARE_AFTER = 6;
+// What a read that decides a send takes (the Hub's onMenu; shepherdr_task/agent_menu.py HISTORY): the screen and this
+// many lines of history above it, so a short pane whose menu heading scrolled off its visible rows still shows it.
+export const MENU_HISTORY = 40;
 // head: its heading's first words (the Auto mode opt-in: its first choice, for its title scrolls off a short pane);
 // choice: a choice only it has, its first words; foot: its key line (null: none, BARE_AFTER); cursor: the selection
 // cursor on a choice; prompt: the input prompt that shows it answered (null: its footer last is enough); reset: where

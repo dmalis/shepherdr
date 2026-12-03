@@ -281,6 +281,22 @@ twins come with their first service reader (layer 12).
 | The resume command through OSC 7577 against `carry_over.py` | **left:** needs a throwaway-core restart run; follow-up |
 | The four raw status reads moved behind the word | **left:** pinned in `OneAgentWord`, moved by their layers |
 | The TypeScript twins of `turn_end()` and `stall()` | **left** to their first service reader (layer 12) |
+| The harness port's start, type in, taken (its evidence) and wait limit | **left:** their owners today (`launch.py`, the send paths, `helper_wait`) stay until layers 9 and 13 move them |
+
+### Review round 1's fixes, and its findings left
+
+Two blockers, fixed: a new Assistant's first message refused while its own menu is open (`firstWhenIdle`) is kept and
+goes once after the menu is answered, never dropped; and a read that decides a send (`helper_wait.menu_shown`, the
+guard's `_on-menu`, `Hub.onMenu`) takes 40 lines of history above the screen (`agent_menu.HISTORY`,
+`MENU_HISTORY`), so a pane 8 or 5 rows tall whose Auto mode heading scrolled off still refuses the send. The screen
+watch's Needs you card still reads only the visible rows: a short pane can miss the card (not the refusal).
+
+Left as follow-ups (none loses saved work or a message, or merges unapproved code): the Hub's word should take the
+screen watch's own CLI and trust reading (an unlabelled Codex terminal's trust card reads as starting there); a
+recovery snapshot can tell a cached screen card's ask as known until the card refreshes; `stall()` lets an expired
+stated wait outrank fresh progress; `turn_end()` can take a Codex commentary message as a failed turn's result, reads
+an async question as answered once the tool acknowledges it, and starts a turn at a user item that mixes injected
+context with typed words.
 
 ## The switch
 

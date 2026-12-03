@@ -236,6 +236,26 @@ test("past a start screen the first message still goes in: Codex's turn for comi
   clearInterval(timer);
 });
 
+// layer 6c, review round 1: an Assistant held on its own menu (Claude Code's Auto mode screen) refuses the send as
+// blocked: its first message is kept and goes, once, after the developer answers it in its terminal
+test("a first message refused while its own menu is open is kept, and goes once after the menu is answered", async () => {
+  const sent: string[] = [];
+  let open = true;
+  const hub: any = {
+    terminals: new Map([["t1", { address: "t1", state: "live", status: { state: "idle", app: "claude-code" }, turn: 0, foreground: { name: "claude", pid: 9 } }]]),
+    send: async (_a: string, text: string) => (open
+      ? { code: 1, stdout: "", stderr: JSON.stringify({ error: { kind: "blocked", message: "It waits on its own menu: answer that in its terminal first." } }) }
+      : (sent.push(text), { code: 0, stdout: "", stderr: "" })),
+  };
+  const timer = firstWhenIdle(hub, "t1", "the template\n\nhello", 10);
+  await Bun.sleep(80);
+  expect(sent).toEqual([]);
+  open = false;
+  await Bun.sleep(80);
+  expect(sent).toEqual(["the template\n\nhello"]);
+  clearInterval(timer);
+});
+
 test("dmalis/shepherdr#94: Post it that starts the Assistant carries its hidden feedback line; the chat keeps the words alone", async () => {
   const { compat } = world();
   await act(hub, { type: "send", chat: "p:sp1", text: "Post the feedback about a sample", cid: "c9", human: true, feedback: { id: "a1b2", rev: 3 } }, compat);
