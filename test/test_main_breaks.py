@@ -827,6 +827,53 @@ class CITurnedOff(Base):
         self.assertIsNone(github.expected_checks(self.store, self.task, sha))
 
 
+class StopWithdrawsAMerge(Base):
+    """Layer 8 (#832): the person's Stop on a Ready task whose merge is on its way withdraws that merge, here and from
+    GitHub's merge queue, and says whether GitHub confirmed it; with no agent at work too."""
+
+    def stop(self):
+        import argparse
+        p = mock.patch.object(self.store, "save", lambda: None, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+        commands.cmd_stop(argparse.Namespace(id="SHEP-1", json=False, folder=None))
+        return self.said[-1]
+
+    def test_a_queued_merge_is_taken_out_and_github_confirms(self):
+        self.task.update(merge_queued=1, merge_asked=1)
+        self.gh.queue[7] = {"in": True, "auto": False}
+        said = self.stop()
+        self.assertEqual(self.gh.taken_out(), [7])
+        for k in ("auto_merge", "merge_queued", "merge_asked"):
+            self.assertNotIn(k, self.task)
+        self.assertIn("Its merge is withdrawn: GitHub confirmed it left the merge queue.", said)
+        self.assertTrue(self.task["merge_withdrawn"]["confirmed"])
+        self.assertEqual(self.task["state"], "ready", "a pause, nothing more")
+
+    def test_a_refusal_says_github_didn_t_confirm(self):
+        self.task.update(merge_queued=1)
+        self.gh.queue[7] = {"in": True, "auto": False}
+        self.gh.refuse = {"dequeue"}
+        said = self.stop()
+        self.assertIn("Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue (HTTP 502: Bad Gateway):"
+                      " it may still merge there.", said)
+        self.assertNotIn("auto_merge", self.task)
+        self.assertEqual(self.task["merge_withdrawn"]["confirmed"], False)
+
+    def test_merging_by_itself_with_nothing_on_github_is_withdrawn_here(self):
+        self.gh.queue[7] = {"in": False, "auto": False}
+        said = self.stop()
+        self.assertEqual(self.gh.taken_out(), [])
+        self.assertIn("Its merge is withdrawn: Shepherdr won't merge it, and GitHub confirmed it isn't queued there.", said)
+        self.assertNotIn("auto_merge", self.task)
+
+    def test_nothing_on_its_way_and_no_agent_still_has_nothing_to_stop(self):
+        self.task.pop("auto_merge")
+        with self.assertRaisesRegex(commands.Fail, "has no agent at work; there is nothing to stop"):
+            self.stop()
+        self.assertEqual([c for c in self.gh.calls if c[:1] == ("api",)], [], "GitHub isn't asked")
+
+
 class TheQueue(Base):
     def setUp(self):
         super().setUp()

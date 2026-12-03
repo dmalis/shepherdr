@@ -1669,6 +1669,41 @@ def expire(t):
         t["base_hold"].pop("dropped", None)   # layer 8 review: the queue retry a red base set aside (systemic.let_go)
 
 
+MERGE_ON_ITS_WAY = ("landing_accepted", "merge_asked", "dequeued", "merge_queued", "auto_merge", "merge_requested")
+
+
+def withdraw(t):
+    """Layer 8 (#832): the person's Stop on a Ready task whose merge is on its way. Its Accept and every merge it asked
+    for end (expire), and it leaves GitHub's merge queue and auto-merge (github.unqueue) when it is there. Kept as
+    merge_withdrawn = {at, confirmed, why?}. -> the words for the person, saying whether GitHub confirmed, or None
+    when no merge was on its way."""
+    if t.get("merged") or not any(t.get(k) for k in MERGE_ON_ITS_WAY):
+        return None
+    expire(t)
+    t.pop("merge_by", None)
+    pr = t.get("pr") or {}
+    if not (pr.get("repo") and pr.get("number")):
+        t["merge_withdrawn"] = {"at": now(), "confirmed": True}
+        return "Its merge is withdrawn: Shepherdr won't merge it."
+    from .github import queue_entry, unqueue
+    try:
+        q = queue_entry(t)
+    except Exception:  # noqa: BLE001: an answer GitHub didn't give is said as such, never a crash in the Stop
+        q = None
+    if q is None:
+        ok, err = False, "GitHub couldn't say whether it is queued"
+    elif q.get("in") or q.get("auto"):
+        ok, err = unqueue(q)
+    else:
+        t["merge_withdrawn"] = {"at": now(), "confirmed": True}
+        return "Its merge is withdrawn: Shepherdr won't merge it, and GitHub confirmed it isn't queued there."
+    t["merge_withdrawn"] = {"at": now(), "confirmed": bool(ok), **({} if ok else {"why": str(err or "GitHub refused")[:300]})}
+    if ok:
+        return "Its merge is withdrawn: GitHub confirmed it left the merge queue."
+    return (f"Shepherdr won't merge it, but GitHub didn't confirm it left the merge queue ({str(err or 'GitHub refused').strip()}):"
+            " it may still merge there.")
+
+
 def unbound(t, head, into, same=None, s=None):
     """dmalis/shepherdr#923, the one check every merge path makes right before it acts: GitHub's merge, its scheduled
     retries and the queue's (merge_gate._merge_now, before any wait; merge_guard.pr_merge through view_hold), Accept's
