@@ -14,7 +14,7 @@ chose speed (2026-12-03, #850).
 |---|---|---|---|
 | **12a** (this one) | The page's side: `subscribe(rev) -> patches \| snapshot` and resume, wired live; the message marks, the quiet lines and the pinned answered card as one pure reader of Delivery's record shape (`web/shared/marks.ts`), tested | merged layers only (7's outbox record, 9a's `seen`) | this pull request |
 | **12b** | The service reading the conversation store into the page's snapshot (`messagesOf`, each mark with its `seen`); the page plugin `web/plugins/conversations` that draws `marks.ts`'s answers; no check before a message goes out; 11a to 11c | 9b's `messagesOf` | its own pull request ([below](#12b-the-marks-on-screen-and-the-services-read)) |
-| **12c** | The service's sends through the owner's `deliver` and `state` (slice 11): your own chat messages get their marks then; deletes the old send paths and per-feature marks | layer 10d | part 1: its own pull request ([below](#12c-your-own-sends-through-delivery-part-1)) |
+| **12c** | The service's sends through the owner's `deliver` and `state` (slice 11): your own chat messages get their marks then; deletes the old send paths and per-feature marks | layer 10d | part 1: its own pull request ([below](#12c-your-own-sends-through-delivery-part-1)); 12d the rest of the sends ([below](#12d-the-rest-of-the-developers-sends)) |
 
 The cut (the Assistant's answers, 2026-12-03): nothing gives the page outbox rows until 9b's `messagesOf`, so 12a builds
 the reader over the record's shape; the service's read is 12b's. The page plugin, its demo day (`?case=marks`) and the
@@ -182,6 +182,53 @@ speed rule): the page's ordinary sends to this machine's Assistants and workers;
 - deleting the old send paths and per-feature marks;
 - 11d to 11i, Base UI behind `overlay.tsx`, Playwright Test in CI.
 
+## 12d: the rest of the developer's sends
+
+12c's review items first (they lose or double messages), then the sends that start an agent and another machine's
+chat; behind the same switch, one review round (the developer's speed rule).
+
+- **Turn holds kept across a restart (#598):** a message held for its agent's turn (Ctrl+Enter, a working agent, the
+  developer's earlier words in its box) whose record is in the store is kept on disk too (`held.json`, `turn`), and a
+  restart takes it up and sends it once its agent rests; a hold that can't be kept is refused, its record failed, as
+  layer 9d refuses one. Off, as before: memory only.
+- **A durable taken:** `sends.record` answers the recipient's mark as the store keeps it, and `replayOf(kept)` is what a
+  send asked again under its id answers from its record alone: taken is the first's answer and is never typed again,
+  past `sent.json`'s hour; unknown is refused with MAY_HAVE_GONE.
+- **Unknown (#921):** a held message that was going in when the service stopped (9d's `going`) is unknown in the store
+  too (`chat-mark unknown`), never typed again under its id, still taken if its agent's log shows it later.
+  `page_send` is the second writer of unknown beside `fan_send`: the try is the service's own held line's claim
+  (`FanOutGuard` says so).
+- **No Sent while the read catches up:** a row the chat would mark Sent has no record yet: it shows one check, Not yet
+  confirmed, until the record is read (`withDelivery`); a row marked Read (history from before the switch) is left as it
+  was, never a guess.
+- **Marks on held rows and file messages:** a held row says what its record says (`queuedWords`: "Waiting: it is
+  working"), Queued while there is none; a message whose last part is a file carries its marks under the file
+  (`FileRow` draws the plugins' message edge).
+- **The left-out count scoped to its chat (#634):** the store's read says how many it left out in each space
+  (`left_out_by_space`), and the service keys them by chat (`conversationsLeftOut: {"p:[<machine>:]<space>": n}`); a
+  space's chat says only its own.
+- **Sends that start an agent** (`sends.starting(chat, cid, body, go, went)`): recorded before it starts, Waiting
+  (starting) meanwhile, Not yet confirmed once it went in, Not delivered with why when it didn't start; a replay of one
+  taken never starts it again. A new space's Assistant (`startFresh`: a first message that waits for its start moves
+  with `holdFirst`: typed, unknown when it took a turn of its own first, failed), an ended Assistant (`sendToEnded`:
+  recorded as `sendNow` will type it, before the restart; a fresh one after a failed restart keeps that record) and a
+  stopped task's reply (`shepherdr-task reply`).
+- **Another machine's chat** is recorded in that machine's store: `recipientOf` gives the same address there and
+  `machineOf(chat)` the machine; `sends.there` runs `shepherdr-task chat-mark` through herdr-core's exec, as the read
+  reaches it. A move finds its store by where this run recorded it, else by its agent's address (`at`: one taken up
+  after a restart). With no way there it isn't recorded.
+- **Turned down / cut:** the held line's own records moved into the store (one record, not two): the line's rows
+  carry what the store's record doesn't (the agent's address, its kind, its files, why it waits in the line's own
+  terms), so it needs the record's evidence to hold the line's state, a redesign of the line's restore: next part.
+  Question-card answers through deliver: the hook asks behind the cards aren't in the store yet, so there is no message
+  to answer there: next part, with them. Delivered for a fresh start's first message: nothing watches its log for the
+  receipt yet, so it stays Not yet confirmed.
+
+**Left for 12d's next part** (on #837): the held line's records in the store (one record); question-card answers, and
+artifact and browser notes, through Delivery; the receipt (Delivered) for a started agent's first message; the
+record's mark said on the page when the chat has no row for it; deleting the old send paths and per-feature marks
+(the switch-over); 11d to 11i, Base UI behind `overlay.tsx`, Playwright Test in CI.
+
 ## Follow-ups from the review round
 
 The round's one blocker (a slow tab could miss a change until the next one, and a send the socket dropped moved its
@@ -211,6 +258,8 @@ other findings, below the blocker bar, wait for 12b:
 | 12c: your own messages recorded before they are typed, their marks moved by the send, never Sent before delivered | `test/test_page_send.py` (the store), `service/sends.test.ts` (through `act`, the real shepherdr-task on a throwaway store), `marks.test.ts`, `conversations.test.tsx` |
 | 12c: the tap drawn at once and rolled back on refusal; Send again on a failed one; #978's Not sent kept | `marks.test.ts` (`deliveryOf`, `withDelivery`), `sends.test.ts` (Send again is the same message, pending again) |
 | 12c: the page says how many conversations it left out (#634) | `conversations.test.tsx` |
+| 12d: turn holds kept across a restart, a durable taken, unknown after a restart mid-typing, sends that start an agent, another machine's chat | `service/sends.test.ts` (through `act` and `Sends`, the real shepherdr-task on a throwaway store), `test/test_page_send.py` |
+| 12d: Not yet confirmed while the read catches up, marks on held rows and file messages, the left-out count per chat | `marks.test.ts`, `queued.test.ts`, `sent-images.test.tsx`, `conversations.test.tsx`, `service/conversations.test.ts`, `test_page_send.py` (`LeftOut`) |
 | 11h (last confirmed save), 11i (no key presses rebuilt; the standalone Ajv code; an enum for the page's own words), 11g (the 250 ms tests independent of file order), a Needs you row opening its message, Base UI behind `overlay.tsx`, Playwright Test in CI | a later 12 pull request |
 
 ## Not proven here
