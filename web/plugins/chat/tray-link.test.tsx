@@ -10,7 +10,7 @@ import { snapshot } from '../../demo/data.ts'
 const { getState, registry } = await import('@client/kernel.ts')
 const { putBack } = await import('@client/mock-module.ts')
 const { QuestionTray, linkedDecision } = await import('./tray.tsx')
-const { DecisionCard } = await import('../tasks/client.tsx')
+const { HandInDecision } = await import('../tasks/client.tsx')
 
 // the kernel's store as this file found it, for the next file: the registry's views, the snapshot and the UI
 putBack(registry)
@@ -37,7 +37,7 @@ test('a link to a hand-in opens its pinned decision in the one chat it leads to;
 test("a fresh page opened from Needs you's link: the task's chat shows its decision open, with its choices", () => {
   const s = snapshot('normal') as Snapshot
   const t = s.tasks.find((x) => x.id === 'SHOP-12')!
-  registry.views.decision ??= DecisionCard
+  registry.views.decision ??= HandInDecision
   Object.assign(getState(), { snap: s })
   Object.assign(getState().ui, { jump: 'review:SHOP-12' })
   const thread = { chat: t.agent?.chat ?? `${t.id}/worker`, place: t.place, task: t, where: 'chat' as const }

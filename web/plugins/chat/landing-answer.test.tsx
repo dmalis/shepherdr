@@ -39,7 +39,8 @@ test("before its deadline it is the Assistant's: no card of the person's", () =>
   expect(allQuestions(snap(task()), T0 + 60_000)).toEqual([])
 })
 
-const chips = (html: string) => [...html.matchAll(/<button type="button" class="chip"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
+/** its choices, the decision card's rows (ui-rebuild.md slice 1): each one's words */
+const chips = (html: string) => [...html.matchAll(/<button type="button" class="dc-opt[^"]*"[^>]*>(?:(?!<\/button>).)*?<span class="dc-l">([^<]*)</g)].map((m) => m[1])
 
 test("with its Assistant not running it is the person's card, with the Assistant's choices, answered straight on the task's wait", () => {
   // past its deadline it is still the Assistant's (#883)
@@ -87,7 +88,7 @@ test("with its Assistant running (a kept row of the person's) a pick drafts the 
 test("the tray's typed answer gives a landing its card, with its wait (tray.tsx)", () => {
   const src = readFileSync(new URL('./tray.tsx', import.meta.url), 'utf8')
   expect(src).toContain("import { LandingAnswer, landingPlace } from './landing-answer.tsx'")
-  expect(src).toContain('if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} />')
+  expect(src).toContain('if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} card={{ id: q.id, flat }} />')
 })
 
 // review round 3: the tray's own routing (tray.tsx Answer, with the real cards it is given), so a question that reaches
@@ -130,10 +131,10 @@ test("#883's follow-up: answered on its card but its question not taken back, th
     const html = opened(snap(t, shepherdr))
     expect(html).toContain('data-card="handup:bd11aa"')
     // the pick saved, marked; never the generic answers again (a second answer, or words to Shepherdr's chat)
-    expect(html).toContain('aria-pressed="true" disabled="">Put it on hold</button>')
+    expect(html).toMatch(/<button type="button" class="dc-opt on" disabled="" aria-pressed="true">(?:(?!<\/button>).)*?<span class="dc-l">Put it on hold</)
     expect(html).toContain('“Put it on hold” is saved, but its question wasn’t taken back.')
     expect(html).toMatch(/>Retry<\/button>/)
-    expect(html).not.toContain('Answer in chat')
+    expect(html).not.toContain('Or answer in your own words')
     expect(html).not.toContain('Fix first')
     expect(direct(html)).toEqual([])
   }

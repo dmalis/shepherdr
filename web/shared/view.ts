@@ -323,6 +323,15 @@ export function agoShort(ms: number, now = Date.now()): string {
   return d < 7 ? `${d}d` : `${Math.round(d / 7)}w`
 }
 
+/** how long ago as a screen reader says it: "5 minutes ago", where a row shows "5m ago" (UI 16) */
+export function agoWords(at: number, now = Date.now()): string {
+  const short = agoShort(at, now)
+  if (short === 'now') return 'just now'
+  const n = Number.parseInt(short, 10)
+  const unit = ({ m: 'minute', h: 'hour', d: 'day', w: 'week' } as const)[short.slice(-1) as 'm' | 'h' | 'd' | 'w']
+  return `${n} ${unit}${n === 1 ? '' : 's'} ago`
+}
+
 /** "Fri 9:00" */
 export function dayTime(ms: number): string {
   const d = new Date(ms)

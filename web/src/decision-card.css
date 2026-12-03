@@ -1,0 +1,68 @@
+/* The decision card (decision-card.tsx; docs/specs/ui-rebuild.md, slice 1). The shared card (ds.css .card) with one
+   order: a quiet line of who and since when, the question (600, 16/24), one quiet sentence why, the choices as rows,
+   your own words, then the kind's buttons. A choice is a row of the card's width, its words (500) over what it changes
+   (--muted, --sec), a ring before it (a box where several may be ticked): one tap target from edge to edge, a finger's
+   height on touch, its text on the card's own left edge (the rows reach 8 px past it on each side, their padding).
+   "Recommended" is words in a quiet pill beside the choice's, never colour alone. Your own words open from a
+   field-shaped row (--well, --edge), as a message box. On a phone, and in a narrow card, the buttons share the
+   card's width, the primary last, as a sheet's do (review-card.css' rule, for every kind). Nothing moves but the
+   folded row's chevron, which turns in --dur-m and is instant under either reduced-motion switch. */
+.card.dc{gap:8px;container:dc/inline-size}
+.dc-k{display:flex;align-items:center;gap:6px;min-width:0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dc-k>.i{width:var(--ic-sm);height:var(--ic-sm)}
+.dc-k>span{flex:none;white-space:nowrap}
+.dc-k>.dc-who{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.dc-k>span+span::before{content:"·" / "";margin-inline-end:6px}
+.dc-q{font-size:16px;line-height:24px;font-weight:600;overflow-wrap:anywhere;text-wrap:pretty}
+.dc-why{color:var(--muted);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere;text-wrap:pretty;white-space:pre-line}
+.dc-opts{display:grid;margin:0 -8px;padding:0;list-style:none}
+.dc-opt{display:grid;grid-template-columns:var(--ic) minmax(0,1fr);column-gap:10px;row-gap:2px;align-items:start;width:100%;min-height:var(--row);padding:6px 8px;border-radius:8px;text-align:start;color:var(--fg);touch-action:manipulation}
+.app.tap .dc-opt{padding-block:10px}
+@media(hover:hover){button.dc-opt:hover:not(:disabled){background:var(--control)}}
+button.dc-opt:disabled{cursor:default}
+button.dc-opt:disabled>.dc-mk,li.dc-opt>.dc-mk{opacity:.5}
+.dc-opt.going{background:var(--control)}
+.dc-l{font-weight:500;overflow-wrap:anywhere}
+.dc-c{grid-column:2;color:var(--muted);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}
+.dc-mk{width:var(--ic);height:var(--ic);margin-top:calc((var(--uil) - var(--ic)) / 2)}
+.i.dc-mk{color:var(--muted)}
+.dc-mk.ring{border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--edge)}
+.dc-mk.ring.on{box-shadow:inset 0 0 0 5px var(--fg)}
+.dc-mk.box{display:grid;place-items:center;border-radius:4px;box-shadow:inset 0 0 0 1.5px var(--edge)}
+.dc-mk.box.on{background:var(--fg);box-shadow:none;color:var(--canvas)}
+.dc-mk.box>.i{width:var(--ic-xs);height:var(--ic-xs);stroke-width:2}
+.dc-rec{display:inline-block;margin-inline-start:8px;padding:0 8px;border-radius:999px;background:var(--control);color:var(--sub);font-size:var(--sec);line-height:var(--secl);font-weight:500;white-space:nowrap;vertical-align:1px}
+.dc-own{display:flex;align-items:center;gap:8px;width:100%;min-height:var(--field);padding:0 12px;border-radius:8px;background:var(--well);box-shadow:inset 0 0 0 1px var(--edge);color:var(--muted);text-align:start;touch-action:manipulation}
+.dc-own>.i{color:var(--muted)}
+@media(hover:hover){.dc-own:hover:not(:disabled){color:var(--fg)}}
+.dc .oth{margin-top:0}
+/* the buttons: compact at the card's end on a wide card; sharing its width on a phone or in a narrow card */
+.app.phone .card.dc>.acts>.btn{flex:1 1 0;min-width:fit-content;white-space:normal;overflow-wrap:anywhere;text-align:center;height:auto;min-height:var(--btn);padding-block:6px}
+@container dc (max-width:420px){
+  .card.dc>.acts>.btn{flex:1 1 0;min-width:fit-content;white-space:normal;overflow-wrap:anywhere;text-align:center;height:auto;min-height:var(--btn);padding-block:6px}
+}
+/* inside its folded row (the chat's tray): the row is its header, no second frame */
+.card.dc.flat{width:auto;max-width:none;padding:0;box-shadow:none;background:none}
+/* to read only: what it asked and what each choice does, nothing to press */
+.dc-ro{display:flex;align-items:flex-start;gap:6px;color:var(--sub);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}
+.dc-ro>.i{flex:none;width:var(--ic-sm);height:var(--ic-sm);margin-top:2px;color:var(--muted)}
+/* the folded row: its mark, the question cut with …, who asks and since when (under it on a phone), a chevron */
+.dc-row{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:var(--row);padding:4px 8px;border-radius:8px;text-align:start;touch-action:manipulation}
+@media(hover:hover){.dc-row:hover{background:var(--control)}}
+.dc-row>.i{flex:none}
+.dc-rt{flex:1;min-width:0;display:flex;align-items:baseline;gap:12px}
+.dc-rq{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dc-rw{flex:none;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dc-row[aria-expanded="true"] .dc-rq{white-space:normal;overflow-wrap:anywhere;font-weight:500}
+.app.phone .dc-rt{flex-direction:column;align-items:stretch;gap:0}
+.app.phone .dc-rw{max-width:none}
+.dc-chev{color:var(--muted);transition:transform var(--dur-m) cubic-bezier(.23,1,.32,1)}.dc-chev.up{transform:rotate(180deg)}
+@media(prefers-reduced-motion:reduce){.dc-chev{transition:none}}
+html[data-motion="reduced"] .dc-chev{transition:none}
+/* settled: one quiet line where the card stood, its question and what became of it */
+.dc-done{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:2px 0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.dc-done>.i{margin-top:calc((var(--secl) - 16px) / 2);color:var(--green)}
+.dc-done.quiet>.i{color:var(--muted)}
+.dc-dt{display:flex;flex-wrap:wrap;column-gap:8px;min-width:0}
+.dc-dq{color:var(--sub);overflow-wrap:anywhere}
+.dc-ds{overflow-wrap:anywhere}

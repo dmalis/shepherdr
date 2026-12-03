@@ -1,13 +1,13 @@
 // A hand-up's card (fork Needs you 6b; the design: docs/specs/needs-you.md): Shepherdr handed a task's wait up to the
-// person (shepherdr-task alert --task, optional --choice). In the task, where it came up: "Needs you · <the ask>", a line
-// more, the other tasks the same question holds, and its choices as buttons. With no choices, Answer in chat opens
-// Shepherdr's chat about the task. The pattern of Slack's and Linear's actionable notifications: the question, then one
-// button per answer.
+// person (shepherdr-task alert --task, optional --choice). In the task, where it came up, a decision card of the
+// hand-up kind (web/src/decision-card.tsx): Shepherdr and since when, the ask, why (its line more, the other tasks the
+// same question holds), its choices as rows, and your own words, which open Shepherdr's chat about the task. The
+// pattern of Slack's and Linear's actionable notifications: the question, then one row per answer.
 // dmalis/shepherdr#731: a choice goes through the service, which claims the hand-up once for every task it holds
 // (service/hand-up-answer.ts) and sends it: to Shepherdr's chat as the person's own message about this task, or as a
 // choice Herdr does itself on each task's wait (#617), then takes the hand-up back on each task. The first pick that
 // reached the service wins on every device: a later, different one says it lost and what won. The pick stays marked
-// (as a poll's vote in Slack) with what became of it under the chips, and while it isn't confirmed its Retry stays,
+// (as a poll's vote in Slack) with what became of it under the rows, and while it isn't confirmed its Retry stays,
 // here and, once Shepherdr takes the hand-up back or rewords it meanwhile, on a card of its own in each task it holds,
 // as a message that didn't go keeps its Retry in Slack or iMessage. Nothing is kept on the page: it is the snapshot's.
 import { useSyncExternalStore } from 'react'
@@ -16,11 +16,11 @@ import { HOLD_MAX, shortError } from '@client/pending.ts'
 import { replyToTask } from '@plugins/chat/slide.tsx'
 import { LandingAnswer } from '@plugins/chat/landing-answer.tsx'
 import { assistantDown } from '@shared/open-questions.ts'
-import { ActBtn, ActError, useCardActs, type CardActs } from '@client/ui.tsx'
+import { ActBtn, useCardActs, type CardActs } from '@client/ui.tsx'
+import { DecisionCard } from '@client/decision-card.tsx'
 import { attentionOf, leadOf, type Action } from '@shared/attention.ts'
-import { tierLabel } from '@shared/needs-words.ts'
 import { answerLine, answerOf, lostWords, retryable, type HandUpAnswer } from '@shared/hand-up-answer.ts'
-import type { Snapshot, Task } from '@shared/types.ts'
+import type { HandUp, Snapshot, Task } from '@shared/types.ts'
 
 /** the task's open hand-up action, if it has one */
 export function handUpOf(snap: Snapshot, t: Pick<Task, 'id'>): (Action & { handUp: NonNullable<Action['handUp']> }) | null {
@@ -89,7 +89,7 @@ const sentOf = (snap: Snapshot, lead: string): Sent | undefined => {
 /** a pick lost to another: what won, from the service's no or from the snapshot */
 const wonOf = (snap: Snapshot, s: Sent) => s.won ?? (s.ok ? undefined : answerOf(snap, s.lead)?.choice)
 
-/** its line under the chips */
+/** its line under the rows */
 const sentLine = (snap: Snapshot, s: Sent) => {
   const won = wonOf(snap, s)
   if (won && won !== s.choice) return lostWords(s.choice, won)
@@ -161,20 +161,21 @@ export function SentCard({ snap, lead, t }: { snap: Snapshot; lead: string; t: T
   const s = sentOf(snap, lead)
   if (!s || s.ok) return null
   return (
-    <div className="card" data-card={`handup:${lead}`}>
-      <span className="t">{tierLabel('person', s.what)}</span>
-      <div className="chips">
-        <button type="button" className="chip" aria-pressed disabled>
-          {s.choice}
-        </button>
-      </div>
-      <SentState snap={snap} s={s} acts={acts} live />
-      <ActError acts={acts} />
-    </div>
+    <DecisionCard id={`handup:${lead}`} kind="hand-up" who="Shepherdr" title={s.what} acts={acts}
+      options={[{ id: 'picked', label: s.choice, on: true, disabled: true }]}
+      after={<SentState snap={snap} s={s} acts={acts} live />}
+    />
   )
 }
 
-export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
+/** why a hand-up waits, and for whom: its own line more, else that Shepherdr handed it to you; and the other tasks the
+ *  same question holds */
+export function handUpWhy(u: Pick<HandUp, 'why'>, others: string[]): string {
+  const own = u.why || 'Shepherdr handed it to you: only you can decide it.'
+  return others.length ? `${own}\nIt holds ${others.join(', ')} too.` : own
+}
+
+export function HandUpCard({ snap, t, flat }: { snap: Snapshot; t: Task; flat?: { labelledBy: string } }) {
   useSent()
   const a = handUpOf(snap, t)
   // keyed by the hand-up's own id, so a reworded card keeps a press on its way
@@ -182,7 +183,7 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   if (!a) return null
   const u = a.handUp
   const chat = snap.places.find((p) => p.id === a.place)?.chat
-  const others = (a.tasks ?? []).filter((id) => id !== t.id).map((id) => snap.tasks.find((x) => x.id === id)?.name).filter(Boolean)
+  const others = (a.tasks ?? []).filter((id) => id !== t.id).map((id) => snap.tasks.find((x) => x.id === id)?.name).filter((x): x is string => !!x)
   const got = answerOf(snap, u.lead)
   const mine = sentOf(snap, u.lead)
   // the pick shown: the service's answer, else this page's on its way
@@ -194,43 +195,30 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   // its pick is saved and this question still up (taking it back failed), that pick and its Retry, whoever runs
   const saved = !got && !mine ? snap.tasks.find((x) => x.landed?.wait === u.lead) : undefined
   const asked = !got && !mine && assistantDown(snap, a.place) ? snap.tasks.find((x) => x.typedAsk?.landing && x.typedAsk.id === u.lead && x.typedAsk.choices?.length) : undefined
-  const head = <><span className="t">{tierLabel('person', u.what)}</span>{u.why && <span>{u.why}</span>}{others.length > 0 && <span className="s">{`Also holds ${others.join(', ')}`}</span>}</>
-  if (saved ?? asked) return <div className="card" data-card={`handup:${u.lead}`} data-ask="">{head}<LandingAnswer snap={snap} task={(saved ?? asked)!.id} wait={u.lead} choices={asked?.typedAsk?.choices ?? []} saved={saved?.landed?.how} /></div>
-  // as a question's card (web/plugins/chat/cards.tsx): its answers as chips, then a way to say more in chat
+  const frame = { id: `handup:${u.lead}`, title: u.what, who: 'Shepherdr', since: u.at, flat, more: handUpWhy(u, others) }
+  if (saved ?? asked) return <LandingAnswer snap={snap} task={(saved ?? asked)!.id} wait={u.lead} choices={asked?.typedAsk?.choices ?? []} saved={saved?.landed?.how} card={frame} />
+  // as a question's card (web/plugins/chat/cards.tsx): its answers as rows, then your own words to Shepherdr in chat
   return (
-    <div className="card" data-card={`handup:${u.lead}`} data-ask="">
-      {head}
-      <div className="chips">
-        {u.choices?.map((c, i) => (
-          // once picked, the pick stays marked and the others wait: the first pick is every task's answer
-          <ActBtn key={c} acts={acts} id={`c${i}`} chip busy="Sending…" hold={false} run={pick(c)} aria-pressed={shown ? shown === c : undefined} disabled={!!shown}>
-            {c}
-          </ActBtn>
-        ))}
-        {chat && !shown && (
-          <button
-            type="button"
-            className="chip"
-            onClick={() => {
-              // Shepherdr's chat in this task's space, a reply about this task ready to write
-              go(a.place)
-              replyToTask(t)
-            }}
-          >
-            {u.choices?.length ? 'Answer in chat' : 'Answer'}
-          </button>
-        )}
-      </div>
-      {/* the live region is there before the pick, so its "Sending…" and what follows are read out */}
-      <span className="vh" role="status">{[got && answerLine(got), mine && sentLine(snap, mine)].filter(Boolean).join(' ')}</span>
-      {got && <AnswerState got={got} acts={acts} task={t.id} />}
-      {mine && !mine.ok && <SentState snap={snap} s={mine} acts={acts} />}
-      <ActError acts={acts} />
-    </div>
+    <DecisionCard id={frame.id} kind="hand-up" title={u.what} who="Shepherdr" since={u.at} flat={flat} acts={acts} data={{ 'data-ask': '' }}
+      why={handUpWhy(u, others)}
+      // once picked, the pick stays marked and the others wait: the first pick is every task's answer
+      options={u.choices?.map((c, i) => ({ id: `c${i}`, label: c, run: pick(c), hold: false, on: shown ? shown === c : undefined, disabled: !!shown }))}
+      own={chat && !shown ? {
+        ...(u.choices?.length ? {} : { label: 'Answer in your own words…' }),
+        // Shepherdr's chat in this task's space, a reply about this task ready to write
+        onOpen: () => { go(a.place); replyToTask(t) },
+      } : null}
+      after={<>
+        {/* the live region is there before the pick, so its "Sending…" and what follows are read out */}
+        <span className="vh" role="status">{[got && answerLine(got), mine && sentLine(snap, mine)].filter(Boolean).join(' ')}</span>
+        {got && <AnswerState got={got} acts={acts} task={t.id} />}
+        {mine && !mine.ok && <SentState snap={snap} s={mine} acts={acts} />}
+      </>}
+    />
   )
 }
 
-/** what became of the answer, under the chips; Retry (the same answer, never sent twice) and Don't send while it isn't
+/** what became of the answer, under the rows; Retry (the same answer, never sent twice) and Don't send while it isn't
  *  confirmed */
 function AnswerState({ got, acts, task, live }: { got: HandUpAnswer; acts: CardActs; task: string; live?: true }) {
   const again = retryable(got)
@@ -258,17 +246,13 @@ export function PendingAnswerCard({ snap, got, t }: { snap: Snapshot; got: HandU
   // this page's own pick that lost to this answer: said here too
   const mine = sentOf(snap, got.lead)
   return (
-    <div className="card" data-card={`handup:${got.lead}`}>
-      <span className="t">{got.what}</span>
-      <div className="chips">
-        <button type="button" className="chip" aria-pressed disabled>
-          {got.choice}
-        </button>
-      </div>
-      <AnswerState got={got} acts={acts} task={t.id} live />
-      {mine && !mine.ok && <SentState snap={snap} s={mine} acts={acts} live />}
-      <ActError acts={acts} />
-    </div>
+    <DecisionCard id={`handup:${got.lead}`} kind="hand-up" who="Shepherdr" title={got.what} acts={acts}
+      options={[{ id: 'picked', label: got.choice, on: true, disabled: true }]}
+      after={<>
+        <AnswerState got={got} acts={acts} task={t.id} live />
+        {mine && !mine.ok && <SentState snap={snap} s={mine} acts={acts} live />}
+      </>}
+    />
   )
 }
 

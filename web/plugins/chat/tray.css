@@ -1,7 +1,8 @@
 /* Open questions stay pinned until answered (dmalis/shepherdr#592, tray.tsx): above the box, outside the chat's
-   scroll, one surface with a row per question. Each row is one line (the question cut with …, then the task that
-   asked in the Assistant's chat; on a phone the task under it), a finger's height on touch; a row opened shows the
-   whole question and its answers under it. Past a few rows, or with one open, it scrolls in place, so the chat and
+   scroll, one surface with a row per question. Each row is the decision card folded (decision-card.css .dc-row: the
+   question cut with …, then the task that asked in the Assistant's chat and since when; on a phone under it), a
+   finger's height on touch; a row opened shows the whole question and its card under it, flat, its text on the row's
+   text's edge. Past a few rows, or with one open, it scrolls in place, so the chat and
    the box stay usable on a phone however many wait. Amber marks a question, as in the chat; red stays Needs you's.
    No motion: a row comes, opens and goes at once. */
 .qtray{display:grid;margin:0 0 8px;border-radius:12px;background:var(--canvas);box-shadow:inset 0 0 0 1px var(--line2);font-size:var(--ui);line-height:var(--uil)}
@@ -22,23 +23,10 @@
 .qtray-list[hidden]{display:none}
 .qtray-list>li{display:grid;min-width:0;border-radius:8px}
 .qtray-list>li.on{background:var(--well)}
-.qtray-row{display:flex;align-items:center;gap:8px;min-width:0;min-height:var(--row);padding:4px 8px;border-radius:8px;text-align:start}
-@media(hover:hover){.qtray-row:hover{background:var(--control)}}
-.qtray-row:active{background:var(--control)}
-.qtray-row>.i{flex:none}
-.qtray-t{flex:1;min-width:0;display:flex;align-items:baseline;gap:12px}
-.qtray-what{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.qtray-who{flex:none;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
-li.on .qtray-what{white-space:normal;overflow-wrap:anywhere;font-weight:500}
 .qtray-chev{color:var(--muted)}.qtray-chev.up{transform:rotate(180deg)}
 .qtray-p{display:grid;gap:8px;min-width:0;padding:0 8px 12px;padding-inline-start:32px}
 .qtray-s{margin:0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
-/* a card shown in the tray is the row's own: no second frame, the tray's width */
-.qtray .qtray-p>.card,.qtray .qtray-p>.chips{width:auto;max-width:none;padding:0;box-shadow:none;background:none}
 .qtray-p .chips{margin-top:0}
-/* your own words and Send on one line */
 /* a phone: the task under its question, the list shorter so the chat still shows above it */
-.app.phone .qtray-t{flex-direction:column;align-items:stretch;gap:0}
-.app.phone .qtray-who{max-width:none}
 .app.phone .qtray-list{max-height:min(34svh,280px)}
 .app.phone .qtray-p{padding-inline-start:8px}

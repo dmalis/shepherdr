@@ -17,6 +17,8 @@ const snapOf = (x: { open?: { what: string; at: number }; answers?: HandUpAnswer
     handUp: { lead: 'aaaa01', at: x.open.at, what: x.open.what, choices: ['Plan A', 'Plan B'] } }] : [] },
   handUpAnswers: x.answers ?? [],
 }) as any
+/** a choice's row (the decision card's) pressed or not, by its words */
+const row = (pressed: boolean, label: string, off = false) => new RegExp(`<button[^>]*${off ? 'disabled=""[^>]*' : ''}aria-pressed="${pressed}"[^>]*>(?:(?!</button>).)*?<span class="dc-l">${label}<`)
 const html = (snap: any, id: string) => handUpCards(snap, snap.tasks.find((t: any) => t.id === id)).map((c) => renderToStaticMarkup(c.node)).join('')
 
 test('a withdrawn card with an unconfirmed send keeps its Retry, in each task it held', () => {
@@ -27,7 +29,7 @@ test('a withdrawn card with an unconfirmed send keeps its Retry, in each task it
       expect(h).toContain('Which plan?')
       expect(h).toContain('>Retry<')
       expect(h).toContain('Don’t send')
-      expect(h).toMatch(/aria-pressed="true"[^>]*>Plan A</)
+      expect(h).toMatch(row(true, 'Plan A'))
     }
   }
   // on its way: no Retry yet, but the card stays; once in, it goes
@@ -39,11 +41,11 @@ test('a withdrawn card with an unconfirmed send keeps its Retry, in each task it
 test('a reworded card keeps the pick and its Retry; the other answers wait', () => {
   const h = html(snapOf({ open: { what: 'Which plan, now that A is cheaper?', at: NOW + 60_000 }, answers: [answer()] }), 'b')
   expect(h).toContain('Which plan, now that A is cheaper?')
-  expect(h).toMatch(/aria-pressed="true"[^>]*>Plan A</)
-  expect(h).toMatch(/disabled="" aria-pressed="false">Plan B</)
+  expect(h).toMatch(row(true, 'Plan A'))
+  expect(h).toMatch(row(false, 'Plan B', true))
   expect(h).toContain('didn’t go through: Can’t reach the service.')
   expect(h).toContain('>Retry<')
-  expect(h).not.toContain('Answer in chat')
+  expect(h).not.toContain('Or answer in your own words')
 })
 
 // a pick whose request the service never answered (the link dropped, the service was down): the page's own outbox
@@ -54,7 +56,7 @@ test('a pick whose request failed keeps its Retry once its card is taken back, i
   try {
     // still open: on its own card, pressed, with Retry
     let h = html(snapOf({ open: { what: 'Which plan?', at: NOW } }), 'a')
-    expect(h).toMatch(/aria-pressed="true"[^>]*>Plan B</)
+    expect(h).toMatch(row(true, 'Plan B'))
     expect(h).toContain('didn’t go through: Can’t reach the service.')
     expect(h).toContain('>Retry<')
     // taken back meanwhile: a card of its own, in each task
@@ -76,7 +78,7 @@ test('a pick that lost says so and what won, also once the winner’s card close
   keepSent(mine({ error: 'lost', won: 'Plan A' }))
   try {
     let h = html(snapOf({ open: { what: 'Which plan?', at: NOW }, answers: [answer({ state: 'waiting' })] }), 'b')
-    expect(h).toMatch(/aria-pressed="true"[^>]*>Plan A</)
+    expect(h).toMatch(row(true, 'Plan A'))
     expect(h).toContain('“Plan B” wasn’t sent: “Plan A” was picked first')
     expect(h).toContain('>Dismiss<')
     expect(h).not.toContain('>Retry<')
@@ -89,11 +91,12 @@ test('a pick that lost says so and what won, also once the winner’s card close
   }
 })
 
-test('an open card with no answer yet offers every answer, and Answer in chat', () => {
+test('an open card with no answer yet offers every answer, and your own words in chat', () => {
   const h = html(snapOf({ open: { what: 'Which plan?', at: NOW } }), 'a')
   expect(h).not.toContain('aria-pressed')
   expect(h).not.toContain('>Retry<')
-  expect(h).toContain('Answer in chat')
+  expect(h).toContain('Or answer in your own words…')
+  expect(h).toContain('<span class="dc-l">Plan A<')
   // the live region is there, empty, before any pick, so what the pick becomes is read out
   expect(h).toContain('<span class="vh" role="status"></span>')
 })

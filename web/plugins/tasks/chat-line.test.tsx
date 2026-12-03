@@ -10,7 +10,7 @@ import { snapshot } from '../../demo/data.ts'
 const { getState, has, installPlugins } = await import('@client/kernel.ts')
 const pluginList = (await import('../../plugins.json')).default
 const tasksPlugin = (await import('./client.tsx')).default
-const { DecisionCard, HandInFiles } = await import('./client.tsx')
+const { HandInDecision, HandInFiles } = await import('./client.tsx')
 const { StatusIcon } = await import('./icon.tsx')
 
 ;(globalThis as { location?: unknown }).location ??= new URL('http://127.0.0.1/')
@@ -179,10 +179,10 @@ test('a pinned decision: why it waits and its choices, then the way to the whole
   const s = day()
   Object.assign(getState(), { snap: s })
   const t = s.tasks.find((x) => x.id === 'SHOP-12')!
-  const html = renderToStaticMarkup(<DecisionCard task={t} here={false} />)
+  const html = renderToStaticMarkup(<HandInDecision task={t} here={false} />)
   expect(text(html)).toContain('Waits for you to merge it: in this repo, tasks merge only when you say so.')
   expect(buttons(html)).toEqual(['Not now, keep it here', 'Merge into main', 'See its hand-in in Tasks'])
   expect(html).not.toContain('Results show in about 80 ms')
   // in the task's own chat its record is right there: no link
-  expect(buttons(renderToStaticMarkup(<DecisionCard task={t} here />))).toEqual(['Not now, keep it here', 'Merge into main'])
+  expect(buttons(renderToStaticMarkup(<HandInDecision task={t} here />))).toEqual(['Not now, keep it here', 'Merge into main'])
 })

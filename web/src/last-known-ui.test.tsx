@@ -104,7 +104,8 @@ test('an open question from before: readable as history, its choices listed, not
   const past = html(<QuestionCard q={q} chat="p:x" past />)
   expect(past).toContain('Last known · it can be answered once Shepherdr is back')
   expect(past).toContain('Deploy now?')
-  expect(past).toContain('<li>Ship it</li><li>Wait</li>')
+  // its choices as the decision card's rows, listed, none pressable
+  expect(past).toMatch(/<ul class="dc-opts" aria-label="Its choices"><li class="dc-opt">(?:(?!<\/li>).)*Ship it<\/span><\/li><li class="dc-opt">(?:(?!<\/li>).)*Wait<\/span><\/li><\/ul>/)
   expect(past).not.toContain('<button')
 })
 

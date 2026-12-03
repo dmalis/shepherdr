@@ -4,6 +4,7 @@
 // goes on with (past.ts) reads the same way, saying it no longer waits.
 import type { Question, SecretAsk } from '@shared/types.ts'
 import { LAST_KNOWN } from '@client/states.ts'
+import { DecisionCard, Options } from '@client/decision-card.tsx'
 
 /** why it can't be answered here: the link is gone (it can be once it is back), or it is kept from before */
 export type PastWhy = 'lost' | 'kept'
@@ -13,14 +14,15 @@ const WHY: Record<PastWhy, string> = {
 }
 
 /** a question as last shown: everything its live card said (who asks, why, the prompt it came from, each choice and
- *  what it does), kept to read, with nothing to press */
-export function PastQuestion({ q, why = 'lost' }: { q: Question; why?: PastWhy }) {
+ *  what it does), kept to read, with nothing to press: the decision card read only, its why first */
+export function PastQuestion({ q, why = 'lost', who, since }: { q: Question; why?: PastWhy; who?: string; since?: number }) {
   const parts = q.parts?.length ? q.parts : [{ title: q.title, choices: q.choices }]
+  const one = parts.length === 1
+  const opts = (p: (typeof parts)[number]) => p.choices.map((c, j) => ({ id: `c${j}`, label: c.label, ...(c.description ? { changes: c.description } : {}), ...(c.recommended ? { recommended: true } : {}) }))
   return (
-    <div className="card past" data-card={q.id} data-past="">
-      <span className="s">{WHY[why]}</span>
+    <DecisionCard id={q.id} kind={q.command !== undefined || q.trust || q.login ? 'prompt' : 'question'} readOnly={WHY[why]} who={who} since={since}
+      title={(one ? parts[0]!.title : q.title) || q.title || undefined} why={q.why} options={one ? opts(parts[0]!) : undefined} data={{ 'data-past': '' }} className="past">
       {q.asks && <span className="s">{q.asks}</span>}
-      {q.why && <span className="s">{q.why}</span>}
       {/* a sign-in: who asks and how it is done; a folder's trust: the folder, what waits, what trusting allows */}
       {q.login && <span className="s">{q.login.cli}: {q.login.how}</span>}
       {q.trust && (
@@ -30,26 +32,16 @@ export function PastQuestion({ q, why = 'lost' }: { q: Question; why?: PastWhy }
           <span className="s">{q.trust.allows}</span>
         </>
       )}
-      {parts.map((p, i) => (
+      {q.command !== undefined && <code className="qt">{q.command}</code>}
+      {q.screen && <pre className="qt pastscr">{q.screen}</pre>}
+      {!one && parts.map((p, i) => (
         <div key={i} className="pastq">
-          {/* its words, as the bubble over a live card would say them (the chat leaves that bubble out meanwhile) */}
-          {(p.title || (!i && q.title)) && <span className="t">{p.title || q.title}</span>}
-          {i === 0 && q.command !== undefined && <code className="qt">{q.command}</code>}
-          {i === 0 && q.screen && <pre className="qt pastscr">{q.screen}</pre>}
-          {p.choices.length > 0 && (
-            <ul className="pastc">
-              {p.choices.map((c, j) => (
-                <li key={j}>
-                  {c.label}
-                  {c.description && <span className="pastd">{c.description}</span>}
-                </li>
-              ))}
-            </ul>
-          )}
+          {p.title && <span className="t">{p.title}</span>}
+          {p.choices.length > 0 && <Options options={opts(p)} several={false} readOnly />}
         </div>
       ))}
       {q.plan && <p className="pastp">{q.plan}</p>}
-    </div>
+    </DecisionCard>
   )
 }
 
