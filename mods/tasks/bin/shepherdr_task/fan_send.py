@@ -33,8 +33,8 @@ def _scope_of_setting(env):
     s = str((env.get("payload") or {}).get("scope") or "")
     if s == "everywhere":
         return {"everything": True}
-    kind, _, rest = s.partition(":")
-    return {"task": rest} if kind == "task" else {"space": rest}
+    task = s[len("task:"):] if s.startswith("task:") else None
+    return {"task": task} if task else {"space": s.partition(":")[2]}
 
 
 SCOPES = {Kind.SETTING.value: _scope_of_setting}   # how each kind's record names its scope

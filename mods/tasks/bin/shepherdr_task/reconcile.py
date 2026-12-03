@@ -19,9 +19,9 @@ Every write is outbox.deliver or outbox.settle: this module owns no record of it
 import json
 import os
 
-from . import outbox, settlement, wait_record
+from . import durable, outbox, settlement, wait_record
 from .base import STORE, now
-from .protocol_gen import Kind
+from .protocol_gen import ConversationState, Kind
 
 REPAIRS = os.path.join(STORE, ".repairs.json")
 MODULE = "questions"
@@ -43,8 +43,8 @@ def _wait_of(ref, cid):
 def _questions(ref, storage):
     """The task's open questions, {conversation id: its opening message}."""
     got = outbox.messages_of(f"task:{ref}", limit=10_000, storage=storage)["conversations"]
-    return {c["id"]: c["messages"][0] for c in got if c["kind"] == Kind.QUESTION.value and c["state"] == "open"
-            and c["id"].startswith(f"question:{ref}:")}
+    return {c["id"]: c["messages"][0] for c in got if c["kind"] == Kind.QUESTION.value
+            and c["state"] == ConversationState.OPEN and c["id"].startswith(f"question:{ref}:")}
 
 
 def _open_waits(t):
@@ -96,7 +96,7 @@ def current(ref, t, wait, storage=None):
     base = _base(ref, wait)
     got = outbox.messages_of(f"task:{ref}", limit=10_000, storage=storage)["conversations"]
     return next((c["id"] for c in got if (c["id"] == base or c["id"].startswith(f"{base}@"))
-                 and c["state"] != "superseded"), base)
+                 and c["state"] != ConversationState.SUPERSEDED), base)
 
 
 def at_move(ref, t, storage=None):
@@ -133,15 +133,12 @@ def _count(found, path=None):
     for k, v in found.items():
         m[k] = int(m.get(k) or 0) + v
     m["last"] = now()
-    tmp = f"{path}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, path)
+    durable.write(path, json.dumps(d))
 
 
 def repairs(path=None):
-    """The sweep's repair counts per module, {module: {carried, cleared, last}} (and SWEPT, when it last ran); {} when it never
-    ran."""
+    """The sweep's repair counts per module, {module: {carried, cleared, last}} (and SWEPT, when it last ran); {} when
+    it never ran."""
     try:
         with open(path or REPAIRS) as f:
             d = json.load(f)
@@ -162,10 +159,7 @@ def _swept(path=None):
     path = path or REPAIRS
     d = repairs(path)
     d[SWEPT] = now()
-    tmp = f"{path}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(d, f)
-    os.replace(tmp, path)
+    durable.write(path, json.dumps(d))
 
 
 def sweep_pass(report):

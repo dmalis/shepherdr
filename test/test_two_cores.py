@@ -1,4 +1,4 @@
-"""Layer 10's live proof on two throwaway herdr-cores (10c and 10d together; docs/specs/layers/10-authority-fan-out-and-
+"""Layer 10's live proof on two throwaway herdr-core sessions (10c and 10d together; docs/specs/layers/10-authority-fan-out-and-
 wakeups.md, "Part 10d", the two-core proof). Opt-in: SHEPHERDR_REAL_CORE=1 and a real hc. Core "a" links core "b" as a
 machine (AGENTS.md, "A cross-machine send without ssh": `hc machine add --via 'sh -c' --name vmb --session b`), and every
 step on b runs over that link (`hc exec --on vmb`), as another machine's Shepherdr reaches this one. b has its own store

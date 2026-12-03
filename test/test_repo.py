@@ -2253,6 +2253,37 @@ class OutboxGuard(unittest.TestCase):
         self.assertEqual(bad, [], "Bun never writes the conversation store (rebuild.md, the bridge rule)")
 
 
+class FanOutGuard(unittest.TestCase):
+    """Layer 10d (docs/specs/layers/10-authority-fan-out-and-wakeups.md, "Part 10d"): fan_out.fan_out has one live
+    caller, fan_send.py, which records its answer before anything is typed; the read of what is still owed
+    (outbox.of_kind) is fan_send's alone; a stored question is carried to another space's Assistant or closed as moved
+    on only by reconcile.py, so no second path re-addresses or clears one."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+
+    def users(self, pattern, skip=()):
+        out = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if not f.endswith(".py") or f in skip:
+                continue
+            with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                if re.search(pattern, fh.read()):
+                    out.append(f)
+        return out
+
+    def test_only_the_fan_out_send_asks_fan_out_and_reads_what_is_owed(self):
+        self.assertEqual(self.users(r"\bfan_out\.fan_out\(|from \.fan_out import fan_out\b"), ["fan_send.py"])
+        self.assertEqual(self.users(r"\bof_kind\(", skip=("outbox.py",)), ["fan_send.py"])
+
+    def test_only_reconciliation_carries_or_clears_a_stored_question(self):
+        self.assertEqual(self.users(r"How\.MOVED_ON", skip=("outbox.py",)), ["reconcile.py"])
+        self.assertEqual(self.users(r"@\{space\}"), ["reconcile.py"])
+
+    def test_a_bypass_fails_it(self):
+        self.assertTrue(re.search(r"\bfan_out\.fan_out\(", "got = fan_out.fan_out(ev, agents)"))
+        self.assertTrue(re.search(r"How\.MOVED_ON", "outbox.settle(cid, outbox.How.MOVED_ON, by=x)"))
+
+
 class SettlementGuard(unittest.TestCase):
     """Layer 9b (docs/specs/layers/9-safe-delivery-and-settlement.md, "Part 9b"): a conversation closes only through
     outbox.settle, and its state is read only through outbox.messages_of: the contract's book is built over the store in

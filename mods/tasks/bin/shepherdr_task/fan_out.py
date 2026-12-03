@@ -3,7 +3,7 @@
 a message reaches; the contract (protocol.py) then decides how it reaches each (wake, next-turn, screen, held).
 
 Pure: it reads the registry (kinds.json, the role profiles) and what it is given, and writes nothing.
-    fan_out(event, agents, open=()) -> {to, same, supersedes, refused, ends}
+    fan_out(event, agents, open=()) -> {to, same, supersedes, refused (stale, wrong-scope, wrong-sender), ends}
 event: {kind, from (the caller), scope, payload, body?, concerns?}; scope: {task, space} | {space} | {everything: true};
 agents: [{address, space, task?}], every agent here; open: the open records [{id, kind, scope, payload, body?, to}].
 ends: for a resume, each recipient's own hold it ends (one resume message per task, naming it)."""
