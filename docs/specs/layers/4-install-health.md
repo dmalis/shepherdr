@@ -212,3 +212,11 @@ Guards: `test_repo.OneLogPerLanguage`.
   writes the picker's data and its license, which the notices carry from there. At 17.0.0 it writes the same data as
   was committed.
 - **The Python floor stays 3.8** until the fleet is checked.
+
+## 11. 4a's stop follow-up
+
+"Confirm the scheduler's stop whenever a core is recorded, the same rule on launchd." The first half already holds:
+`channel_run.stop_both(confirm=True)` asks the channel's core for the scheduler whenever a core is recorded, whatever
+systemd says of the service; 4b pins it (`test_a_recorded_core_always_has_its_scheduler_seen_stopped`). **No launchd
+check** (the Assistant's decision): a channel's install is refused on macOS, so one would never run. It is needed the
+day channels install there. 4a's other follow-ups stay as its pull request lists them.

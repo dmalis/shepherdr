@@ -634,6 +634,27 @@ class Recovery(Home):
             said = channel_run.start_safe(self.root)
         self.assertEqual((said, self.R.current_id()), (["d wasn't started again, but its service can't be seen stopped"], "d"))
 
+    def test_a_recorded_core_always_has_its_scheduler_seen_stopped(self):
+        """Layer 4b, 4a's follow-up: whatever systemd says of the service (a unit it doesn't know, a first install
+        with no `current` included), a channel with a recorded core counts as stopped only when its core's own list
+        shows no scheduler. No launchd form: a channel's install is refused on macOS."""
+        from shepherdr_task import channel_core, channel_run
+        fake = os.path.join(self.home, "fakebin")
+        os.makedirs(fake)
+        self.assertFalse(os.path.lexists(os.path.join(self.root, "current")))
+        unknown = 'case "$*" in *is-active*) echo unknown; exit 4;; *LoadState*) echo not-found;; esac'
+        for ls, said in (('echo \'{"terminals": [{"name": "shepherdr-automations", "state": "live"}]}\'', "its scheduler still runs"),
+                         ("exit 1", "its scheduler can't be seen stopped"),
+                         ('echo \'{"terminals": []}\'', None)):
+            for name, body in (("systemctl", unknown), ("hc", f'[ "$1" = ls ] && {{ {ls}; }}')):
+                with open(os.path.join(fake, name), "w") as f:
+                    f.write(f"#!/bin/sh\n{body}\nexit 0\n")
+                os.chmod(os.path.join(fake, name), 0o755)
+            with self.subTest(ls=ls), mock.patch.dict(os.environ, {"PATH": fake + os.pathsep + os.environ["PATH"]}), \
+                    mock.patch.object(channel_core, "recorded", lambda r: True), \
+                    mock.patch.object(channel_core, "problem", lambda *a, **k: None):
+                self.assertEqual(channel_run.stop_both(self.root, timeout=10, confirm=True), said)
+
     def test_a_way_back_whose_second_stop_isnt_seen_is_said_never_raised(self):
         """`point` stops both again before it moves current. When that stop isn't seen, the runner's start says so in
         words and starts nothing: its caller (the child's `finally`) still writes the outcome."""
