@@ -421,7 +421,9 @@ def main():
     c = cmd("list", cmd_list, "list tasks", id=False)
     c.add_argument("--all", action="store_true", help="every folder's tasks on this machine")
     c.add_argument("--archived", action="store_true", help="the archived tasks instead (Done ones archive themselves after a week), latest first")
-    c = cmd("add", cmd_add, "add a task; prints its id", id=False)
+    from . import applied_once  # layer 9d: --re, applied once per operation of its message
+    c = cmd("add", applied_once.wrap("add", lambda a: a.title, cmd_add), "add a task; prints its id", id=False)
+    applied_once.options(c)
     c.add_argument("--why", help="an agent's reason for a change to Review, Review rounds, Final check, Merge or Who decides, kept with its request, in shepherdr-task show (dmalis/shepherdr#617)")
     c.add_argument("title", help=TITLE_HELP)
     c.add_argument("--prompt")
@@ -443,7 +445,9 @@ def main():
     when_opts(c)
     c = cmd("show", cmd_show, "one task")
     c.add_argument("--evidence", action="store_true", help="with what its Accept card shows: commits, changed files, checks and its proof")
-    c = cmd("start", cmd_start, "start a task's agent (no tab: an hc child of the space's coordinator)")
+    c = cmd("start", applied_once.wrap("start", lambda a: a.id, cmd_start),
+            "start a task's agent (no tab: an hc child of the space's coordinator)")
+    applied_once.options(c)
     agent_opts(c)
     c.add_argument("--space")
     c.add_argument("--parent", help="a coordinator's terminal: the agent's hc parent (default: the space's coordinator)")

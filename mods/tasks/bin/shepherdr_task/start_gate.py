@@ -94,6 +94,8 @@ def cmd_add(args):
             v["brief_heads_up"] = heads
         # SHEP-335: what it got from its repo's settings (or Everywhere's), so the Assistant knows the repo's, not its own
         got = [x for x in task_settings(s, t) if x["by"] and x["by"] != "task" and x["label"] in ("Review", "Merge", "Proof", "Agent")]
+    from .applied_once import done   # layer 9d: its --re record, once the task is saved (before add --start's start)
+    done(args, {"key": s.ref(t)})
     if getattr(args, "start", False):
         return add_start(args, s.ref(t))
     if at or t["state"] == "queued":

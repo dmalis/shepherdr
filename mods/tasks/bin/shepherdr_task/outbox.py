@@ -545,6 +545,13 @@ def applied(op, result, storage=None):
     (storage or DbFile()).transaction(write)
 
 
+def forget(op, storage=None):
+    """An operation begun and refused before its effect (the command failed its own checks): gone, so running it again
+    is no redo. One whose result is recorded stays."""
+    (storage or DbFile()).transaction(lambda db: db.execute("delete from operations where op = ? and result is null",
+                                                            (op,)))
+
+
 def operations_of(re, storage=None):
     """What a message made happen, in order: [{"op", "caller", "command", "n", "target", "result"}] (result None: begun,
     not recorded)."""
