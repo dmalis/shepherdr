@@ -42,10 +42,9 @@ wins over the brief's "delete now".
   launch, its wait, its merge hold) from the task record. With the switch on they read Python's project rows, and
   pass through every project row they don't change (so a declared setting is never dropped on a task). Their port
   is the slice that makes the kept keys live (communication.md's decision 5), layer 17.
-- **#882 (Merge's default "decides", pull request #896) is not on main yet.** `tasks.merge` declares today's values:
-  `ask` (default), `checks`, and `auto` as its own older value (it waits only on the checks the base branch
-  requires; `checks` waits on all), never an alias. Whichever of #896 and this merges second adds `decides` and moves
-  the default in the declaration, and the pinned cases in section 7 change with it.
+- **#882 (Merge's default "decides", pull request #896) is on main.** `tasks.merge` declares `decides` (the default),
+  `checks` and `ask`, and `auto` as its own older value (it waits only on the checks the base branch requires;
+  `checks` waits on all), never an alias.
 
 ## 3. The declaration: `lib/settings-schema.json`
 

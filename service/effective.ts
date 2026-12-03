@@ -82,19 +82,29 @@ export function rowId(key: string): string {
 /** levelOf's own ids, which Reset and the old path use, where they differ from the row's */
 const OWN_ID: Record<string, string> = { review_rounds: "review", reviewers: "reviewBoth" };
 
+const RANK = ["default", "everywhere", "legacy", "space", "project"];
+/** the fields an agent row shows and its Reset clears (next.ts PICK_FIELDS): an older launch command (argv) alone is
+ *  neither, so Reset never offers to delete a saved launcher the row doesn't show */
+const PICK_FIELDS = ["agent", "model", "effort", "fast", "perm", "compact"];
+const sourceOf = (e: Eff) => {
+  if (!e.fields) return e.source;
+  const shown = Object.entries(e.fields).filter(([f]) => PICK_FIELDS.includes(f)).map(([, s]) => s);
+  return shown.reduce((a, s) => (RANK.indexOf(s) > RANK.indexOf(a) ? s : a), "default");
+};
+
 /** A level's sources by row id, and what it sets itself (own: Reset) and keeps from the older machine layer. */
 export function sourcesOf(t: Table | undefined, mine: string): { from: Record<string, string>; own: string[]; older: string[] } {
   const from: Record<string, string> = {};
   const own = new Set<string>(), older = new Set<string>();
-  for (const [key, e] of Object.entries(t ?? {})) {
+  for (const [key, e0] of Object.entries(t ?? {})) {
     const id = rowId(key);
+    const e = { ...e0, source: sourceOf(e0) };
     from[id] = e.source;
     if (e.source === mine) own.add(OWN_ID[id] ?? id);
     if (e.source === "legacy") older.add(OWN_ID[id] ?? id);
   }
   // Reviewers' row is Review rounds' and Reviewers' together: the most specific of the two
-  const rank = ["default", "everywhere", "legacy", "space", "project"];
   const a = from.review_rounds, b = from.reviewers;
-  if (a || b) from.reviewers = rank.indexOf(a ?? "default") > rank.indexOf(b ?? "default") ? a! : b!;
+  if (a || b) from.reviewers = RANK.indexOf(a ?? "default") > RANK.indexOf(b ?? "default") ? a! : b!;
   return { from, own: [...own], older: [...older] };
 }

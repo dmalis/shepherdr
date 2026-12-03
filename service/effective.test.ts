@@ -65,6 +65,15 @@ test("both paths give the same Reset and older rows, except the named fix", () =
   expect(config({ answer: python() }).repos![0]!.own).toContain("start_notes");
 });
 
+test("Reset never offers to delete an older launch command the row doesn't show", () => {
+  save({ repos: { "/r/shop": { worker: { argv: ["claude", "--model", "opus"] } } } });
+  const now = config({ answer: python() }).repos![0]!;
+  expect(now.own).not.toContain("agents.Tasks");
+  expect(config().repos![0]!.own).not.toContain("agents.Tasks");   // as the old path
+  save({ repos: { "/r/shop": { worker: { argv: ["claude"], model: "opus" } } } });
+  expect(config({ answer: python() }).repos![0]!.own).toContain("agents.Tasks");
+});
+
 test("nothing secret reaches the page: commands, paths and flags only as set", () => {
   save({ everywhere: { tasks: { setup: "TOKEN=hunter2 make", accept_command: "deploy --key hunter2", worktree_root: "/srv/secret-place", claude_flags: ["--key", "hunter2"] },
     worker: { agent: "claude", argv: ["/opt/bin/claude", "--key", "hunter2"] } } });

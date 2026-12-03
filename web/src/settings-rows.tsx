@@ -38,7 +38,9 @@ export function Own({ place, own, k }: { place: string; own: boolean; k: string 
   // its row id in the repo's own list: Review rounds is the Review row's (next.ts levelOf)
   const older = useStore((s) => (place.startsWith('repo:') ? !!s.snap?.config?.repos?.find((r) => r.key === place.slice(5))?.older?.includes(k === 'review_rounds' || k === 'reviewers' ? 'review' : k) : false))
   // layer 3c (rebuild.effective_settings on): the source from the one Python read, on every level, Everything's too
-  const line = useStore((s) => sourceLine(s.snap?.config, place, k))
+  // the store hands back the config itself (a stable value); the line is worked out here, so no render loops
+  const config = useStore((s) => s.snap?.config)
+  const line = sourceLine(config, place, k)
   if (line) {
     return (
       <small>
