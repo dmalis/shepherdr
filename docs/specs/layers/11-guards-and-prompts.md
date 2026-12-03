@@ -12,7 +12,8 @@ pinned as cases before the new path decides them). No separate design round: the
 |---|---|---|
 | **11, the decision** (this one) | `guard_intent.guard(command, caller) -> run | refuse(words) | hold(need)` with its rule table read by `shlex`; the PATH stand-in asks it behind the switch `guard-intent`, off; every prompt only the developer answers (trust, permission, sign-in, an agent's own menu) is held on any terminal, not only a reviewer's keys or an own menu; the Assistant guarded like a task (#349): its yes word no longer lets a command through | merged (#958) |
 | 11b, the held command's ask | A hold raises a durable need (row 1, the developer's: `may_settle` from layer 10) with the developer's options (run it yourself, or leave it), #600's relay with a recommendation, a prompt in a runner's or end-to-end run stops that run under Needs you; the numbers (the prompt flow) | building (below) |
-| 11, contract | The stand-in's own sh rules deleted (the one-exact-line rules), the switch gone | once Insiders proved the switch on |
+| 11c, before the switch goes on | The e2e stop reads a held command's card where it arrives; Settings' effective state on a channel; Copy command with its session and folder; #600's recommendation on every prompt, the held command pinned; the sh rules the table covers, named for deletion | building (below) |
+| 11, contract | The stand-in's own sh rules deleted (the one-exact-line rules, listed in 11c), the switch gone | once Insiders proved the switch on |
 
 ## The interface
 
@@ -104,8 +105,70 @@ Still behind `guard-intent`, off. Built on layer 7's durable Needs rows (`need_r
   the 20% gate. The developer sees a prompt about 0.16 s after it shows. The guard's own hold adds no flow of its
   own here: it is a row like an agent's alert, read by the same path.
 
+## 11c: what the switch needs before it goes on
+
+Still behind `guard-intent`, off (a held command's row is raised only with it on). #977's follow-ups that the
+switch-on and its proof need; no new store, no second Needs path.
+
+- **The e2e stop reads the card where it arrives.** A held command reaches the page in `snapshot.alerts` (`push.ts`
+  `agentAlerts`, `prompt: true`, its row's id `prompt:<terminal>:<hash>`), never in `snapshot.needs`. `observe.py`'s
+  `card_on_screen_wait` reads both (`held_is_for` links the alert to the stopped terminal by its id, a machine's
+  `<machine>/` before it as its address has), and `run.py`'s stop counts a snapshot with only alerts as read.
+- **Settings' effective state on a channel.** `machine.py` runs as one file over herdr-core's exec (it can't import
+  `layout.py`) and read the state root without `SHEPHERDR_ROOT`: it now reads a channel's root first, as
+  `layout.roots()` does, so Insiders' `guard-intent.json` (written under its root by `guard.intent_state`) is the one
+  Settings shows. A channel's core passes `SHEPHERDR_ROOT` to its exec (`channel_core.py`).
+- **Copy command runs it where it was held.** The row keeps the caller's session (`HC_SESSION`; none: hc's
+  `default`) and its folder (the `_guard` process's cwd, the agent's), and the command whole up to
+  `HELD_COMMAND_MAX` (16,000 characters; past it, kept cut with `cut: true`). The service passes all four through,
+  no longer cutting at 2,000. What is copied is one function, `web/shared/held-command.ts` `heldCopy`:
+  `cd '<folder>' && env HC_SESSION='<session>' sh -c '<command>'`, quoted for any POSIX shell and fish, so a compound
+  command keeps its session in every part and never runs in the session the developer's own terminal names. A cut
+  command, or a row with no session kept (11b's), offers no copy, and the card says why. The command shows whole,
+  folded to five lines with Show all (`PromptBody`), with no copy button of its own (a bare copy would lose its
+  session). Turned down: a bare `HC_SESSION=… <command>` prefix (it reaches only a compound command's first part), and
+  copying the shown command (it differs from what runs).
+- **#600: a prompt on screen carries a recommendation, never an answer.** `web/shared/prompt-advice.ts`
+  `promptAdvice(q)`: one line for a trust prompt (its own folder: trust it if you started this work; another folder:
+  say no unless you know it; none read: only if you know it), a permission (allow it once only if you expected it), a
+  sign-in (the account this agent should use, in its own terminal). Words only: no choice, button or key is added, and
+  nothing is pre-trusted, skipped or written to an agent's config. The trust, permission and sign-in cards show it as
+  a quiet line. A held command's recommendation is its row's own words (`ask_developer`).
+- **A held command is a pinned question, not a timeline row.** `open-questions.ts` gains the kind `command`, read from
+  Needs' own actions (an `alert` action whose alert is a prompt): in its task's tray and its space's, an Assistant's in
+  its space's alone, standing until Leave it. The tray opens it as `web/plugins/chat/held-command.tsx` (why and the
+  recommendation, the command, where it runs, Leave it and Copy command); the chat's timeline no longer draws it
+  (`tasks/client.tsx`'s `AlertCard` is back to an agent's own alert). Patterns: GitHub's and Linear's inline cards
+  with Copy, the tray as #592 (Linear's Inbox, Cursor's pinned questions).
+
+**The one-exact-line rules the table covers, to delete at switch-over** (the contract part; none deleted yet). Each
+sh function in `guard.py`'s `SCRIPT`, against the table row in `guard_intent.py` that decides the same intent:
+
+| sh rule (`guard.py` SCRIPT) | Covered by (`guard_intent.RULES`) | At switch-over |
+|---|---|---|
+| `refuse()`'s `SHEPHERDR_GUARD_ASKED=1` pass for an Assistant | `_verdict`: the yes word holds for the developer (#349) | delete |
+| `hc_check`: `hc server stop|restart` on a live session | `_hc` (`server`) | delete |
+| `hc_check`: `hc update` | `_hc` (`update`) | delete |
+| `hc_check`: `hc serve|hold` on a live session | `_hc` (`HC_SECOND_CORE`) | delete |
+| `hc_check`: `hc send|keys` into an agent's own menu (`on_menu`, `talk_to`) | `_hc` → `_typed_into` (layer 6's word: menu, trust, permission, sign-in) | delete once the decision reads the Herdr app's `default` session too; until then it still runs after a run |
+| `hc_check`: `hc keys` into a reviewer's or helper's screen, by its role label | `_typed_into` only while a prompt is on that screen | **kept**: the table doesn't refuse keys into a reviewer's working screen; decide at switch-over (a row of its own, or drop it as covered by the prompt rule) |
+| `hc_check`: `hc run … --label shepherdr.role=reviewer|helper` wrapping | none: not a refusal, the adapter's own wrapping | **kept** (the stand-in's job) |
+| `systemctl_check` | `RULES`' `systemctl` row (`SYSTEMCTL_VERBS`, `SYSTEMCTL_UNITS`) | delete |
+| `launchctl_check` | `RULES`' `launchctl` row | delete |
+| `kill_check` (`pkill`, `killall`) | `RULES`' `pkill`/`killall` row (`KILL_NAMES`) | delete |
+| `pid_check` (`kill <pid>` by `ps`) | `_kill` (11b) | delete |
+| `shepherdr_check` (install, update, uninstall, migrate; web, secrets) | `_shepherdr` | delete |
+| `copy_check` and `live()` (`cp`, `mv`, `install`, `ln` onto the live commands or install) | `_copy(me)` (11b) | delete |
+| `shepherdr-guard` mode (a reviewer's or helper's start) | none: the adapter's launch | **kept** |
+| `bin/shepherdr`'s own copy of the installer refusal | `_shepherdr` | fold in (its own path, outside the stand-in) |
+
 ## Decided
 
+- **11c's copy pins the session and folder in one line** (`cd … && env HC_SESSION=… sh -c '…'`), and offers nothing
+  for a cut command or a row with no session; the card shows the bare command and says where it runs.
+- **11c's recommendations are words in the card,** read from what the card already knows; the tray still pins only a
+  held command, not the trust, permission and sign-in cards themselves (#600's pinning of those is left to layer 12's
+  page work).
 - **Part 1 doesn't raise a new need for a held command:** its need is returned and told to the agent; the durable
   row and the developer's options need `may_settle` and `caller()` (11b). A prompt on screen is already a row-1 need.
 - **#717 and the send-mail guard** were the developer's own Claude Code hooks, not Shepherdr's: Shepherdr never edits
@@ -135,3 +198,9 @@ Still behind `guard-intent`, off. Built on layer 7's durable Needs rows (`need_r
 | 11b: a second decision is caught | `test_repo.OneGuardDecision.test_no_second_decision_writes_a_refusal_or_raises_a_held_command` |
 | 11b: a held command in an end-to-end run stops it | `test/tools/test_e2e.HeldCommand` |
 | #844's must-keep: the developer's own Herdr terminal is theirs | 5b's (`caller()`); the guard is never on the developer's PATH, and `caller_of` reads no herdr-core label |
+| 11c: the e2e stop reads a held command's card in `snapshot.alerts` | `test/tools/test_e2e.HeldCommand.test_the_held_commands_card_is_read_where_it_arrives`, `…test_a_stop_on_a_held_command_finds_its_card_with_no_needs_at_all` |
+| 11c: a channel's guard state read under its own root | `test_guard.IntentState.test_a_channels_state_is_read_from_its_own_root` |
+| 11c: the row keeps session, folder and a bounded command; the page gets them whole | `test_guard_intent.HeldAsk.test_the_row_keeps_the_session_and_folder_it_was_run_in`, `…test_a_command_too_long_to_keep_says_it_was_cut`, `service/alert-rows.test.ts` ("… whole, with its session, folder …") |
+| 11c: Copy command pins the session and folder; a cut command or a lost session offers none | `web/shared/held-command.test.ts`, `web/plugins/chat/held-command.test.tsx` |
+| 11c: #600's recommendation on trust, permission and sign-in, never an answer | `web/shared/prompt-advice.test.ts` |
+| 11c: a held command is a pinned question in its task's and space's trays | `web/shared/open-questions.test.ts` ("a held command is a pinned question …") |

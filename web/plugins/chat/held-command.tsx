@@ -16,8 +16,8 @@ export function HeldCommandCard({ a }: { a: Alert }) {
   const copy = heldCopy(a)
   const command = a.command ?? ''
   return (
-    <div className="card" data-card={`alert:${a.id}`} data-held="">
-      <span className="t">{alertWhat(a)}</span>
+    // the tray's row above it is its question (alertWhat): the card starts with why and the recommendation
+    <div className="card" data-card={`alert:${a.id}`} data-held="" role="group" aria-label={alertWhat(a)}>
       {a.body && <span>{a.body}</span>}
       {command && (
         <PromptBody command={command}>
@@ -25,7 +25,7 @@ export function HeldCommandCard({ a }: { a: Alert }) {
           <div className="code"><code>{command}</code></div>
         </PromptBody>
       )}
-      <span className="s">
+      <span className="s" style={{ overflowWrap: 'anywhere' }}>
         {'text' in copy ? `Runs ${a.folder ? `in ${a.folder}, ` : ''}on the session “${a.session}”. Copy command keeps ${a.folder ? 'both' : 'it'}.` : copy.why}
       </span>
       <div className="acts">

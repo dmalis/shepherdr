@@ -481,9 +481,8 @@ def ask_developer(v, env, storage=None, who=None, folder=None):
         need_rows.raise_need({
             "source": "prompt", "id": f"prompt:{me}:{hashlib.sha256(cmd.encode()).hexdigest()[:12]}",
             "why": f"Run `{cmd[:200]}` yourself?",
-            "body": ("Shepherdr held it: only you may run a command that stops, restarts, updates or reconfigures the "
-                     "live Shepherdr. Recommended: run it only if you asked for exactly this, from your own terminal; "
-                     "otherwise leave it."),
+            "body": ("Only you may stop, restart, update or reconfigure the live Shepherdr. Recommended: run it only "
+                     "if you asked for exactly this; otherwise leave it."),
             "terminal": None if me == "no-terminal" else me, "command": cmd[:HELD_COMMAND_MAX],
             **({"cut": True} if len(cmd) > HELD_COMMAND_MAX else {}),
             "session": env.get("HC_SESSION") or "default", **({"folder": folder} if folder else {}),

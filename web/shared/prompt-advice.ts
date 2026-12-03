@@ -8,7 +8,8 @@ import type { Question } from './types.ts'
 export function promptAdvice(q: Question): string | null {
   if (q.trust) {
     if (q.trust.matched) return 'Recommended: trust it if you started this work here: it’s its own folder.'
-    if (q.trust.folder) return 'Recommended: say no unless you know this folder: it isn’t one this agent was started in.'
+    // not matched may only mean the matcher couldn't tell (a path spelt another way): advice, never a no
+    if (q.trust.folder) return 'Recommended: trust it only if you know this folder: Shepherdr couldn’t match it to a folder this agent was started in.'
     return 'Recommended: trust it only if you know the folder it names.'
   }
   if (q.login) return 'Recommended: sign in with the account this agent should use, in its own terminal.'

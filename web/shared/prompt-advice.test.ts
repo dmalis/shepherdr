@@ -11,8 +11,8 @@ test("a trust prompt for the agent's own folder recommends trusting it if the de
   expect(promptAdvice(q({ trust: trust({ folder: '/w/shop', matched: '/w/shop' }) }))).toMatch(/^Recommended: trust it .*its own folder/)
 })
 
-test('a trust prompt for another folder, or one not read, recommends saying no unless the developer knows it', () => {
-  expect(promptAdvice(q({ trust: trust({ folder: '/etc' }) }))).toMatch(/^Recommended: say no unless you know this folder/)
+test('a trust prompt for a folder not matched to the agent, or one not read, recommends trusting it only if known', () => {
+  expect(promptAdvice(q({ trust: trust({ folder: '/etc' }) }))).toMatch(/^Recommended: trust it only if you know this folder: Shepherdr couldn’t match it/)
   expect(promptAdvice(q({ trust: trust() }))).toMatch(/^Recommended: trust it only if you know the folder/)
 })
 
