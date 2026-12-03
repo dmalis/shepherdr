@@ -473,7 +473,7 @@ def accept_answer(args, ask_id):
     from .merge_gate import cmd_accept
     vision = a.get("vision") or {}
     ns = argparse.Namespace(**{**vars(args), "id": a["task"], "commit": a.get("commit"), "into": a.get("into"),
-                               "card": True, "head": vision.get("head"), "base": vision.get("base"), "on_hold": None,
+                               "card": True, "head": vision.get("head"), "base": vision.get("base"), "on_hold": None, "on_hold_at": None,
                                "red_main": None, "json": True})
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
