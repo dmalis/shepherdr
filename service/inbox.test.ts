@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Inbox, KEEP_MAX, KEEP_MS } from "./inbox.ts";
+import { Inbox, KEEP_MAX, KEEP_MS, type Made } from "./inbox.ts";
 import { alertsOf, Push } from "./push.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "inbox-"));
@@ -151,7 +151,7 @@ test("an open alert stays in the bell however old, and past 200; closed ones go 
   const file = join(dir(), "inbox.json");
   const box = new Inbox(file, () => t);
   const stands = { title: "Memory at 95%", body: "close something", tag: "ops", topic: "ops", stands: true as const };
-  const keep = new Map([["alert:mem", stands]]);
+  const keep = new Map<string, Made>([["alert:mem", stands]]);
   box.record(new Map(), keep);
   t += 2 * KEEP_MS;
   const one = (i: number) => new Map([...keep, [`alert:${i}`, { title: `a${i}`, body: "", tag: `alert:${i}`, topic: "needs" }]]);

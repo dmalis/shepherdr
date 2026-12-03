@@ -194,7 +194,7 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
 ### The switch: `outbox`, off
 
 `outbox` in `service/next.ts` `PLUGINS`, `offByDefault`, read by `base.plugin_on`.
-- **The one real flow: a worker's typed ask** (`shepherdr-task ask`, "one question, its answer, one recipient"). On,
+- **The one real flow: a worker's typed ask** (`shepherdr-task ask`, "one question, its answer, one recipient"; `shepherdr_task/ask_outbox.py`, the outbox's side of it, apart from `ask_wait.py`'s old path so that file keeps no enum import beside its old words). On,
   the ask is recorded as a `question` from `worker:<task>` to `assistant:<space>` under `question:<task>:<ask id>`,
   first by `ask` after its save, and again (the same message) by the news pass before it types the line, so a crash
   between the task's save and the row's commit is replayed once. The news pass then marks it: `typed` once the line
