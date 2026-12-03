@@ -9,6 +9,15 @@ queue, which can't replace what it holds. Moves meanwhile leave one notice, nami
 what collides (the files and the base's commits there): a later move that changes neither says nothing new. A task that
 rebased meanwhile (no collision left) or left Working (ready and its pull request's news say the rest) is told nothing.
 
+Layer 10d part 6 (Feedback b31508bb21, d298e729b5, af6bebb92f):
+- **One word per branch state.** A task told once hears nothing more while its branch stays as it was then (its tip
+  kept, `told_tip`): a task its Assistant paused got a new heads-up at every merge, each asking to rebase now. Its
+  branch moves (a commit, a rebase) and a collision after that is told anew. An early word told at a tip never
+  silences a collision at that tip (`overlap_tip`).
+- **An early word:** a base move that still merges cleanly but changed files the branch changes too is told once
+  (`overlap`, its own mark), so the rebase happens before the final checks, not at ready.
+- **Said on status:** while a collision stands, every `shepherdr-task status` says so (`status_words`), mid-turn too.
+
 Words only, pasted at a turn end like every other news to an agent: nothing here drives the agent's own interface.
 """
 import hashlib
@@ -16,11 +25,14 @@ import re
 
 from .ask_closed import notice
 from .base import git, now
-from .github import collision, collision_words, merges_cleanly
+from .github import collision, collision_words, merges_cleanly, overlap
 from .ghnews import resting
 
 ERROR, HELD = "error", "held"   # _recorded's answers that keep the heads-up on its task (layer 10d part 4)
 OLD_MARK = re.compile(r"^([0-9a-f]{40}):")  # SHEP-320's mark: the base's newest commit, then the files
+MOVED, OVERLAPS = "base-moved", "base-overlaps"   # what a word tells: a collision, or (10d part 6) an early overlap
+FIELD = {MOVED: "collides", OVERLAPS: "overlaps"}  # the task's field that keeps the mark told of each
+TIP = {MOVED: "told_tip", OVERLAPS: "overlap_tip"}  # and the branch's tip it was told at (a collision's silences both)
 
 
 def mark(c):
@@ -28,12 +40,18 @@ def mark(c):
     return ",".join(sha for sha, _ in c["commits"]) + ":" + ",".join(c["files"])
 
 
-def told(s, t, c):
-    """Its agent already heard of this collision. A mark from before #533 (the base's newest commit then, and the
-    files): the same files, and every base commit there was already in that commit."""
-    was = t.get("collides") or ""
+def told(s, t, c, fact=MOVED):
+    """Its agent already heard of this collision (or overlap). 10d part 6: or of any, with its branch as it is now (its
+    tip when told): a paused task's branch stays put, so it hears one word, not one per merge. A mark from before #533
+    (the base's newest commit then, and the files): the same files, and every base commit there was already in that
+    commit."""
+    if c.get("tip") and c["tip"] in (t.get(TIP[MOVED]), t.get(TIP[fact])):
+        return True   # an early word never silences the collision after it; a collision told silences both
+    was = t.get(FIELD[fact]) or ""
     if was == mark(c):
         return True
+    if fact != MOVED:
+        return False
     old = OLD_MARK.match(was)
     return bool(old) and was[41:] == ",".join(c["files"]) and all(
         git(s.loc["folder"], "merge-base", "--is-ancestor", sha, old.group(1))[0] for sha, _ in c["commits"])
@@ -45,6 +63,32 @@ def words(s, t, c):
     return (f"Heads-up from Herdr: {c['base']} moved on to {newest}, and now conflicts with your branch {t.get('branch')}"
             + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "") + f". {collision_words(c, s, t)} Rebase before you "
             "say ready (ready refuses a branch that conflicts with its base).")
+
+
+@notice
+def early_words(s, t, c):
+    """10d part 6: the base changed files the branch changes too, and it still merges cleanly."""
+    newest = c.get("newest") or c["sha"][:7]
+    files = ", ".join(c["files"][:12]) + (f" and {len(c['files']) - 12} more" if len(c["files"]) > 12 else "")
+    return (f"Heads-up from Herdr: {c['base']} moved on to {newest}"
+            + (f" ({', '.join(c['by'][:3])} merged)" if c["by"] else "")
+            + f", and changed files your branch {t.get('branch')} changes too: {files}. It still merges cleanly. Rebase "
+            f"early (git fetch, then git rebase {c['ref']}) so your checks run on what you will ship, not at ready.")
+
+
+def status_words(s, t):
+    """10d part 6 (Feedback af6bebb92f): what `shepherdr-task status` adds while a Working task's branch conflicts
+    with its base as last fetched (no fetch: the tick fetches), or None. Git only, nothing written."""
+    if t.get("state") != "running" or t.get("mode") != "worktree":
+        return None
+    try:
+        c = collision(s, t)
+    except Exception:  # noqa: BLE001: a status never fails on this
+        return None
+    if not c:
+        return None
+    return (f"Your branch conflicts with {c['ref']} now ({', '.join(c['files'][:3])}"
+            + (" and more" if len(c["files"]) > 3 else "") + "): rebase before your final checks; ready refuses it.")
 
 
 def heads_up(s, t, report):
@@ -64,16 +108,23 @@ def heads_up(s, t, report):
     if not k:
         return  # mid-turn or asking: kept for its turn end
     c = collision(s, t, fetch=True)  # the base fetched at each try, so it names the newest; the branch as it is now
-    if not c or told(s, t, c):
-        # clean (it rebased meanwhile), or already told: one still owed (held, or a paste that failed) is withdrawn
-        if not c and _withdrawn(s, t, report, clean=lambda: merges_cleanly(s, t)) == ERROR:
+    fact = MOVED
+    if not c:
+        # clean (it rebased meanwhile): one still owed (held, or a paste that failed) is withdrawn
+        if _withdrawn(s, t, report, clean=lambda: merges_cleanly(s, t)) == ERROR:
             return   # kept: its record can't be read now, or git couldn't confirm it clean: the next pass looks again
+        o = overlap(s, t)   # 10d part 6: clean, but the base changed its files too: the early word
+        if o and not told(s, t, o, OVERLAPS):
+            c, fact = o, OVERLAPS
+    elif told(s, t, c):
+        c = None
+    if not c:
         t.pop("heads_up", None)
         s.dirty = True
         return
     from .news import news_send
-    text = words(s, t, c)
-    rec = _recorded(s, t, c, k, text, report)
+    text = words(s, t, c) if fact == MOVED else early_words(s, t, c)
+    rec = _recorded(s, t, c, k, text, report, fact)
     if rec in (ERROR, HELD):
         return   # kept on the task: its claim can't be read now, or a hold holds its worker (part 4)
     if rec == "told":
@@ -89,12 +140,14 @@ def heads_up(s, t, report):
         went = news_send(k["address"], text)  # as before (switched off): else kept, tried again at the next tick
     if went:
         t.pop("heads_up", None)
-        t["collides"], s.dirty = mark(c), True
-        report.setdefault("collides", []).append(s.ref(t))
+        t[FIELD[fact]], s.dirty = mark(c), True
+        if c.get("tip"):
+            t[TIP[fact]] = c["tip"]   # 10d part 6: nothing more while its branch stays as it is now
+        report.setdefault("collides" if fact == MOVED else "overlaps", []).append(s.ref(t))
 
 
 # ---- layer 10d part 3: through the fan-out send, behind `settlement` -------------------------------------------------
-def _recorded(s, t, c, k, text, report):
+def _recorded(s, t, c, k, text, report, fact=MOVED):
     """The collision as one `heads-up` record to its task's worker, naming its task's conversation (recorded first, if
     it started before the switch) -> (its id, the recipient) when a try is owed, "told" when its record says one was
     made, HELD while a hold on its task's conversation holds the worker (the contract's held reach: it waits for the
@@ -113,12 +166,12 @@ def _recorded(s, t, c, k, text, report):
         task_conversation.ensure(ref, t, space)
         got = fan_send.send({"kind": "heads-up", "from": "shepherdr", "scope": {"task": ref},
                              "re": task_conversation.current(ref), "body": text,
-                             "payload": {"fact": "base-moved", "base": (c["commits"][0][0] if c.get("commits") else c["sha"][:12]),
+                             "payload": {"fact": fact, "base": (c["commits"][0][0] if c.get("commits") else c["sha"][:12]),
                                          "files": list(c["files"])}},
                             # the worker by its task's key, as its conversation names it (its terminal's label carries
                             # the task list's own key instead)
                             [{"address": to, "space": space, "task": ref, "terminal": k["address"]}],
-                            id=f"heads-up:{ref}:base-moved:{hashlib.sha1(mark(c).encode()).hexdigest()[:12]}")
+                            id=f"heads-up:{ref}:{fact}:{hashlib.sha1(mark(c).encode()).hexdigest()[:12]}")
         held = got["record"] is not None and to in got["owes"] and outbox.holds(task_conversation.current(ref))
     except (Exception, durable.SaveError) as e:  # noqa: BLE001: kept, tried again next pass
         report.setdefault("heads_up_error", str(e)[:200])

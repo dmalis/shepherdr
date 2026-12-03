@@ -4550,7 +4550,87 @@ class ParallelCollisions(unittest.TestCase):
         b["collides"] = f"{then}:other.txt"  # another set of files: another collision
         b["base_moved"] = 1
         self.tick.heads_up(self.store, b, report)
+        # layer 10d part 6 (Feedback b31508bb21): told once with its branch as it is: nothing more until it moves
+        self.assertEqual(len(sent), 1)
+        self.write(b["worktree"], "notes.txt", "more\n")   # its branch moved since: another collision is told
+        self.commit(b["worktree"], "task 2 more")
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
         self.assertEqual(len(sent), 2)
+
+    def test_a_paused_task_hears_one_heads_up_however_many_merges_follow(self):
+        """Layer 10d part 6 (Feedback b31508bb21): a task its Assistant paused keeps its branch as it was; each merge
+        after the first heads-up widens the collision but tells it nothing new. Once its branch moves (it resumed
+        and committed), a collision is told again."""
+        b, sent, rests = self.heads_up_world()
+        rests.append(True)
+        self.write(b["worktree"], "other.txt", "mine\n")   # its own other.txt too, before the pause
+        self.commit(b["worktree"], "task 2 other")
+        b["base_moved"], report = 1, {}
+        self.tick.heads_up(self.store, b, report)
+        n = len(sent)
+        self.assertEqual(n, 1)
+        for i in range(3):   # paused now: main moves on three times, each into its files
+            self.move_main(f"Wave {i} (#60{i})")
+            b["base_moved"] = 1
+            self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), n, "nothing more while its branch stays as it was")
+        self.assertNotIn("heads_up", b)
+        self.write(b["worktree"], "notes.txt", "resumed\n")   # resumed: it commits again
+        self.commit(b["worktree"], "task 2 resumes")
+        self.move_main("Wave 3 (#603)")
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), n + 1)
+        self.assertIn("Wave 3 (#603)", sent[-1][1])
+
+    def test_main_changing_its_files_cleanly_is_an_early_word_once(self):
+        """Layer 10d part 6 (Feedback d298e729b5): a merge that still merges cleanly but changed a file the branch
+        changes too is told once, before the final checks; a merge into other files says nothing."""
+        import shepherdr_task.heads_up as hu
+        b, sent, rests = self.heads_up_world()
+        rests.append(True)
+        self.write(b["worktree"], "app.txt", "title\nA\nend\n")   # B takes main's line: no collision left
+        self.commit(b["worktree"], "task 2 takes main's line")
+        self.write(self.other, "list.txt", "one\ntwo\nthree\nfour\nfive\n")   # a list on main
+        self.commit(self.other, "Seed the list (#700)")
+        self.git(self.other, "push", "-q", "origin", "main")
+        self.git(self.main, "fetch", "-q", "origin")
+        self.git(b["worktree"], "merge", "-q", "-X", "theirs", "-m", "take main", "origin/main")   # main is in its branch now
+        report = {}
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(sent, [], "its base is in its branch: nothing to say")
+        self.write(self.other, "list.txt", "zero\none\ntwo\nthree\nfour\nfive\n")   # main edits the top
+        self.commit(self.other, "List starts at zero (#701)")
+        self.git(self.other, "push", "-q", "origin", "main")
+        self.write(b["worktree"], "list.txt", "one\ntwo\nthree\nfour\nfive\nsix\n")   # the branch the bottom
+        self.commit(b["worktree"], "task 2 adds six")
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("changed files your branch task/2 changes too: list.txt. It still merges cleanly.", sent[0][1])
+        self.assertIn("List starts at zero (#701)", sent[0][1])
+        self.assertEqual(report.get("overlaps"), ["SHEP-2"])
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1, "told once")
+        self.move_main("Unrelated (#702)", name="far.txt")
+        b["base_moved"] = 1
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1, "a merge into other files says nothing")
+        self.assertIsNone(hu.status_words(self.store, b), "clean: status adds nothing")
+
+    def test_status_says_a_collision_while_it_stands(self):
+        """Layer 10d part 6 (Feedback af6bebb92f): mid-turn, every status says the branch conflicts with its base as
+        last fetched, so the rebase comes before the final checks, not at ready."""
+        import shepherdr_task.heads_up as hu
+        b, _, _ = self.heads_up_world()
+        self.git(self.main, "fetch", "-q", "origin")
+        self.assertEqual(hu.status_words(self.store, b),
+                         "Your branch conflicts with origin/main now (app.txt): rebase before your final checks; ready "
+                         "refuses it.")
+        self.assertIsNone(hu.status_words(self.store, {**b, "state": "ready"}))
 
     def test_the_brief_and_the_assistant_say_so(self):
         t = self.task(1, "A")
