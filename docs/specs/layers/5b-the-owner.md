@@ -158,8 +158,11 @@ The install step's own pieces (the Assistant, 2026-12-03), started after part 2 
 
 `caller.caller(pid=None)` -> `developer`, `worker:<task>`, `reviewer:<task>`, `assistant:<project>` or `unplaced`,
 from evidence the caller can't forge, never an argument:
-- **The process chain from the kernel** (`caller.chain`: `/proc`, the pid and each parent up to pid 1, with each
-  one's environment where it can be read). In the owner, the pid is the peer's, from `SO_PEERCRED`.
+- **The process chain from the kernel** (`caller.chain`: `/proc`, the pid and each parent up to pid 1, pid 1
+  included, with each one's environment where it can be read). In the owner, the pid is the peer's, from
+  `SO_PEERCRED`. A pid outside the kernel's first pid namespace (a sandbox, a container) has ancestors the walk
+  can't see, an agent among them, so its chain can't be read: `unplaced` (review of part 3: a sandbox's agent ran
+  as pid 1, which the walk had skipped).
 - **A herdr-core terminal counts only when its root process is one of the caller's ancestors:** the terminal ids
   the chain's environments name (`HC_TERMINAL_ID`) are only where to look; herdr-core's record of each (`hc get`)
   gives its root pid, which must be in the chain. So a process that names another terminal (an Assistant's) is

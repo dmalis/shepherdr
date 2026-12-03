@@ -15,6 +15,7 @@ import os
 AGENT_NAMES = ("herdr-core", "claude", "codex", "hc")
 AGENT_VARS = ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE", "CLAUDECODE")
 PROC_VAR = "SHEPHERDR_CALLER_PROC"   # a test's fake process table (honoured only off the live home: agent_caller)
+PID_INIT_NS = "pid:[4026531836]"     # the kernel's first pid namespace (PROC_PID_INIT_INO, fixed in the kernel)
 
 
 def _read(path, binary=False):
@@ -27,12 +28,19 @@ def _read(path, binary=False):
 
 
 def chain(proc="/proc", pid=None):
-    """[(pid, name, environment or None)] from pid (this process) up to pid 1, or None when it can't be walked."""
+    """[(pid, name, environment or None)] from pid (this process) up to pid 1, pid 1 included, or None when it can't
+    be walked. A pid outside the kernel's first pid namespace (PID_INIT_NS: a sandbox or container) has ancestors
+    this walk can't see, an agent among them, so its chain can't be walked either."""
     if not os.path.isdir(proc):
         return None
     if pid is None:
         own = _read(os.path.join(proc, "self-pid"))
         pid = int(own) if own and own.strip().isdigit() else os.getpid()
+    try:
+        if os.readlink(os.path.join(proc, str(pid), "ns", "pid")) != PID_INIT_NS:
+            return None
+    except OSError:
+        return None
     out, seen = [], set()
     while pid and pid not in seen:
         seen.add(pid)
@@ -48,8 +56,6 @@ def chain(proc="/proc", pid=None):
             pid = int(stat[stat.rindex(")") + 2:].split()[1])
         except (IndexError, ValueError):
             return None
-        if pid <= 1:
-            break
     return out
 
 

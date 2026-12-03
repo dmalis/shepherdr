@@ -74,6 +74,26 @@ class Caller(unittest.TestCase):
     def test_a_terminal_herdr_core_doesnt_know_is_unplaced(self):
         self.assertEqual(caller.caller(procs=in_terminal("t1"), terminal=lambda tid: None), "unplaced")
 
+    def test_an_agent_at_pid_1_is_read_and_never_the_developer(self):
+        """A sandbox's agent can be pid 1 (Codex is in its own): the walk reads pid 1 too, so a clean-environment
+        child of it is unplaced (review of 5b part 3)."""
+        import tempfile
+        from test_channel_install import fake_proc
+        with tempfile.TemporaryDirectory() as d:
+            fake_proc(d, [(50, "python3", {}), (1, "codex", {})])
+            self.assertEqual([p for p, _, _ in caller.chain(proc=d)], [50, 1])
+            self.assertEqual(caller.caller(procs=caller.chain(proc=d), terminal=lambda tid: None), "unplaced")
+
+    def test_a_chain_in_another_pid_namespace_cant_be_walked(self):
+        """In a sandbox's or container's own pid namespace its top hides what started it, an agent perhaps: the
+        chain can't be walked, so the caller is unplaced, whatever the visible processes are."""
+        import tempfile
+        from test_channel_install import fake_proc
+        with tempfile.TemporaryDirectory() as d:
+            fake_proc(d, [(50, "python3", {}), (1, "bash", {})], ns="pid:[4026532999]")
+            self.assertIsNone(caller.chain(proc=d))
+            self.assertEqual(caller.caller(procs=caller.chain(proc=d), terminal=lambda tid: None), "unplaced")
+
     def test_this_process_is_read_from_the_kernel(self):
         """No table given: the caller's own chain from /proc (Linux), whatever it says."""
         if not os.path.isdir("/proc"):
