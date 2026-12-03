@@ -2967,15 +2967,18 @@ class FullAccessAsksOnlyItsQuestions(unittest.TestCase):
                              stderr=subprocess.PIPE, env=env)
         p.stdin.write(json.dumps(question).encode())
         p.stdin.close()
-        req, end = os.path.join(app, "data", "chat-asks", "req"), time.time() + 15
-        while time.time() < end and not (os.path.isdir(req) and os.listdir(req)):
+        req, end, waiting = os.path.join(app, "data", "chat-asks", "req"), time.time() + 15, []
+        # a card is a finished <id>.json: the hook writes <id>.json.tmp first, which no reader counts
+        while time.time() < end and not waiting:
             time.sleep(0.05)
-        waiting = [n for n in os.listdir(req) if n.endswith(".json")] if os.path.isdir(req) else []
+            waiting = [n for n in os.listdir(req) if n.endswith(".json")] if os.path.isdir(req) else []
         self.assertEqual(len(waiting), 1, "the question waits on its card (and so under Needs you)")
         picked = {**question["tool_input"], "answers": {"Which one?": "B"}}
-        with open(os.path.join(app, "data", "chat-asks", "ans", waiting[0]), "w") as f:
+        ans = os.path.join(app, "data", "chat-asks", "ans", waiting[0])
+        with open(ans + ".tmp", "w") as f:   # in place at once, as the app answers: the hook never takes half of it
             json.dump({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
                                               "decision": {"behavior": "allow", "updatedInput": picked}}}, f)
+        os.replace(ans + ".tmp", ans)
         p.wait(timeout=15)
         with p.stdout, p.stderr:
             out, err = p.stdout.read(), p.stderr.read()
