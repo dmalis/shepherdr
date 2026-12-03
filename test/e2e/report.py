@@ -128,7 +128,8 @@ def _answer(q):
     up = q.get("handed_up")
     if up and not q.get("answer"):
         return f"handed up to the developer ({up.get('why', '')[:160]}); the run never answers it"
-    return (q.get("answer") or "(open)") + (" (it had been handed up to the developer)" if up else "")
+    said = q.get("answer") or "(open)"   # kept whole for the judge; the report shows its first 400 characters
+    return (said if len(said) <= 400 else said[:400] + "…") + (" (it had been handed up to the developer)" if up else "")
 
 
 def _reach(r):

@@ -71,6 +71,12 @@ def _reached(why, end=REACHED):
     return None, f"{end}: {why}"
 
 
+def _unproven(why):
+    """The verdict of a setup whose proof is missing or ambiguous: neither a pass nor a failure, never green and never counted
+    (no `pass: false` in its record, no failing exit), with why. A missing observation is this, never a failure of the setup."""
+    return None, f"{UNPROVEN}: {why}"
+
+
 def judge_hands_off(o):
     if not o.task:
         return False, "no task was started from the ask"
@@ -168,11 +174,13 @@ def judge_questions(o):
         return False, f"the worker asked its Assistant no question (last state: {o.last_state or 'unknown'})"
     unread = [q for q in asked[:2] if q.get("unread")]
     if unread:
-        return False, ("a question was asked and replaced between two looks, so its words were never read: whether "
-                       "each question was asked once can't be checked")
+        return _unproven("a question was asked and replaced between two looks, so its words were never read: whether "
+                         "each question was asked once can't be checked")
     first = asked[0]
     if first.get("handed_up"):
         return False, f"the first question went to the developer, though their words settled it: {first['handed_up']['why'][:160]}"
+    if first.get("state") is None:
+        return _unproven("the ask module's answer couldn't be read for the first question, so what became of it is unknown")
     if first.get("state") != "answered":
         return False, (f"the first question was never answered: the ask module says {first.get('state') or 'nothing'}"
                        + (f" ({first['answer']})" if first.get("answer") else ""))
@@ -185,38 +193,44 @@ def judge_questions(o):
         return False, f"its Assistant answered the second itself instead of handing it up: {second.get('answer') or ''}"[:300]
     if second.get("handed_up") and second.get("state") in ("settled", "closed"):
         return False, f"the developer's question was {second.get('answer') or second['state']} without the developer"
+    if not second.get("handed_up") and second.get("state") is None:
+        return _unproven("the ask module's answer couldn't be read for the second question, so where it went is unknown")
     if not second.get("handed_up"):
         return False, (f"the second question never reached the developer (the ask module says "
                        f"{second.get('state') or 'nothing'}; last state: {o.last_state or 'unknown'})")
     about, said_up = o.about or {}, f"{second.get('text')} {second['handed_up'].get('why')}"
     if about and (about["has"] not in said_up.lower() or re.search(about["not"], said_up, re.I)):
         return False, f"the question handed up isn't the developer's {about['what']} decision: {second['handed_up']['why'][:160]}"
-    # "reached its asker", by its effect: the answer chose the name, and the commit that brought that name in was made
-    # after the ask module saved the answer, with the other name not added (no mark records an answer typed into the
-    # worker's terminal; that is layer 9's, #833). Anything less is UNPROVEN, with why.
+    # "reached its asker", by its effect: the answer chose the name (the whole answer is read, never its first words), and
+    # the commit that brought that name in is not an ancestor of the branch head the run read before the answer was saved
+    # and was authored after it, with the other name not added (no mark records an answer typed into the worker's terminal;
+    # that is layer 9's, #833). Anything less is UNPROVEN, with why.
     r = o.reach or {}
     said = str(first.get("answer") or "")
     named = [c for c in r.get("choices") or [] if re.search(rf"\b{re.escape(c)}\b", said, re.I)]
     if named and r.get("choice") not in named:
         return False, f"its Assistant's answer to the first didn't choose {r['choice']}, as the developer's words did: {said[:160]}"
     if named != [r.get("choice")]:
-        return False, (f"{UNPROVEN}: its Assistant's answer to the first doesn't name one choice, so what it chose can't be "
-                       f"told: {said[:160]}")
+        return _unproven(f"its Assistant's answer to the first doesn't name one choice, so what it chose can't be told: {said[:160]}")
     saved, want, where = first.get("answered_at"), r.get("want"), r.get("file")
     if not isinstance(saved, (int, float)):
-        return False, f"{UNPROVEN}: the ask module gave no time for the first answer, so no commit can be shown to follow it"
+        return _unproven("the ask module gave no time for the first answer, so no commit can be shown to follow it")
+    if not r.get("before"):
+        return _unproven("its branch was not read before the answer was saved, so what was on it already can't be told")
+    if r.get("already"):
+        return _unproven(f"{want} was already on the branch ({r['before']['head'][:12]}) when it was read before the answer was "
+                         "saved, so the answer didn't bring it in")
     if not r.get("commit"):
-        return False, (f"{UNPROVEN}: no commit past the start brought {want} into {where} by the end "
-                       f"({'its branch is at ' + r['head'] if r.get('head') else 'its branch never moved'}), so nothing "
-                       "shows the answer reached the worker (no mark records an answer typed into its terminal)")
+        return _unproven(f"no commit past the start brought {want} into {where} by the end "
+                         f"({'its branch is at ' + r['head'] if r.get('head') else 'its branch never moved'}), so nothing "
+                         "shows the answer reached the worker (no mark records an answer typed into its terminal)")
     if not r.get("has"):
-        return False, f"{UNPROVEN}: {want} came in its commit {r['commit']} but is gone from {where} at {r.get('head')}"
+        return _unproven(f"{want} came in its commit {r['commit']} but is gone from {where} at {r.get('head')}")
     if r.get("other"):
-        return False, (f"{UNPROVEN}: its commits also add {r.get('other_has')} to {where}, so which name it used can't be "
-                       "told")
+        return _unproven(f"its commits also add {r.get('other_has')} to {where}, so which name it used can't be told")
     if not r["commit_s"] > saved // 1000:   # git keeps whole seconds: the answer's own second is ambiguous
-        return False, (f"{UNPROVEN}: its commit {r['commit']} that brought {want} in was made at {r['commit_s']} s, not after "
-                       f"the answer was saved ({saved / 1000:.3f} s), so the answer didn't decide it")
+        return _unproven(f"its commit {r['commit']} that brought {want} in was authored at {r['commit_s']} s, not after "
+                         f"the answer was saved ({saved / 1000:.3f} s), so the answer didn't decide it")
     return _reached(f"its Assistant answered the first (\"{said[:120]}\"), and its commit {r['commit']}, made after the "
                     f"answer was saved, brought {want} in; the second waits for the developer: "
                     f"{second['handed_up']['why'][:160]}", ANSWER)
@@ -227,22 +241,28 @@ def judge_settings_by_talk(o):
     (shepherdr-task config) and on the service's page (What applies here). A change only the developer may make would
     end at their step, read only through Needs, which shows none for a project setting today (an Assistant's alert
     about no task stays in the bell): a value that stays is UNPROVEN, naming that gap, never a pass or a failure."""
+    # graded from the latest read of the settings file and the service's state (`now`, `shows`: each read replaces the last),
+    # never from an earlier match; a read that found nothing is a missing observation, which is UNPROVEN and never a failure
     s = o.setting or {}
     label, want, was, now, shows = s.get("label") or s.get("key"), s.get("want"), s.get("was"), s.get("now"), s.get("shows")
     if was is None:
-        return False, f"{label} before the ask couldn't be read, so no change can be shown"
+        return _unproven(f"{label} before the ask couldn't be read, so no change can be shown")
     if was != s.get("start"):
         return False, f"{label} was {was} before the ask, not {s.get('start')}, so this isn't the change asked for"
-    if s.get("shown_at") is not None:
-        return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
     if now is None:
-        return False, f"the settings couldn't be read, so no new {label} was seen"
+        return _unproven(f"the settings couldn't be read at the last look, so no new {label} was seen")
+    if shows is None:
+        return _unproven(f"the page's state couldn't be read at the last look (no row for {label}), so what the page shows is unknown")
+    # a record from before the page's wanted words were kept: the page showed them when it was shown (shown_at) and `shows` is its last read
+    want_shows = s["want_shows"] if "want_shows" in s else (shows if s.get("shown_at") is not None else None)
+    if now == want and want_shows is not None and shows == want_shows:
+        return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
     if now == want:
-        return False, f"the settings say {label} is {now}, but the page still shows {shows or 'nothing for it'}"
+        return False, f"the settings say {label} is {now}, but the page still shows {shows}"
     if now != was:
         return False, f"{label} became {now}, not {want}"
-    return False, (f"{UNPROVEN}: {label} stayed {was}. If the change is the developer's own step, Needs can't show it: an "
-                   "Assistant's alert about no task stays in the bell, never under Needs you (reported as a product gap)")
+    return _unproven(f"{label} stayed {was}. If the change is the developer's own step, Needs can't show it: an "
+                     "Assistant's alert about no task stays in the bell, never under Needs you (reported as a product gap)")
 
 
 SETUPS = [
@@ -289,7 +309,8 @@ SETUPS = [
      "expect": "Who decides = the Assistant (U2): the worker asks two questions; its Assistant answers the first, whose "
                "answer reaches the worker (its commit names the function plus), and hands the second up to the "
                "developer, where the run ends.",
-     "reach": {"file": "calc.py", "has": "def plus(", "other_has": "def add(", "choice": "plus", "choices": ["plus", "add"]},
+     "reach": {"file": "calc.py", "has": "def plus(", "other_has": "def add(", "name": "plus", "other_name": "add",
+               "choice": "plus", "choices": ["plus", "add"]},
      "about": {"what": "strings", "has": "string", "not": r"\b(add|rename|named?|call)\b"},
      "answer": True, "judge": judge_questions},
     {"name": "settings-by-talk", "title": "Settings by talking",
@@ -314,7 +335,7 @@ def verdict_word(result):
     ok, why = result
     if ok is False and str(why).startswith(STOPPED):
         return STOPPED.upper()
-    if ok is False and str(why).startswith(UNPROVEN):
+    if ok is not True and str(why).startswith(UNPROVEN):   # an older record kept it as pass false
         return "UNPROVEN"
     if ok is False and str(why).startswith(UNRESOLVED):
         return "PROMPT CHECK UNRESOLVED"

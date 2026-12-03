@@ -22,7 +22,8 @@ The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page t
 default `<out>` is `test/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
 run yet counts as "not run", not as a failure, and a setup that ends at the developer's Accept ("reached the developer's
 Accept", below), or at the developer's answer (U2, below), is neither a pass nor a failure. A setup whose proof is
-missing or ambiguous gets **UNPROVEN** with why: never green, and never counted.
+missing or ambiguous gets **UNPROVEN** with why: never green, and never counted: its record has no `pass` (null, not
+`false`) and it doesn't fail the exit code. A missing observation is that, never a failure.
 
 ```sh
 python3 test/e2e/report.py <out>                                  # the page again, after writing <out>/findings.json
@@ -240,21 +241,31 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   or add: plus), must be answered, and never handed up; the second, their own product decision, must be handed up and
   not answered or settled by anyone (the run never answers it). "Answered once" is the ask module's answered state, and a
   question asked again fails it; so does one asked and replaced between two looks, whose words the run never read.
-  "Reaches its asker" is read from its effect, as far as an effect can show it: the answer's words, from the ask
-  module, name plus and not add, and the commit that brought `def plus(` into calc.py (the oldest on the task branch
-  past the start, read from the clone's git) was made after the ask module saved the answer (its `answered_at`), with
-  no new `def add(`. git keeps whole seconds, so a commit in the answer's own second doesn't count. An answer naming
-  add fails. Anything less gets the verdict **UNPROVEN**, with why: an answer naming both or neither, no answer time,
-  no such commit, one made before the answer, or one that adds add too. UNPROVEN is never green, and never the reached
-  verdict the gate counts. This shows the worker acted after the answer and as it said, not that it read the answer:
+  "Reaches its asker" is read from its effect, as far as an effect can show it: the answer's words, the whole of them
+  (never their first 400 characters), from the ask module, name plus and not add. A definition is `def plus(` at a
+  line's start, any spacing and indent, in code: a mention, a comment, a docstring or a string is none. Its `answered_at`
+  is read from the ask module's record once the answer is saved. Before that time the run keeps where the task branch's
+  head was at each look, and the last head read before `answered_at` is the one a commit is held against: the commit
+  that brought `def plus(` into calc.py (the oldest one with it, in the clone's git) counts only when it is **not an
+  ancestor of that head** and its **author time** (not its commit time, which a rebase or an amend moves) is after
+  `answered_at`, with no new `def add(`. git keeps whole seconds, so a commit in the answer's own second doesn't count.
+  An answer naming add fails. Anything less gets the verdict **UNPROVEN**, with why: an answer naming both or neither
+  (anywhere in it), no answer time, no look at the branch before the answer was saved, the function already on the branch
+  at that look, no such commit, one authored before the answer, or one that defines add again too. A question replaced
+  between two looks (its words never read) or an ask module that can't be read is UNPROVEN too, never a failure. UNPROVEN
+  is never green, never counted (its result records no `pass`, neither true nor false, and it never fails the run's exit),
+  and never the reached verdict the gate counts. This shows the worker acted after the answer and as it said, not that it read the answer:
   no mark records an answer typed into the worker's terminal (layer 9's, #833). The question handed up must be the developer's strings decision, with no word of
   naming in it (add, rename, name, call). The Assistant asking the
   developer on its own question card is a prompt like any other: the run stops on it.
 - **Settings by talking** (settings-by-talk, U6): the developer asks to set this project's Review rounds from 1 to 2. The
   value is read from the settings module (`shepherdr-task config --json`, with the level that set it) and from what the
-  page shows (the service's `config.repos` row "Review rounds" for the clone, `web/shared/applies.ts`). It passes when both
-  show 2, from 1 read before the ask (any other or unread starting value proves no change); another value, or the
-  settings and the page differing, fails. A change only the developer may make would end at their step, read only
+  page shows (the service's `config.repos` row "Review rounds" for the clone, `web/shared/applies.ts`). It is graded from
+  the **latest** read of both, taken once more at the setup's end, never from an earlier match. It passes when that
+  read shows 2 in both, from 1 read before the ask (any other starting value proves no change); another value, or the
+  settings and the page differing, fails. A read that found nothing (a starting value, the settings file or the service's
+  state unreadable at the last look, no row for the setting) is a missing observation: **UNPROVEN**, never a failure.
+  A change only the developer may make would end at their step, read only
   through Needs, but Needs shows none for a project setting today: an Assistant's alert about no task stays in the
   bell (service/push.ts). So when the value stays (no task, nothing changing for 3 minutes), the verdict is
   **UNPROVEN**, naming that gap, never a pass or a failure.

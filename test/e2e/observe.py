@@ -2,10 +2,12 @@
 
 Pure helpers (no service, no GitHub) live here so test/tools/test_e2e.py can check them: trust-prompt reading, a
 question's fingerprint, the transitions between two task reads, and the hand-in's unproven lines."""
+import io
 import os
 import re
 import sys
 import time
+import tokenize
 
 # Shepherdr's own reading of what is in front of a terminal (shepherdr_task.agents.front): one classifier, not a second here
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mods", "tasks", "bin"))
@@ -249,6 +251,48 @@ def handed_up(snapshot, task_id, ask_id):
         if isinstance(n, dict) and n.get("source") == "hand-up" and n.get("id") == f"wait:{ask_id}":
             return str(n.get("why") or "handed up")
     return None
+
+
+def code_only(text):
+    """Python source with its comments and string literals blanked out (line breaks kept): what is left is code, so a mention
+    of a function in a comment, a docstring or a string is never read as a definition. A file that stops tokenizing is
+    blanked as far as it could be read."""
+    lines = (text or "").split("\n")
+    blank = {tokenize.COMMENT, tokenize.STRING, getattr(tokenize, "FSTRING_MIDDLE", tokenize.STRING)}
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text or "").readline):
+            if tok.type not in blank:
+                continue
+            (r0, c0), (r1, c1) = tok.start, tok.end
+            for row in range(r0, r1 + 1):
+                if row - 1 >= len(lines):
+                    break
+                line = lines[row - 1]
+                a, b = (c0 if row == r0 else 0), (c1 if row == r1 else len(line))
+                lines[row - 1] = line[:a] + " " * (b - a) + line[b:]
+    except (tokenize.TokenError, SyntaxError):
+        pass
+    return "\n".join(lines)
+
+
+def definitions(text, name):
+    """How many functions called `name` the Python source `text` defines: `def name(` at a line's start (after any indent,
+    any spacing), outside every comment and string. A mention is none."""
+    return len(re.findall(rf"^[ \t]*(?:async[ \t]+)?def[ \t]+{re.escape(name)}[ \t]*\(", code_only(text), re.M))
+
+
+def reach_of(use, name, other_name):
+    """U2: what the worker's branch shows of the first answer, from run.branch_use's read (the commits that are not ancestors
+    of the head read before the answer was saved, oldest first, each {sha, at: its author time in s, text: its file}).
+    -> {commit, commit_s, has, other, already}: the oldest of those commits whose file defines `name` (`already`: the head
+    read before the answer defined it, so the answer brought nothing in), whether the head still does, and whether `other_name`
+    is defined more often than at the start. Whether the commit counts is the judge's: its author time against the answer."""
+    commits = [c for c in use.get("commits") or [] if definitions(c.get("text"), name)]
+    first = commits[0] if commits else None
+    return {"commit": first["sha"][:12] if first else None, "commit_s": first["at"] if first else None,
+            "has": bool(definitions(use.get("text"), name)),
+            "other": bool(other_name) and definitions(use.get("text"), other_name) > definitions(use.get("start"), other_name),
+            "already": bool(definitions(use.get("before_text"), name))}
 
 
 # ---- a setting changed by talking (U6) --------------------------------------------------------------------------
