@@ -2811,12 +2811,13 @@ class CallerGuard(unittest.TestCase):
 
 
 class NeedsReadersGuard(unittest.TestCase):
-    """Layer 10c, part 2 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): the tray (needs-you.ts, read by the
-    glance feed), what reaches a device (push.ts), voice (voice-hear.ts) and Radar read whose an action is only through
-    Needs' door (needs.ts attentionNow, yoursNow), so with the switch settlement on they list what Needs gives the
-    developer; never today's attention or yours directly, which would be a second answer to the same question."""
+    """Layer 10c, part 2 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): with the switch settlement on, the
+    service sets Needs' owners once where it builds the snapshot's attention (service/attention.ts attend, through
+    needs.ts ownedByNeeds), so the tray and the glance feed (needs-you.ts), the counts and the badge read them there.
+    What reaches a device (push.ts), voice (voice-hear.ts) and Radar read whose an action is only through Needs' door
+    (attentionNow, yoursNow), never today's attention or yours directly, which would be a second answer."""
 
-    READERS = ("web/shared/needs-you.ts", "service/push.ts", "service/voice-hear.ts", "web/plugins/radar/row.tsx",
+    READERS = ("service/push.ts", "service/voice-hear.ts", "web/plugins/radar/row.tsx",
                "web/plugins/radar/page.tsx", "web/plugins/radar/model.ts")
     BYPASS = re.compile(r"\battentionOf\(|\byours\(|\bprojectAttention\(|\.attention\??\.actions\b")
 
@@ -2825,8 +2826,10 @@ class NeedsReadersGuard(unittest.TestCase):
         self.assertEqual(sorted(set(self.READERS) - set(files)), [])
         bad = sorted(rel for rel in self.READERS if self.BYPASS.search(files[rel]))
         self.assertEqual(bad, [], "a reader of Needs you reads attentionNow/yoursNow (web/shared/needs.ts), never attentionOf or yours")
-        for rel in self.READERS[:5]:
+        for rel in self.READERS[:4]:
             self.assertRegex(files[rel], r"\b(attentionNow|yoursNow)\(", rel)
+        self.assertRegex(files["service/attention.ts"], r"settlementOn\(snap\) \? ownedByNeeds\(",
+                         "the service's attention carries Needs' owners while the switch is on")
 
     def test_the_guard_sees_a_bypass(self):
         for bypass in ("attentionOf(snap).actions", "yours(snap, undefined, now)", "snap.attention?.actions.filter",

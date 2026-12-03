@@ -10,6 +10,7 @@ import { needsYou, waitsOnPerson } from './needs-you.ts'
 import { needsNow } from '../../service/voice-hear.ts'
 import { alertsOf } from '../../service/push.ts'
 import { liveOf } from '../plugins/radar/row.tsx'
+import { attend } from '../../service/attention.ts'
 import { plainAskOf } from './plain-ask.ts'
 import { snapshot as demoDay } from '../demo/data.ts'
 import type { Need, Place, Snapshot, Task, WaitRecord } from './types.ts'
@@ -27,10 +28,13 @@ const ON: string[] = [], OFF = [SETTLEMENT]
 const snapOf = (off: string[] | undefined, o: Partial<Snapshot> & { places?: unknown[] } = {}) =>
   ({ host: 'mac', machines: [{ machine: 'mac', name: 'mac', here: true, status: 'on' }], places: [place()], tasks: [], needs: [], ...(off ? { off } : {}), ...o }) as unknown as Snapshot
 
-const tray = (s: Snapshot) => needsYou(s, NOW).map((w) => w.key)
-const said = (s: Snapshot) => [...needsNow(s).keys()]
+/** the snapshot as the service sends it: its attention worked out once, with Needs' owners while the switch is on */
+const served = (s: Snapshot, at = NOW) => attend(structuredClone(s), at, new Map())
+const tray = (s: Snapshot, at = NOW) => needsYou(served(s, at), at).map((w) => w.key)
+const waits = (s: Snapshot, task: string, at = NOW) => waitsOnPerson(served(s, at), task, at)
+const said = (s: Snapshot) => [...needsNow(served(s)).keys()]
 /** what may reach a device, the glance feed's Ready rows among them (service/push.ts alertsOf) */
-const pushed = (s: Snapshot) => [...alertsOf(s).keys()]
+const pushed = (s: Snapshot) => [...alertsOf(served(s)).keys()]
 
 /** Ready, its merge held for its Assistant's landing decision (landing.py MERGE_UNBOUND, as it saves it) */
 const landing = (off: string[] | undefined) => snapOf(off, { tasks: [task('A', { status: 'ready', needsAt: T0, branch: 'task/a', waitsWhy: "Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base." } as Partial<Task>)] })
@@ -57,7 +61,7 @@ describe('the switch: settlement, read from the snapshot', () => {
 describe('switched off, every reader is as today', () => {
   test("a landing decision of its Assistant's: today still the person's, said by voice, sent to the phone", () => {
     expect(pushed(landing(OFF))).toEqual(['ready:A'])
-    expect(waitsOnPerson(landing(OFF), 'A', NOW)).toBe(true)
+    expect(waits(landing(OFF), 'A')).toBe(true)
     expect(said(landing(OFF))).toEqual(['ready:A'])
   })
   test("an Assistant's plain words: today still in the tray", () => {
@@ -69,7 +73,7 @@ describe('switched on, the readers list what Needs gives the developer', () => {
   test("a landing decision is its Assistant's (#883, #965): out of the tray, not said, not waiting on the person", () => {
     const s = landing(ON)
     expect(pushed(s)).toEqual([])
-    expect(waitsOnPerson(s, 'A', NOW)).toBe(false)
+    expect(waits(s, 'A')).toBe(false)
     expect(said(s)).toEqual([])
   })
 
@@ -80,8 +84,8 @@ describe('switched on, the readers list what Needs gives the developer', () => {
   test("#965's rule kept: a late Assistant decision is no row of the developer's", () => {
     const LATE = T0 + 2 * 3_600_000
     const s = snapOf(ON, { tasks: [task('A', { status: 'need', needsAt: T0, report: { msg: "Waiting for Shepherdr's decision" } as Task['report'], wait: wait('w1', { deadline: T0 + 5 * MIN }) })], needs: [inferred('A')] })
-    expect(needsYou(s, LATE)).toEqual([])
-    expect(waitsOnPerson(s, 'A', LATE)).toBe(false)
+    expect(tray(s, LATE)).toEqual([])
+    expect(waits(s, 'A', LATE)).toBe(false)
   })
 
   test("what is the developer's stays: a prompt, a hand-up, a settings request, a Ready card held for their Accept", () => {
@@ -91,7 +95,7 @@ describe('switched on, the readers list what Needs gives the developer', () => {
     const s = snapOf(ON, { needs: [prompt, inferred('C')], tasks: [task('B', { status: 'need' }), task('C', { status: 'need', wait: wait('w1', { up }) }), task('D', { settings: asked }), task('E', { status: 'ready', needsAt: T0 })] })
     expect(tray(s).sort()).toEqual(['need:B/worker:p1', 'need:C/worker:attention', 'override:D:r1'].sort())
     expect(pushed(s).sort()).toEqual(expect.arrayContaining(['ready:E']))
-    for (const t of ['B', 'C', 'E']) expect([t, waitsOnPerson(s, t, NOW)]).toEqual([t, true])
+    for (const t of ['B', 'C', 'E']) expect([t, waits(s, t)]).toEqual([t, true])
     expect(said(s).sort()).toEqual(['need:B/worker#p1', 'need:C/worker#attention', 'ready:E'].sort())
   })
 })
@@ -136,7 +140,7 @@ describe("the shadow: the readers' answers on Needs' path differ from today's on
       expect(diff.filter((d) => d.fix === null)).toEqual([])
       const moved = new Set(diff.map((d) => d.key))
       // the tray: an item on one side only is an action whose owner moved
-      const a = new Map(needsYou(off, now).map((w) => [w.key, w.action.id])), b = new Map(needsYou(on, now).map((w) => [w.key, w.action.id]))
+      const a = new Map(needsYou(served(off, now), now).map((w) => [w.key, w.action.id])), b = new Map(needsYou(served(on, now), now).map((w) => [w.key, w.action.id]))
       for (const [k, id] of a) if (!b.has(k)) expect([k, moved.has(id)]).toEqual([k, true])
       for (const [k, id] of b) if (!a.has(k)) expect([k, moved.has(id)]).toEqual([k, true])
       // voice: what it says on Needs' path is what it says today, less what moved to the Assistant

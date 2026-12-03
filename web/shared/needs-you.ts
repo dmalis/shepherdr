@@ -11,8 +11,10 @@
 // rows, counts or badges here. Each leaves at the same moment everywhere: answered (its need goes), its alert over (its
 // agent ended, its task done, 15 minutes old while its task does not wait on you, or its machine's memory back).
 import { notifyOf } from './alerts.ts'
-import { ALERT_FRESH_MS, alertStands, alertWhat, holds, taskAlerts, type Action, type Alert } from './attention.ts'
-import { attentionNow, yoursNow } from './needs.ts'
+// Layer 10c part 2: with the switch settlement on, the service's snapshot already carries Needs' owners (service/
+// attention.ts attend, web/shared/needs.ts ownedByNeeds), so the tray and the glance feed read them here through
+// today's attention. Turned down: Needs' door here (attentionNow), which put the rule table on the first screen (budget).
+import { ALERT_FRESH_MS, alertStands, alertWhat, attentionOf, holds, taskAlerts, yours, type Action, type Alert } from './attention.ts'
 import type { Need, Place, Snapshot } from './types.ts'
 
 export { ALERT_FRESH_MS, alertStands, alertWhat, taskAlerts, type Alert }
@@ -33,7 +35,7 @@ export type Waiting = {
   action: Action
 }
 
-export type NeedsSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'last' | 'read' | 'settings' | 'machines' | 'config' | 'attention' | 'everything' | 'off'>>
+export type NeedsSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'last' | 'read' | 'settings' | 'machines' | 'config' | 'attention' | 'everything'>>
 
 /**
  * Who a task's wait is for first, by its kind (shepherdr-task's needs: attention, reply, stopped, asks): only a prompt on
@@ -48,7 +50,7 @@ export const forAssistant = (needs: string | null | undefined) => needs !== 'ask
  * review, a hand-up, or a wait with no Shepherdr running). A wait Shepherdr handles is not (dmalis/shepherdr#114).
  */
 export function waitsOnPerson(snap: NeedsSnap, task: string, now = Date.now()): boolean {
-  return attentionNow(snap, now).actions.some((a) => a.owner === 'you' && holds(a, task) && a.kind !== 'question')
+  return attentionOf(snap, now).actions.some((a) => a.owner === 'you' && holds(a, task) && a.kind !== 'question')
 }
 
 /** has the chat something you haven't read ('*': since when read marks are kept, anything older counts as read) */
@@ -73,7 +75,7 @@ function waitingOf(a: Action): Waiting {
  * feed lists those as Ready). now: the clock alerts age by.
  */
 export function needsYou(snap: NeedsSnap, now = Date.now()): Waiting[] {
-  return yoursNow(snap, undefined, now).filter((a) => a.kind !== 'review').map(waitingOf)
+  return yours(snap, undefined, now).filter((a) => a.kind !== 'review').map(waitingOf)
 }
 
 /** the Assistants' chats with a new message you haven't read (their space not muted, no card of their own waiting):

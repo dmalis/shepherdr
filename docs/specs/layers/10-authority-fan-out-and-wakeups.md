@@ -370,8 +370,10 @@ reader is as before** (`needs-readers.test.ts`, "switched off").
   attention, the same object. On: `ownedByNeeds`, so a reader is right on a snapshot the service didn't build too (the
   page's own projection, a test).
 - **The readers:** the tray (`needs-you.ts` `needsYou` and `waitsOnPerson`, read by the glance feed and the chat's
-  wait-owner and news rows), what reaches a device and the glance feed's Ready rows (`service/push.ts` `alertsOf`),
-  voice (`service/voice-hear.ts` `needsNow`) and Radar (`radar/row.tsx` `liveOf`, `page.tsx`'s card link).
+  wait-owner and news rows) reads the service's attention, which carries Needs' owners already: it is on the first
+  screen, and the door would bring the rule table there (6 kB over the first screen's budget; turned down). What
+  reaches a device and the glance feed's Ready rows (`service/push.ts` `alertsOf`), voice (`service/voice-hear.ts`
+  `needsNow`) and Radar (`radar/row.tsx` `liveOf`, `page.tsx`'s card link, a later part) read through the door.
 - **Chosen:** keep the readers on today's `Action` (its card, words, keys and links as the app draws them) and move
   only whose it is. **Turned down:** drawing the readers from `NeedRecord`, which would change every key the push
   ledger, phone tags and glance items hang on in the same step; and reading the switch on the service only, which
