@@ -154,6 +154,29 @@ class SendPaths(unittest.TestCase):
                 news.held_pass({})
                 self.assertEqual(self.sent, ["a task's note"])
 
+    def test_on_a_message_held_for_a_start_is_never_dropped_by_its_age(self):
+        # review round 1's blocker: past NEWS_KEEP_MS while it still starts, the held pass dropped it unseen
+        self.gate = True
+        t0 = 1_000_000
+        with mock.patch.object(news, "now", lambda: t0):
+            self.assertEqual(news.send_or_hold("t3", "a task's note"), "held")
+        with mock.patch.object(news, "now", lambda: t0 + news.NEWS_KEEP_MS + 60_000):
+            news.held_pass({})
+            self.assertEqual(self.held_list(), ["a task's note"])
+            self.assertEqual(overdue._saw["t3"]["why"], "starting")
+            self.k = dict(RESTING)
+            news.held_pass({})
+        self.assertEqual(self.sent, ["a task's note"])
+
+    def test_on_the_persons_reply_to_a_starting_agent_is_held(self):
+        # review round 1: shepherdr-task reply (person_send) reached a starting agent with the switch on
+        self.gate = True
+        self.assertEqual(news.person_send("t3", "and the next step"), "held")
+        self.assertEqual(self.sent, [])
+        self.k = dict(RESTING)
+        news.held_pass({})
+        self.assertEqual(self.sent, ["and the next step"])
+
     def test_on_a_resting_agent_takes_it_at_once(self):
         self.gate, self.k = True, dict(RESTING)
         self.assertEqual(news.send_or_hold("t3", "note"), "sent")

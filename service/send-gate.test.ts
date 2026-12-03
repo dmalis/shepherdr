@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { Compat } from "./compat.ts";
 import { Hub } from "./hub.ts";
 import { act, forgetHeld } from "./actions.ts";
-import { forgetAll, wentIn } from "./send-once.ts";
+import { forgetAll, noteFailed, wentIn } from "./send-once.ts";
 import { agentState } from "./agent-state.ts";
 import { holdOf, SWITCH } from "./send-gate.ts";
 
@@ -150,4 +150,34 @@ test("on: a resting agent takes it at once", async () => {
   const r: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "hello", cid: "g-7" }, w.compat);
   expect(r.waiting).toBeUndefined();
   expect(w.sent).toEqual(["hello"]);
+});
+
+// Review round 1's blockers, fixed after the round
+test("on: a restart while a send waits for the start keeps it, and it goes in once when it has begun", async () => {
+  switchTo(true);
+  const w = space(STARTING);
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "build the shop", cid: "g-8" }, w.compat)).toMatchObject({ waiting: true });
+  // the service restarts: what waits in memory is gone, read from disk again by the first action
+  forgetHeld();
+  w.become(RESTING);
+  expect(await act(w.hub, { type: "send-state", cid: "g-8" }, w.compat)).toMatchObject({ ok: true, state: "waiting", waitsFor: "turn" });
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["build the shop"]);
+  await tick();
+  expect(w.sent).toEqual(["build the shop"]);
+});
+
+test("on: a Retry of one stuck in Claude Code's box, held by the gate, is never pasted a second time", async () => {
+  switchTo(true);
+  const CLAUDE = { agent: "claude", argv: ["claude"], foreground: { name: "claude", argv: ["claude"], pid: 11 }, labels: { ...SPACE, "shepherdr.agent": "claude" } };
+  const w = space({ ...STARTING, ...CLAUDE });
+  // its first try stayed in the box (sent again with this id, it gets only its Enter)
+  noteFailed("t1", "g-9", "It's still in the agent's message box: its Enter didn't take.", true);
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "build the shop", cid: "g-9" }, w.compat)).toMatchObject({ waiting: true });
+  w.become({ ...RESTING, ...CLAUDE, status: { state: "idle", app: "claude-code" } });
+  await tick();
+  await tick();
+  // the box let it go meanwhile: nothing pasted again
+  expect(w.sent).toEqual([]);
 });
