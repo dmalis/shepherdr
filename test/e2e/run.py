@@ -603,7 +603,8 @@ class Run:
         until, shown = time.time() + PROMPT_CARD_S, False
         while time.time() < until and not shown:
             snap = self.snapshot()   # the cards a page gets: each Needs you card carries its terminal as data
-            if "needs" in snap:      # a snapshot that couldn't be read says nothing of the card
+            # a snapshot that couldn't be read says nothing of the card; a held command's arrives in its alerts (11c)
+            if "needs" in snap or "alerts" in snap:
                 c = observe.card_on_screen_wait(snap, prompt)
                 if c not in o.stopped_on_prompt["cards"]:
                     o.stopped_on_prompt["cards"].append(c)
