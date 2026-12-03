@@ -739,7 +739,12 @@ switch: it is a kind of the Assistant's own question card (`person-asks`, #756),
     file's lock in the same step as the write, with the authority switch on or off (`person_ask.expected`; a repo on
     another machine read as that machine reads its copy, `effective_settings.seen_by`). A setting changed since is
     refused, "This setting changed since the card showed: <label> is <value> now. Nothing was set.", nothing written,
-    and the claim is freed (`--release`).
+    and the claim is freed (`--release`). Only the Set's own edits are written, over the file as it is under the lock
+    (`settings_safe.applied`), so a draft read before another change never puts it back. The write must land within
+    a minute of the claim (`until`, `SET_WITHIN`, half the claim's two minutes), so a card freed once its claim ran
+    out is never written after. No other save lands between the check and the write: Triage's and analytics' saves
+    take the same file lock with the switch off, and the service's own saves run on its one thread, which the Set's
+    synchronous save holds.
   - **Answer** with the claim (`--claimed`). A double Set finds the card claimed, then answered.
   Turned down: one lock over both (the list and the file can be on two machines), and a second writer of the repo's
   setting in shepherdr-task (setConfig stays the one write).

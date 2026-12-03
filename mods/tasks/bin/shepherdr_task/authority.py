@@ -182,22 +182,20 @@ def _copy_of(d):
 
 
 # ---- the boundary ----------------------------------------------------------------------------------------------------
-def save(next, base=None, *, path=None, reset=False, allow=(), trusted=False, writer="", storage=None, check=None):
+def save(next, base=None, *, path=None, reset=False, allow=(), trusted=False, writer="", storage=None, guard=None):
     """Saves the settings file through the boundary -> its new revision. Refusals as settings_safe.write's
     (SettingsEmptied; trusted and allow as there), nothing written; NotConfirmed when the file was saved but its copy
     wasn't committed. writer: who saves (page, sync, keeper, triage, analytics), for the words only. The file is
-    written as the service's confirmed writer writes it (settings_safe.write_whole, confirmed). check: called with the
-    file as it is under the lock, before anything is written; it raises to refuse (a setting request's Set:
-    person_ask.expected)."""
+    written as the service's confirmed writer writes it (settings_safe.write_whole, confirmed). guard: called with the
+    file as it is under the lock, before anything is written; it returns what to save in next's place, or raises to
+    refuse (a setting request's Set: cmd_save)."""
     path = path or default_path()
     saved = {}
 
     def under_lock(_copy):
         with durable.Lock(f"{path}.lock"):
             now = {} if reset else settings_safe.read_strict(path)
-            if check:
-                check(now)
-            out = merged(now, next, base)
+            out = merged(now, guard(now) if guard else next, base)
             out[REVISION] = _revision(now) + 1
             # confirmed on disk, through its own temp name (never a fenced one), its history kept apart too
             settings_safe.write_whole(path, out, reset=reset, allow=allow, trusted=trusted, confirmed=True)
@@ -276,15 +274,22 @@ def cmd_save(_args):
         base = req.get("base") if isinstance(req.get("base"), dict) else None
         kw = dict(reset=bool(req.get("reset")), allow=tuple(req.get("allow") or ()), trusted=bool(req.get("trusted")))
         expect = req.get("expect") if isinstance(req.get("expect"), dict) else None
-        check = None
+        guard = None
         if expect:
             from .person_ask import expected
+            if base is None:
+                raise ValueError("a setting request's Set needs the copy it started from (base)")
             check = expected(expect)
-        if check and not on(path):
-            settings_safe.write_checked(path or default_path(), req["next"], check, **kw)
+
+            def guard(now):
+                # its value as the card asked over, then only its own edits over the file as it is now
+                check(now)
+                return settings_safe.applied(now, base, req["next"])
+        if guard and not on(path):
+            settings_safe.write_checked(path or default_path(), guard, **kw)
             rev = None
         else:
-            rev = save(req["next"], base, path=path, writer=str(req.get("writer") or "save"), check=check, **kw)
+            rev = save(req["next"], base, path=path, writer=str(req.get("writer") or "save"), guard=guard, **kw)
         print(json.dumps({"ok": True, "revision": rev}))
         return 0
     except settings_safe.Stale as e:

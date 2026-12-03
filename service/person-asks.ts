@@ -122,6 +122,9 @@ export async function answerAsk(b: any, run: Run, claimed: string | null = null)
   return { ok: true };
 }
 
+/** how long after its claim began a Set's write may still land (Expect's until): half the claim's own two minutes
+ *  (person_ask.py CLAIM_MS), so a card freed once its claim ran out, on a clock a little apart, is never written after */
+export const SET_WITHIN = 60_000;
 type Write = (a: ReturnType<typeof settingAct>, expect: Expect) => Promise<{ ok: true } | { ok: false; error: string }>;
 const outOf = (r: { code: number; stdout: string; stderr: string }): { error: string | null; out: any } => {
   let out: any = null;
@@ -146,6 +149,7 @@ export async function setAsk(b: any, run: Run, write: Write): Promise<{ ok: true
   if (!w.setting) return { ok: false, error: "That question doesn't ask for a setting: answer it in words." };
   if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
   if (b.keep === true) return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(w.setting, false) }, run);
+  const t0 = Date.now();   // before the claim: its write's deadline is never later than the claim's end
   const c = outOf(await run(["ask-answer", w.ask, "--rev", String(b.rev), "--claim"], w.folder, w.machine));
   if (c.error) return { ok: false, error: c.error };
   const claim = typeof c.out?.claim === "string" ? c.out.claim : "";
@@ -153,7 +157,7 @@ export async function setAsk(b: any, run: Run, write: Write): Promise<{ ok: true
   const st = settingAskOf(c.out?.setting, w.folder, w.machine);
   const free = () => (claim ? run(["ask-answer", w.ask, "--release", claim], w.folder, w.machine).catch(() => null) : null);
   if (!claim || !st) { await free(); return { ok: false, error: "That question doesn't ask for a setting Shepherdr can set: answer it in words." }; }
-  const wrote = await write(settingAct(st), { key: st.key, was: st.was, repo: st.repo, space: typeof c.out.space === "string" ? c.out.space : null });
+  const wrote = await write(settingAct(st), { key: st.key, was: st.was, repo: st.repo, space: typeof c.out.space === "string" ? c.out.space : null, until: t0 + SET_WITHIN });
   if (!wrote.ok) { await free(); return wrote; }
   // the setting is set: an answer lost here is settled all the same by the setting's move once the claim runs out
   // (person_ask.moved_pass)

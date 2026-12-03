@@ -339,6 +339,58 @@ class Expected(Command):
         self.assertTrue(json.loads(self.run_cmd(payload).stdout)["ok"])
         self.assertEqual(self.file()["repos"]["vm:/r"]["tasks"]["review_rounds"], 3)
 
+    def test_only_its_own_edit_is_written_over_the_file_as_it_is_now(self):
+        """Its review: a draft read before another setting changed never puts that setting back."""
+        for on in (True, False):
+            self.put({"version": 1, "everywhere": {**(ON if on else {})}, "repos": {"/r": {"tasks": {"merge": "ask", "proof": True}}}})
+            base = self.file()
+            nxt = json.loads(json.dumps(base))
+            nxt["repos"]["/r"]["tasks"]["merge"] = "checks"
+            now = self.file()
+            now["repos"]["/r"]["tasks"]["proof"] = False   # saved after the Set's draft was read
+            self.put(now)
+            r = self.run_cmd({"path": self.path, "next": nxt, "base": base, "writer": "page",
+                              "expect": {"key": "tasks.merge", "was": "ask", "repo": "/r", "space": None}})
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual(self.file()["repos"]["/r"]["tasks"], {"merge": "checks", "proof": False}, on)
+
+    def test_a_set_past_its_deadline_writes_nothing(self):
+        """Its review: the write must land while the card's claim still holds, or not at all (a slow machine link)."""
+        for on in (True, False):
+            self.setting(1, on=on)
+            before = self.file()
+            base = self.file()
+            nxt = json.loads(json.dumps(base))
+            nxt["repos"]["/r"]["tasks"]["review_rounds"] = 3
+            r = self.run_cmd({"path": self.path, "next": nxt, "base": base, "writer": "page",
+                              "expect": {"key": "tasks.review_rounds", "was": 1, "repo": "/r", "space": None,
+                                         "until": int(time.time() * 1000) - 1}})
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual(json.loads(r.stdout), {"ok": False, "stale": True, "error": "This Set took too long, so its "
+                                                    "card may have changed meanwhile: read it again. Nothing was set."})
+            self.assertEqual(self.file(), before)
+
+    def test_a_set_with_no_base_is_refused(self):
+        self.setting(1, on=False)
+        r = self.run_cmd({"path": self.path, "next": self.file(), "writer": "page",
+                          "expect": {"key": "tasks.review_rounds", "was": 1, "repo": "/r", "space": None}})
+        self.assertEqual((r.returncode, json.loads(r.stdout)["ok"]), (1, False))
+
+    def test_triage_and_analytics_saves_wait_for_the_files_lock(self):
+        """Its review: with the switch off, the other writers of the file take the same lock as a Set's save, so none
+        lands between its check and its write (the service's own saves run on its one thread, which a Set's save holds)."""
+        from shepherdr_task import durable
+        self.setting(1, on=False)
+        done = threading.Event()
+        lock = durable.Lock(f"{self.path}.lock")
+        t = threading.Thread(target=lambda: (settings_safe.write(self.path, {**self.file(), "x": 1}), done.set()))
+        t.start()
+        self.assertFalse(done.wait(0.5))
+        lock.close()
+        self.assertTrue(done.wait(10))
+        t.join()
+        self.assertEqual(self.file()["x"], 1)
+
     def test_a_save_with_no_expected_value_is_as_before(self):
         self.setting(2, on=False)
         r = self.run_cmd({"path": self.path, "next": self.file(), "writer": "page", "expect": None})

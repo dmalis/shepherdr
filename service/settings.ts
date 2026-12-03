@@ -130,7 +130,7 @@ export function writeSettings(next: any, { reset = false, allow = [], expect = n
   writeSettingsFile(path, next, { reset, allow, base, writer: "page", expect });
   // through the boundary, what was saved may differ from this draft (an authority key saved meanwhile is kept): the
   // listeners (the push to other machines among them) get the file as saved, never the draft
-  const saved = boundaryOn(path) ? readSettings() : next;
+  const saved = boundaryOn(path) || expect ? readSettings() : next;
   for (const fn of written) fn(saved);
 }
 const written = new Set<(file: any) => void>();

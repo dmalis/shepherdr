@@ -96,8 +96,9 @@ export function boundaryOn(path: string): boolean {
  *  No base: no authority key moves (the settings keeper).
  *  expect (#928's follow-up, a setting request's Set): the value its card was asked over, checked by `_settings-save`
  *  under the file's lock in the same step as the write (person_ask.expected), with the switch on or off; a setting
- *  changed since throws StaleSetting and writes nothing. */
-export type Expect = { key: string; was: unknown; repo: string; space: string | null };
+ *  changed since throws StaleSetting and writes nothing, as does one past `until` (ms: the claim on its card ran
+ *  out). Only its own edits are written, over the file as it is under the lock (settings_safe.applied). */
+export type Expect = { key: string; was: unknown; repo: string; space: string | null; until?: number };
 export type Through = { base?: unknown; writer?: string; expect?: Expect | null };
 
 /** The save through the boundary: `shepherdr-task _settings-save`, the one writer of the file's authority keys and of

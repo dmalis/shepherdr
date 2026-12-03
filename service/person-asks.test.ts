@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks, setAsk, SETTABLE } from "./person-asks.ts";
+import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks, SET_WITHIN, setAsk, SETTABLE } from "./person-asks.ts";
 import { PLUGINS, pluginOn } from "./next.ts";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -243,7 +243,11 @@ test("#928's follow-up: Set claims the card, writes only the value it was asked 
     ["ask-answer", "r1", "--rev", String(NOW), "--claimed", "c0ffee", "--text=Set Merge to Your Assistant decides."]]);
   // Settings' own write (the page's Merge value), bound to the value the card was asked over, checked by the writer
   expect(wrote).toEqual([[{ type: "config", place: "repo:/w/shop", key: "merge", value: "decides" },
-    { key: "tasks.merge", was: "ask", repo: "/w/shop", space: "p:box:shop" }]]);
+    { key: "tasks.merge", was: "ask", repo: "/w/shop", space: "p:box:shop", until: expect.any(Number) }]]);
+  // its write lands within SET_WITHIN of the claim, or not at all, well inside the claim's own two minutes
+  const until = (wrote[0]![1] as any).until;
+  expect(until - Date.now()).toBeGreaterThan(SET_WITHIN - 5_000);
+  expect(until - Date.now()).toBeLessThanOrEqual(SET_WITHIN);
   // withdrawn, asked again, already being set or moved before the claim: nothing written, nothing answered
   calls.length = 0; wrote.length = 0; refuse = "That question was withdrawn already: nothing was set.";
   expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: false, error: refuse });
@@ -263,4 +267,12 @@ test("#928's follow-up: Set claims the card, writes only the value it was asked 
   expect((await setAsk({ ask: "r1" }, run, write)).ok).toBe(false);
   expect((await setAsk({ ask: "plain", rev: NOW }, run, write)).ok).toBe(false);
   expect(calls).toEqual([]);
+});
+
+test("#928's follow-up: a Set's write deadline stays well inside its card's claim (person_ask.py CLAIM_MS)", () => {
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/person_ask.py"), "utf8");
+  const m = py.match(/^CLAIM_MS = (\d+) \* (\d+) \* (\d+)$/m);
+  const claim = m ? Number(m[1]) * Number(m[2]) * Number(m[3]) : 0;
+  expect(claim).toBeGreaterThan(0);
+  expect(SET_WITHIN * 2).toBeLessThanOrEqual(claim);
 });

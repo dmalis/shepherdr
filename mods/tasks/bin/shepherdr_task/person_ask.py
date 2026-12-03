@@ -46,7 +46,8 @@ KEEP_MS = 24 * 3600 * 1000   # an answered or withdrawn ask stays this long (a p
 LOCK_WAIT = 5   # as asks.py: a busy list fails loudly, never hangs the agent
 # A setting request's Set claims its card before it writes the setting (#928's follow-up): while the claim holds, the
 # card is never withdrawn, asked again, answered otherwise or closed by the setting's move. A Set that died frees it
-# after this long; its write, if it landed, then closes it as a change in Settings (moved_pass).
+# after this long; its write, if it landed, then closes it as a change in Settings (moved_pass). Its write must land
+# within service/person-asks.ts SET_WITHIN of the claim, half of this, or it writes nothing (expected's until).
 CLAIM_MS = 2 * 60 * 1000
 BEING_SET = "That card is being set now: try again in a moment. Nothing was {}."
 
@@ -261,13 +262,18 @@ def expected(expect):
     machine, folder = far.groups() if far else (None, repo)
 
     def check(d):
+        from .settings_safe import Stale
+        # its review: the write lands while the card's claim still holds, or not at all (`until`, the service's clock
+        # before it claimed plus SET_WITHIN, well inside CLAIM_MS, so a withdrawal once the claim ran out comes after)
+        until = expect.get("until")
+        if isinstance(until, int) and now() > until:
+            raise Stale("This Set took too long, so its card may have changed meanwhile: read it again. Nothing was set.")
         try:
             v = setting_now(E.Read(E.seen_by(d, machine) if machine else d, "ok"), folder, expect.get("space"), key)
         except (KeyError, ValueError):
             raise Fail("The settings file couldn't be read, so the setting's value now isn't known: try again in a "
                        "moment. Nothing was set.") from None
         if v != was or type(v) is not type(was):
-            from .settings_safe import Stale
             raise Stale(changed_words(key, v))
     return check
 
