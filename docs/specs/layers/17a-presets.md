@@ -64,8 +64,8 @@ default: Merge waits for the developer until it can be read (`settings.settings_
 
 ## Applying a preset, and Undo
 
-Settings › Tasks shows **Approvals** at the very top, then **Preset**, each with its source; plain rows until
-SD-825's layout (#995). Choosing the other preset shows a preview: each enforced row it changes at this scope, from what
+Settings › Tasks shows **Approvals** at the very top, then **Preset**, each with its source, first in the Tasks
+section of #995's layout, and Settings' search finds them ("who decides" finds Approvals). Choosing the other preset shows a preview: each enforced row it changes at this scope, from what
 to what, each own value here that gives way, and its advice. Apply is one write (`config`, key `preset`,
 `{id, apply: true}`): the scope's `tasks.preset`, and its own values for the preset's keys cleared. The answer carries
 `undo` (the preset it applied, and each cleared value as they were), and the notice's Undo writes it back (`{undo}`,
