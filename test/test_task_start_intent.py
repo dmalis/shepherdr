@@ -121,8 +121,13 @@ class StartIntent(unittest.TestCase):
         t = self.task(v["ref"])
         self.assertEqual((t["state"], t.get("start_intent"), t["added_by"], self.started), ("todo", None, "person", []))
         self.assertIn("Not started: nothing starts it until a start", self.add("Also later", json=False))
-        self.switch(False)   # off, add says what it says today
-        self.assertNotIn("Not started", self.add("Off", json=False))
+        # Feedback f073dac835: an Assistant ran only add and told the person its worker would do it. Off, a plain add
+        # starts nothing either, and says so, with the command that starts it
+        self.switch(False)
+        said = self.add("Off", json=False)
+        self.assertIn("Not started: nothing starts it until a start (shepherdr-task start \"Off\", or add --start to "
+                      "add and start in one).", said)
+        self.assertEqual(self.task(said.split("commands only: ")[1].split(")")[0])["state"], "todo")
 
     def test_who_added_it(self):
         self.assertEqual(self.task(self.add("Mine")["ref"])["added_by"], "person")

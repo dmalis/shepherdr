@@ -66,6 +66,8 @@ describe("rows", () => {
     expect(newsWords({ ref: "HERD-4", event: "needs-you", text: '"Fix login" needs you: Needs a go (to screenshot it)' }, { title: "Fix login" })).toEqual({ mark: "needs", what: "needs you", text: "Needs a go (to screenshot it)" });
     expect(newsWords({ ref: "HERD-4", event: "ready", text: '"Fix login" is ready · It works: really · For AGENTS.md: x' }, { title: "Fix login" })).toEqual({ mark: "ready", what: "ready", text: "It works: really" });
     expect(newsWords({ ref: "HERD-4", event: "ready", text: '"Fix login" is ready' }, { title: "Fix login" })).toEqual({ mark: "ready", what: "ready", text: "Fix login" });
+    // Feedback 296b6a2db0: the line's rule for the Assistant (news.PERSONS_OWN) stays off the person's row
+    expect(newsWords({ ref: "HERD-4", event: "needs-you", text: `"Fix login" needs the person: Asks to trust this folder · only the person answers it, in its agent's own terminal: never answer it, press its keys or offer to` }, { title: "Fix login" })).toEqual({ mark: "needs", what: "needs the person", text: "Asks to trust this folder" });
     expect(newsWords({ ref: "HERD-4", event: "failed", text: '"Old name" failed: Agent stopped' }, { title: "New name" })).toEqual({ mark: "needs", what: "failed", text: "Agent stopped" });
     expect(newsWords({ ref: "HERD-4", event: "done", text: '"Fix login" is done: merged' }, { title: "Fix login" })).toEqual({ mark: "done", what: "done", text: "Fix login" });
     expect(newsWords({ ref: "HERD-4", event: "working-again", text: "HERD-4 is working again: resumed (Fix login)" }, { title: "Fix login" })).toEqual({ mark: "started", what: "working again", text: "resumed" });

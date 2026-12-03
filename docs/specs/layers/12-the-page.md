@@ -311,3 +311,18 @@ other findings, below the blocker bar, wait for 12b:
   service across machines, nor in Insiders.
 - The resume is proven through the real `Live` and the real kernel with a fake socket; not yet in a browser across a
   real service restart, nor in Insiders.
+
+## The Feedback page's rows before the checkpoint (2026-12-03)
+
+- **A jumped-to card keeps its buttons in view** (Feedback 41a72cfa85). A jump (a red count, a link, `?focus=`) centres
+  the row when it fits with `JUMP_PAD` to spare, else puts its end, where a card's buttons are, `JUMP_PAD` above the
+  chat's foot (`newest.ts` `jumpBy`). `JUMP_PAD` clears the ↓ and questions-below pill (`.toend`, a test reads its
+  size from ds.css). The view shrinks after the jump on a phone (the box's tray and reply line come in) and a card
+  grows as it fills in, so `keepPlaced` re-places the row on either's resize until the highlight ends or the reader
+  touches the chat. The questions-below pill hides while the highlight lasts (`pillOf`). Turned down: `scrollIntoView`
+  with `block: 'end'` (it takes no room for the pill, and runs once).
+- **One period after a why** (Feedback 0742d09781): `landing.ended` adds the period a line needs only when the why
+  has none; the On hold line itself keeps the why as written (its own lines, its own period).
+- **A layer switch read as on** (Feedback b7f5e5ab6c): built in 10c part 2 (#982), `test_repo.LayerSwitches`.
+- **'Sent' for an uncertain try** (Feedback f2d855484a): built in 12c to 12e behind `conversations`: a held, typed or
+  waiting message shows its own mark, never Sent (`conversations.test.tsx`).

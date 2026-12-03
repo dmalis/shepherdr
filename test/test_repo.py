@@ -598,6 +598,28 @@ class LsofNeverByNameAlone(unittest.TestCase):
             self.assertFalse(self.bare(line), line)
 
 
+class AssistantLeavesThePersonsOwn(unittest.TestCase):
+    """Layer 11 (Feedback 296b6a2db0, be3eb38d8f; VISION's promise 5): an Assistant offered the person to press Trust
+    in a reviewer's screen, and after a refusal to do a task's work itself outside Shepherdr. Its instructions say
+    neither is its own to do, in the places it reads at those moments."""
+
+    def test_a_prompt_on_an_agents_screen_and_a_refusal(self):
+        with open(os.path.join(ROOT, "templates", "assistant.md")) as f:
+            a = f.read()
+        self.assertIn("is already theirs: never alert for it, and never answer it, press its keys or offer to (in words "
+                      "or as a card's choice): say which agent's terminal it waits in.", a)
+        self.assertIn("If a command refuses (checks failing, conflicts, a guard), say why and what fixes it, and the task "
+                      "waits; don't work around it, and never offer to do its work yourself or outside Shepherdr instead.", a)
+        self.assertIn("Never write or edit code yourself.", a)
+
+    def test_an_added_task_is_never_called_started(self):
+        """Layer 3 (Feedback f073dac835): an Assistant ran only add and told the person its worker would do it."""
+        with open(os.path.join(ROOT, "templates", "assistant.md")) as f:
+            a = f.read()
+        self.assertIn("`add` alone starts nothing: never tell the person a task's agent is on it, or will do it, before "
+                      "its start said so.", a)
+
+
 class NoTaskNumbers(unittest.TestCase):
     """SHEP-322: the person never sees or types a task number. The agents' instructions name a task by its title;
     its key (SHOP-2) is for commands only, and the prefix is nobody's to pick any more."""
@@ -782,6 +804,20 @@ class TestsOnAThrowawayHome(unittest.TestCase):
         # this repo's own files are fine, wherever its worktree lives
         open(J("README.md")).close()
         subprocess.run(["true"], check=True)
+
+    def test_an_old_name_of_ours_in_a_programs_environment_fails_at_once(self):
+        """Feedback 66b22543d2: a rebased test still set HERDR_TASK_SETTINGS after main renamed it SHEPHERDR_TASK_SETTINGS;
+        the program it started ignored it and read the settings file its HOME holds instead of the test's."""
+        import subprocess
+        env = {**os.environ, "HERDR_TASK_SETTINGS": "/x/settings.json"}
+        with self.assertRaises(home_guard.RealHome) as e:
+            subprocess.run(["true"], env=env)
+        self.assertIn("HERDR_TASK_SETTINGS is the old name of SHEPHERDR_TASK_SETTINGS", str(e.exception))
+        # with its new name beside it (an older install's terminal, kept on purpose), or Herdr's own names: fine
+        subprocess.run(["true"], env={**env, "SHEPHERDR_TASK_SETTINGS": "/x/settings.json"}, check=True)
+        subprocess.run(["true"], env={**os.environ, "HERDR_RELEASES_URL": "x", "HERDR_APP_HOME": "y"}, check=True)
+        # an older install's terminal, tested on purpose (test_rename's stand-in), says so
+        subprocess.run(["true"], env={**env, home_guard.OLD_ON_PURPOSE: "1"}, check=True)
 
 
 class ATestsCoreNeverTakesALiveName(unittest.TestCase):

@@ -555,6 +555,24 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
     return left
 
 
+# Feedback 66b22543d2: our variables were HERDR_<x> before 3.2.27 (Herdr's own keep theirs: shepherdr_task/rename.py).
+OLD_ON_PURPOSE = "SHEPHERDR_TEST_OLD_NAMES"
+_OLD_VAR = re.compile(r"^HERDR_(?!APP_HOME$|RELEASES_URL$)([A-Z][A-Z0-9_]*)$")
+
+
+def _old_name(env):
+    """An old name of ours set in env without its new one beside it -> (old, new), else None. A test of an older
+    install's terminal sets one on purpose, and says so: OLD_ON_PURPOSE in the same env."""
+    names = {os.fsdecode(k) for k in env.keys()} if hasattr(env, "keys") else set()
+    if OLD_ON_PURPOSE in names:
+        return None
+    for k in sorted(names):
+        m = _OLD_VAR.match(k)
+        if m and "SHEPHERDR_" + m.group(1) not in names:
+            return k, "SHEPHERDR_" + m.group(1)
+    return None
+
+
 def _audit(event, args):
     if event == "open":
         if touches(args[0]):
@@ -572,6 +590,10 @@ def _audit(event, args):
     elif event == "subprocess.Popen":
         _core_call(args)
         env = args[3] if len(args) > 3 and args[3] is not None else os.environ
+        old = _old_name(env)
+        if old:
+            raise RealHome(f"a test ran {args[1]!r} with {old[0]} set: {old[0]} is the old name of {old[1]}, and it reads only "
+                           f"{old[1]}, so it falls back to the real default. Set {old[1]} (test/home_guard.py)")
         home = env.get("HOME") if hasattr(env, "get") else None
         if home is None:
             home = env.get(b"HOME") if hasattr(env, "get") else None

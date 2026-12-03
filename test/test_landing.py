@@ -1142,6 +1142,17 @@ class MergeAssistantDecides(Base):
         self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
         self.assertIsNone(self.checks("passed"), "held: never asked again")
 
+    def test_a_why_that_ends_in_a_period_reads_with_one(self):
+        """Feedback 0742d09781: an Assistant's why that ends in its own period read 'fixes these three first..' in
+        ready's words and on the hold line."""
+        self.asked()
+        said = self.answered("hold", "fixes these three first.")
+        self.assertIn("on hold for the person: fixes these three first. Say ready again", said)
+        self.assertEqual(landing.on_hold_line(self.task), "On hold: fixes these three first.")
+        self.assertEqual(landing.merge_hold(self.store, self.task, self.task["head"]), landing.HELD)
+        self.assertEqual(self.task["waits_why"], "On hold: fixes these three first.", "the card's wait line too")
+        self.assertNotIn("..", said)
+
     def test_one_targeted_fix_then_a_new_decision(self):
         a = self.asked()["landing"]
         self.decide("fix", "say fixed, not done")
