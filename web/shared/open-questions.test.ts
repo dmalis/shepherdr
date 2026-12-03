@@ -217,3 +217,19 @@ test("a hand-in that waits on the developer's own decision is pinned; one being 
   expect(ids(snapOf([{ ...ready, status: 'merging' }], []), { place: SHOP })).toEqual([])
   expect(ids(snapOf([{ ...ready, accepting: true }], []), { place: SHOP })).toEqual([])
 })
+
+// Layer 11c: a command the guard held for the developer is a pinned question (#600: shown on the Assistant's side and
+// pinned), in its task's tray and its space's, or its space's alone when an Assistant was held; never a timeline row
+test("a held command is a pinned question in its task's tray and its space's, standing until it is left", () => {
+  const held = (id: string, x: any = {}) => ({ id, at: NOW - 30 * min, title: `Fix · Run it yourself?`, what: 'Run `hc server restart` yourself?', body: 'Recommended: run it only if you asked for exactly this',
+    notify: true, stands: true, prompt: true, command: 'hc server restart', session: 'shepherdr', folder: '/w/shop', ...x })
+  const s = snapOf([task('SHOP-1')], [], { alerts: [held('prompt:t1:aa', { task: 'SHOP-1', chat: 'SHOP-1/worker' }), held('prompt:t9:bb', { place: SHOP, what: 'Run `shepherdr update` yourself?' })] })
+  const later = NOW + 10 * 60 * min   // hours on: it still stands
+  expect(openQuestions(s, { task: 'SHOP-1' }, later)).toMatchObject([{ id: 'alert:prompt:t1:aa', kind: 'command', what: 'Run `hc server restart` yourself?', tasks: ['SHOP-1'], alert: { command: 'hc server restart', session: 'shepherdr' } }])
+  expect(ids(s, { place: SHOP }, later)).toEqual(['alert:prompt:t1:aa', 'alert:prompt:t9:bb'])
+  expect(openQuestions(s, { place: SHOP }, later)[1]).toMatchObject({ kind: 'command', tasks: [], place: SHOP })
+  expect(ids(s, { place: BLOG }, later)).toEqual([])
+  // an agent's ordinary alert is no question here
+  const plain = snapOf([task('SHOP-1')], [], { alerts: [held('a1', { task: 'SHOP-1', prompt: undefined })] })
+  expect(ids(plain, { task: 'SHOP-1' })).toEqual([])
+})

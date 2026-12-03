@@ -13,8 +13,10 @@
 //   record meanwhile (a conflict, failing checks) hides it from Needs you, never from here: the same rule;
 // - decision (dmalis/shepherdr#898): a task's hand-in that waits on the developer's own decision (Ready for their
 //   review, On hold for their Accept): the chat shows the task as one line (web/shared/chat-lines.ts), so its
-//   question and choices are pinned here. A hand-in the Assistant lands (#882) is Shepherdr's, never a row.
-import { attentionOf, holds, inScope, noShepherdr, staleOf, type Action } from './attention.ts'
+//   question and choices are pinned here. A hand-in the Assistant lands (#882) is Shepherdr's, never a row;
+// - command (layer 11c, #600): a command the guard held for the developer (Needs' source prompt, row 1): Copy command
+//   or Leave it, pinned in its task's tray and its space's (an Assistant's in its space's alone), never a chat row.
+import { alertWhat, attentionOf, holds, inScope, noShepherdr, staleOf, type Action, type Alert } from './attention.ts'
 import type { HandUp, Need, Question, Snapshot, Task, TypedAsk } from './types.ts'
 import { holdWords, readyWords } from './ready-words.ts'
 import { redAccept } from './main-breaks.ts'
@@ -24,7 +26,7 @@ export type QuestionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partia
 export interface OpenQuestion {
   /** stays while it is open: its action's id (need:…, wait:…), or typed:<ask id> */
   id: string
-  kind: 'card' | 'handup' | 'typed' | 'decision'
+  kind: 'card' | 'handup' | 'typed' | 'decision' | 'command'
   /** the question, one line */
   what: string
   since: number
@@ -36,6 +38,8 @@ export interface OpenQuestion {
   chat?: string
   handUp?: HandUp
   typed?: TypedAsk
+  /** a held command's alert: its command, session and folder (web/shared/held-command.ts) */
+  alert?: Alert
   /** its machine can't be read now: its last known row stays, saying so */
   stale?: string
 }
@@ -116,6 +120,9 @@ export function allQuestions(snap: QuestionSnap, now = Date.now()): OpenQuestion
     // a hand-in that waits on the developer: its decision, in the words its card asks it (ready-words.ts)
     const t = a.kind === 'review' && a.task ? snap.tasks.find((x) => x.id === a.task) : undefined
     if (t) out.push({ id: a.id, kind: 'decision', what: decisionWhat(t), since: a.since, place: a.place, tasks: [t.id], chat: a.chat ?? `${t.id}/worker`, ...stale })
+    // a command the guard held for the developer: theirs alone (its Needs row's source prompt)
+    if (a.kind === 'alert' && a.alert?.prompt)
+      out.push({ id: a.id, kind: 'command', what: alertWhat(a.alert), since: a.since, place: a.place, tasks: a.task ? [a.task] : [], alert: a.alert, ...(a.chat ? { chat: a.chat } : {}), ...stale })
     if ((a.kind === 'prompt' || a.kind === 'question') && pinnable(a.need?.question) && a.need) {
       const q = a.need.question!
       const said = a.task ? snap.tasks.find((t) => t.id === a.task)?.report?.msg : undefined
