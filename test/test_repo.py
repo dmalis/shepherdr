@@ -1904,6 +1904,8 @@ FIXTURE_FILES = {
         "test/test_feedback_report.py": {"sam"},
         "test/test_triage.py": {"someone"},
         "test/tools/test_finish.py": {"someone"},
+        "test/tools/test_health.py": {"someone"},
+        "test/tools/test_install.py": {"someone"},
         "test/tools/test_merged.py": {"someone"},
         "test/tools/test_public.py": {"someone", "x"},
         "web/plugins/feedback/report.test.tsx": {"sam"},
