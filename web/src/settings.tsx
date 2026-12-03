@@ -21,7 +21,7 @@ import { DecidesRow } from './decides-row.tsx'
 import { AppliesRowButton } from './applies-open.tsx'
 import { MainBreaksRow, Source } from './main-breaks-row.tsx'
 import { BanRiskRow } from './ban-risk-row.tsx'
-import { VisionChangesHere, VisionRow } from './vision-row.tsx'
+import { laterView } from './later.tsx'
 import { StartRows } from './start-rows.tsx'
 import { BUILD_TO_LAST_ADVICE, BUILD_TO_LAST_HINT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
 import { About } from './about.tsx'
@@ -36,6 +36,11 @@ import { ALL, Own, SRow } from './settings-rows.tsx'
 import { AppliesTo, repoMachine, tilde } from './applies-to.tsx'
 import { AgentRow } from './agent-rows.tsx'
 import { CodexTrustRow } from './codex-trust-row.tsx'
+
+// Settings' vision rows come with the vision reader, a later part (later.tsx): never on the first screen, which has
+// no room for them (web/first-screen.ts); the plugin's Read fetches the same part
+const VisionRow = laterView(() => import('./vision-row.tsx').then((m) => m.VisionRow))
+const VisionChangesHere = laterView(() => import('./vision-row.tsx').then((m) => m.VisionChangesHere))
 
 // fork #163: the rows other parts use live in settings-rows.tsx, so this window can come when first opened
 export { ALL, Own, SRow }
