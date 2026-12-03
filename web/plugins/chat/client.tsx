@@ -67,7 +67,7 @@ import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, movedUp, rowEdges } from './stick.ts'
 import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
 import { editedDraft, heldOf, isHeld } from './queued.ts'
-import { AskLine, boxLine, heldLine } from './asking-box.tsx'
+import { AskLine, boxLine, heldLine, startLine } from './asking-box.tsx'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
 import { toggleSpaceTerm, toggleTaskTerm } from '@plugins/terminal/menu.ts'
 
@@ -1046,9 +1046,10 @@ function Held({ thread }: { thread: Thread }) {
             <span className="ht">{o.text || o.files.map((f) => f.name).join(', ')}</span>
             {/* waiting for its agent's answer (dmalis/shepherdr#59): it can't go before, so no Send now */}
             {/* its agent's own dialog was open when it was to go: not delivered, since when (task "Messages held while a dialog is open") */}
-            <span className="hs">{o.waitsFor === 'answer' ? heldLine(o, chat) : 'Queued'}</span>
+            {/* a new Assistant's first message held until it is ready (layer 7): it goes by itself, so no Send now; past its limit, not delivered yet since when */}
+            <span className="hs">{o.waitsFor === 'answer' ? heldLine(o, chat) : o.waitsFor === 'start' ? startLine(o) : 'Queued'}</span>
           </span>
-          {o.waitsFor !== 'answer' && <button type="button" className="fold" onClick={() => void tryAct({ type: 'held-now', cid: o.cid } as never)}>Send now</button>}
+          {o.waitsFor !== 'answer' && o.waitsFor !== 'start' && <button type="button" className="fold" onClick={() => void tryAct({ type: 'held-now', cid: o.cid } as never)}>Send now</button>}
           <button type="button" className="fold" onClick={() => take(o, () => { const now = getDraft(key) ?? ''; setDraft(key, editedDraft(o.text, now), { from: 0, to: now.trim() ? 0 : now.length }); focusBox(key) })}>Edit</button>
           <IB icon="x" label="Remove" onClick={() => take(o)} />
         </div>

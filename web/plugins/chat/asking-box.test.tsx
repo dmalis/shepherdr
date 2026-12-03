@@ -6,8 +6,8 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Question } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
-import { AFTER, AFTER_TERMINAL, DIALOG } from '@core/asking.js'
-import { AskLine, afterOf, boxLine, heldLine, openCard } from './asking-box.tsx'
+import { AFTER, AFTER_TERMINAL, DIALOG, START, STALLED, stalledWords } from '@core/asking.js'
+import { AskLine, afterOf, boxLine, heldLine, openCard, startLine } from './asking-box.tsx'
 import { timeWords } from '@client/states.ts'
 import { heldOf, isHeld } from './queued.ts'
 import { expire } from '@client/outbox.ts'
@@ -81,8 +81,8 @@ test('the box: Send stays, the line describes the words, a held row waiting for 
   expect(src).toContain('const after = past ? null : boxLine(chat, filled)')
   expect(src).toContain('{after && <AskLine id={`ask-${key}`} words={after} />}')
   expect(src).toContain('aria-describedby={after ? `ask-${key}` : undefined}')
-  expect(src).toContain("{o.waitsFor === 'answer' ? heldLine(o, chat) : 'Queued'}")
-  expect(src).toContain("{o.waitsFor !== 'answer' && <button")
+  expect(src).toContain("{o.waitsFor === 'answer' ? heldLine(o, chat) : o.waitsFor === 'start' ? startLine(o) : 'Queued'}")
+  expect(src).toContain("{o.waitsFor !== 'answer' && o.waitsFor !== 'start' && <button")
   expect(src).not.toContain('Answer its question above first')
   const css = readFileSync(new URL('./asking.css', import.meta.url), 'utf8')
   expect(css).toContain('var(--muted)')
@@ -139,4 +139,34 @@ test('the page asks about one waiting by its id, and never sends it again (dmali
   globalThis.fetch = (async () => { throw new TypeError('offline') }) as unknown as typeof fetch
   await recheckWaiting()
   expect(getState().outbox[0]).toEqual(waiting)
+})
+
+// Codex's audit of the rebuild (2026-12-03): a new Assistant's first message held until it is ready waits over the
+// box like any held one, is never given up on by the page, and past its limit says it isn't delivered, since when.
+test('a first message held for its Assistant: held over the box, asked about, stalled since when past its limit', async () => {
+  const first = { ...waiting, cid: 'f1', waitsFor: 'start' } as unknown as Outgoing
+  expect(isHeld(first)).toBe(true)
+  expect(startLine(first)).toBe(START)
+  expect(expire([first], 2 * 60 * 60_000)[0]!.state).toBe('sent')
+  let state: object = { ok: true, state: 'waiting', waitsFor: 'start' }
+  const asked: any[] = []
+  globalThis.fetch = (async (_u: string, init?: RequestInit) => (asked.push(JSON.parse(String(init?.body))), Response.json(state))) as unknown as typeof fetch
+  setOutbox(() => [first])
+  await recheckWaiting()
+  expect(asked).toEqual([{ type: 'send-state', cid: 'f1' }])
+  expect(getState().outbox[0]).toEqual(first)
+  // past its limit: stalled, since it was held
+  const since = new Date(2026, 11, 3, 14, 2).getTime()
+  state = { ok: true, state: 'waiting', waitsFor: 'start', stalledSince: since }
+  await recheckWaiting()
+  expect(getState().outbox[0]).toMatchObject({ waitsFor: 'start', stalledSince: since })
+  expect(startLine(getState().outbox[0]!)).toBe(stalledWords(timeWords(since)))
+  expect(stalledWords('2:02 PM')).toBe(`${STALLED} · since\u00a02:02\u00a0PM`)
+  // it went
+  state = { ok: true, state: 'went', at: 9 }
+  await recheckWaiting()
+  expect(getState().outbox[0]).toMatchObject({ state: 'sent', waiting: undefined, waitsFor: undefined, stalledSince: undefined })
+  // the row says so and offers no Send now (it goes once its Assistant is ready)
+  const src = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
+  expect(src).toContain("o.waitsFor === 'start' ? startLine(o)")
 })

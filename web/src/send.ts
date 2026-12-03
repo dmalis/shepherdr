@@ -363,17 +363,19 @@ export async function recheckWaiting() {
   // one an older page doubted for the same reason, kept without its time: asked about again from now on
   if (getState().outbox.some((o) => o.state === 'unsure' && !o.askAgain && o.error === LOST)) setOutbox((all) => all.map((x) => (x.state === 'unsure' && !x.askAgain && x.error === LOST ? { ...x, askAgain: now } : x)))
   for (const o of getState().outbox) {
-    const waits = o.state === 'sent' && o.waiting && o.waitsFor === 'answer'
+    // (a new Assistant's first message held until it is ready, layer 7: asked about the same way)
+    const waits = o.state === 'sent' && o.waiting && (o.waitsFor === 'answer' || o.waitsFor === 'start')
     const doubted = o.state === 'unsure' && !!o.askAgain && now - o.askAgain < ASK_AGAIN
     if (!(waits || doubted) || gates.has(o.cid)) continue
-    const mine = (x: Outgoing) => x.cid === o.cid && (waits ? x.state === 'sent' && x.waitsFor === 'answer' : x.state === 'unsure' && !!x.askAgain)
+    const mine = (x: Outgoing) => x.cid === o.cid && (waits ? x.state === 'sent' && x.waitsFor === o.waitsFor : x.state === 'unsure' && !!x.askAgain)
     const set = (p: Partial<Outgoing>) => setOutbox((all) => all.map((x) => (mine(x) ? { ...x, ...p } : x)))
     const doubt = (why: string) => setOutbox((all) => all.map((x) => (mine(x) ? unsure(x, why) : x)))
     try {
-      const s = await act<{ state?: string; at?: number; error?: string; dialogSince?: number }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
-      if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, dialogSince: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
-      // still waiting: on its agent's own dialog (since when), or no longer
-      else if (s?.state === 'waiting' && waits && (typeof s.dialogSince === 'number' ? s.dialogSince : undefined) !== o.dialogSince) set({ dialogSince: typeof s.dialogSince === 'number' ? s.dialogSince : undefined })
+      const s = await act<{ state?: string; at?: number; error?: string; dialogSince?: number; stalledSince?: number }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
+      const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
+      if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, dialogSince: undefined, stalledSince: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
+      // still waiting: on its agent's own dialog (since when), or no longer; a first message stalled past its limit
+      else if (s?.state === 'waiting' && waits && (num(s.dialogSince) !== o.dialogSince || num(s.stalledSince) !== o.stalledSince)) set({ dialogSince: num(s.dialogSince), stalledSince: num(s.stalledSince) })
       else if (s?.state === 'failed') doubt(wordsOf(s.error) || "Shepherdr said it didn't go in.")
       else if (s?.state === 'unknown' && waits) setOutbox((all) => all.map((x) => (mine(x) ? { ...unsure(x, LOST), askAgain: Date.now() } : x)))
     } catch (e) {

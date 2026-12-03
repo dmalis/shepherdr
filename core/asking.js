@@ -24,5 +24,11 @@ export const dialogWords = (since) => (since ? `${DIALOG} · ${`since ${since}`.
 /** What can't wait for it: answer it first. */
 export const DIALOG_FIRST = "It waits on its own dialog: answer it in its terminal first.";
 
+/** A new Assistant's first message, held until it is ready (service/actions.ts firstWhenIdle). */
+export const START = "Sends once its Assistant is ready.";
+/** Held past its limit (FIRST_LIMIT_MS): not delivered yet, since when it was held (VISION promise 1). */
+export const STALLED = "Not delivered yet: its Assistant isn't ready";
+export const stalledWords = (since) => `${STALLED} · ${`since ${since}`.replace(/ /g, "\u00a0")}`;
+
 /** a held message's waitsFor while its agent asks (web/shared/types.ts Message.waitsFor) */
 export const WAITS_ANSWER = "answer";

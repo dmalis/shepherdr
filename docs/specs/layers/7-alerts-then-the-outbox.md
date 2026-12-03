@@ -227,11 +227,25 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
 
 - **Unconfirmed until the bell is durable:** the ledger (`alert-ledger.ts`) keeps each new alert `owed` from the
   moment it is made, every new bell row too (a muted one included); the bell's row is saved first, then the push goes.
-  An alert is paid one by one: a pushed one once its push settled, the rest once the bell's save is confirmed. One
-  owed but not shown (its machine away, a restart's first read) stays owed and is told when it shows again, for a
-  week (`OWED_KEEP_MS`). An alert still owed after a restart is made again once: its push goes once more, and the
+  An alert is paid one by one, and only once the bell's save is confirmed: a pushed one once its push settled too (a
+  push that settles before the row is confirmed leaves it owed, marked `pushed`, never pushed again,
+  `AlertLedger.pushed`/`unpushed`). One owed but not shown (its machine away, a restart's first read) stays owed,
+  however long its machine is away, and is told when it shows again; it is let go only when its source, reachable,
+  has gone without it 10 minutes (the ledger keeps each owed alert's space and task, `from`, for main.ts's `away`).
+  One whose source can't be asked (no space or task: a machine's own alert, or kept by an older version) stays owed
+  until it is told; `OWED_MAX` (500) only bounds the file. The same key about another action (a task Ready again) is a
+  new round: owed from then, its push not suppressed by the last round's (review round 1). Codex's audit of the
+  rebuild (2026-12-03) found both: the week dropped a machine away for longer, and a settled push paid an unconfirmed
+  row. An alert still owed after a restart is made again once: its push goes once more, and the
   bell, which has its row already (`Inbox.record`'s `owed`), adds no second. A push under way isn't sent again by the
   next tick (`main.ts`'s `alertsSending`).
+- **A new Assistant's first message is never dropped** (Codex's audit, 2026-12-03): `firstWhenIdle` (service/actions.ts)
+  ended its wait after 15 minutes while the Assistant was still busy. It is now kept on disk (`first-held.json`)
+  until it goes, its Assistant ends, or a send fails midway (it may have gone: never twice); a restart takes it up
+  again (`restoreFirsts`). The page holds it over the box ("Sends once its Assistant is ready.", no Send now) and asks
+  about it by its id (`send-state`, `waitsFor: "start"`); past `FIRST_LIMIT_MS` it reads "Not delivered yet: its
+  Assistant isn't ready · since 14:02". Turned down: putting it in the held line, which types through core/send.js's
+  checks for a running agent's box. A row in the stall view for it is a follow-up.
 - **The rows within the read budget:** the task-list read sends the rows file within its own budget (`NEEDS_BUDGET`,
   1 MiB), counted in the read's whole cap; past it, the longest bodies are cut in the read (`cut`), never in the file.
 - **An open alert stays in the bell:** the bell's 7 days and 200 rows bound only rows that are no longer open. Every
