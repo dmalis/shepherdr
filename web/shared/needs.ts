@@ -12,7 +12,6 @@
 // so (the "unclaimed" wait, an agent's own alert). Turned down: applying the table strictly there, which would change
 // red counts in a step that must change none but its named fixes.
 import RULE from './needs-rule.json'
-import SCHEMA from './settings-schema.json'
 import { assistantLands, mergeHold } from './applies.ts'
 import { attentionOf, holds, inScope, type Action } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
@@ -83,43 +82,6 @@ export function rule(f: RuleFacts): Ruled | null {
   }
   const one = f.source === 'hold' ? !!f.hold && row1.holds.includes(f.hold) : row1.sources.includes(f.source)
   return decided(one ? 1 : up ? 2 : f.decision && personDecides(f) ? 3 : 4)
-}
-
-/** a position that may settle a need (kinds.json's positions) */
-export type Settler = 'developer' | 'assistant'
-/** why a caller may not settle a need (docs/specs/layers/10-authority-fan-out-and-wakeups.md, may_settle) */
-export type NotYours = 'staff' | 'shepherdr' | 'other-space' | 'developer-only' | 'who-decides'
-/** the need's facts the second column reads, and its space's id */
-export type SettleNeed = Pick<RuleFacts, 'source' | 'hold' | 'up' | 'decision'> & { space: string }
-/** the caller check's answer: its position, and an Assistant's space */
-export interface SettleCaller { position: 'developer' | 'assistant' | 'staff' | 'shepherdr'; space?: string }
-/** the authority keys as they are at that moment, by their settings keys; one left out reads as its default */
-export type Authority = Partial<Record<(typeof RULE.authority)[number], unknown>>
-const SETTLE = RULE.settle as unknown as Record<'1' | '3' | '4', Settler[]>
-/** an authority key's value as passed, when its declaration knows it; else none, so it reads as its default and a
- *  garbled value never reads as a switch that raises no need */
-const declared = (a: Authority, key: keyof Authority): string | undefined => {
-  const row = SCHEMA.settings.find((r) => r.key === key) as { values?: [unknown, string][] } | undefined
-  const v = a[key]
-  return typeof v === 'string' && (row?.values ?? []).some(([x]) => x === v) ? v : undefined
-}
-
-/**
- * may_settle: who may settle a need now, the table's second column. Worked out from the authority keys passed in, at
- * the moment it is asked, never stored when the need was raised, so a switch changed while it is open holds from then.
- * Moving up never changes it: the row the need would have without its `up` decides. The developer may always settle
- * a need; staff and Shepherdr never; an Assistant only its own space's (by id), and only where its row lets it.
- */
-export function maySettle(need: SettleNeed, caller: SettleCaller, authority: Authority): { may: boolean; who: Settler[]; because: NotYours | null } {
-  const facts: RuleFacts = { source: need.source, hold: need.hold, decision: need.decision,
-    decides: declared(authority, 'tasks.decides') as Decides | undefined,
-    banRisk: declared(authority, 'tasks.ban_risk') as BanRisk | undefined, reviewNotGreen: declared(authority, 'tasks.review_not_green') as NotGreen | undefined }
-  const row = rule(facts)?.row ?? 4
-  const who = SETTLE[String(row === 2 ? 4 : row) as '1' | '3' | '4']
-  const because: NotYours | null = caller.position === 'developer' ? null : caller.position === 'staff' ? 'staff'
-    : caller.position === 'shepherdr' ? 'shepherdr' : caller.space !== need.space ? 'other-space'
-    : who.includes('assistant') ? null : row === 1 ? 'developer-only' : 'who-decides'
-  return { may: because === null, who, because }
 }
 
 /** one open need (deep-modules.md, "The record"). `outcome` and `snoozed` come with the ledger and snooze (#674) */

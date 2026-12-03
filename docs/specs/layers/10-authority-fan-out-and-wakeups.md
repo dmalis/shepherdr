@@ -39,7 +39,7 @@ either rule yet (as 9a). The layer's switch, `settlement` (off), comes with 10c,
 
 ## Part 10a
 
-### `may_settle(need, caller, authority)` (`needs_rule.py`, `needs.ts`'s `maySettle`)
+### `may_settle(need, caller, authority)` (`needs_rule.py`, `may-settle.ts`'s `maySettle`)
 
 - **The same table, another column.** `needs-rule.json` gains `settle`: per row, who may settle a need that row
   decides. Row 1 (the developer's four) and row 3 (Who decides leaves it to the developer): the developer only.
@@ -102,7 +102,7 @@ once. `protocol/fixtures/control.json` adds a project hold over two tasks.
 ### The guard (`test/test_repo.py`, `AuthorityGuard`)
 
 - `needs-rule.json`'s `settle` and `authority` are read only by the Needs rule's two readers (`needs_rule.py`,
-  `needs.ts`) and its generated copy: who may settle a need is never worked out again by a reader.
+  `needs.ts` and `may-settle.ts`) and its generated copy: who may settle a need is never worked out again by a reader.
 - `fan_out.py` is the only Python module that resolves a scope (`"everything"`) into recipients.
 - 10b extends it to every write of an authority key; 18 makes it Needs' whole guard.
 

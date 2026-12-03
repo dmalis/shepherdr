@@ -8,7 +8,7 @@ event: {kind, from (the caller), scope, payload, concerns?}; scope: {task, space
 agents: [{address, space, task?}], every agent here; open: the open records [{id, kind, scope, payload}]."""
 
 from .protocol import Contract, Party, canonical
-from .protocol_gen import Act, Position
+from .protocol_gen import Act, Position, Refusal, Writes
 
 WRONG_SCOPE, WRONG_SENDER = "wrong-scope", "wrong-sender"
 _CONTRACT = []
@@ -75,7 +75,7 @@ def fan_out(event, agents, open=()):  # noqa: A002: the records still open, the 
         p = Party(a["address"], profiles)
         if p.position not in k["to"] or not p.profile or kind not in p.profile["receives"] or not _in(scope, space, a):
             continue
-        if k["act"] == Act.DIRECT and p.profile.get("writes") != "code":
+        if k["act"] == Act.DIRECT and p.profile.get("writes") != Writes.CODE:
             continue  # a direct changes running work: only its writer, never a read-only reviewer
         if concerns and p.profile["role"] not in concerns:
             continue

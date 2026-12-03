@@ -1,6 +1,6 @@
 """Who may settle a need now: Needs' may_settle(need, caller, authority) (shepherdr_task/needs_rule.py), through its
 interface. Every case in web/shared/may-settle.cases.json gives the answer it names; web/shared/may-settle.test.ts
-plays the same file through needs.ts's maySettle, so the two readers agree.
+plays the same file through may-settle.ts's maySettle, so the two readers agree.
 
 The expected answers are the cases' own, written by hand; nothing here derives them from the code. Layer 10 (#834),
 part 10a: the rule only; settle asks it in part 10c (docs/specs/layers/10-authority-fan-out-and-wakeups.md)."""

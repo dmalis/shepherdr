@@ -1,17 +1,18 @@
 """Needs' rule in Python: one need's facts to its row, level and owner, and who may settle it now (may_settle), from the
-one table web/shared/needs-rule.json (its generated copy, needs_rule_gen.py). web/shared/needs.ts reads the same file
-(rule, maySettle); both play web/shared/may-settle.cases.json alike (docs/specs/layers/10-authority-fan-out-and-wakeups.md).
+one table web/shared/needs-rule.json (its generated copy, needs_rule_gen.py). web/shared/needs.ts and
+may-settle.ts read the same file (rule, maySettle); both play web/shared/may-settle.cases.json alike (docs/specs/layers/10-authority-fan-out-and-wakeups.md).
 
 Pure: nothing here reads a settings file or a store. may_settle takes the authority keys as they are at the moment it
 is asked (10c's settle passes the conversation store's copy, inside its transaction), so nothing is granted when a need
 is raised and a switch changed while it is open holds from then."""
 
+from .effective_settings import row as declared_row
 from .needs_rule_gen import DATA as RULE
-from .settings_schema_gen import DATA as SETTINGS
+from .protocol_gen import Position
 
 AUTHORITY = tuple(RULE["authority"])
 _ROW1, _UP = RULE["rows"]["1"], RULE["rows"]["2"]["up"]
-_DEFAULTS = {r["key"]: r for r in SETTINGS["settings"] if r["key"] in AUTHORITY}
+_DEFAULTS = {k: declared_row(k) for k in AUTHORITY}
 _SETTLE = {int(k): v for k, v in RULE["settle"].items() if k.isdigit()}
 # the facts' names for the two switches the table reads (needs.ts's RuleFacts)
 _FACT = {"ban-risk": ("banRisk", "tasks.ban_risk"), "review-not-green": ("reviewNotGreen", "tasks.review_not_green")}
@@ -22,14 +23,14 @@ def _declared(authority, key):
     switch that raises no need."""
     row = _DEFAULTS[key]
     v = (authority or {}).get(key)
-    return v if isinstance(v, str) and any(x == v for x, _w in row.get("values") or ()) else row["default"]
+    return v if isinstance(v, str) and any(x == v for x, _w in (row.get("values") or []) + (row.get("older") or [])) else row["default"]
 
 
 def rule(facts):
     """{row, level, owner} by the table, first matching row; None: its switch raises no need at all."""
     hold, up = facts.get("hold"), facts.get("up") in _UP
     person = (facts.get("decides") or _DEFAULTS["tasks.decides"]["default"]) == "person"
-    sw = RULE["switches"].get(hold) if facts.get("source") == "hold" else None
+    sw = RULE["switches"].get(hold) if hold else None   # a need names a hold only when its source is one
     if sw:
         name, key = _FACT[hold]
         to = sw.get(facts.get(name) or _DEFAULTS[key]["default"])
@@ -37,7 +38,7 @@ def rule(facts):
             return None
         row = 1 if to == 1 else 2 if up else 3 if to == 3 and person else 4
     else:
-        one = hold in _ROW1["holds"] if facts.get("source") == "hold" else facts.get("source") in _ROW1["sources"]
+        one = hold in _ROW1["holds"] if hold else facts.get("source") in _ROW1["sources"]
         row = 1 if one else 2 if up else 3 if facts.get("decision") and person else 4
     return {"row": row, "level": 1 if row == 4 else 2, "owner": "assistant" if row == 4 else "person"}
 
@@ -53,9 +54,9 @@ def may_settle(need, caller, authority):
     row = (rule(facts) or {"row": 4})["row"]
     who = list(_SETTLE[4 if row == 2 else row])
     pos = caller.get("position")
-    because = (None if pos == "developer" else "staff" if pos == "staff" else "shepherdr" if pos == "shepherdr"
+    because = (None if pos == Position.DEVELOPER else "staff" if pos == Position.STAFF else "shepherdr" if pos == Position.SHEPHERDR
                else "other-space" if not caller.get("space") or caller.get("space") != need.get("space")
-               else None if "assistant" in who else "developer-only" if row == 1 else "who-decides")
+               else None if Position.ASSISTANT in who else "developer-only" if row == 1 else "who-decides")
     return {"may": because is None, "who": who, "because": because}
 
 
@@ -67,5 +68,5 @@ def refusal_words(answer):
     """A refusal in words, naming who may settle it; None when the caller may."""
     if answer["may"]:
         return None
-    who = "the developer" if answer["who"] == ["developer"] else "the developer or this space's own Assistant"
+    who = "the developer" if answer["who"] == [Position.DEVELOPER] else "the developer or this space's own Assistant"
     return f"Only {who} may settle this{', ' if answer['because'] == 'other-space' else ': '}{_WHY[answer['because']]}."

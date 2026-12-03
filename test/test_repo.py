@@ -2281,6 +2281,32 @@ class DeliveryEvidenceGuard(unittest.TestCase):
         self.assertEqual(bad, [], "what a sender sees of a mark comes from the contract's seen(mark)")
 
 
+class AuthorityGuard(unittest.TestCase):
+    """Layer 10 (docs/specs/layers/10-authority-fan-out-and-wakeups.md, part 10a): who may settle a need is the Needs
+    table's second column, read only by its two readers (needs_rule.py's may_settle, may-settle.ts's maySettle), never worked
+    out again by a reader; and who a message reaches is read from the role profiles only by the contract (its reaches)
+    and fan_out (a scope to its recipients). 10b adds every write of an authority key; layer 18 makes it Needs' whole
+    guard."""
+
+    TABLE_READERS = {"mods/tasks/bin/shepherdr_task/needs_rule.py", "mods/tasks/bin/shepherdr_task/needs_rule_gen.py",
+                     "web/shared/needs.ts", "web/shared/may-settle.ts"}
+    PROFILE_READERS = {"mods/tasks/bin/shepherdr_task/protocol.py", "mods/tasks/bin/shepherdr_task/fan_out.py",
+                       "service/protocol/contract.ts"}
+    TABLE = re.compile(r"needs-rule\.json|needs_rule_gen")
+    RECEIVES = re.compile(r"""\["receives"\]|\.receives\b""")
+
+    def test_the_needs_table_is_read_only_by_its_readers(self):
+        files = ClosedSets.code_files()
+        bad = sorted(rel for rel, text in files.items() if self.TABLE.search(text) and rel not in self.TABLE_READERS)
+        self.assertEqual(bad, [], "who may settle a need, and its level, come from needs_rule.may_settle / needs.ts")
+        self.assertEqual(sorted(self.TABLE_READERS - set(files)), [])
+
+    def test_who_a_message_reaches_is_read_from_the_profiles_in_two_places(self):
+        bad = sorted(rel for rel, text in ClosedSets.code_files().items()
+                     if self.RECEIVES.search(text) and rel not in self.PROFILE_READERS)
+        self.assertEqual(bad, [], "recipients come from the contract's reaches or fan_out.fan_out, never a third reading")
+
+
 class TaskStoreGuard(unittest.TestCase):
     """Layer 5 (docs/specs/layers/5-the-task-store.md): every file shepherdr-task keeps is locked and replaced through
     durable.py's one lock and one write (durable.Lock, durable.write, durable.move), never with its own fcntl or
