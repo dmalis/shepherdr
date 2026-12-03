@@ -2,6 +2,8 @@
 and the one check that fails when the repo's code lines or duplicated lines go up past the ceiling in test/ratchet.json."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -269,6 +271,72 @@ class AgainstTheBase(unittest.TestCase):
         self.assertEqual(ratchet.not_above("HEAD", "task/something", "x"), 1)
         self.assertEqual(ratchet.not_above("HEAD", "task/x", "Layer 3: opens"), 0)
         self.assertEqual(ratchet.not_above("HEAD", None), 0)
+
+
+class TheRebuildIsOpen(unittest.TestCase):
+    """`--open rebuild`: one entry for every layer in progress at once. Said through the command."""
+
+    setUp_repo, commit = AgainstTheBase.setUp, AgainstTheBase.commit
+
+    def setUp(self):
+        self.setUp_repo()
+        quiet = contextlib.redirect_stderr(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        self.assertEqual(ratchet.main(["--write"]), 0)
+        self.commit("first ceiling")
+        self.assertEqual(ratchet.main(["--open", "rebuild", "--budget", "3,1"]), 0)
+        self.assertEqual(self.pull("task/x", "Layer 1: the ratchet covers the rebuild"), 0)
+        self.assertEqual(self.pull("task/x", "The ratchet covers the rebuild"), 1)   # opening it is a layer's too
+        self.commit("opens the rebuild")
+
+    def pull(self, branch, title):
+        """What CI says of a pull request, as its step passes it."""
+        return ratchet.main(["--not-above", "HEAD", f"--pr={branch}", f"--title={title}"])
+
+    def code(self, lines):
+        with open(os.path.join(self.dir, "service", "a.ts"), "w") as f:
+            f.write("".join(f"export const v{n} = {n}\n" for n in range(lines)))
+
+    def test_any_layers_pull_request_may_stand_above_its_base_within_the_budget(self):
+        self.code(4)                                              # two more code lines than the base's
+        for branch, title in (("task/x", "Layer 3d: the start intent"), ("task/y", "Layer 5: the task store"),
+                              ("task/z", "Layer 5b - the owner"), ("task/z", "layer 12 — the page"),
+                              ("task/layer-4a-logs", "Install health"), ("layer-7", "Alerts")):
+            self.assertEqual(self.pull(branch, title), 0, (branch, title))
+        self.assertEqual(ratchet.main([]), 0)
+
+    def test_any_other_pull_request_may_not_add_a_line(self):
+        self.code(3)
+        for branch, title in (("task/fix", "Fix the thing"), ("task/fix", "Layers: tidy them"), ("task/fix", "Layer cake: x"),
+                              ("task/fix", "Fix what Layer 3d: broke"), ("task/fix", "Layer 3d follow-up"),
+                              ("task/players-list", "x"), ("task/a-layer-5", "x")):
+            self.assertEqual(self.pull(branch, title), 1, (branch, title))
+        self.code(1)                                              # one that deletes is welcome
+        self.assertEqual(self.pull("task/fix", "Fix the thing"), 0)
+
+    def test_over_the_budget_fails(self):
+        self.code(5)
+        self.assertEqual(ratchet.main([]), 0)
+        self.code(6)
+        self.assertEqual(ratchet.main([]), 1)
+
+    def test_the_budget_never_rises(self):
+        self.assertEqual(ratchet.main(["--open", "rebuild", "--budget", "9,9"]), 1)     # not by opening it again
+        data = ratchet.load()
+        data["open"]["budget"]["code"] = 4
+        ratchet.save(data)
+        self.assertEqual(self.pull("task/x", "Layer 5: more room"), 1)
+
+    def test_it_closes_only_at_or_below_where_it_started(self):
+        self.code(3)
+        self.assertEqual(ratchet.main(["--write"]), 1)
+        self.assertIn("open", ratchet.load())
+        ratchet.save({"ceiling": ratchet.ceiling()})              # nor by removing the entry by hand
+        self.assertEqual(ratchet.main([]), 1)
+        self.code(2)
+        self.assertEqual(ratchet.main(["--write"]), 0)
+        self.assertNotIn("open", ratchet.load())
 
 
 class TheRatchet(unittest.TestCase):
