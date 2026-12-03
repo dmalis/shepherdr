@@ -6,6 +6,8 @@ import RULE from './needs-rule.json'
 import { asked } from '../../test/e2e/snapshot.ts'
 import { HOLDS, SOURCES, acceptOf, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
 import { FIXES, compareWithToday } from './needs-compare.ts'
+import { maySettle } from './may-settle.ts'
+import { Position } from './protocol-gen.ts'
 import { plainAskOf } from './plain-ask.ts'
 import { attentionOf, taskAlerts, withActions } from './attention.ts'
 import { needsCount, nowGroups, statusWord, taskLine } from './view.ts'
@@ -558,5 +560,36 @@ describe('dmalis/shepherdr#934: a fix for a red main shows its Accept under Need
   test('a new head is a new need the person has not seen', () => {
     const one = (head: string) => needsYou(snapOf({ tasks: [held({}, { head, words: WORDS })] }), {}, NOW)[0].id
     expect(one('abc1234def')).not.toBe(one('fed4321cba'))
+  })
+})
+
+describe("#928: an Assistant's request for a project setting is under Needs you, the developer's to settle", () => {
+  const SETTING = { key: 'tasks.review_rounds', label: 'Review rounds', value: 2, was: 1, valueWords: '2', wasWords: '1', project: 'shop', repo: '/w/shop' }
+  const req = { id: 'r9', q: 'Two review rounds for this project?', why: 'One round let two bugs through.', place: 'shop', at: T0, setting: SETTING }
+
+  test('it is one need of the person, source override (row 1), with no task, its row naming the question', () => {
+    const s = snapOf({ personAsks: [req] })
+    const [n, ...more] = needsYou(s, {}, NOW)
+    expect(more).toEqual([])
+    expect([n!.id, n!.source, n!.row, n!.level, n!.owner, n!.task, n!.place, n!.why]).toEqual(['ask:r9', 'override', 1, 2, 'person', undefined, 'shop', 'Two review rounds for this project?'])
+    expect(n!.closes).toBe('the setting is set or answered, or its task is done')
+    expect(needsCount(s, 'shop')).toBe(1)
+    expect([...tasksNeedingYou(s, {}, NOW)]).toEqual([])
+    // the same red count as today's reader: nothing else moved
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+  })
+
+  test('may_settle gives it to the developer only, never to its own Assistant', () => {
+    const [n] = needsYou(snapOf({ personAsks: [req] }), {}, NOW)
+    const need = { source: n!.source, space: 'shop' }
+    expect(maySettle(need, { position: Position.DEVELOPER }, {})).toEqual({ may: true, who: ['developer'], because: null })
+    expect(maySettle(need, { position: Position.ASSISTANT, space: 'shop' }, { 'tasks.decides': 'assistant' }).because).toBe('developer-only')
+    // a plain question card of the Assistant's stays its own to withdraw (row 2 moved up from 4)
+    const [plain] = needsYou(snapOf({ personAsks: [{ ...req, setting: undefined }] }), {}, NOW)
+    expect([plain!.source, maySettle({ source: plain!.source, up: plain!.up, space: 'shop' }, { position: Position.ASSISTANT, space: 'shop' }, {}).may]).toEqual(['ask', true])
+  })
+
+  test('answered or withdrawn, it is gone (the service lists only the open ones)', () => {
+    expect(needsYou(snapOf({ personAsks: [] }), {}, NOW)).toEqual([])
   })
 })

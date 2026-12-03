@@ -3,7 +3,7 @@
 // once, instead of its CLI's question tool, which holds its turn. Its question is kept on the space's task list
 // (shepherdr_task/person_ask.py); the service reads the open ones (service/person-asks.ts) into the snapshot, and each
 // is one action of the person's under Needs you, in that space's chat, until it is answered or withdrawn.
-import type { PersonAsk, Snapshot } from './types.ts'
+import type { PersonAsk, SettingAsk, Snapshot } from './types.ts'
 
 /** its action's id and its card's data-card: a re-ask keeps both (shepherdr-task keeps the id) */
 export const askKey = (a: Pick<PersonAsk, 'id'>) => `ask:${a.id}`
@@ -28,3 +28,20 @@ export const askRev = (a: Pick<PersonAsk, 'at' | 'again'>) => a.again ?? a.at
  *  the answer), so the plain-words read of the same chat (web/shared/plain-ask.ts) adds no second action, nor brings
  *  its question back while the answer waits for its Assistant */
 export const askingPlaces = (snap: Snap) => new Set(listed(snap).map((a) => a.place))
+
+// ---- #928: a setting request (shepherdr-task alert --ask --setting <key>=<value>) -------------------------------------
+// The settings are the developer's: the card's Set is their own write through Settings' own `config` action (service/
+// next.ts setConfig, the same as Settings › Tasks), then their answer; Keep is their answer alone. The service reads the
+// list's saved request into the snapshot's words (service/person-asks.ts settingAskOf): no settings declaration here,
+// which would ride on the first screen.
+/** the Settings page's own Merge values (LevelConfig.merge) for the settings file's (service/next.ts MERGE_BACK, read back) */
+const MERGE_PAGE: Record<string, string> = { decides: 'decides', ask: 'done', checks: 'checks', auto: 'now' }
+
+/** the card's Set: Settings' own write of the recommended value, for that project (Settings › Tasks › <repo>) */
+export function settingAct(s: SettingAsk): { type: 'config'; place: string; key: string; value: unknown } {
+  const key = s.key.replace(/^tasks\./, '')
+  return { type: 'config', place: `repo:${s.repo}`, key, value: key === 'merge' ? MERGE_PAGE[String(s.value)] ?? s.value : s.value }
+}
+
+/** the words each answer sends its Assistant */
+export const settingAnswer = (s: SettingAsk, set: boolean) => (set ? `Set ${s.label} to ${s.valueWords}.` : `Keep ${s.label} at ${s.wasWords}.`)

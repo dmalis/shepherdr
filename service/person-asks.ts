@@ -3,7 +3,8 @@
 // the model reads its schedules, into the snapshot's personAsks (web/shared/person-asks.ts shows them under Needs you).
 // Its answer goes back by the person-ask action (service/actions.ts), which runs shepherdr-task ask-answer where the
 // list lives.
-import type { PersonAsk } from "../web/shared/types.ts";
+import SCHEMA from "../web/shared/settings-schema.json";
+import type { PersonAsk, SettingAsk } from "../web/shared/types.ts";
 import * as T from "../core/toasts.js";
 import { notifies } from "../web/shared/alerts.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
@@ -36,6 +37,8 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
         ...(str(x.why) ? { why: str(x.why) } : {}),
         ...(choices.length ? { choices } : {}),
         ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
+        // #928: a setting request, its setting in its Settings row's words (one shepherdr-task doesn't ask for stays a plain question)
+        ...((s) => (s ? { setting: s } : {}))(x.setting ? settingAskOf(x.setting, folder, machine) : undefined),
         ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000),
           ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}),
           ...(ms(x.answered.retrying) ? { retrying: true as const } : {}) } } : {}) });
@@ -43,6 +46,30 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
     }
   }
   return { asks: asks.sort((a, b) => a.at - b.at), where };
+}
+
+// #928: a setting request's setting, read by the settings declaration into its Settings row's words. These are the keys
+// shepherdr-task asks for (person_ask.py SETTABLE): the ones Settings' own write sets (the card's Set).
+const SCHEMA_ROWS = SCHEMA.settings as { key: string; label: string; type: string; values?: [unknown, string][]; older?: [unknown, string][] }[];
+export const SETTABLE = ["tasks.review_rounds", "tasks.must_fix", "tasks.merge", "tasks.decides", "tasks.proof", "tasks.review_not_green", "tasks.ban_risk"] as const;
+
+const scalar = (v: unknown): v is string | number | boolean => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
+
+/** a value as its Settings row says it: its declared words, else On or Off */
+export function settingWords(key: string, v: string | number | boolean): string {
+  const row = SCHEMA_ROWS.find((r) => r.key === key);
+  const w = [...(row?.values ?? []), ...(row?.older ?? [])].find(([x]) => x === v)?.[1];
+  return w ?? (typeof v === "boolean" ? (v ? "On" : "Off") : String(v));
+}
+
+/** a list's saved `setting` as the snapshot's, or undefined when it isn't one shepherdr-task asks for (kept as a plain
+ *  question then: nothing that needs the developer is dropped) */
+export function settingAskOf(raw: unknown, folder: string, machine: string | null): SettingAsk | undefined {
+  const s = raw && typeof raw === "object" ? raw as Record<string, unknown> : null;
+  const row = s && SCHEMA_ROWS.find((r) => r.key === s.key);
+  if (!s || !row || !(SETTABLE as readonly string[]).includes(row.key) || !scalar(s.value) || !scalar(s.was)) return undefined;
+  return { key: row.key, label: row.label, value: s.value, was: s.was, valueWords: settingWords(row.key, s.value), wasWords: settingWords(row.key, s.was),
+    project: folder.replace(/\/+$/, "").split("/").pop() || folder, repo: machine ? `${machine}:${folder}` : folder };
 }
 
 /** where each open ask's answer goes, as last read (the model's build sets it, the person-ask action reads it) */

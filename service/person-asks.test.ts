@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks } from "./person-asks.ts";
+import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks, SETTABLE } from "./person-asks.ts";
 import { PLUGINS, pluginOn } from "./next.ts";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { attentionOf } from "../web/shared/attention.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { needsChats, needsItems } from "../web/shared/needs-open.ts";
-import { askingPlaces, asksSent, asksShown } from "../web/shared/person-asks.ts";
+import { askingPlaces, asksSent, asksShown, settingAct, settingAnswer } from "../web/shared/person-asks.ts";
 import { needsCount } from "../web/shared/view.ts";
 
 const NOW = 1_800_000_000_000;
@@ -189,4 +189,36 @@ test("an answer its Assistant hasn't got yet: a quiet card in its space, never c
   // its hold failing: said as retried
   const failing = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false, retrying: NOW } });
   expect(personAsksOf([listOf([failing])]).asks[0]!.sent).toEqual({ at: NOW - min, text: "Ship today", retrying: true });
+});
+
+test("#928: a setting request carries its setting in its Settings row's words, its project, and where Set writes it", () => {
+  const { asks } = personAsksOf([
+    listOf([ask({ id: "r1", setting: { key: "tasks.review_rounds", value: 2, was: 1 } }),
+      ask({ id: "r2", setting: { key: "tasks.merge", value: "checks", was: "ask" } }),
+      // not one shepherdr-task asks for, or garbled: a plain question still, never dropped
+      ask({ id: "r3", setting: { key: "tasks.base", value: "dev", was: "" } }), ask({ id: "r4", setting: { key: "tasks.proof", value: { x: 1 }, was: true } })]),
+    listOf([ask({ id: "r5", space: "p:shop", setting: { key: "tasks.proof", value: false, was: true } })], { machine: "vm", folder: "/w/far/" }),
+  ]);
+  const by = Object.fromEntries(asks.map((a) => [a.id, a.setting]));
+  expect(by.r1).toEqual({ key: "tasks.review_rounds", label: "Review rounds", value: 2, was: 1, valueWords: "2", wasWords: "1", project: "shop", repo: "/w/shop" });
+  expect([by.r2?.label, by.r2?.valueWords, by.r2?.wasWords]).toEqual(["Merge", "On its own when checks pass", "Ask the developer first"]);
+  expect([by.r3, by.r4]).toEqual([undefined, undefined]);
+  expect(asks.map((a) => a.id)).toContain("r3");
+  expect([by["vm:r5"]?.valueWords, by["vm:r5"]?.wasWords, by["vm:r5"]?.project, by["vm:r5"]?.repo]).toEqual(["Off", "On", "far", "vm:/w/far/"]);
+  // Set is Settings' own write (the config action Settings › Tasks sends), with the page's own Merge value
+  expect(settingAct(by.r1!)).toEqual({ type: "config", place: "repo:/w/shop", key: "review_rounds", value: 2 });
+  expect(settingAct(by.r2!)).toEqual({ type: "config", place: "repo:/w/shop", key: "merge", value: "checks" });
+  expect(settingAct({ ...by.r2!, value: "ask" }).value).toBe("done");
+  expect([settingAnswer(by.r1!, true), settingAnswer(by.r1!, false)]).toEqual(["Set Review rounds to 2.", "Keep Review rounds at 1."]);
+});
+
+test("#928: a setting request is the developer's on every surface, as any question card is: one count, one push", () => {
+  const s = surfaces(snapOf({ personAsks: readAsks([listOf([ask({ setting: { key: "tasks.review_rounds", value: 2, was: 1 } })])]) }));
+  expect([s.count, s.space, s.badge, s.glance, s.pushes.length]).toEqual([1, 1, 1, 1, 1]);
+});
+
+test("#928: the keys a card may ask for are the ones shepherdr-task asks for", () => {
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/person_ask.py"), "utf8");
+  const keys = [...(py.match(/SETTABLE = \(([^)]*)\)/s)?.[1] ?? "").matchAll(/"([\w.]+)"/g)].map((m) => m[1]);
+  expect(keys).toEqual([...SETTABLE]);
 });
