@@ -312,9 +312,10 @@ def answers(r, wait=30):
     going)."""
     url = f"http://127.0.0.1:{r.ch['port']}/api/channel"
     why = "no answer"
-    for _ in range(max(1, int(wait * 2))):
+    end = time.monotonic() + wait       # a deadline on the clock: each request is cut to what is left of it
+    while True:
         try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            with urllib.request.urlopen(url, timeout=max(0.1, min(2, end - time.monotonic()))) as resp:
                 j = json.loads(resp.read().decode())
             if j.get("channel") == r.name and j.get("session") == r.ch["session"]:
                 if j.get("core") is True and j.get("jobs") is True:
@@ -324,8 +325,9 @@ def answers(r, wait=30):
                 why = f"port {r.ch['port']} answers as {j.get('channel') or 'another Shepherdr'} ({j.get('session')})"
         except Exception as e:  # noqa: BLE001 (not up yet, refused, another app)
             why = f"no answer on port {r.ch['port']} ({e.__class__.__name__})"
-        time.sleep(0.5)
-    return False, why
+        if time.monotonic() >= end:
+            return False, why
+        time.sleep(min(0.5, max(0.0, end - time.monotonic())))
 
 
 def health(r, rid):

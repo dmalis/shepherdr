@@ -199,6 +199,28 @@ class InstallUnderItsRoot(Home):
         self.assertFalse(os.path.exists(self.r("releases", rid, ".healthy")), "never marked healthy again")
         self.assertEqual(self.current(), rid)
 
+    def test_the_services_answer_is_waited_for_by_the_clock_never_by_a_count_of_tries(self):
+        """Layer 4a: `answers(wait=30)` is thirty seconds on the monotonic clock, each request cut to the time left,
+        however long each try takes: a service that never answers (every request runs its whole timeout) is given up
+        on at the deadline, not after sixty tries of two and a half seconds."""
+        self.install()
+        r = channel_install.Root(self.root, self.home)
+        t, asked = [0.0], []
+
+        def urlopen(url, timeout=None):
+            asked.append(timeout)
+            t[0] += timeout
+            raise OSError("timed out")
+        with mock.patch.object(channel_install.time, "monotonic", lambda: t[0]), \
+                mock.patch.object(channel_install.time, "sleep", lambda d: t.__setitem__(0, t[0] + d)), \
+                mock.patch.object(channel_install.urllib.request, "urlopen", urlopen):
+            ok, why = channel_install.answers(r, wait=30)
+        self.assertFalse(ok)
+        self.assertIn("no answer on port", why)
+        self.assertGreaterEqual(t[0], 30)
+        self.assertLess(t[0], 31, "never past the deadline")
+        self.assertLessEqual(max(asked), 2)
+
     def test_its_commands_run_as_insiders_with_no_variable(self):
         self.install()
         env = env_for(self.home)
