@@ -9,7 +9,7 @@ import type { Me } from "./tailscale.ts";
 import type { Chats, Watcher } from "./chats.ts";
 import type { Compat } from "./compat.ts";
 import type { Chat, Snapshot } from "../web/shared/types.ts";
-import { cut, diff, chatDiff, type Cut } from "../web/shared/patch.ts";
+import { diff, chatDiff, Feed, feedText, type Cut } from "../web/shared/patch.ts";
 import { needsCount } from "../web/shared/view.ts";
 import type { WebBuild } from "./webbuild.ts";
 
@@ -19,7 +19,10 @@ type WS = ServerWebSocket<{ who: string; keys?: string[]; chats?: Map<string, { 
   history?: Map<string, { addr: string; watcher: Watcher; chat?: Chat }>; current?: Map<string, Chat>; fresh?: Map<string, string>; left?: Map<string, number>; freshTimer?: ReturnType<typeof setTimeout> | null;
   /** the snapshot it has (the next goes as a patch from it); each chat it has, by key, with its messages' JSON; the
    *  needs count it was told while hidden */
-  base?: Cut | null; sent?: Map<string, { msgs: string[] }>; needs?: number }>;
+  base?: Cut | null; sent?: Map<string, { msgs: string[] }>; needs?: number;
+  /** layer 12, behind its switch: the revision the page has (it came back with it, `?rev=`), and whether this link sent
+   *  it anything yet (a page current on its return is told so, once: that makes it live again) */
+  rev?: string | null; fed?: boolean }>;
 
 /** how long an Assistant must be gone before its chat says what a new one would start on: a restart ends one and
  *  starts another a moment later, and the chat shouldn't flicker in between */
@@ -47,6 +50,8 @@ export class Live {
   onPushDevice: ((endpoint: string, device: string) => void) | null = null;
   compat: Compat | null = null;
   private snap: Cut | null = null;
+  /** layer 12 (docs/specs/layers/12-the-page.md): every snapshot gets a revision, and a page gets the steps since its own */
+  readonly feed = new Feed();
   private needs = 0;
   /** a wake word or an open no page of its device had on screen yet (voiceWake, go): the next one that shows up takes it */
   private wake: { from: string; at: number; msg: string } | null = null;
@@ -56,7 +61,9 @@ export class Live {
   private build = "";
   web: (() => WebBuild) | null = null;
 
-  constructor(private hub: Hub, private store: Store, private me: () => Me | null, private version: string, private link: () => string | null = () => null) {
+  /** feedOn: the layer's switch (Settings › Plugins › Conversations and marks): pages get revisioned steps and resume */
+  constructor(private hub: Hub, private store: Store, private me: () => Me | null, private version: string, private link: () => string | null = () => null,
+    private feedOn: () => boolean = () => false) {
     // the shared document changed: a choice for an Assistant that hasn't started may be one of them
     store.on(() => this.refresh());
     setInterval(() => this.newBuild(), 20_000);
@@ -97,6 +104,8 @@ export class Live {
 
   /** The snapshot to a page on screen: whole the first time, then what changed since the one it has. */
   private sendSnap(ws: WS) {
+    if (this.feedOn()) return this.sendFeed(ws);
+    ws.data.rev = null;
     const now = this.snap;
     if (!now || ws.readyState !== 1 || ws.data.base === now) return;
     // a page that can't keep up gets the next one (from the snapshot it has)
@@ -104,6 +113,20 @@ export class Live {
     const p = ws.data.base ? diff(ws.data.base, now) : null;
     ws.send(p ? JSON.stringify({ type: "patch", patch: p }) : `{"type":"snapshot","snapshot":${now.json}}`);
     ws.data.base = now;
+  }
+
+  /** Layer 12: what changed since the revision the page has, or the snapshot whole when that is gone; a page already
+   *  current is told so once on its link. A page that can't keep up is skipped: its next send is from its own revision,
+   *  or the snapshot once its steps outweigh it. */
+  private sendFeed(ws: WS) {
+    if (ws.readyState !== 1) return;
+    if (ws.getBufferedAmount() >= 1 << 20) return;
+    const f = this.feed.subscribe(ws.data.rev);
+    if (!f || (f.type === "patches" && !f.steps.length && ws.data.fed)) return;
+    ws.send(feedText(f));
+    ws.data.rev = f.rev;
+    ws.data.fed = true;
+    ws.data.base = this.snap;
   }
 
   /** A page off screen: only what its title and icon count, when that changed. */
@@ -153,9 +176,10 @@ export class Live {
   setSnapshot(snapshot: unknown) {
     // a chat key may map to another terminal now (a task's worker restarted in a new one, SHEP-90): follow it there
     for (const ws of this.pages) if (ws.data.keys) this.watch(ws, ws.data.keys);
-    const next = cut(snapshot);
-    if (next.json === this.snap?.json) return;
-    this.snap = next;
+    const was = this.feed.rev;
+    this.feed.publish(snapshot);
+    if (this.feed.rev === was) return;
+    this.snap = this.feed.cut;
     try { this.needs = needsCount(snapshot as Snapshot); } catch {}
     for (const ws of this.pages) if (ws.data.visible === false) this.sendNeeds(ws); else this.sendSnap(ws);
   }
@@ -270,6 +294,7 @@ export class Live {
     else if (m?.type === "resync") {
       // the page couldn't apply a patch (it lacked what it builds on): everything whole again
       ws.data.base = null;
+      ws.data.rev = null;
       ws.data.sent = new Map();
       this.pause(ws);
       if (ws.data.visible !== false) { this.sendSnap(ws); if (ws.data.keys) this.watch(ws, ws.data.keys); }
