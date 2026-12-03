@@ -90,7 +90,7 @@ export class BoxWatch {
   /** a chat's Not sent marks changed (its pages are told: Chats publishes on markOf) */
   onChange: ((addr: string) => void) | null = null;
   /** layer 12c: a watched send its agent took in (Verdict.TAKEN), by its id */
-  onTaken: ((cid: string) => void) | null = null;
+  onTaken: ((cid: string, addr: string) => void) | null = null;
   constructor(private io: BoxIo | null = null, private file = FILE) {}
   /** the service's hc, terminals and logs (actions.ts binds them on its first send) */
   bind(io: BoxIo) { this.io = io; }
@@ -173,7 +173,7 @@ export class BoxWatch {
           const v = judge(w, { box, state: word.state, dialog, replied: repliedIn(io.items(addr), w) }, now);
           // layer 12c: Delivered in the store only when the log holds these very words, never a longer message that
           // starts with them (lastSaid's match is by the first words)
-          if (v === Verdict.TAKEN && wholeIn(io.items(addr), w)) this.onTaken?.(w.cid);
+          if (v === Verdict.TAKEN && wholeIn(io.items(addr), w)) this.onTaken?.(w.cid, addr);
           if (v === Verdict.TAKEN || v === Verdict.GONE) this.drop(w.cid);
           else if (v === Verdict.CLEAR) { w.seen = undefined; w.left = undefined; }
           else if (v === Verdict.SEEN) { w.seen ??= now; this.next.set(addr, Math.min(this.next.get(addr) ?? Infinity, w.seen + STEADY)); }

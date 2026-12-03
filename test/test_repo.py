@@ -2347,8 +2347,10 @@ class FanOutGuard(unittest.TestCase):
 
     def test_only_the_fan_out_send_claims_a_try(self):
         """10d part 2: a try is claimed (its mark unknown, before the paste) only by fan_send.trying, so a pass that
-        dies after the paste never types it again and no other path marks a try it didn't make."""
-        self.assertEqual(self.users(self.UNKNOWN, skip=("outbox.py", "protocol_gen.py")), ["fan_send.py"])
+        dies after the paste never types it again and no other path marks a try it didn't make. 12d: page_send says
+        unknown only for the developer's chat message the service's own held line claimed before typing it (layer 9d's
+        going) and found so after a restart: the try is the service's, never another path's."""
+        self.assertEqual(self.users(self.UNKNOWN, skip=("outbox.py", "protocol_gen.py")), ["fan_send.py", "page_send.py"])
 
     TASK = r"Kind\.TASK\.value|[\"']kind[\"']: *[\"']task[\"']"
     DELIVER = r"\boutbox\.deliver\(|\bfrom \.outbox import [^\n]*\bdeliver\b"

@@ -233,14 +233,20 @@ export function lineOf(c: PageConversation, name: (address: string) => string): 
   return { show: 'line', text: `${head} · ${said} · ${standing(t, name, goneOut)}`, ticks: t, amber: t.amber, at: answer.at }
 }
 
-/** 12c: the store's address of a chat's agent: a space's Assistant (`p:<space>`), a task's worker (`<ref>/worker`);
- *  another machine's chat: none (its store is that machine's) */
+/** 12c: the store's address of a chat's agent: a space's Assistant (`p:[<machine>:]<space>`), a task's worker
+ *  (`[<machine>:]<ref>/worker`). 12d: another machine's chat is kept in that machine's store, under the same address
+ *  (machineOf says which) */
 export function recipientOf(chat: unknown): string | null {
   if (typeof chat !== 'string') return null
-  const p = /^p:([\w.-]+)$/.exec(chat)
+  const p = /^p:(?:[\w.-]+:)?([\w.-]+)$/.exec(chat)
   if (p) return `${Position.ASSISTANT}:${p[1]}`
-  const w = /^([A-Z][A-Z0-9]*-\d+)\/worker$/.exec(chat)
+  const w = /^(?:[\w.-]+:)?([A-Z][A-Z0-9]*-\d+)\/worker$/.exec(chat)
   return w ? `worker:${w[1]}` : null
+}
+/** 12d: the machine whose store keeps a chat's messages: null, this one */
+export function machineOf(chat: unknown): string | null {
+  if (typeof chat !== 'string') return null
+  return /^p:([\w.-]+):[\w.-]+$/.exec(chat)?.[1] ?? /^([\w.-]+):[A-Z][A-Z0-9]*-\d+\/worker$/.exec(chat)?.[1] ?? null
 }
 
 export type Delivery = { to: string[]; marks: Record<string, PageMark> }

@@ -250,7 +250,7 @@ function keptOrRefused(row: Held) {
   const i = held.indexOf(row);
   if (i >= 0) held.splice(i, 1);
   if (row.cid) noteFailed(row.addr, row.cid, NOT_KEPT);
-  void sends.move(row.cid, "failed", { why: NOT_KEPT });
+  void sends.move(row.cid, "failed", { why: NOT_KEPT, at: row.addr });
   throw new Error(NOT_KEPT);
 }
 /** herdr-core's list has been read (the subscription's first snapshot): before it, no terminal is known not to run */
@@ -267,7 +267,7 @@ function restoreHeld(hub: Hub, compat: Compat) {
       if (!h.cid || held.some((x) => x.cid === h.cid) || (!on && Date.now() - (h.at ?? 0) > KEEP_HELD)) continue;
       // layer 9d: one that was going in when the service stopped may have gone: never typed again (switch or not)
       // (12d: its record says so too, unknown: never delivered nor not delivered, as nobody knows)
-      if (h.going) { unsure.set(h.cid, { ...h, hub, going: h.going } as any); void sends.move(h.cid, "unknown", { why: MAY_HAVE_GONE }); continue; }
+      if (h.going) { unsure.set(h.cid, { ...h, hub, going: h.going } as any); void sends.move(h.cid, "unknown", { why: MAY_HAVE_GONE, at: h.addr }); continue; }
       // layer 9d: one refused for good stays failed
       const failed = (h as any).failed;
       if (failed) { refusedRows.set(h.cid, { ...h, hub, failed } as any); noteFailed(h.addr, h.cid, failed); continue; }
@@ -390,11 +390,11 @@ function drain() {
         if (m.cid) going.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         // (or its own dialog is open: not delivered, since the first look that saw it)
-        if (r.code !== 0 && r.asking) { void sends.move(m.cid, "held", { cause: HeldCause.PROMPT_OPEN }); held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
+        if (r.code !== 0 && r.asking) { void sends.move(m.cid, "held", { cause: HeldCause.PROMPT_OPEN, at: m.addr }); held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         // its agent is still starting (dmalis/shepherdr#921), or the developer's earlier words showed in its box (#965):
         // nothing was typed, back in its place until that settles
         if (stillStarting(r) || (r.code !== 0 && r.boxed)) {
-          void sends.move(m.cid, "held", { cause: r.boxed ? HeldCause.DEVELOPER_TYPING : HeldCause.STARTING });
+          void sends.move(m.cid, "held", { cause: r.boxed ? HeldCause.DEVELOPER_TYPING : HeldCause.STARTING, at: m.addr });
           const j = held.findIndex((h) => h.addr === m.addr && !ahead.has(h));
           held.splice(j < 0 ? held.length : j, 0, { ...m, ...(r.boxed ? {} : { starting: true }) });
           behind.add(m.addr);
@@ -406,7 +406,7 @@ function drain() {
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);
         if (r.code === 0 || r.stuck) watchBox(m.addr, m.kind, m.cid, m.body, m.text ?? m.body, at, prior);
-        void sends.move(m.cid, r.code === 0 || r.stuck ? "typed" : "failed", { why: refusal(r).message });
+        void sends.move(m.cid, r.code === 0 || r.stuck ? "typed" : "failed", { why: refusal(r).message, at: m.addr });
       }
     } finally {
       busy = false;
@@ -474,8 +474,8 @@ function holdFirst(hub: Hub, f: First, every: number) {
     if (f.cid && went) noteWent(f.cid, Date.now());
     else if (f.cid && why) noteFailed(f.addr, f.cid, why, false);
     // 12d: its record moves with it: typed; it took a turn of its own first, unknown (it may have gone in); else failed
-    if (went) void sends.move(f.cid, "typed");
-    else if (why) void sends.move(f.cid, why === FIRST_TURN ? "unknown" : "failed", { why });
+    if (went) void sends.move(f.cid, "typed", { at: f.addr });
+    else if (why) void sends.move(f.cid, why === FIRST_TURN ? "unknown" : "failed", { why, at: f.addr });
   };
   const timer = setInterval(async () => {
     if (firstsUnsaved) saveFirsts();
@@ -763,7 +763,7 @@ export function bindBox(hub: Hub, compat: Compat) {
   // a Not sent mark found or gone: the chat's open pages are told at once
   boxWatch.onChange = (a) => { void compat.refreshChat?.(a)?.catch(() => undefined); };
   // layer 12c: its agent answered after it (its log, newer than the receipt): taken, the bare chat's evidence
-  boxWatch.onTaken = (cid) => void sends.move(cid, "taken");
+  boxWatch.onTaken = (cid, a) => void sends.move(cid, "taken", { at: a });
   hub.on?.((e: any) => { if (e?.type === "agent" && typeof e.terminal === "string") boxWatch.poke(e.terminal); });
 }
 /** watch one that went in, from the app, to an agent whose box Shepherdr can read */

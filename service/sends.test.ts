@@ -94,11 +94,12 @@ function space(o: { asks?: boolean; refuse?: boolean; typing?: () => void } = {}
 }
 const send = (w: ReturnType<typeof space>, text: string, cid: string) => act(w.hub, { type: "send", chat: "p:sp1", text, cid }, w.compat);
 
-test("the store's address of a chat's agent: a space's Assistant, a task's worker; another machine's: none yet", () => {
+test("the store's address of a chat's agent: a space's Assistant, a task's worker; on another machine, in its own store", () => {
   expect(recipientOf("p:sp1")).toBe("assistant:sp1");
   expect(recipientOf("SHOP-7/worker")).toBe("worker:SHOP-7");
-  expect(recipientOf("p:mini:sp1")).toBeNull();
-  expect(recipientOf("mini:SHOP-7/worker")).toBeNull();
+  // 12d: that machine's store keeps it under the same address
+  expect(recipientOf("p:mini:sp1")).toBe("assistant:sp1");
+  expect(recipientOf("mini:SHOP-7/worker")).toBe("worker:SHOP-7");
 });
 
 test("off: nothing is recorded, and the send goes as before", async () => {
@@ -121,7 +122,7 @@ test("on: its agent took it in (box-watch's receipt): delivered", async () => {
   const w = space();
   await send(w, "Fix the login page", "s-2");
   // (box-watch's own rule is box-watch.test.ts's: here, the hook as act bound it)
-  boxWatch.onTaken?.("s-2");
+  boxWatch.onTaken?.("s-2", "t1");
   await sends.idle();
   expect(store()).toMatchObject([{ id: "chat:s-2", state: "taken", seen: "delivered" }]);
 });
@@ -171,13 +172,30 @@ test("the moves of one message reach the store in the order the send made them",
   expect(calls).toEqual(["held", "typed"]);
 });
 
-test("off, or a chat on another machine: the store is never asked", async () => {
+test("off, or a chat on another machine with no way there: the store is never asked", async () => {
   const calls: string[][] = [];
   const run = async (a: string[]) => (calls.push(a), { code: 0, stdout: '{"ok":true}' });
   expect(await new Sends(run, () => false).record("p:sp1", "c", "hi")).toBeNull();
   expect(await new Sends(run, () => true).record("p:mini:sp1", "c", "hi")).toBeNull();
   await new Sends(run, () => false).move("c", "typed");
   expect(calls).toEqual([]);
+});
+
+test("12d: another machine's chat is recorded in that machine's store, and its moves go there too", async () => {
+  const here: string[][] = [], there: [string, string[], string | undefined][] = [];
+  const s = new Sends(async (a) => (here.push(a), { code: 0, stdout: '{"ok":true}' }), () => true);
+  s.there = async (m, argv, stdin) => (there.push([m, argv, stdin]), { code: 0, stdout: '{"ok":true,"marks":{"assistant:sp1":{"state":"pending","since":1}}}' });
+  expect(await s.record("p:mini:sp1", "c1", "hi")).toEqual({ state: "pending", since: 1 });
+  await s.move("c1", "typed");
+  // one the service took up again after a restart (it no longer knows where it was recorded): by its agent's address
+  await s.move("c2", "unknown", { why: "It may have gone in.", at: "mini/t5" });
+  await s.move("c3", "typed", { at: "t1" });
+  expect(there).toEqual([
+    ["mini", ["chat-mark", "record", "c1", "--to", "assistant:sp1"], "hi"],
+    ["mini", ["chat-mark", "typed", "c1"], undefined],
+    ["mini", ["chat-mark", "unknown", "c2", "--why", "It may have gone in."], undefined],
+  ]);
+  expect(here).toEqual([["typed", "c3"]]);
 });
 
 test("Delivered only on the log's message of these very words, never a longer one that starts with them", () => {
@@ -229,7 +247,7 @@ test("off: a turn hold stays in memory only, as before", async () => {
 test("on: a replay under the same id of one its agent took is never typed again, once the page's kept answer is gone", async () => {
   const w = space();
   await send(w, "Fix the login page", "s-9");
-  boxWatch.onTaken?.("s-9");
+  boxWatch.onTaken?.("s-9", "t1");
   await sends.idle();
   // an hour later (sent.json keeps an answer an hour), or after it was lost: only the store knows it went
   forgetAll();
@@ -299,7 +317,7 @@ test("a fresh Assistant hc couldn't hand its first message yet: Waiting (startin
 
 test("a replay of a start its agent took, or that may have gone in, never starts it again", async () => {
   await sends.starting("p:sp1", "st-4", "Hello", async () => ({ ok: true }));
-  boxWatch.onTaken?.("st-4");
+  boxWatch.onTaken?.("st-4", "t1");
   void sends.move("st-4", "taken");
   await sends.idle();
   let started = 0;

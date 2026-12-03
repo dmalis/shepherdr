@@ -691,6 +691,8 @@ const readConversations = async () => {
 setInterval(readConversations, CONVERSATIONS_EVERY);
 // layer 12c: a send of the developer's moved its mark in this machine's store: read it now, not at the next tick
 sends.moved = () => void readConversations();
+// layer 12d: another machine's chat is recorded in that machine's store, through herdr-core's exec as its read is
+sends.there = (m, argv, stdin) => exec(hub, ["sh", "-c", THERE, "shepherdr-task", ...argv], m, 20, stdin);
 const withConversations = (snap: Snapshot, b: { machines: string[] }): Snapshot => {
   conversationMachines = b.machines;
   return pluginOn(LAYER_12) ? { ...snap, conversations: conversations.page(snap.tasks), conversationsLeftOut: conversations.leftOut() } : snap;

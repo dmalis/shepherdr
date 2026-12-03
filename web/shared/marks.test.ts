@@ -4,7 +4,7 @@
 // recipient's own, and a message that couldn't be delivered gets a mark of its own with its cause.
 import { expect, test } from 'bun:test'
 import { HeldCause } from './protocol-gen.ts'
-import { causeWords, deliveryOf, lineOf, markWords, recipientOf, recipientWords, ticksOf, whyWaits, withDelivery, type PageConversation, type PageMark, type PageMessage } from './marks.ts'
+import { causeWords, deliveryOf, lineOf, machineOf, markWords, recipientOf, recipientWords, ticksOf, whyWaits, withDelivery, type PageConversation, type PageMark, type PageMessage } from './marks.ts'
 import type { Message } from './types.ts'
 
 const T = 1_796_290_000_000
@@ -204,9 +204,10 @@ test("your own chat message is drawn as the message itself, with its marks: no q
   expect(lineOf(chatOf('c1', m('typed', 'not-yet-confirmed')), name)).toEqual({ show: 'message' })
 })
 
-test("the store's address of a chat's agent: a space's Assistant, a task's worker; another machine's chat has none yet", () => {
+test("the store's address of a chat's agent: a space's Assistant, a task's worker; another machine's in its own store (12d)", () => {
   expect([recipientOf('p:shop'), recipientOf('SHOP-2/worker'), recipientOf('p:mini:shop'), recipientOf('mini:SHOP-2/worker'), recipientOf(3)])
-    .toEqual(['assistant:shop', 'worker:SHOP-2', null, null, null])
+    .toEqual(['assistant:shop', 'worker:SHOP-2', 'assistant:shop', 'worker:SHOP-2', null])
+  expect([machineOf('p:shop'), machineOf('SHOP-2/worker'), machineOf('p:mini:shop'), machineOf('mini:SHOP-2/worker')]).toEqual([null, null, 'mini', 'mini'])
 })
 
 test('your message finds its record by the id the page gave it; the tap is drawn at once as Sending until the record comes', () => {
@@ -253,6 +254,4 @@ test('12d: while the read catches up, one that went shows Not yet confirmed (one
   expect(withDelivery([went], [chatOf('c5', m('taken', 'delivered'))], 'p:shop', () => undefined)[0]!.msg.delivery!.marks['assistant:shop']!.state).toBe('taken')
   // a row the chat shows as read (an older message, from before the switch) stays as it was: no guess
   expect(withDelivery([{ ...row('m6', { cid: 'c6' }), mark: 'read' as const }], [], 'p:shop', () => undefined)[0]!.msg.delivery).toBeUndefined()
-  // nor on another machine's chat until its store is read (no recipient here)
-  expect(withDelivery([went], [], 'p:mini:shop', () => undefined)[0]!.msg.delivery).toBeUndefined()
 })
