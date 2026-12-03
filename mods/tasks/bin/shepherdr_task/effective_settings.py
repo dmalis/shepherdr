@@ -106,6 +106,20 @@ def trusted(r):
     return r.state in ("ok", "fresh")
 
 
+def seen_by(d, machine):
+    """The settings file d as `machine` gets its copy (service/settings.ts pushBody, which sends it): Everywhere, its own
+    machine block, its spaces and repos by their names there, and "here" naming it. So the serving machine reads a
+    repo on another machine as that machine reads it."""
+    def theirs(sec, sep):
+        got = _obj(d.get(sec))
+        return {k[len(machine) + 1:]: v for k, v in got.items() if k.startswith(f"{machine}{sep}")}
+    out = {"version": 1, "here": machine, "everywhere": _obj(d.get("everywhere")), "spaces": theirs("spaces", "/"),
+           "repos": theirs("repos", ":")}
+    mine = _obj(d.get("machines")).get(machine)
+    out["machines"] = {machine: mine} if mine else {}
+    return out
+
+
 # ---- the merge -----------------------------------------------------------------------------------------------------
 
 def _valid(r, v):

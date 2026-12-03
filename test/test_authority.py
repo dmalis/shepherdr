@@ -291,5 +291,59 @@ class Command(Boundary):
         self.assertIn("repos", self.file())
 
 
+class Expected(Command):
+    """#928's follow-up: a setting request's Set saves with the value its card was asked over (`expect`), checked under
+    the settings file's own lock in the same step as the write, with the switch on or off: a setting changed since is
+    refused in words the developer reads, and nothing is written."""
+    STALE = "This setting changed since the card showed: Review rounds is 2 now. Nothing was set."
+
+    def setting(self, rounds, *, on, repo="/r"):
+        self.put({"version": 1, "everywhere": {**(ON if on else {}), "tasks": {"decides": "person"}},
+                  "repos": {repo: {"tasks": {"review_rounds": rounds}}}})
+
+    def set_three(self, was, repo="/r", space=None):
+        base = self.file()
+        nxt = json.loads(json.dumps(base))
+        nxt["repos"][repo]["tasks"]["review_rounds"] = 3
+        return self.run_cmd({"path": self.path, "next": nxt, "base": base, "writer": "page",
+                             "expect": {"key": "tasks.review_rounds", "was": was, "repo": repo, "space": space}})
+
+    def test_the_value_it_was_asked_over_is_written(self):
+        for on in (True, False):
+            self.setting(1, on=on)
+            r = self.set_three(1)
+            self.assertEqual((r.returncode, json.loads(r.stdout)["ok"]), (0, True), r.stdout)
+            self.assertEqual(self.file()["repos"]["/r"]["tasks"]["review_rounds"], 3)
+
+    def test_a_setting_changed_since_is_refused_and_nothing_written(self):
+        for on in (True, False):
+            self.setting(2, on=on)
+            before = self.file()
+            r = self.set_three(1)
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual(json.loads(r.stdout), {"ok": False, "stale": True, "error": self.STALE})
+            self.assertEqual(self.file(), before)
+
+    def test_the_value_is_its_effective_one_and_another_machines_as_that_machine_reads_it(self):
+        self.put({"version": 1, "everywhere": {"tasks": {"review_rounds": 2}}, "repos": {"vm:/r": {"tasks": {"review": "on"}}},
+                  "machines": {"vm": {}}})
+        # inherited from Everywhere: still 2, so a card asked over 1 is stale
+        before = self.file()
+        nxt = json.loads(json.dumps(before))
+        nxt["repos"]["vm:/r"]["tasks"]["review_rounds"] = 3
+        payload = {"path": self.path, "next": nxt, "base": before, "writer": "page",
+                   "expect": {"key": "tasks.review_rounds", "was": 1, "repo": "vm:/r", "space": "sp1"}}
+        self.assertEqual(json.loads(self.run_cmd(payload).stdout)["error"], self.STALE)
+        self.assertEqual(self.file(), before)
+        payload["expect"]["was"] = 2
+        self.assertTrue(json.loads(self.run_cmd(payload).stdout)["ok"])
+        self.assertEqual(self.file()["repos"]["vm:/r"]["tasks"]["review_rounds"], 3)
+
+    def test_a_save_with_no_expected_value_is_as_before(self):
+        self.setting(2, on=False)
+        r = self.run_cmd({"path": self.path, "next": self.file(), "writer": "page", "expect": None})
+        self.assertEqual(r.returncode, 0, r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

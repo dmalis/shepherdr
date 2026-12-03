@@ -44,6 +44,11 @@ WHY_MAX = 600
 ANSWER_MAX = 2000
 KEEP_MS = 24 * 3600 * 1000   # an answered or withdrawn ask stays this long (a page that still shows it reads why it went)
 LOCK_WAIT = 5   # as asks.py: a busy list fails loudly, never hangs the agent
+# A setting request's Set claims its card before it writes the setting (#928's follow-up): while the claim holds, the
+# card is never withdrawn, asked again, answered otherwise or closed by the setting's move. A Set that died frees it
+# after this long; its write, if it landed, then closes it as a change in Settings (moved_pass).
+CLAIM_MS = 2 * 60 * 1000
+BEING_SET = "That card is being set now: try again in a moment. Nothing was {}."
 
 
 def words(x):
@@ -52,6 +57,19 @@ def words(x):
 
 def is_open(x):
     return not x.get("answered") and not x.get("withdrawn")
+
+
+def claim_of(x, at=None):
+    """The claim of a Set under way on this card, or None (none, or one older than CLAIM_MS: a Set that died)."""
+    c = x.get("claim")
+    if not isinstance(c, dict) or not isinstance(c.get("at"), int):
+        return None
+    return c if (now() if at is None else at) - c["at"] < CLAIM_MS else None
+
+
+def changed_words(key, value):
+    """A Set refused because its setting moved since the card showed: what it is now, in its Settings row's words."""
+    return f"This setting changed since the card showed: {label_of(key)} is {setting_words(key, value)} now. Nothing was set."
 
 
 def asks_of(s):
@@ -231,6 +249,29 @@ def setting_now(r, folder, space, key):
     return E.effective(r, E.Repo(folder, space), key).value
 
 
+def expected(expect):
+    """The settings file's writer's check for a setting request's Set (`_settings-save`'s `expect`: key, was, repo as
+    the service keys it, space), run on the file as it is under the file's own lock, in the same step as the write
+    (authority.cmd_save): -> check(d), which raises settings_safe.Stale with changed_words when the project's value isn't
+    `was` (Fail when d can't be read). A repo on another machine ("<machine>:<folder>") is read as that machine reads its copy (effective_settings.seen_by)."""
+    from . import effective_settings as E
+    key, was = expect.get("key"), expect.get("was")
+    repo = str(expect.get("repo") or "")
+    far = re.match(r"([\w.-]+):(/.*)$", repo)   # as service/next.ts setConfig reads a repo's key
+    machine, folder = far.groups() if far else (None, repo)
+
+    def check(d):
+        try:
+            v = setting_now(E.Read(E.seen_by(d, machine) if machine else d, "ok"), folder, expect.get("space"), key)
+        except (KeyError, ValueError):
+            raise Fail("The settings file couldn't be read, so the setting's value now isn't known: try again in a "
+                       "moment. Nothing was set.") from None
+        if v != was or type(v) is not type(was):
+            from .settings_safe import Stale
+            raise Stale(changed_words(key, v))
+    return check
+
+
 def moved_pass(s):
     """Each open setting request whose project's value is no longer the one it was asked over is closed with what it
     is now, as an answer its Assistant is told (deliver). Settings that can't be read close nothing."""
@@ -241,6 +282,8 @@ def moved_pass(s):
     r = E.read()
     for x in xs:
         st = x["setting"]
+        if claim_of(x):
+            continue   # its Set is under way: its own write is no change made in Settings
         try:
             v = setting_now(r, s.loc["folder"], x.get("space"), st.get("key"))
         except (KeyError, ValueError):
@@ -338,6 +381,8 @@ def cmd_ask_person(args):
                                "asked. Leave out the id to ask a new question.")
             else:
                 x = next((x for x in mine if same(x)), None)
+            if x is not None and claim_of(x, at):
+                raise Fail(BEING_SET.format("asked"))
             again = x is not None
             if not x:
                 x = {"id": secrets.token_hex(6), "at": at}
@@ -379,6 +424,8 @@ def withdraw(args, ask_id, space):
             if not is_open(x):
                 say(args, {"ask": ask_id, "withdrawn": False}, f"Ask {ask_id} is closed already: its card is gone.")
                 return
+            if claim_of(x):
+                raise Fail(BEING_SET.format("withdrawn"))
             x["withdrawn"] = now()
             prune(s, x["withdrawn"])
             s.dirty = True
@@ -387,11 +434,14 @@ def withdraw(args, ask_id, space):
     say(args, {"ask": ask_id, "withdrawn": True}, f"Ask {ask_id} withdrawn: its card is gone from Needs you.")
 
 
-def check_answer(args, ask_id):
-    """ask-answer --check (#928): before a setting request's Set writes the setting (the service's setting-ask, through
-    Settings' own write), the saved request as it stands: still open, at the revision the card showed, and its setting
-    still at the value it was asked over. Read under the list's lock; nothing is answered or written."""
+def claim_answer(args, ask_id):
+    """ask-answer --claim (#928's follow-up): a setting request's Set (the service's setting-ask) claims its card before
+    it writes the setting, under the list's lock: still open, at the revision the card showed, no other Set under way,
+    and its setting still at the value it was asked over. While the claim holds, nothing else answers, withdraws or asks
+    the card again (claim_of). The Set then writes through the settings file's writer with that value checked under the
+    file's lock (expected), and answers with --claimed, or frees the card with --release when its write was refused."""
     rev = getattr(args, "rev", None)
+    at = now()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
@@ -403,20 +453,39 @@ def check_answer(args, ask_id):
             if rev is None or rev != rev_of(x):
                 raise Fail("That card changed since you saw it: it was asked again. Read it again. Nothing was set.")
             st = x.get("setting")
-            if isinstance(st, dict):
-                from . import effective_settings as E
-                try:
-                    v = setting_now(E.read(), s.loc["folder"], x.get("space"), st.get("key"))
-                except (KeyError, ValueError):
-                    raise Fail("The settings file couldn't be read, so the setting's value now isn't known: try again "
-                               "in a moment. Nothing was set.")
-                if v != st.get("was") or type(v) is not type(st.get("was")):
-                    key = st.get("key")
-                    raise Fail(f"{label_of(key)} is {setting_words(key, v)} now: it changed since this card asked. "
-                               "Nothing was set.")
+            if not isinstance(st, dict):
+                raise Fail("That question doesn't ask for a setting: answer it in words. Nothing was set.")
+            if claim_of(x, at):
+                raise Fail("That card is being set already. Nothing was set again.")
+            from . import effective_settings as E
+            try:
+                v = setting_now(E.read(), s.loc["folder"], x.get("space"), st.get("key"))
+            except (KeyError, ValueError):
+                raise Fail("The settings file couldn't be read, so the setting's value now isn't known: try again "
+                           "in a moment. Nothing was set.")
+            if v != st.get("was") or type(v) is not type(st.get("was")):
+                raise Fail(changed_words(st.get("key"), v))
+            x["claim"] = {"id": secrets.token_hex(6), "at": at}
+            s.dirty = True
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was set. Run the same command again.")
-    say(args, {"ask": ask_id, "ok": True}, "It can still be answered as it showed.")
+    say(args, {"ask": ask_id, "claim": x["claim"]["id"], "space": x.get("space"),
+               "setting": {k: st.get(k) for k in ("key", "value", "was")}},
+        f"Claimed for its Set (claim {x['claim']['id']}): write the setting, then answer with --claimed.")
+
+
+def release_claim(args, ask_id, claim):
+    """ask-answer --release <claim>: a Set whose write was refused frees its card at once (another Set's claim stays)."""
+    try:
+        with open_store(args, wait=LOCK_WAIT) as s:
+            x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
+            mine = bool(x) and (x.get("claim") or {}).get("id") == claim
+            if mine:
+                x.pop("claim")
+                s.dirty = True
+    except Busy:
+        raise Fail("Not saved: busy, try again. The task list was busy, so the card wasn't freed. Run the same command again.")
+    say(args, {"ask": ask_id, "released": mine}, "Its card is free again." if mine else "That claim isn't on its card.")
 
 
 def cmd_ask_answer(args):
@@ -426,8 +495,11 @@ def cmd_ask_answer(args):
     if in_agent_terminal():   # cli.main refuses one first, before --detach or --on: this is the command's own check
         raise Fail(AGENT_REFUSED)
     ask_id = words(args.ask_id)
-    if getattr(args, "check", False):
-        return check_answer(args, ask_id)
+    if getattr(args, "claim", False):
+        return claim_answer(args, ask_id)
+    if getattr(args, "release", None):
+        return release_claim(args, ask_id, words(args.release))
+    claimed = words(getattr(args, "claimed", None)) or None
     given = getattr(args, "text_opt", None)
     text = words(given if given is not None else getattr(args, "text", None))
     if not text:
@@ -451,6 +523,11 @@ def cmd_ask_answer(args):
             if rev is not None and rev != rev_of(x):
                 raise Fail("That card changed since you saw it: it was asked again with new words. Read it again. "
                            "Nothing was answered.")
+            # a Set under way: only its own answer (--claimed) closes the card
+            c = claim_of(x, at)
+            if c and c.get("id") != claimed:
+                raise Fail(BEING_SET.format("answered"))
+            x.pop("claim", None)
             # saved pending, keyed to its space, before anything is held: a list that fails to save leaves nothing
             # held, so the same answer again is never held twice; a crash after this leaves it for the news pass
             x["answered"] = {"at": at, "text": text, "how": "words", "told": False}

@@ -11,6 +11,7 @@ import { oldNamesLeft } from "./old-names.ts";
 import { saveWarnings } from "./saves.ts";
 import { everythingOf, sameFolder } from "../core/spaces.js";
 import { draftOf, readSettings, repoLayer, REPO_SECTIONS, writeSettings } from "./settings.ts";
+import type { Expect } from "./settings-safe.ts";
 import { repoKey, repoOf } from "../core/host.js";
 import { MUST_FIX, ROUNDS } from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
@@ -353,10 +354,15 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
 
 /** One setting changed from the settings window: for everything ("all"), a repo ("repo:<its key>", SHEP-335) or a space;
  *  null puts a row back to Everything's value (Reset). A task's setting asked of a space (a voice call) goes to the repo
- *  it sits on (scope.repo); on a repo, `scope` is a space sitting on it, if any (what a file not moved yet carries). */
-export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null) {
+ *  it sits on (scope.repo); on a repo, `scope` is a space sitting on it, if any (what a file not moved yet carries).
+ *  expect: a setting request's Set (#928's follow-up), a task setting's write bound to the value its card was asked
+ *  over, checked by the writer in the same locked step (settings-safe.ts Expect); any other key refuses it. */
+export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null, expect: Expect | null = null) {
   // read strictly: a file that can't be read now refuses the change, never a write of {} and one setting over all of it
   const next = draftOf(readSettings());
+  if (expect && (/^(plugin|shortcut|shortcuts|analytics|triage)\./.test(key) || key === "codexPerm" || key === CODEX_TRUST_KEY)) {
+    throw new Error("That setting can't be set from a card.");
+  }
   if (key.startsWith("plugin.")) {
     const id = key.slice(7);
     if (!PLUGINS.some((p) => p.id === id && !p.always)) throw new Error("That plugin is always on.");
@@ -555,14 +561,14 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (!Object.keys(next.repos).length) delete next.repos;
     Object.assign(next.spaces[from!], before);
     const wrote = spreadChange(next, there, before, after, REPO_SECTIONS, unshown);
-    return writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`) });
+    return writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`), expect });
   }
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
   const entry = all ? `everywhere/${m ? ROLE[m[1] as keyof typeof ROLE] : key === "alerts" ? "alerts" : "tasks"}`
     : repo ? `repos/${repo}` : `spaces/${place}`;
   // Reviewers writes Everything's reviewer list beside its rounds
   const also = all && key === REVIEWERS_KEY ? ["everywhere/reviewer"] : [];
-  writeSettings(next, { allow: [entry, ...also, ...(repo && from ? [`spaces/${from}`] : [])] });
+  writeSettings(next, { allow: [entry, ...also, ...(repo && from ? [`spaces/${from}`] : [])], expect });
 }
 
 /* ---------- the picker's lists ---------- */

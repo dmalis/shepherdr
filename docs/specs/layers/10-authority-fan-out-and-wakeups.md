@@ -726,16 +726,30 @@ switch: it is a kind of the Assistant's own question card (`person-asks`, #756),
 - **Show:** one need, source `override` (the rule's row 1: the developer's, and `may_settle` gives it only to the
   developer), in that space's chat and under Needs you: the question, the setting with its value now and the
   recommended value, the project, why. Its actions: **Set to <value>**, **Keep <was>**, or the developer's own words.
-  Set is one service action (`setting-ask`, `service/person-asks.ts` `setAsk`): the saved request is checked where its
-  list lives (`ask-answer --check`: still open, at the revision the card showed, the setting still at `was`), and only
-  then Settings' own write for that repo (`configWrite`, the page's one write of a setting) and the answer. A
-  withdrawn, re-asked or overtaken card changes no setting (the review's blocker).
+  Set is one service action (`setting-ask`, `service/person-asks.ts` `setAsk`), and it never writes a stale value
+  (the follow-up to #928: a check, then a separate write, let a withdrawal or a newer setting in between). The list
+  and the settings file each keep their own lock, on possibly different machines, so the Set is a claim, a guarded
+  write and an answer:
+  - **Claim** where its list lives (`ask-answer --claim`, under the list's lock): still open, at the revision the card
+    showed, no other Set under way, the setting still at `was`. While claimed (`person_ask.claim_of`, two minutes at
+    most, so a Set that died frees it), the card is never withdrawn, asked again, answered otherwise or closed by
+    the setting's move.
+  - **Guarded write:** Settings' own write for that repo (`configWrite`, the page's one write of a setting) of the
+    claimed request's value, bound to `was` (`expect`): `_settings-save` checks the project's value under the settings
+    file's lock in the same step as the write, with the authority switch on or off (`person_ask.expected`; a repo on
+    another machine read as that machine reads its copy, `effective_settings.seen_by`). A setting changed since is
+    refused, "This setting changed since the card showed: <label> is <value> now. Nothing was set.", nothing written,
+    and the claim is freed (`--release`).
+  - **Answer** with the claim (`--claimed`). A double Set finds the card claimed, then answered.
+  Turned down: one lock over both (the list and the file can be on two machines), and a second writer of the repo's
+  setting in shepherdr-task (setConfig stays the one write).
 - **Clear:** answered on the card (as any ask, by `ask-answer`, never from an agent's terminal), withdrawn by its
   Assistant (`--settled`), or **the setting changed**: the news pass finds the project's value no longer `was` and
   closes it with what it is now, told to the Assistant as an answer. Until that pass the card still shows (seconds).
 - Turned down: a setting request on its own list or a second card type (two paths to the developer for an Assistant's
   question); an Assistant writing the setting itself on a yes in chat (the settings are the developer's, promise 8).
-- Proof: `test/test_person_ask.py` (`SettingRequest`: raise, refusals, the close on a moved setting, Set's check),
-  `web/shared/needs.test.ts` (the need, its row and owner, `may_settle`), `service/person-asks.test.ts` (the setting's
+- Proof: `test/test_person_ask.py` (`SettingRequest`: raise, refusals, the close on a moved setting, Set's claim: a
+  withdrawal, a newer setting and a double Set), `test/test_authority.py` (`Expected`: the guarded write, switch on
+  and off, `service/authority-boundary.test.ts` from the service's side), `web/shared/needs.test.ts` (the need, its row and owner, `may_settle`), `service/person-asks.test.ts` (the setting's
   words, `setAsk`'s order and refusals), the card's test, and the end-to-end runner's U6, which now reads the request
   through Needs (`test/e2e/snapshot.ts`'s `asked.settings`).

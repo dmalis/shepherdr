@@ -632,33 +632,102 @@ class SettingRequest(unittest.TestCase):
         self.passed_news()
         self.assertEqual(self.asks()[0]["answered"]["text"], "Keep Review rounds at 1.")
 
-    def checked(self, a, rev):
-        return self.answered(a, check=True, rev=rev)
+    # ---- Set never writes a stale value (#928's follow-up): the service's Set first claims the card under its list's
+    # lock (ask-answer --claim), then writes the setting through the settings file's one writer with the value the card
+    # was asked over checked under that file's lock (test_authority.Expected), then answers with its claim
+    def claimed(self, a, rev):
+        return self.answered(a, claim=True, rev=rev)
 
-    def test_set_is_checked_against_the_saved_request_first(self):
-        """The review of #928: a withdrawn or re-asked card, or a setting changed since, must change no setting: the
-        service's Set asks this first, and writes nothing on a refusal."""
+    def withdrawn(self, a):
+        return self.asked(q="", ask=a, settled=True, setting=None)
+
+    def test_set_claims_the_card_as_it_showed(self):
         self.rounds(1)
         a = self.asked()["ask"]
         rev = self.asks()[0]["at"]
-        self.assertEqual(self.checked(a, rev), {"ask": a, "ok": True})
-        self.assertTrue(self.pa.is_open(self.asks()[0]))   # a check answers nothing
+        out = self.claimed(a, rev)
+        self.assertRegex(out["claim"], r"^[0-9a-f]{12}$")
+        self.assertEqual((out["ask"], out["setting"], out["space"]),
+                         (a, {"key": "tasks.review_rounds", "value": 2, "was": 1}, "sp1"))
+        self.assertTrue(self.pa.is_open(self.asks()[0]))   # a claim answers nothing
         self.assertEqual(self.held, [])
-        self.refused(self.checked, "asked again", "Nothing was set.", a=a, rev=None)
-        self.refused(self.checked, "asked again", a=a, rev=rev - 1)
-        # asked again with another value: the card that showed the old one is refused
-        self.asked("Three rounds, then?", setting="review_rounds=3")
-        self.refused(self.checked, "asked again", "Nothing was set.", a=a, rev=rev)
-        rev = self.asks()[0]["asked_again"]
-        self.assertTrue(self.checked(a, rev)["ok"])
-        # the setting changed in Settings since it asked
-        self.rounds(2)
-        self.refused(self.checked, "Review rounds is 2 now: it changed since this card asked", "Nothing was set.", a=a, rev=rev)
+        # a card read before it was asked again is refused, as an answer is
+        a2 = self.asked("Blockers only?", setting="must_fix=blocker")["ask"]
+        rev2 = self.asks()[1]["at"]
+        self.refused(self.claimed, "asked again", "Nothing was set.", a=a2, rev=None)
+        self.refused(self.claimed, "asked again", a=a2, rev=rev2 - 1)
+        self.asked("Everything, then?", setting="must_fix=minor")
+        self.refused(self.claimed, "asked again", "Nothing was set.", a=a2, rev=rev2)
+        self.assertTrue(self.claimed(a2, self.asks()[1]["asked_again"])["claim"])
+        self.refused(self.claimed, "isn't here any more", a="0" * 12, rev=rev)
+        plain = self.asked("Ship it?", setting=None)["ask"]
+        self.refused(self.claimed, "doesn't ask for a setting", "Nothing was set.", a=plain, rev=self.asks()[2]["at"])
+
+    def test_a_withdrawal_between_show_and_set_writes_nothing(self):
         self.rounds(1)
-        # withdrawn
-        self.asked(q="", ask=a, settled=True, setting=None)
-        self.refused(self.checked, "withdrawn already: nothing was set.", a=a, rev=rev)
-        self.refused(self.checked, "isn't here any more", a="0" * 12, rev=rev)
+        a = self.asked()["ask"]
+        rev = self.asks()[0]["at"]
+        self.withdrawn(a)   # after the card showed, before its Set
+        self.refused(self.claimed, "withdrawn already: nothing was set.", a=a, rev=rev)
+
+    def test_a_withdrawal_once_set_began_waits_for_it(self):
+        self.rounds(1)
+        a = self.asked()["ask"]
+        rev = self.asks()[0]["at"]
+        c = self.claimed(a, rev)["claim"]
+        self.refused(self.withdrawn, "being set now", "Nothing was withdrawn.", a=a)
+        self.refused(self.asked, "being set now", "Nothing was asked.", q="Three rounds, then?", setting="review_rounds=3")
+        self.refused(self.answered, "being set now", "Nothing was answered.", ask=a, text="Keep Review rounds at 1.", rev=rev)
+        self.rounds(2)        # its write landed
+        self.passed_news()    # its own write never closes it as a change made in Settings while its Set is under way
+        self.assertTrue(self.pa.is_open(self.asks()[0]))
+        self.answered(a, "Set Review rounds to 2.", rev=rev, claimed=c)
+        [x] = self.asks()
+        self.assertEqual((self.pa.is_open(x), x["answered"]["text"], "claim" in x), (False, "Set Review rounds to 2.", False))
+        self.withdrawn(a)     # closed already: nothing to wait for
+        self.assertFalse(self.asks()[0].get("withdrawn"))
+
+    def test_a_newer_setting_between_show_and_set_writes_nothing(self):
+        self.rounds(1)
+        a = self.asked()["ask"]
+        rev = self.asks()[0]["at"]
+        self.rounds(2)        # changed in Settings after the card showed
+        self.refused(self.claimed, "This setting changed since the card showed: Review rounds is 2 now.", "Nothing was set.",
+                     a=a, rev=rev)
+        self.assertNotIn("claim", self.asks()[0])
+
+    def test_a_double_set_writes_once(self):
+        self.rounds(1)
+        a = self.asked()["ask"]
+        rev = self.asks()[0]["at"]
+        c = self.claimed(a, rev)["claim"]
+        self.refused(self.claimed, "being set already", "Nothing was set again.", a=a, rev=rev)
+        self.rounds(2)
+        self.answered(a, "Set Review rounds to 2.", rev=rev, claimed=c)
+        self.refused(self.claimed, "answered already", "nothing was set.", a=a, rev=rev)
+        self.refused(self.answered, "answered already", ask=a, text="Set Review rounds to 2.", rev=rev, claimed=c)
+        self.assertEqual(len(self.held), 1)
+
+    def test_a_set_whose_write_was_refused_frees_the_card(self):
+        self.rounds(1)
+        a = self.asked()["ask"]
+        rev = self.asks()[0]["at"]
+        c = self.claimed(a, rev)["claim"]
+        self.answered(a, release=c[::-1])   # another Set's claim frees nothing
+        self.refused(self.claimed, "being set already", a=a, rev=rev)
+        self.assertEqual(self.answered(a, release=c), {"ask": a, "released": True})
+        self.answered(a, "Keep Review rounds at 1.", rev=rev)
+        self.assertEqual(self.asks()[0]["answered"]["text"], "Keep Review rounds at 1.")
+
+    def test_a_set_that_died_holds_the_card_for_two_minutes_at_most(self):
+        self.rounds(1)
+        a = self.asked()["ask"]
+        rev = self.asks()[0]["at"]
+        self.claimed(a, rev)
+        later = self.asks()[0]["claim"]["at"] + self.pa.CLAIM_MS
+        with mock.patch.object(self.pa, "now", return_value=later):
+            self.withdrawn(a)
+        self.assertTrue(self.asks()[0]["withdrawn"])
 
     def test_the_news_pass_reads_a_list_with_an_open_request_to_write(self):
         import inspect

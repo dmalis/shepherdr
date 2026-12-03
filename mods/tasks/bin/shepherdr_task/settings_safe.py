@@ -25,6 +25,11 @@ class SettingsEmptied(Exception):
     pass
 
 
+class Stale(Exception):
+    """A write that must find the file as it expects found it changed (write_checked, authority.save's check): its
+    words are the developer's; nothing was written."""
+
+
 def _filled(v):
     if isinstance(v, dict):
         return any(_filled(x) for x in v.values())
@@ -159,6 +164,15 @@ def write(path, d, reset=False, allow=(), tmp="triage-tmp", storage=None):
         authority.save(d, None, path=path, reset=reset, allow=allow, writer=tmp, storage=storage)
         return
     write_whole(path, d, reset=reset, allow=allow, tmp=tmp)
+
+
+def write_checked(path, d, check, reset=False, allow=(), trusted=False):
+    """write()'s save with the switch off for a write that must find the file as it expects (a setting request's Set:
+    person_ask.expected): under the file's own lock (the boundary's, authority.save), check(the file as it is now)
+    raises to refuse, nothing written; else the file is written whole, confirmed (write_whole), in the same step."""
+    with durable.Lock(f"{path}.lock"):
+        check(read_strict(path) if os.path.exists(path) else {})
+        write_whole(path, d, reset=reset, allow=allow, trusted=trusted, confirmed=True)
 
 
 def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp", trusted=False, confirmed=False):
