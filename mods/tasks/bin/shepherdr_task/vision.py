@@ -897,13 +897,13 @@ def pr_sync(s, t, body_now, gh):
 
 # ---- the Assistant -----------------------------------------------------------------------------------------------
 
-HOW = ("Project visions (Shepherdr's Project vision plugin): before you shape work in a project, read its vision "
+HOW = ("Project visions: before you shape work in a project, read its vision "
        "(`shepherdr-task vision --folder <its folder>` prints it, or nothing when it has none) and answer its workers' "
        "questions from it (`shepherdr-task vision <task> --folder <folder>`: the copy that task started with). It is "
        "direction, not a rule: the person's words always win. When an ask doesn't fit it, say so in one line and offer "
-       "to update the vision; never block or delay the work for it. Who may change the file is a setting, Changes to "
-       "the vision file (Settings › Tasks; a task's own `--set vision_changes=accept|merge`): with Wait for my Accept, "
-       "Herdr's default, a pull request that changes it never merges on its own, it waits for the person's Accept.")
+       "to update the vision; never block or delay the work for it. Who may change the file is the setting Changes to "
+       "the vision file (`--set vision_changes=accept|merge` on one task): with Wait for my Accept, a "
+       "pull request that changes it waits for the person's Accept.")
 
 
 def assistant_whole(how, folder, rel, text):

@@ -49,7 +49,14 @@ export function changedAt(c: Config | null | undefined, place: string, k: string
  *  from the older machine layer says so (dmalis/shepherdr#640: What applies here's This machine, older setting) */
 export function Own({ place, own, k }: { place: string; own: boolean; k: string }) {
   // its row id in the repo's own list: Review rounds is the Review row's (next.ts levelOf)
-  const older = useStore((s) => (place.startsWith('repo:') ? !!s.snap?.config?.repos?.find((r) => r.key === place.slice(5))?.older?.includes(k === 'review_rounds' || k === 'reviewers' ? 'review' : k) : false))
+  const id = k === 'review_rounds' || k === 'reviewers' ? 'review' : k
+  const older = useStore((s) => (place.startsWith('repo:') ? !!s.snap?.config?.repos?.find((r) => r.key === place.slice(5))?.older?.includes(id) : false))
+  // layer 17a: a row a preset fills (this level's, or Everything's under a repo) says which
+  const preset = useStore((s) => {
+    const c = s.snap?.config
+    const lv = place === 'all' ? c?.all : place.startsWith('repo:') ? c?.repos?.find((r) => r.key === place.slice(5)) : null
+    return lv?.byPreset?.[id] ?? null
+  })
   // layer 3c (rebuild.effective_settings on): the source from the one Python read, on every level, Everything's too
   // the store hands back the config itself (a stable value); the line is worked out here, so no render loops
   const config = useStore((s) => s.snap?.config)
@@ -65,6 +72,7 @@ export function Own({ place, own, k }: { place: string; own: boolean; k: string 
       </small>
     )
   }
+  if (!own && preset) return <small>{sourceWords(preset, '')}</small>
   if (place === 'all') return null
   return (
     <small>

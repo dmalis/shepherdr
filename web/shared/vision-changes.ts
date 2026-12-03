@@ -13,7 +13,7 @@ export const VISION_CHANGES_LABEL = 'Changes to the vision file'
 /** the row's choices, and their words */
 export const VISION_CHANGES: readonly (readonly [VisionChanges, string])[] = [['accept', 'Wait for my Accept'], ['merge', 'Like any other change']]
 
-export const VISION_CHANGES_DEFAULT: VisionChanges = 'accept'
+export const VISION_CHANGES_DEFAULT: VisionChanges = 'merge'   // #603: Prototype's
 
 /** a settings value as one of the choices, as shepherdr-task reads it (vision_hold.value_of); anything else: null */
 export function visionChangesOf(v: unknown): VisionChanges | null {

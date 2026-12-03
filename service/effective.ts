@@ -82,7 +82,8 @@ export function rowId(key: string): string {
 /** levelOf's own ids, which Reset and the old path use, where they differ from the row's */
 const OWN_ID: Record<string, string> = { review_rounds: "review", reviewers: "reviewBoth" };
 
-const RANK = ["default", "everywhere", "legacy", "space", "project"];
+// layer 17a: a preset sits just above the defaults when two rows' sources are weighed (Reviewers' row)
+const RANK = ["default", "prototype", "live_product", "everywhere", "legacy", "space", "project"];
 /** the fields an agent row shows and its Reset clears (next.ts PICK_FIELDS): an older launch command (argv) alone is
  *  neither, so Reset never offers to delete a saved launcher the row doesn't show */
 const PICK_FIELDS = ["agent", "model", "effort", "fast", "perm", "compact"];

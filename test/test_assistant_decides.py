@@ -258,13 +258,32 @@ class AssistantSets(unittest.TestCase):
         t = self.stored()
         self.assertEqual({f: t["overrides"][f]["by"] for f in ("review", "proof")}, {"review": "person", "proof": "person"})
 
-    def test_switch_off_as_before(self):
-        self.write_settings(switch=False)
-        self.asked(set=["review=off"])                  # the Assistant's own: a card, as on main
+    def test_switch_off_approvals_auto_is_the_same_rule(self):
+        """#603: Approvals is the one rule, the settlement switch off too: Auto, the task's own Assistant sets Review
+        and Review rounds with no card (the developer saw 20 such cards in a day); Ask me, the card as before."""
+        self.write_settings(switch=False)               # Approvals Auto
+        said = self.run_text(self.commands.cmd_add, title="Release notes", here=True, space="sp1", set=["review=off"])
+        self.assertIn("Set by the Assistant (listed on its Start card and hand-in): Review off.", said)
+        self.edit_cmd(set=["review=off"])
+        self.edit_cmd(set=["review_rounds=2"])
+        t = self.stored()
+        self.assertEqual((t["set"]["review"], t["set"]["review_rounds"]), ("off", 2))
+        self.assertEqual({f: t["overrides"][f]["by"] for f in ("review", "review_rounds")}, {"review": "assistant", "review_rounds": "assistant"})
         self.edit_cmd(set=["proof=on"])                 # Proof isn't guarded with the switch off
         t = self.stored()
         self.assertEqual(t["set"]["proof"], "on")
         self.assertNotIn("proof", t.get("overrides") or {})
+        # Merge stays the developer's, and another project's Assistant or a worker still asks
+        self.asked(set=["merge=auto"])
+        self.who = OTHER
+        self.asked(set=["review=on"])
+        self.who = WORKER
+        self.asked(set=["review=on"])
+
+    def test_switch_off_ask_me_as_before(self):
+        self.write_settings(decides="person", switch=False)
+        self.asked(set=["review=off"])                  # the Assistant's own: a card, as on main
+        self.asked(set=["review_rounds=2"])
 
     # ---- a move checks again; the hand-in lists it -----------------------------------------------------------------
 

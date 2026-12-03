@@ -489,13 +489,20 @@ class CompletionPin(unittest.TestCase):
                 self.assertEqual((self.task["state"], self.task["quiet"]), ("done", "told"))
 
     def test_summary_after_the_merge_is_never_the_route(self):
-        """ready --summary after a merge-commit merge: left Ready with nothing to merge (not done), or, with own work
-        recorded and the local main caught up, done at once. Either way not the run's ending: it never uses it."""
+        """ready --summary after a merge-commit merge: with nothing to merge, left Ready under Wait for my Accept, or
+        closed on its own under Merge's default (on its own when checks pass, layer 17a); with own work recorded and the
+        local main caught up, done at once. Either way not the run's ending: it never uses it."""
         head = self.sync_work()
         mc = self.merge_on_github(head)
         self.fast_forward_local_main(mc)
+        self.task["set"] = {"merge": "ask"}
         self.assertIsNone(self.ready(summary="Done."))
         self.assertEqual((self.task["state"], self.task.get("nothing_to_merge")), ("ready", True))
+        self.reset()
+        self.task.pop("set", None)
+        self.assertIsNone(self.ready(summary="Done."))
+        self.assertEqual((self.task["state"], self.task.get("nothing_to_merge"), self.task.get("closed_alone")),
+                         ("done", True, "checks"))
         self.reset()
         self.task.update(reviews=[{"round": 1, "result": "report", "at": 1, "head": head}], own=head)
         self.assertIsNone(self.ready(summary="Done."))

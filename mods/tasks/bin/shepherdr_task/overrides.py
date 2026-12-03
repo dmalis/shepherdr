@@ -35,9 +35,9 @@ LABEL = "Rounds the Assistant may add"
 GUARDED = ("review", "review_rounds", "final_check", "merge", "decides", "review_not_green")   # #730: the last one too
 # the Settings block's label of each (settings.task_settings)
 FIELD_OF = {"Review": "review", "Review rounds": "review_rounds", "Final check": "final_check", "Merge": "merge",
-            "Who decides": "decides", "When review isn't fully green": "review_not_green", "Proof": "proof"}
+            "Approvals": "decides", "When review isn't fully green": "review_not_green", "Proof": "proof"}
 NAMES = {"review": "Review", "review_rounds": "Review rounds", "final_check": "Final check", "merge": "Merge",
-         "decides": "Who decides", "review_not_green": "When review isn't fully green", "proof": "Proof"}
+         "decides": "Approvals", "review_not_green": "When review isn't fully green", "proof": "Proof"}
 GUARDED_ON = GUARDED + ("proof",)   # 10b part 2: with the switch on, Proof is guarded too (authority.ASSISTANT_SETS)
 ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off",
         "Merge anyway": "land_merge"}   # dmalis/shepherdr#730: the `ask` card's (answer --land merge)
@@ -285,6 +285,22 @@ def allowance_refusal(s, t):
                 "--review-more), as its settings allow, never by an edit of its Review rounds. Nothing was changed.")
 
 
+def auto_settles(s, t, t2, fields, args=None):
+    """#603: Approvals is the one rule, settlement switch on or off. With it off, a guarded change the task's own
+    Assistant makes while Approvals in the task's folder is Auto (authority.may_set's ASSISTANT: Review, Review rounds or
+    Final check, before ready, not moving it, its review not waiting for the developer, rounds not past their
+    allowance) is its own: applied and listed, no card. Anything else stays as before. -> own() or None."""
+    from . import authority
+    if not fields or any(f not in authority.ASSISTANT_SETS for f in fields):
+        return None
+    try:
+        who = who_calls()
+    except Exception:  # noqa: BLE001: who calls can't be told (herdr-core unreachable): the card, as before
+        return None
+    v, _ = verdict(s, t, t2, fields, who, args)
+    return own() if v == authority.ASSISTANT else None
+
+
 def check_edit_on(args):
     """check_edit with the switch on: the developer's, the task's own Assistant's (authority.may_set), or asked of the
     developer on its card, as before."""
@@ -328,6 +344,8 @@ def check_edit(args):
         fields, t2 = trial(s, t, args)
         if fields and stricter(s, t, t2, fields):
             return agents(labels)
+        if fields and not moves(t, args) and (mine := auto_settles(s, t, t2, fields, args)):
+            return mine   # #603: Approvals Auto, its own Assistant's, no card
         raise request(s, t, fields or named(args), t2, labels, getattr(args, "why", None))
 
 
@@ -381,6 +399,11 @@ def guard_new(s, t, args):
                 t["set"] = t2["set"]
             keep(t, fields, own())
             return ""
+    elif auto_settles(s, t, t2, fields):   # #603: Approvals Auto with the switch off, the same rule
+        if t2.get("set"):
+            t["set"] = t2["set"]
+        keep(t, fields, own())
+        return ""
     if stricter(s, t, t2, fields):   # dmalis/shepherdr#882: asks more of the developer: kept, as the agent's
         if t2.get("set"):
             t["set"] = t2["set"]
@@ -404,6 +427,11 @@ def final_check_auth(s, t, final, labels, refused):
     """answer --final-check: who may set task t's Final check now -> the authority kept with it, else Fail(refused).
     The developer's; with the switch on, its own Assistant's too when authority.may_set says so."""
     if not on():
+        import copy
+        t2 = copy.deepcopy(t)
+        t2.setdefault("set", {})["final_check"] = final
+        if kind(labels) != "person" and (mine := auto_settles(s, t, t2, ["final_check"])):
+            return mine   # #603: Approvals Auto, its own Assistant's
         return authority(labels, refused)
     from . import authority as rule
     import copy
@@ -984,15 +1012,14 @@ def rounds_words(t):
 def row(cfg):
     """assistant_settings.rows' line: (key, label, text, value, parts)."""
     n = count((cfg.get("tasks") or {}).get(KEY))
-    other = ("Any change of a task's Review, Review rounds, Final check, Merge or Who decides (add/edit --set, answer "
-             "--final-check) is the person's: run edit --set as they asked and Herdr asks them to confirm it on the "
-             "task's card (it applies once they do); without that the settings decide")
-    if on():   # 10b part 2 (#920): the settlement switch on
-        other = ("You set a task's Review, Review rounds, Final check and Proof yourself (add/edit --set, answer "
-                 "--final-check), no card, when Who decides in its folder is you, before it says ready and not in an "
-                 "edit that moves it; each shows as set by you on its Settings line, its Start card and its hand-in. Its "
-                 "Merge, Who decides and When review isn't fully green stay the person's: run edit --set as they asked "
-                 "and Herdr asks them to confirm it on the task's card; without that the settings decide")
+    other = ("A task's Review, rounds, Final check, Merge or Approvals change only on the person's yes: run add/edit "
+             "--set as they asked; Herdr confirms it on the task's card")
+    from .who_decides import ASSISTANT, DEFAULT, value_of
+    if on() or (value_of((cfg.get("tasks") or {}).get("decides")) or DEFAULT) == ASSISTANT:
+        # 10b part 2 (#920), and #603: Approvals Auto, the settlement switch on or off. Short: the note's room
+        other = ("You set a task's Review, rounds, Final check" + (" and Proof" if on() else "") + " yourself "
+                 "(add/edit --set) under Auto, before it says ready: no card, listed as yours. Merge, Approvals and "
+                 "When review isn't fully green stay the person's: edit --set as they asked, confirmed on its card")
     if n:
         # dmalis/shepherdr#730: an older setting, kept only for tasks started before the landing switches (allowance)
         text = ("only for a task started before When review isn't fully green (an older setting, kept for those): "
@@ -1001,8 +1028,7 @@ def row(cfg):
                 "review decision blocks it: for those rounds this replaces \"add a round only when the person asks\". "
                 f"Past them the decision goes to the person as one question with your recommendation. {other}")
     else:
-        text = ("none: a task's extra review rounds are the person's (its used-up review goes to them as one question, "
-                f"with your recommendation, when you ask for one). {other}")
+        text = f"none. {other}"   # short: the note's room (the used-up review's own request says where it goes)
     return ("extra_rounds", LABEL, text, str(n), [("tasks", KEY)])
 
 

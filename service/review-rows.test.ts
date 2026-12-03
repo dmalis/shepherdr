@@ -77,8 +77,8 @@ test("#11, #730 slice 4, #995: Tasks, Review and Merge and landing draw the rows
   expect(start).toBeGreaterThan(-1);
   const body = tsx.slice(start, tsx.indexOf("\n}\n", start));
   const at = (s: string) => body.indexOf(s);
-  // #995: Who decides (Approvals, #603) first on Tasks; Review and Merge and landing are their own pages, titled by the page
-  const order = ["{part === 'Tasks' && <>", "<DecidesRow ", "{title('starting')}", "<StartRows ", "<VisionRow ", "{title('working')}", '<Tgl label="Proof"', "{part === 'Review' && <>",
+  // #995, #603: Approvals and the Preset first on Tasks; Review and Merge and landing are their own pages, titled by the page
+  const order = ["{part === 'Tasks' && <>", "<DecidesRow ", "<PresetRow ", "{title('starting')}", "<StartRows ", "<VisionRow ", "{title('working')}", '<Tgl label="Proof"', "{part === 'Review' && <>",
     "<Seg label={REVIEWERS_LABEL}", "<ReviewRows ", "{part === 'Merge and landing' && <>", '<Seg label="Merge"', "<AskFirstRow ", "<VisionChangesHere ", "{title('telling')}", "<Tgl label={DAILY_NOTE_LABEL}", "<AskAfterRow "]
   for (const s of order) expect(at(s)).toBeGreaterThan(-1);
   for (let i = 1; i < order.length; i++) expect(at(order[i]!)).toBeGreaterThan(at(order[i - 1]!));
@@ -124,9 +124,9 @@ test("#730: When review isn't fully green and Ask me first for, set and Reset fo
   expect(py).toContain("ITEM_MAX, ITEMS_MAX = 120, 12");
 });
 
-test("#730: Ban risk, Ask me by default, set and Reset for Everything and a repo, as shepherdr-task reads it", () => {
+test("#730: Ban risk, My Assistant decides by default (#603), set and Reset for Everything and a repo, as shepherdr-task reads it", () => {
   writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 1 } } }));
-  expect(config().all).toMatchObject({ banRisk: "ask" });
+  expect(config().all).toMatchObject({ banRisk: "decides" });   // #603: Prototype's
   expect(config().all.banRiskSet).toBeUndefined();
   setConfig("all", "ban_risk", "decides");
   expect(read().everywhere.tasks).toEqual({ review_rounds: 1, ban_risk: "decides" });
@@ -150,7 +150,7 @@ test("#730: Ban risk, Ask me by default, set and Reset for Everything and a repo
   setConfig("all", "ban_risk", null);
   for (const bad of ["sometimes", "merge", "Off", true, 1, ""]) expect(() => setConfig("all", "ban_risk", bad)).toThrow();
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/landing.py"), "utf8");
-  expect(py).toContain('BAN_KEY, BAN_LABEL, BAN_DEFAULT = "ban_risk", "Ban risk", "ask"');
+  expect(py).toContain('BAN_KEY, BAN_LABEL, BAN_DEFAULT = "ban_risk", "Ban risk", "decides"');   // #603
 });
 // dmalis/shepherdr#602, What applies here: the whole path, the stored task (shepherdr-task's JSON) through the model's row
 // and enrich to the task page's rows, beside its repo's. A failure here means a seam the view relies on moved.

@@ -7,10 +7,10 @@
 // whose level its record doesn't name shows as not recorded, today's value beside it. Nothing here is kept anywhere.
 import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
 import { ASK_AFTER_DEFAULT, ASK_AFTER_LABEL, LATE_IS_NOT_YOURS, askAfterOf, askAfterWords } from './ask-after.ts'
-import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
+import { DECIDES, DECIDES_DEFAULT, DECIDES_LABEL, DECIDES_OLD, decidesOf } from './decides.ts'
 import { MERGE_WORDS } from './merge-words.ts'
 import { addedWords, type Field, whoSet } from './overrides.ts'
-import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_LABEL, banOf, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type BanRisk, type NotGreen } from './landing.ts'
+import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_OLD, BAN_LABEL, banOf, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type BanRisk, type NotGreen } from './landing.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
@@ -19,10 +19,17 @@ import { BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToL
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
  *  sitting on it) */
-export interface Layers { everywhere: any; legacy: any; project: any }
+export interface Layers {
+  everywhere: any; legacy: any; project: any
+  /** layer 17a: the preset a scope sets, as a layer of its values, just below that scope's own (effective_settings
+   *  with_presets); the service fills them from the declaration (service/applies.ts layersFor) */
+  presets?: { everywhere?: [Preset, any]; project?: [Preset, any]; gates?: [Preset, any] }
+}
+type Preset = 'prototype' | 'live_product'
 
 export const FROM_WORDS: Record<AppliesFrom, string> = {
   everywhere: 'Everywhere', project: 'This project', task: 'This task', default: 'Default', legacy: 'This machine (older setting)', unknown: 'Not recorded',
+  prototype: 'Prototype preset', live_product: 'Live product preset',
 }
 export const WHEN_WORDS: Record<AppliesWhen, string> = {
   added: 'When a task is added', brief: 'From its brief, when it starts', round: 'At each review round', ready: 'When it says ready',
@@ -42,18 +49,24 @@ export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
  *  record says nothing (older history) */
 export function fromBy(by: unknown): AppliesFrom {
   if (by === null) return 'default'
-  return by === 'task' ? 'task' : by === 'repo' || by === 'folder' || by === 'space' ? 'project' : by === 'machine' ? 'legacy' : by === 'all' ? 'everywhere' : 'unknown'
+  return by === 'task' ? 'task' : by === 'repo' || by === 'folder' || by === 'space' ? 'project' : by === 'machine' ? 'legacy' : by === 'all' ? 'everywhere'
+    : by === 'prototype' || by === 'live_product' ? by : 'unknown'
 }
 
 const has = (v: unknown) => v !== undefined && v !== null
 const part = (layer: any, section: string) => (layer && typeof layer === 'object' && layer[section] && typeof layer[section] === 'object' ? layer[section] : {})
-const ORDER: [keyof Layers, AppliesFrom][] = [['project', 'project'], ['legacy', 'legacy'], ['everywhere', 'everywhere']]
+/** the layers, most specific first, each scope's preset just below its own values, and the approval gates of the most
+ *  specific preset below them all (layer 17a, effective_settings.with_presets) */
+function ordered(l: Layers): [any, AppliesFrom][] {
+  const pre = (k: 'everywhere' | 'project' | 'gates'): [any, AppliesFrom][] => { const p = l.presets?.[k]; return p ? [[p[1], p[0]]] : [] }
+  return [[l.project, 'project'], ...pre('project'), [l.legacy, 'legacy'], [l.everywhere, 'everywhere'], ...pre('everywhere'), ...pre('gates')]
+}
 /** a CLI, model or effort as words: a short name, never anything longer a setting or a command may hold */
 const name = (v: unknown, n = 80) => (typeof v === 'string' && /^[\w.:@/[\]-]+$/.test(v.trim()) ? v.trim().slice(0, n) : undefined)
 
 /** one value as shepherdr-task reads it: the most specific layer holding it (null inherits), else undefined from 'default' */
 export function valueOf(l: Layers, section: string, key: string): { v: unknown; from: AppliesFrom } {
-  for (const [k, from] of ORDER) { const p = part(l[k], section); if (has(p[key])) return { v: p[key], from } }
+  for (const [layer, from] of ordered(l)) { const p = part(layer, section); if (has(p[key])) return { v: p[key], from } }
   return { v: undefined, from: 'default' }
 }
 
@@ -92,8 +105,8 @@ export function argvPick(argv: unknown): { agent: string; model: string | null; 
 export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Partial<AgentPick>; from: AppliesFrom; fields: Record<string, AppliesFrom>; command?: true; plain?: Partial<AgentPick> } {
   const pick: Record<string, unknown> = {}, fields: Record<string, AppliesFrom> = {}
   let cmd: { pick: Partial<AgentPick>; from: AppliesFrom } | undefined
-  for (const [k, from] of [...ORDER].reverse()) {
-    const p = part(l[k], section)
+  for (const [layer, from] of ordered(l).reverse()) {
+    const p = part(layer, section)
     for (const f of ['agent', 'model', 'effort'] as const) { const v = name(p[f], f === 'model' ? 80 : 40); if (v) { pick[f] = v; fields[f] = from } }
     if (p.fast === true || p.fast === false || p.fast === 'ultrafast') { pick.fast = p.fast; fields.fast = from }
     const a = argvPick(p.argv)
@@ -101,7 +114,7 @@ export function pickOf(l: Layers, section: 'worker' | 'reviewer'): { pick: Parti
   }
   // the fields beside it: what a task's own model, effort, speed or permission starts from instead
   if (cmd) return { pick: cmd.pick, from: cmd.from, fields: {}, command: true, plain: pick as Partial<AgentPick> }
-  const from = ORDER.find(([, f]) => Object.values(fields).includes(f))?.[1] ?? 'default'
+  const from = ordered(l).find(([, f]) => Object.values(fields).includes(f))?.[1] ?? 'default'
   return { pick: pick as Partial<AgentPick>, from, fields }
 }
 
@@ -157,7 +170,8 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const two = Array.isArray(ra.v) && ['claude', 'codex'].every((a) => (ra.v as unknown[]).includes(a))
   // Off is review_rounds' own; One or Two is both keys': the more specific layer of the two says where it comes from
   // (a repo's own `agents: []` under Everywhere's two is One from the repo)
-  const at = (f: AppliesFrom) => { const i = ORDER.findIndex(([, x]) => x === f); return i < 0 ? ORDER.length : i }
+  const order = ordered(l)
+  const at = (f: AppliesFrom) => { const i = order.findIndex(([, x]) => x === f); return i < 0 ? order.length : i }
   const rvFrom = n > 0 && at(ra.from) < at(rr.from) ? ra.from : rr.from
   row({ id: 'review', label: REVIEWERS_LABEL, value: reviewersWords(reviewersOf({ review: n > 0, reviewBoth: two })), from: rvFrom, when: 'brief' })
   row({ id: 'rounds', label: 'Review rounds', value: n > 0 ? rounds(n) : `${rounds(ROUNDS_DEFAULT)} when a task turns review on`, from: n > 0 ? rr.from : 'default', when: 'brief' })
@@ -177,16 +191,18 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const rv = pickOf(l, 'reviewer')
   row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
   const m = valueOf(l, 'tasks', 'merge')
-  row({ id: 'merge', label: 'Merge', value: MERGE_WORDS[String(m.v)] ?? MERGE_WORDS.decides!, from: MERGE_WORDS[String(m.v)] ? m.from : 'default', when: 'ready' })
+  // #603: Shepherdr's default is Prototype's, On its own when checks pass
+  row({ id: 'merge', label: 'Merge', value: MERGE_WORDS[String(m.v)] ?? MERGE_WORDS.checks!, from: MERGE_WORDS[String(m.v)] ? m.from : 'default', when: 'ready' })
   // fork #730: read at each merge itself (main_breaks.py), never kept on the task
   const mb = valueOf(l, 'tasks', MAIN_BREAKS_KEY)
   const mbv = mainBreaksOf(mb.v)
   row({ id: MAIN_BREAKS_KEY, label: MAIN_BREAKS_LABEL, value: MAIN_BREAKS.find(([v]) => v === (mbv ?? MAIN_BREAKS_DEFAULT))![1], from: mbv ? mb.from : 'default', when: 'merge' })
   const p = valueOf(l, 'tasks', 'proof')
-  row({ id: 'proof', label: 'Proof', value: onOff(p.v !== false), from: p.from, when: 'brief-ready' })
+  // #603: off unless set (Prototype's)
+  row({ id: 'proof', label: 'Proof', value: onOff(has(p.v) && p.v !== false), from: p.from, when: 'brief-ready' })
   const d = valueOf(l, 'tasks', 'decides')
   const dv = decidesOf(d.v)
-  row({ id: 'decides', label: 'Who decides', value: decidesWords(dv ?? DECIDES_DEFAULT), from: dv ? d.from : 'default', when: 'brief' })
+  row({ id: 'decides', label: DECIDES_LABEL, value: decidesWords(dv ?? DECIDES_DEFAULT), from: dv ? d.from : 'default', when: 'brief' })
   // dmalis/shepherdr#643: the vision file a task's brief gets (vision.py path_of): its path, off for the project (false or
   // an off word), or off for everything by the plugin's switch, Everywhere's plugins_off (base.plugin_off). A value
   // that isn't a path inside the project is the default.
@@ -319,7 +335,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   // has none of its own)
   // Ban risk: as its brief kept it; a brief from before the switch keeps Ask me, its value then, as landing.ban_risk
   // does (#801: never the project's Off for a task that still waits); none yet: the project's
-  const ban: BanRisk = lk ? lk.banRisk ?? BAN_DEFAULT : BAN.find(([, w]) => w === at('ban_risk')?.value)?.[0] ?? BAN_DEFAULT
+  const ban: BanRisk = lk ? lk.banRisk ?? BAN_OLD : BAN.find(([, w]) => w === at('ban_risk')?.value)?.[0] ?? BAN_DEFAULT
   if (lk || !(brief || f.finalKept)) {
     push('ask_first', lk ? { label: ASK_FIRST_LABEL, when: 'brief', value: askFirstWords(lk.askFirst, ban), from: lk.askFirst.length ? fromBy(lk.askFirstBy) : 'default', kept: true } : null)
     push('ban_risk', lk ? { label: BAN_LABEL, when: 'brief', value: banWords(ban), from: lk.banRisk ? fromBy(lk.banRiskBy ?? null) : 'default', kept: true } : null)
@@ -350,7 +366,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   // Who decides: what its latest brief said; started before the setting existed, its brief said you (history unknown)
   const dk = f.decidesKept
   push('decides', dk ? { value: decidesWords(dk.value), from: fromBy(dk.by), kept: true }
-    : started ? { value: decidesWords(DECIDES_DEFAULT), from: 'unknown', kept: true, note: 'Started before this setting: its brief said you' }
+    : started ? { value: decidesWords(DECIDES_OLD), from: 'unknown', kept: true, note: 'Started before this setting: its brief said you' }
       : set.decides ? { value: decidesWords(set.decides), from: 'task' } : null)
   // dmalis/shepherdr#643, Project vision: the file its brief kept as it started (vision.py take), who set its path then
   // (none: Herdr's default) and today's beside it. Started with none kept (before this setting, or with it off): not
@@ -488,7 +504,7 @@ export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
   { label: 'Landing record', issue: 730,
     words: 'Before a task merges, its pull request and its task say how review ended (passed, last fix checked by Shepherdr but not re-reviewed, or merged anyway), what was left for a follow-up and who merged it. A follow-up says “filing pending” until its issue is filed.' },
   { label: 'Changes to a task', issue: 617,
-    words: 'A task’s own Review, Review rounds, Merge and Who decides are yours (and Final check, for a task started before it was retired). When an agent asks to change one, the task asks you on its card, and nothing changes until you say yes. A brief’s words never change them.' },
+    words: 'A task’s own Review, Review rounds, Merge and Approvals are yours (and Final check, for a task started before it was retired). When an agent asks to change one, the task asks you on its card, and nothing changes until you say yes. A brief’s words never change them.' },
   { label: 'Triage’s fixes', issue: 617,
     words: 'A fix Triage adds asks you before it merges when Triage says so, or when Triage blocked it. Its scoring runs have no review.' },
   { label: 'Unconfirmed sends', issue: 598,

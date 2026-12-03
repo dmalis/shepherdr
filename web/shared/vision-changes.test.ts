@@ -15,10 +15,11 @@ test('the file read as shepherdr-task reads it, and the words under the row', ()
 })
 
 test('a project row: its value and source; a value it can’t mean is the default', () => {
-  expect(byId(repoApplies(layers())).vision_changes).toMatchObject({ value: 'Wait for my Accept', from: 'default' })
-  expect(byId(repoApplies(layers({ tasks: { vision_changes: 'merge' } }))).vision_changes).toMatchObject({ value: 'Like any other change', from: 'project' })
-  expect(byId(repoApplies(layers({}, { tasks: { vision_changes: 'merge' } }))).vision_changes).toMatchObject({ from: 'everywhere' })
-  expect(byId(repoApplies(layers({ tasks: { vision_changes: 'sometimes' } }))).vision_changes).toMatchObject({ value: 'Wait for my Accept', from: 'default' })
+  // #603: Like any other change (Prototype's) is Shepherdr's default
+  expect(byId(repoApplies(layers())).vision_changes).toMatchObject({ value: 'Like any other change', from: 'default' })
+  expect(byId(repoApplies(layers({ tasks: { vision_changes: 'accept' } }))).vision_changes).toMatchObject({ value: 'Wait for my Accept', from: 'project' })
+  expect(byId(repoApplies(layers({}, { tasks: { vision_changes: 'accept' } }))).vision_changes).toMatchObject({ from: 'everywhere' })
+  expect(byId(repoApplies(layers({ tasks: { vision_changes: 'sometimes' } }))).vision_changes).toMatchObject({ value: 'Like any other change', from: 'default' })
 })
 
 test('a task’s own override shows as This task, beside the project’s, who set it not recorded; the hold beside it', () => {

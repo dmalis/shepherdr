@@ -2051,7 +2051,11 @@ export interface LevelConfig {
   /** fork Needs you 6b: Late after (tasks.ask_after), minutes: how long a wait stays on time before it is late (#883:
    *  still Shepherdr's); 0: right away */
   askAfter?: number
-  /** fork #551: Who decides (tasks.decides): who answers a task's questions, the person (the default) or the Assistant */
+  /** layer 17a: the preset this level reads (tasks.preset: its own, else the level below's, else Prototype), and the
+   *  rows its preset (or a level below's) fills, by their own id, with that preset's id: their source line */
+  preset?: string
+  byPreset?: Record<string, string>
+  /** fork #551, #603: Approvals, once Who decides (tasks.decides): Auto (assistant, the default) or Ask me (person) */
   decides?: 'person' | 'assistant'
   /** fork #581: the project's vision file (tasks.vision), a path inside the project; VISION.md unless set; false: off for this project */
   vision?: string | false
@@ -2087,7 +2091,7 @@ export interface LevelConfig {
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
  *  value set before machine scope went (shepherdr-task still reads it); unknown: the task's record doesn't say */
-export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legacy' | 'unknown'
+export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legacy' | 'unknown' | 'prototype' | 'live_product'
 /** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
  *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start, when it was queued
  *  (its agent's start command), when its worktree is made (a base no one set: the folder's branch then) */

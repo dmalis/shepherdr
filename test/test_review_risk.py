@@ -375,6 +375,7 @@ class AMustFixMovedToAFollowUp(Base):
     def test_the_bound_is_the_persons_at_once_with_its_findings(self):
         """Round 1's finding 5: today the person decides, so the wait is handed up at once, the findings and choices
         on its card."""
+        self.task["brief_decides"] = {"value": "person", "by": "task"}   # #603: Approvals' Auto is the default now
         self.out_of_review()
         w = self.task["wait"]
         self.assertEqual(w["id"], self.task["ask"]["id"])

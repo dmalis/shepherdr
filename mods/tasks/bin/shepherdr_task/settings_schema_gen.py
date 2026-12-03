@@ -34,6 +34,14 @@ DATA = json.loads(r'''{
    "Default"
   ],
   [
+   "prototype",
+   "Prototype preset"
+  ],
+  [
+   "live_product",
+   "Live product preset"
+  ],
+  [
    "machine",
    "This machine’s own"
   ],
@@ -80,7 +88,110 @@ DATA = json.loads(r'''{
    "Advanced"
   ]
  ],
+ "presets": {
+  "about": "Named sets of task settings (docs/specs/layers/17a-presets.md): a scope's preset fills each of these keys that scope doesn't set itself. Shepherdr's own defaults are Prototype's values, so a value nobody set is Prototype's.",
+  "default": "prototype",
+  "gates": [
+   "tasks.merge",
+   "tasks.vision_changes",
+   "tasks.ban_risk"
+  ],
+  "gates_about": "Approval gates: an explicit value at any scope wins over any preset, so a preset never loosens a gate someone set (layer 17a review; the Assistant decided).",
+  "sets": [
+   {
+    "id": "prototype",
+    "label": "Prototype",
+    "about": "Move fast: no review or proof, and work merges on its own when checks pass.",
+    "values": {
+     "tasks.review_rounds": 0,
+     "tasks.must_fix": "major",
+     "tasks.review_not_green": "decides",
+     "tasks.proof": false,
+     "tasks.merge": "checks",
+     "tasks.main_breaks": "hold",
+     "tasks.ban_risk": "decides",
+     "tasks.vision_changes": "merge",
+     "tasks.understand_first": false,
+     "tasks.review_final_check": false,
+     "tasks.autopilot": true,
+     "tasks.deploy": "preview_only"
+    }
+   },
+   {
+    "id": "live_product",
+    "label": "Live product",
+    "about": "For real users: two review rounds, proof, and work merges when checks pass.",
+    "values": {
+     "tasks.review_rounds": 2,
+     "tasks.must_fix": "major",
+     "tasks.review_not_green": "decides",
+     "tasks.proof": true,
+     "tasks.merge": "checks",
+     "tasks.main_breaks": "hold",
+     "tasks.ban_risk": "decides",
+     "tasks.vision_changes": "accept",
+     "tasks.understand_first": true,
+     "tasks.review_final_check": true,
+     "tasks.autopilot": false,
+     "tasks.deploy": "after_checks"
+    }
+   }
+  ]
+ },
  "settings": [
+  {
+   "key": "tasks.decides",
+   "label": "Approvals",
+   "group": "starting",
+   "type": "choice",
+   "values": [
+    [
+     "assistant",
+     "Auto"
+    ],
+    [
+     "person",
+     "Ask me"
+    ]
+   ],
+   "about": [
+    [
+     "assistant",
+     "Your Assistant says yes to what it can settle, and lists each choice on the Start card or hand-in, with Undo."
+    ],
+    [
+     "person",
+     "Each choice your Assistant would settle comes to you as a card."
+    ]
+   ],
+   "default": "assistant",
+   "scopes": [
+    "everywhere",
+    "repo",
+    "task"
+   ]
+  },
+  {
+   "key": "tasks.preset",
+   "label": "Preset",
+   "group": "starting",
+   "type": "choice",
+   "values": [
+    [
+     "prototype",
+     "Prototype"
+    ],
+    [
+     "live_product",
+     "Live product"
+    ]
+   ],
+   "default": "prototype",
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
   {
    "key": "worker",
    "label": "Tasks run on",
@@ -201,33 +312,35 @@ DATA = json.loads(r'''{
    "reader": 13
   },
   {
-   "key": "tasks.decides",
-   "label": "Who decides",
-   "group": "working",
-   "type": "choice",
-   "values": [
-    [
-     "person",
-     "You"
-    ],
-    [
-     "assistant",
-     "Your Assistant"
-    ]
-   ],
-   "default": "person",
+   "key": "tasks.understand_first",
+   "label": "Understand first",
+   "group": "starting",
+   "type": "bool",
+   "default": false,
    "scopes": [
     "everywhere",
-    "repo",
-    "task"
-   ]
+    "repo"
+   ],
+   "enforced": false
+  },
+  {
+   "key": "tasks.autopilot",
+   "label": "Autopilot",
+   "group": "starting",
+   "type": "bool",
+   "default": true,
+   "scopes": [
+    "everywhere",
+    "repo"
+   ],
+   "enforced": false
   },
   {
    "key": "tasks.proof",
    "label": "Proof",
    "group": "working",
    "type": "bool",
-   "default": true,
+   "default": false,
    "scopes": [
     "everywhere",
     "repo",
@@ -295,6 +408,18 @@ DATA = json.loads(r'''{
     "everywhere",
     "repo"
    ]
+  },
+  {
+   "key": "tasks.review_final_check",
+   "label": "Final check",
+   "group": "review",
+   "type": "bool",
+   "default": false,
+   "scopes": [
+    "everywhere",
+    "repo"
+   ],
+   "enforced": false
   },
   {
    "key": "tasks.must_fix",
@@ -493,7 +618,7 @@ DATA = json.loads(r'''{
      "Right away (older)"
     ]
    ],
-   "default": "decides",
+   "default": "checks",
    "scopes": [
     "everywhere",
     "repo",
@@ -551,11 +676,37 @@ DATA = json.loads(r'''{
      "Off"
     ]
    ],
-   "default": "ask",
+   "default": "decides",
    "scopes": [
     "everywhere",
     "repo"
    ]
+  },
+  {
+   "key": "tasks.deploy",
+   "label": "Deploy",
+   "group": "landing",
+   "type": "choice",
+   "values": [
+    [
+     "off",
+     "Not set"
+    ],
+    [
+     "preview_only",
+     "Previews only"
+    ],
+    [
+     "after_checks",
+     "After checks, verified, with rollback"
+    ]
+   ],
+   "default": "preview_only",
+   "scopes": [
+    "everywhere",
+    "repo"
+   ],
+   "enforced": false
   },
   {
    "key": "tasks.vision_changes",
@@ -572,7 +723,7 @@ DATA = json.loads(r'''{
      "As Merge says"
     ]
    ],
-   "default": "accept",
+   "default": "merge",
    "scopes": [
     "everywhere",
     "repo"

@@ -8,6 +8,7 @@ import { overrideFacts } from "../web/shared/overrides.ts";
 import { banOf, itemsOf, notGreenOf } from "../web/shared/landing.ts";
 import { VISION_HOLD_WORDS } from "../web/shared/vision-changes.ts";
 import { CARD_MAX, shown } from "./whole-words.ts";
+import { presetLayer, presetOf } from "../web/shared/settings-schema.ts";  // layer 17a
 
 const obj = (v: unknown): any => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const word = (v: unknown, n = 80) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
@@ -22,7 +23,14 @@ const num = (v: unknown) =>(typeof v === "number" && Number.isFinite(v) && v > 0
  *  serving machine's is "local", or the name a pushed file's "here" gives it); its own (`own`: next.ts repoOwn). */
 export function layersFor(f: any, machine: string | null, own: any): Layers {
   const machines = obj(f?.machines);
-  return { everywhere: obj(f?.everywhere), legacy: obj(machines[machine ?? (word(f?.here) ?? "local")]), project: obj(own) };
+  const everywhere = obj(f?.everywhere), project = obj(own);
+  // layer 17a: each scope's preset as a layer of its values (What applies here reads it just below that scope's own)
+  // each scope's without its approval gates; the gates of the most specific one below every explicit value
+  const pre = (layer: any) => { const p = presetOf(layer); return p ? [p, presetLayer(p, false)] as [any, any] : undefined };
+  const gate = presetOf(project) ?? presetOf(everywhere);
+  const presets = { ...(pre(everywhere) ? { everywhere: pre(everywhere) } : {}), ...(pre(project) ? { project: pre(project) } : {}),
+    ...(gate ? { gates: [gate, presetLayer(gate, true)] as [any, any] } : {}) };
+  return { everywhere, legacy: obj(machines[machine ?? (word(f?.here) ?? "local")]), project, ...(Object.keys(presets).length ? { presets } : {}) };
 }
 
 /** A repo's own task settings as shepherdr-task's repo_own reads them on its machine: its "repos" entry, else (an older

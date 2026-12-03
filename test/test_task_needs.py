@@ -93,7 +93,8 @@ class AssistantSettings(unittest.TestCase):
         self.assistant()
         note = self.aset.session_note("t5")
         self.assertTrue(note.startswith("Your settings: "))
-        for label, words in [("Review", "off"), ("Merge", "your Assistant decides at ready"), ("Proof", "on"), ("Task agent", "claude"),
+        # #603: Shepherdr's defaults are Prototype's (Merge on its own when checks pass, Proof off)
+        for label, words in [("Review", "off"), ("Merge", "on its own when checks pass"), ("Proof", "off"), ("Preset", "Prototype"), ("Task agent", "claude"),
                              ("Base branch", "the folder's checked-out branch"), ("Worktrees", "on"),
                              ("Task notes", "none"), ("Before the agent starts", "none"), ("Reactions", "on"),
                              ("Feedback offers", "on (offer once to file a Shepherdr problem as an issue on eliasstravik/shepherdr")]:
@@ -101,7 +102,7 @@ class AssistantSettings(unittest.TestCase):
         # nothing differs from Herdr's default: no line says who set it
         self.assertNotIn("; set for", note)
         self.assertNotIn("; your setting", note)
-        self.assertEqual(len(note.split("\n")), 26)  # head, 22 lines (Build to last: dmalis/shepherdr#794, When review isn't fully green, Ask me first for, Daily note, Repo switches: #730 slice 4, Who decides: dmalis/shepherdr#551, Rounds the Assistant may add: #617, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
+        self.assertEqual(len(note.split("\n")), 27)  # head, 23 lines (Preset: layer 17a; Build to last: dmalis/shepherdr#794, When review isn't fully green, Ask me first for, Daily note, Repo switches: #730 slice 4, Who decides: dmalis/shepherdr#551, Rounds the Assistant may add: #617, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
         from shepherdr_task.reply_note import SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, one rule
@@ -132,7 +133,7 @@ class AssistantSettings(unittest.TestCase):
         """SHEP-335: the task lines are the repo's the space sits on (repos[<folder>]), its own lines (Reactions) the
         space's; a space elsewhere (root on /) gets Everywhere's task lines and sees the repo's in Repo settings."""
         shop = os.path.realpath(tempfile.mkdtemp())
-        self.write({"everywhere": {"tasks": {"review_rounds": 2, "merge": "checks"}, "assistant": {"reactions": True}},
+        self.write({"everywhere": {"tasks": {"review_rounds": 2, "merge": "checks", "proof": True}, "assistant": {"reactions": True}},
                     "repos": {shop: {"tasks": {"base": "dev", "start_notes": "bun install", "max_running": 3, "worktrees": False,
                                                "setup": "ln -s ../node_modules ."},
                                      "worker": {"agent": "codex", "model": "gpt-5", "effort": "high"},
@@ -143,8 +144,8 @@ class AssistantSettings(unittest.TestCase):
         note = self.aset.session_note("t5")
         self.assertIn(f"the task lines below are {shop}'s", note)
         self.assertEqual(self.line(note, "Review"), "- Review: on, at most 2 rounds, must fix major and up (blocker, major), reviewer claude, model opus; this repo's setting")
-        self.assertEqual(self.line(note, "Merge"), "- Merge: on its own when checks pass (Shepherdr merges a ready task once all its checks pass); your setting everywhere")
-        self.assertEqual(self.line(note, "Proof"), "- Proof: on")
+        self.assertEqual(self.line(note, "Merge"), "- Merge: on its own when checks pass")   # #603: the default now
+        self.assertEqual(self.line(note, "Proof"), "- Proof: on; your setting everywhere")
         self.assertEqual(self.line(note, "Task agent"), "- Task agent: codex, model gpt-5, effort high; this repo's setting")
         self.assertIn("- Base branch: dev ", note)
         self.assertIn("- Worktrees: off (tasks work in the folder itself); this repo's setting", note)
@@ -158,7 +159,7 @@ class AssistantSettings(unittest.TestCase):
         labels = self.terminals["t5"]["labels"]
         self.assertEqual(labels["shepherdr.reactions"], "off")
         self.assertEqual(sorted(self.aset.parse(labels["shepherdr.settings"])),
-                         sorted(["review", "merge", "decides", "extra_rounds", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos", "not_green", "ask_first", "daily_note", "switch_offer", "build_to_last"]))
+                         sorted(["review", "merge", "decides", "extra_rounds", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos", "not_green", "ask_first", "daily_note", "switch_offer", "build_to_last", "preset"]))   # 17a: Preset
         # a space on / (root), its file not moved yet: its task values are the / folder's, not the shop repo's
         self.assistant("t6", "sp2")
         other = self.aset.session_note("t6")
@@ -169,7 +170,7 @@ class AssistantSettings(unittest.TestCase):
         self.write({"everywhere": {"tasks": {"merge": "checks"}}, "repos": {shop: {"tasks": {"merge": "auto"}}},
                     "spaces": {"sp2": {"folder": "/"}}})
         other = self.aset.session_note("t6")
-        self.assertIn("- Merge: on its own when checks pass (Shepherdr merges a ready task once all its checks pass); your setting everywhere", other)
+        self.assertIn("- Merge: on its own when checks pass\n", other)   # #603: the default now
         self.assertIn("the task lines below are Everywhere's", other)
         self.assertIn(f"- Repo settings: {shop}: Merge right away, an older setting kept\n", other)
         self.assertIn("- Reactions: on", other)
@@ -224,7 +225,7 @@ class AssistantSettings(unittest.TestCase):
                     "spaces": {"sp1": {"instructions": "This shop sells tea."}, "sp2": {"autopilot": {"direction": "x"}}}})
         self.assistant()
         note = self.aset.session_note("t5")
-        for gone in ("Autopilot", "Tasks at once", "nstructions", "British", "sells tea"):
+        for gone in ("every 30 minutes", "Tasks at once", "- Instructions", "British", "sells tea"):   # 3.1's Autopilot (not 17a's advice)
             self.assertNotIn(gone, note)
         self.assertNotIn("instructions", self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"]))
         # two running Assistants labelled by an older shepherdr-task: t5 was told some, t6 none
@@ -265,12 +266,12 @@ class AssistantSettings(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
 
     def test_back_to_the_default_says_so(self):
-        self.write({"everywhere": {"tasks": {"proof": False}}})
+        self.write({"everywhere": {"tasks": {"proof": True}}})
         self.assistant()
         self.aset.session_note("t5")
         self.write({})
         self.aset.settings_pass({}, {})
-        self.assertIn('<shepherdr-setting name="proof" value="on" scope="everywhere">Proof is now on; Herdr\'s default.', self.sent[0][1])
+        self.assertIn('<shepherdr-setting name="proof" value="off" scope="everywhere">Proof is now off; Herdr\'s default.', self.sent[0][1])
 
     def test_one_started_before_gets_the_whole_block_once_it_has_had_a_turn(self):
         self.assistant("t5", "sp1", **{"shepherdr.reactions": "on"})

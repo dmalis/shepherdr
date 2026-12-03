@@ -273,7 +273,7 @@ class Flow(harness.Throwaway):
         # would queue the start, and the path would depend on the machine instead of the code
         with open(self.settings, "w") as f:
             # review_records off on the one path main also runs (dmalis/shepherdr#4): its own case is CASES "records"
-            json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False,
+            json.dump({"everywhere": {"tasks": {"worktree_root": self.trees, "review_rounds": 1, "merge": "ask", "proof": False, "decides": "person",
                                                 "review_records": False, **self.tasks_settings},
                                       "machine": dict.fromkeys(START_LIMITS)}}, f)
         # dmalis/shepherdr#488, the failure the stall view protects: its observation data unreadable (a torn stalls

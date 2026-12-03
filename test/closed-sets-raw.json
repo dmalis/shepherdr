@@ -182,7 +182,6 @@
   "cmd_answer: w.get(\"kind\") != \"reply\"": 1
  },
  "mods/tasks/bin/shepherdr_task/assistant_settings.py": {
-  "landing_rows: ban != \"ask\"": 1,
   "landing_rows: ban == \"ask\"": 1,
   "repo_lines: k not in (\"merge\", \"review_rounds\", \"proof\", \"base\", who_decides.KEY, build_to_last.KEY)": 1
  },

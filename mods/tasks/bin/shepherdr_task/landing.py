@@ -66,7 +66,8 @@ ITEM_MAX, ITEMS_MAX = 120, 12
 # the task's Assistant, as its landing decision (decides). The Assistant's --land hold still puts it On hold for them.
 # dmalis/shepherdr#801: or off: the built-in item leaves Ask me first (no reviewer is asked about it, nothing holds or
 # is decided for it, the hand-in says nothing of it); the person's own items still hold.
-BAN_KEY, BAN_LABEL, BAN_DEFAULT = "ban_risk", "Ban risk", "ask"
+BAN_KEY, BAN_LABEL, BAN_DEFAULT = "ban_risk", "Ban risk", "decides"   # #603: Prototype's
+BAN_OLD = "ask"   # what a brief kept before the Ban risk switch existed ran under (ban_risk keeps it)
 BAN_VALUES = {"ask": "ask", "ask me": "ask", "person": "ask",
               "decides": "decides", "assistant": "decides", "my assistant decides": "decides", "decide": "decides",
               "off": "off"}
@@ -152,7 +153,7 @@ def ban_risk(s, t=None, space=None):
     can loosen it for itself. A brief kept before this switch existed (no ban_risk in it) keeps Ask me, its value then."""
     kept = (t or {}).get("brief_landing")
     if isinstance(kept, dict):
-        return (kept["ban_risk"], kept.get("ban_risk_by")) if ban_of(kept.get("ban_risk")) else (BAN_DEFAULT, None)
+        return (kept["ban_risk"], kept.get("ban_risk_by")) if ban_of(kept.get("ban_risk")) else (BAN_OLD, None)
     return _layered(s, t, space, BAN_KEY, ban_of, BAN_DEFAULT)
 
 

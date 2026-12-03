@@ -30,7 +30,8 @@ test('every word of the query must be found, in any order, whatever its case or 
 
 test('people find a setting by the words they use, not only its name', () => {
   expect(labels('dark')[0]).toBe('General › Theme')
-  expect(labels('approvals')[0]).toBe('Tasks › Who decides')
+  expect(labels('who decides')[0]).toBe('Tasks › Approvals')   // its name before #603
+  expect(labels('live product')[0]).toBe('Tasks › Preset')
   expect(labels('api key')[0]).toBe('Secrets › Secrets')
   expect(labels('red ci')[0]).toBe('Merge and landing › When main breaks')
 })

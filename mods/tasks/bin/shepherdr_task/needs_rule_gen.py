@@ -64,7 +64,7 @@ DATA = json.loads(r'''{
    ]
   },
   "3": {
-   "words": "A decision the repo's settings don't let the Assistant settle (Who decides is person, its default). A guidance ask is not a decision"
+   "words": "A decision the repo's settings don't let the Assistant settle (Approvals is Ask me). A guidance ask is not a decision"
   },
   "4": {
    "words": "Anything else: quiet, the Assistant's"

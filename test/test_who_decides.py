@@ -1,5 +1,5 @@
-"""Who decides a task's questions (dmalis/shepherdr#551): tasks.decides, "person" (Herdr's default, the brief as before)
-or "assistant" (the worker asks every decision with `shepherdr-task ask` and keeps its question tool for what only the
+"""Approvals, once Who decides (dmalis/shepherdr#551, #603): tasks.decides, "assistant" (Auto, Shepherdr's default since
+2026-12-03: the worker asks every decision with `shepherdr-task ask` and keeps its question tool for what only the
 person may decide). Everywhere's, a repo's over it, a task's own --set over both; the brief's Settings block and closing
 line, shepherdr-task show's sources, the Assistant's settings note and the web app's Settings › Tasks row."""
 
@@ -36,13 +36,18 @@ class WhoDecides(unittest.TestCase):
         self.task.pop("brief_decides", None)  # a task whose brief is written now
         self.settings_mod = self.settings(d)
 
-    def test_the_person_decides_by_default_and_the_brief_is_as_before(self):
+    def test_auto_is_the_default_and_ask_me_keeps_the_brief_as_before(self):
         self.use({})
         block, closing = self.brief()
-        self.assertIn(f"- Who decides: {who_decides.LINE['person']} (Herdr's default)", block)
+        self.assertIn(f"- Approvals: {who_decides.LINE['assistant']} (Herdr's default)", block)
+        self.assertIn("Your Assistant decides", closing)
+        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", None))
+        self.use({"everywhere": {"tasks": {"decides": "person"}}})
+        block, closing = self.brief()
+        self.assertIn(f"- Approvals: {who_decides.LINE['person']} (your setting everywhere)", block)
         self.assertNotIn("Your Assistant decides", closing)
         self.assertIn("A decision only the person can make keeps your question tool.", closing)
-        self.assertEqual(who_decides.decides(self.store, self.task), ("person", None))
+        self.assertEqual(who_decides.decides(self.store, self.task), ("person", "all"))
         # #833 (Feedback 60): the ask line names its limits up front, and where a decision's context goes
         self.assertIn("the question one line of at most 300 characters, each choice at most 40", closing)
         self.assertIn("`--context \"<the numbers, each option's cost>\"` (at most 1500 characters)", closing)
@@ -50,7 +55,7 @@ class WhoDecides(unittest.TestCase):
     def test_the_assistant_deciding_says_ask_every_decision_and_what_stays_the_persons(self):
         self.use({"everywhere": {"tasks": {"decides": "assistant"}}})
         block, closing = self.brief()
-        self.assertIn(f"- Who decides: {who_decides.LINE['assistant']} (your setting everywhere)", block)
+        self.assertIn(f"- Approvals: {who_decides.LINE['assistant']} (Herdr's default)", block)
         self.assertIn("Your Assistant decides this task's questions", closing)
         self.assertRegex(closing, r"Ask every decision .* with `\S+ ask \S+ --folder \S+` and end your turn")
         for only in ("trust, permission, sign-in or model prompt", "a provider refusing an agent", "a release",
@@ -66,7 +71,7 @@ class WhoDecides(unittest.TestCase):
         """Review's follow-up: shepherdr-task config lists every key in DEFAULTS, with where it comes from."""
         self.use({})
         self.assertEqual(self.settings_mod.DEFAULTS["tasks"][who_decides.KEY], who_decides.DEFAULT)
-        self.assertEqual(self.settings_mod.settings_for(self.store)["tasks"]["decides"], "person")
+        self.assertEqual(self.settings_mod.settings_for(self.store)["tasks"]["decides"], "assistant")
         self.assertEqual(self.settings_mod.setting_sources(self.store)["tasks.decides"], "default")
         self.use({"everywhere": {"tasks": {"decides": "assistant"}}})
         self.assertEqual(self.settings_mod.settings_for(self.store)["tasks"]["decides"], "assistant")
@@ -78,18 +83,19 @@ class WhoDecides(unittest.TestCase):
     def test_a_repo_wins_over_everywhere_and_a_task_over_both(self):
         self.use({"everywhere": {"tasks": {"decides": "assistant"}}, "repos": {self.main: {"tasks": {"decides": "person"}}}})
         self.assertEqual(who_decides.decides(self.store, self.task)[0], "person")  # by: none, as upstream says a default
-        self.assertIn("- Who decides: the person", self.brief()[0])
+        self.assertIn("- Approvals: the person", self.brief()[0])
         self.use({"everywhere": {"tasks": {"decides": "person"}}, "repos": {self.main: {"tasks": {"decides": "assistant"}}}})
-        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", "repo"))
-        self.assertIn("(this repo's setting)", self.brief()[0].split("- Who decides:")[1].split("\n")[0])
+        # Auto is the default, so a layer that sets it shows as the default (by_layer names only a value that differs)
+        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", None))
+        self.assertIn("(Herdr's default)", self.brief()[0].split("- Approvals:")[1].split("\n")[0])
         self.settings_mod.set_task(self.task, "decides", "me")
         # what its brief said holds until its next brief (KeptFromItsBrief)
-        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", "repo"))
-        self.assertIn("(set for this task before Shepherdr asked the person)", self.brief()[0].split("- Who decides:")[1].split("\n")[0])
+        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", None))
+        self.assertIn("(set for this task before Shepherdr asked the person)", self.brief()[0].split("- Approvals:")[1].split("\n")[0])
         self.assertEqual(who_decides.decides(self.store, self.task), ("person", "task"))
         self.settings_mod.set_task(self.task, "decides", "")
         self.brief()
-        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", "repo"))
+        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", None))
         with self.assertRaises(Fail):
             self.settings_mod.set_task(self.task, "decides", "nobody")
 
@@ -107,7 +113,7 @@ class WhoDecides(unittest.TestCase):
     def test_github_news_after_ready_asks_the_assistant_and_the_ask_takes_it_back_to_work(self):
         """Review finding: a review comment on a Ready task's pull request told the worker to ask the person, and its
         typed ask was refused while Ready."""
-        self.use({})
+        self.use({"everywhere": {"tasks": {"decides": "person"}}})
         self.assertIn("Anything else: ask the person with your CLI's question tool", self.github_news())
         self.assertFalse(who_decides.ask_from_ready(self.store, self.task), "the person decides: as before")
         self.assertEqual(self.task["state"], "ready")
@@ -125,7 +131,7 @@ class WhoDecides(unittest.TestCase):
         """Review finding: the note a compacted worker gets repeats the hand-in rule (the question tool) and said nothing
         of the Assistant deciding. Its terminal carries the label from its start; the note then says it after the rule."""
         from shepherdr_task import reply_note
-        self.use({})
+        self.use({"everywhere": {"tasks": {"decides": "person"}}})
         self.assertEqual(who_decides.labels(self.store, self.task), [])
         self.use({"repos": {self.main: {"tasks": {"decides": "assistant"}}}})
         self.assertEqual(who_decides.labels(self.store, self.task), ["--label", "shepherdr.decides=assistant"])
@@ -140,7 +146,7 @@ class WhoDecides(unittest.TestCase):
 
     def test_a_value_the_window_doesnt_write_is_the_default(self):
         self.use({"everywhere": {"tasks": {"decides": "me"}}})
-        self.assertEqual(who_decides.decides(self.store, self.task), ("person", None))
+        self.assertEqual(who_decides.decides(self.store, self.task), ("assistant", None))
 
 
 class KeptFromItsBrief(unittest.TestCase):
@@ -165,8 +171,8 @@ class KeptFromItsBrief(unittest.TestCase):
         self.settings_file({"everywhere": {"tasks": {"decides": "person"}}})       # then the setting changes
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
-            self.assertEqual(t["brief_decides"], {"value": "assistant", "by": "all"})
-            self.assertEqual(who_decides.decides(s, t), ("assistant", "all"))
+            self.assertEqual(t["brief_decides"], {"value": "assistant"})
+            self.assertEqual(who_decides.decides(s, t), ("assistant", None))
             self.assertIn("ask your Assistant", who_decides.github_words(s, t))
             self.assertEqual(who_decides.labels(s, t), ["--label", "shepherdr.decides=assistant"])
         self.edit(state="ready", ready_at=1)
@@ -178,7 +184,7 @@ class KeptFromItsBrief(unittest.TestCase):
             self.assertEqual(t["ask"]["q"], "Rename the flag or keep it?")
             # a fresh brief (a task started now) gets today's: the person
             self.assertNotIn("Your Assistant decides", launch.closing_line(s, t))
-            self.assertEqual(who_decides.decides(s, t), ("person", None))
+            self.assertEqual(who_decides.decides(s, t), ("person", "all"))
 
     def test_its_own_set_after_the_brief_and_show_keep_to_the_brief(self):
         """Round 2's findings: `edit --set decides=person` after an Assistant-decides brief made a Ready ask fail, and
@@ -195,7 +201,7 @@ class KeptFromItsBrief(unittest.TestCase):
 
         def shown():
             v = self.run_cmd(commands.cmd_show, id=self.ref)
-            return next(x for x in v["settings"] if x["label"] == "Who decides")
+            return next(x for x in v["settings"] if x["label"] == "Approvals")
         row = shown()
         self.assertEqual((row["value"], row["by"]), ("person", "task"))
         self.edit(state="ready", ready_at=1)
@@ -233,7 +239,7 @@ class KeptFromItsBrief(unittest.TestCase):
 
     def test_a_typed_ask_the_person_decides_is_as_before(self):
         from shepherdr_task import launch
-        self.settings_file({})
+        self.settings_file({"everywhere": {"tasks": {"decides": "person"}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             launch.closing_line(s, s.find(self.ref))
         self.ask()
@@ -258,10 +264,10 @@ class KeptFromItsBrief(unittest.TestCase):
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             t = s.find(self.ref)
             self.assertIn("Your Assistant decides", launch.closing_line(s, t))   # its next brief or handoff
-            self.assertEqual(who_decides.decides(s, t), ("assistant", "all"))
+            self.assertEqual(who_decides.decides(s, t), ("assistant", None))
 
     def test_a_ready_task_the_person_decides_for_still_cant_ask(self):
-        self.settings_file({})
+        self.settings_file({"everywhere": {"tasks": {"decides": "person"}}})
         self.edit(state="ready", ready_at=1)
         with self.assertRaises(Fail) as e:
             self.ask()
@@ -273,17 +279,16 @@ class AssistantHearsIt(unittest.TestCase):
 
     def test_its_row(self):
         k, label, text, value, parts = who_decides.row({"tasks": {"decides": "assistant"}})
-        self.assertEqual((k, label, value, parts), ("decides", "Who decides", "assistant", [("tasks", "decides")]))
-        self.assertIn("answer it yourself", text)
-        # the person's addition: a choice they would notice still goes to them, one question, recommendation first;
-        # technical ones it settles, listed in the pull request
-        self.assertIn("A choice between ways the person would notice (what the product does, how it looks or feels, "
-                      "what it costs them) that the repo's docs and their earlier decisions don't settle still goes to "
-                      "them with `shepherdr-task alert`, as one question with your recommendation first", text)
-        self.assertIn("purely technical ones you settle, and the task lists them in its pull request as decided "
-                      "without the person", text)
-        self.assertIn("anything upstream stay the person's", text)
-        self.assertEqual(who_decides.row({"tasks": {}})[3], "person")
+        self.assertEqual((k, label, value, parts), ("decides", "Approvals", "assistant", [("tasks", "decides")]))
+        # the person's addition, kept short for the note's room (#603): it settles a task's decisions, listed in the
+        # pull request; a choice they would notice still goes to them, recommendation first. What only the person may
+        # decide never reaches it: the worker keeps its question tool for those (LINE)
+        self.assertIn("settle it from the person's instructions and evidence, and its pull request lists what you "
+                      "settled", text)
+        self.assertIn("one they would notice (what the product does, looks or costs) their docs don't settle, or one you "
+                      "can't, goes to them, your recommendation first", text)
+        self.assertIn("a new secret, what a repo's AGENTS.md reserves for the person", who_decides.LINE["assistant"])
+        self.assertEqual(who_decides.row({"tasks": {}})[3], "assistant")
 
     def test_a_running_assistant_isnt_told_the_new_row_at_its_default(self):
         row = {"key": "decides", "value": "person"}
@@ -328,7 +333,7 @@ class Seams(unittest.TestCase):
 
     def test_the_window_writes_what_herdr_task_reads(self):
         shared = self.read("web", "shared", "decides.ts")
-        self.assertEqual(re.findall(r"\['(\w+)', '[^']+'\]", shared), sorted(who_decides.LINE, reverse=True))
+        self.assertEqual(re.findall(r"\['(\w+)', '[^']+'\]", shared), sorted(who_decides.LINE))   # Auto first, as Settings shows it
         self.assertRegex(self.read("service", "next.ts"), r'"decides"(,\s*(\.\.\.)?\w+)*\]\.includes\(key\)')
         self.assertIn("<DecidesRow place={place} lv={lv} own={own} />", self.read("web", "src", "settings.tsx"))
 

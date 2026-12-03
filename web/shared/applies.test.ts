@@ -18,8 +18,8 @@ test('a project row: the most specific level, a default value set by hand keeps 
   const r = byId(repoApplies(layers({ tasks: { merge: null, review_rounds: 0, decides: 'person' } }, { tasks: { merge: 'checks', review_rounds: 2, ask_after: 5 } })))
   expect([r.merge.value, r.merge.from]).toEqual(['On its own when checks pass', 'everywhere'])
   expect([r.review.value, r.review.from]).toEqual(['Off', 'project'])
-  // the shipped defaults, set on purpose: still theirs
-  expect([r.decides.value, r.decides.from, r.ask_after.value, r.ask_after.from]).toEqual(['Me', 'project', '5 minutes', 'everywhere'])
+  // values set on purpose: still theirs (#603: Approvals' Ask me, once the default)
+  expect([r.decides.value, r.decides.from, r.ask_after.value, r.ask_after.from]).toEqual(['Ask me', 'project', '5 minutes', 'everywhere'])
   // nothing set anywhere
   expect([r.must_fix.value, r.must_fix.from, r.agent.value, r.agent.from, r.base.from]).toEqual(['Major and up', 'default', 'Claude Code', 'default', 'default'])
 })
@@ -101,8 +101,12 @@ test('Final check, a task started before #730 only: off outside its own worktree
 
 test('#730: Ban risk, a project’s and what a task kept; while the Assistant decides it, Ask me first for leaves it out', () => {
   const none = byId(repoApplies(layers({ tasks: { review_rounds: 1, ask_first_for: ['billing'] } })))
-  expect(none.ban_risk).toMatchObject({ label: 'Ban risk', value: 'Ask me', from: 'default', when: 'brief' })
-  expect(none.ask_first.value).toBe('billing, and ban risk')
+  // #603: My Assistant decides (Prototype's) is the default
+  expect(none.ban_risk).toMatchObject({ label: 'Ban risk', value: 'My Assistant decides', from: 'default', when: 'brief' })
+  expect(none.ask_first.value).toBe('billing')
+  const ask = byId(repoApplies(layers({ tasks: { review_rounds: 1, ban_risk: 'ask', ask_first_for: ['billing'] } })))
+  expect(ask.ban_risk).toMatchObject({ label: 'Ban risk', value: 'Ask me', from: 'project', when: 'brief' })
+  expect(ask.ask_first.value).toBe('billing, and ban risk')
   const set = repoApplies(layers({ tasks: { review_rounds: 1, ban_risk: 'decides', ask_first_for: ['billing'] } }))
   expect(byId(set).ban_risk).toMatchObject({ value: 'My Assistant decides', from: 'project' })
   expect(byId(set).ask_first.value).toBe('billing')
@@ -137,8 +141,8 @@ test('#801: Ban risk Off, a project’s and what a task kept: Ask me first for l
 test('#730: the landing switches, a project’s and what a task kept; a task started before has no Ask me first', () => {
   const none = byId(repoApplies(layers({ tasks: { review_rounds: 1 } })))
   expect(none.not_green).toMatchObject({ value: 'Shepherdr decides', from: 'default', when: 'brief' })
-  expect(none.ask_first).toMatchObject({ value: 'Only ban risk', from: 'default' })
-  const set = repoApplies(layers({ tasks: { review_rounds: 1, review_not_green: 'merge', ask_first_for: ['billing', 'Billing', ' public  API '] } }))
+  expect(none.ask_first).toMatchObject({ value: 'Nothing', from: 'default' })   // #603: Ban risk's default is My Assistant decides
+  const set = repoApplies(layers({ tasks: { review_rounds: 1, review_not_green: 'merge', ban_risk: 'ask', ask_first_for: ['billing', 'Billing', ' public  API '] } }))
   expect(byId(set).not_green).toMatchObject({ value: 'Merge anyway', from: 'project' })
   expect(byId(set).ask_first).toMatchObject({ value: 'billing, public API, and ban risk', from: 'project' })
   // a value it doesn't know is the default's
@@ -153,11 +157,11 @@ test('#730: the landing switches, a project’s and what a task kept; a task sta
 test('what history doesn’t say stays not recorded: Who decides, checkout, a base a setting gave', () => {
   const project = repoApplies(layers({ tasks: { review_rounds: 1, decides: 'assistant', base: 'dev' } }))
   const old = byId(taskApplies(project, { repo: '/r', launched: { agent: 'claude' }, mode: 'worktree', base: 'dev', baseSet: true, baseBy: 'space' }, t0))
-  expect(old.decides).toMatchObject({ value: 'Me', from: 'unknown', kept: true })
+  expect(old.decides).toMatchObject({ value: 'Ask me', from: 'unknown', kept: true })   // its brief said you, whatever the default is now
   expect(old.checkout).toMatchObject({ value: 'Its own worktree', from: 'unknown', kept: true })
   expect(old.base).toMatchObject({ value: 'dev', from: 'unknown', kept: true, when: 'added' })
   const kept = byId(taskApplies(project, { repo: '/r', decidesKept: { value: 'assistant', by: 'repo' } }, t0))
-  expect(kept.decides).toMatchObject({ value: 'Shepherdr', from: 'project', kept: true })
+  expect(kept.decides).toMatchObject({ value: 'Auto', from: 'project', kept: true })
   // a base no one set: the folder's branch when its worktree was made
   const unpinned = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', base: 'main' }, t0))
   expect(unpinned.base).toMatchObject({ value: 'main, the folder’s branch then', from: 'default', kept: true, when: 'worktree' })
@@ -249,13 +253,14 @@ test('final check: the source a saved line names, its own speed, and timings the
   const reset = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers({ tasks: { merge: null } }, { tasks: { merge: 'checks' } })))
   expect([reset.from, reset.usual]).toEqual(['project', 'On its own when checks pass, from Everywhere'])
   // a Reset to Herdr's own default: the same value, its source beside it; a kept on-its-own merge with today's default
+  // #603: Shepherdr's Merge default is On its own when checks pass
   const toDefault = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers()))
-  expect([toDefault.value, toDefault.usual]).toEqual(['Ask the developer first', 'Your Assistant decides, from Default'])
+  expect([toDefault.value, toDefault.usual]).toEqual(['Ask the developer first', 'On its own when checks pass, from Default'])
   const checks = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
-  expect([checks.value, checks.usual]).toEqual(['On its own when checks pass', 'Your Assistant decides, from Default'])
+  expect([checks.value, checks.usual]).toEqual(['On its own when checks pass', 'On its own when checks pass, from Default'])   // #603: the same value as today's default, its source beside it
   // handed in under When all checks pass (Proof held it), then the project Reset: today's default beside it
   const heldThenReset = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, ready)).merge
-  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own when checks pass', 'Your Assistant decides, from Default'])
+  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own when checks pass', 'On its own when checks pass, from Default'])   // #603
   // a Fast launch whose own speed went back to Standard after it: its restart starts Standard (argv_speed)
   const fastLaunch = { repo: '/r', launched: argvPick(['claude', '--model', 'opus', '--settings', '{"fastMode": true}'])!, launchedAt: 1, pickAt: 2 }
   expect(fastLaunch.launched.fast).toBe(true)
@@ -283,7 +288,7 @@ test('final check: the source a saved line names, its own speed, and timings the
 
 test('#602 seam: the final check’s rules are shepherdr-task’s own', () => {
   const w = read('mods/tasks/bin/shepherdr_task/waits.py')
-  expect(w).toContain('MERGE_WHERE = {"repo": "in this repo", "space": "in this space", "machine": "on this machine",\n               "Everywhere": "in every space", "default": "by default"}')
+  expect(w).toContain('MERGE_WHERE = {"repo": "in this repo", "space": "in this space", "machine": "on this machine",\n               "Everywhere": "in every space", "default": "by default",\n')
   expect(read('mods/tasks/bin/shepherdr_task/settings.py')).toContain('SPEEDS = {"regular": False, "fast": True, "ultrafast": "ultrafast"}')
   // an edit sets checkout before it starts; a base set at add or edit keeps the same fields; a setting's only at add
   const gate = read('mods/tasks/bin/shepherdr_task/start_gate.py')

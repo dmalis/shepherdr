@@ -55,7 +55,7 @@ test("#640: the editor and What applies here resolve a repo through the same lay
   // only its task sections: an older layer's Assistant pick isn't the repo's
   expect(r.agents.Chats.agent).toBe("claude");
   // Everywhere's still shows Everywhere's own
-  expect(config().all.merge).toBe("decides")   // dmalis/shepherdr#882: Shepherdr's default;
+  expect(config().all.merge).toBe("checks")   // #603: Prototype's, Shepherdr's default;
   // the editor's small print names the older layer for what it sets (Own reads `older`)
   expect(r.older).toEqual(["merge"]);
   // a pushed file names its machine with "here"
@@ -91,7 +91,8 @@ test("#640: a repo that inherits Project vision Off from the older machine layer
   const row = readFileSync(join(import.meta.dir, "../web/src/vision-row.tsx"), "utf8");
   expect(row).toContain("value: !on ? false : own(VISION_KEY) && !repo.older?.includes(VISION_KEY) ? null : path");
   const own = readFileSync(join(import.meta.dir, "../web/src/settings-source.tsx"), "utf8");
-  expect(own).toContain("?.older?.includes(k === 'review_rounds' || k === 'reviewers' ? 'review' : k)");
+  expect(own).toContain("const id = k === 'review_rounds' || k === 'reviewers' ? 'review' : k");
+  expect(own).toContain("?.older?.includes(id)");
   expect(own).toContain("'From this machine’s older setting'");
 });
 

@@ -323,7 +323,7 @@ class SwitchOffer(unittest.TestCase):
         self.assertIn("Never change a switch yourself", text)
         self.assertIn("recommend, for each switch you would change, the value and one plain reason", text)
         for group in ("- Starting: Task agent", "- Working: ", "- Review: Review", "- Landing: Merge", "- Telling you: Daily note: on",
-                      "When main breaks: hold merges", "Changes to the vision file: wait for the person's Accept"):
+                      "When main breaks: hold merges", "Changes to the vision file: like any other change"):   # #603: its default
             self.assertIn(group, text)
         self.assertNotIn("Final check", text)
         self.offer()   # the next tick, and after a restart: never again

@@ -7,14 +7,16 @@ answers, and to keep its question tool for what only the person may decide (AGEN
 prompts, a provider's refusal, releases, anything upstream). The Assistant hears it in its settings note
 (assistant_settings.rows), so upstream's templates stay as they are."""
 
-KEY, LABEL = "decides", "Who decides"
-DEFAULT = "person"
+KEY, LABEL = "decides", "Approvals"
+# dmalis/shepherdr#603 (the developer, 2026-12-03): Approvals, Auto by default: the Assistant settles what it can
+DEFAULT = "assistant"
+OLD = "person"   # what a task started before this setting was told (its brief said the person's question tool)
 ASSISTANT = "assistant"   # the value that leaves a task's questions to its Assistant (landing.ask_again reads it)
 VALUES = {"person": "person", "me": "person", "the person": "person", "assistant": "assistant",
           "the assistant": "assistant", "shepherdr": "assistant"}
 # What only the person may decide, whoever decides the rest
-ONLY_THE_PERSON = ("an agent's trust, permission, sign-in or model prompt, a provider refusing an agent, a release, or "
-                   "anything upstream")
+ONLY_THE_PERSON = ("an agent's trust, permission, sign-in or model prompt, a provider refusing an agent, a new secret, "
+                   "what a repo's AGENTS.md reserves for the person, a release, or anything upstream")   # #603: never automatic
 LINE = {"person": "the person: ask them a decision with your question tool; `shepherdr-task ask` is for your Assistant's "
                   "guidance",
         "assistant": "your Assistant: ask it every decision with `shepherdr-task ask` (it answers, and brings the person only "
@@ -22,13 +24,12 @@ LINE = {"person": "the person: ask them a decision with your question tool; `she
 # The Assistant's settings note: what it does with such asks
 ROW = {"person": "the person (a task asks them its decisions with its question tool, and you for guidance with "
                  "`shepherdr-task ask`)",
-       "assistant": "you (a task asks you every decision with `shepherdr-task ask`, as a waiting line with ask=\"typed\": "
-                    "answer it yourself from the person's instructions and the evidence. A choice between ways the "
-                    "person would notice (what the product does, how it looks or feels, what it costs them) that the "
-                    "repo's docs and their earlier decisions don't settle still goes to them with `shepherdr-task alert`, as "
-                    "one question with your recommendation first, as does anything else you can't settle; purely "
-                    "technical ones you settle, and the task lists them in its pull request as decided without the "
-                    "person; " + ONLY_THE_PERSON.replace(", or ", " and ") + " stay the person's)"}
+       # short (the session note's room, assistant_settings.note_room): the worker keeps its question tool for
+       # ONLY_THE_PERSON itself (LINE), so those never reach the Assistant
+       # Answering a task's wait and Asking the person say how
+       "assistant": "you (a task asks you every decision: settle it from the person's instructions and evidence, and "
+                    "its pull request lists what you settled; one they would notice (what the product does, looks or "
+                    "costs) their docs don't settle, or one you can't, goes to them, your recommendation first)"}
 
 
 def value_of(v, loose=False):
@@ -47,7 +48,7 @@ def decides(s, t, space=None, fresh=False):
     if not fresh and isinstance(kept, dict) and value_of(kept.get("value")):
         return value_of(kept["value"]), kept.get("by")
     if not fresh and t.get("agents"):
-        return DEFAULT, None  # started before this setting: its brief said the person's question tool, as before
+        return OLD, None  # started before this setting: its brief said the person's question tool, as before
     own = value_of((t.get("set") or {}).get(KEY))
     if own:
         return own, "task"
@@ -152,7 +153,7 @@ def repo_words(t):
 
 def not_new(changed, had):
     """settings_pass, the rows that changed: an Assistant told its settings before this row existed isn't sent it while
-    it says the default (as before); its label notes it. [] when nothing else changed."""
+    it says what it was doing before (the person: OLD); its label notes it. [] when nothing else changed."""
     if changed is None or had is None or KEY in had:
         return changed
-    return [r for r in changed if not (r.get("key") == KEY and r.get("value") == DEFAULT)]
+    return [r for r in changed if not (r.get("key") == KEY and r.get("value") == OLD)]

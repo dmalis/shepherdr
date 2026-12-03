@@ -653,9 +653,10 @@ class SettingRequest(unittest.TestCase):
         self.rounds(None, where={})   # nothing set: Shepherdr's default (no review)
         for given, key, value in (("tasks.must_fix=blocker", "tasks.must_fix", "blocker"),
                                   ("Must fix=Everything", "tasks.must_fix", "minor"),
-                                  ("merge=On its own when checks pass", "tasks.merge", "checks"),
-                                  ("proof=off", "tasks.proof", False),
-                                  ("decides=assistant", "tasks.decides", "assistant")):
+                                  # #603: each a change from Shepherdr's defaults (checks, Proof off, Approvals Auto)
+                                  ("merge=Your Assistant decides", "tasks.merge", "decides"),
+                                  ("proof=on", "tasks.proof", True),
+                                  ("decides=person", "tasks.decides", "person")):
             out = self.asked(f"Change {key}?", setting=given)
             self.assertEqual((out["setting"]["key"], out["setting"]["value"]), (key, value), given)
 

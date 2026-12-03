@@ -30,7 +30,9 @@ export const askFirstHint = (ban: BanRisk) =>
 export const BAN_KEY = 'ban_risk'
 export const BAN_LABEL = 'Ban risk'
 export type BanRisk = 'ask' | 'decides' | 'off'
-export const BAN_DEFAULT: BanRisk = 'ask'
+export const BAN_DEFAULT: BanRisk = 'decides'   // #603: Prototype's
+/** what a brief kept before the Ban risk switch existed ran under (landing.BAN_OLD) */
+export const BAN_OLD: BanRisk = 'ask'
 /** the row's choices, in its order: value, then the words on the control */
 export const BAN: [BanRisk, string][] = [['ask', 'Ask me'], ['decides', 'My Assistant decides'], ['off', 'Off']]
 export const BAN_HINT: Record<BanRisk, string> = {

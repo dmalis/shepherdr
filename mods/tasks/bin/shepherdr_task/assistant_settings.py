@@ -30,10 +30,10 @@ HEAD = ("Your settings: (Shepherdr settings, the truth for every task you add. A
 # says the request in full
 MERGE_SHORT = {"decides": "your Assistant decides at ready (answer its request with --land)",
                "ask": "ask the person first (they Accept it on its card, which merges it)",
-               "checks": "on its own when checks pass (Shepherdr merges a ready task once all its checks pass)",
+               "checks": "on its own when checks pass",   # short: the default since #603, said in every note
                "auto": "right away, an older setting kept (Shepherdr merges a ready task at once, waiting only on checks its base branch requires)"}
 BY = {"space": "set for this space", "repo": "this repo's setting", "machine": "this machine's setting",
-      "everywhere": "your setting everywhere"}
+      "everywhere": "your setting everywhere", "prototype": "from the Prototype preset", "live_product": "from the Live product preset"}
 # A notice can reach an Assistant mid-turn (between its tool calls): it carries on, as with the reactions notice
 # (dmalis/shepherdr#7: "reply only <hc no-reply/>" ended its work there).
 NOTICE_END = reactions.CARRY_ON
@@ -124,6 +124,26 @@ def repo_lines(d):
     return out
 
 
+ADVICE = (("understand_first", "Understand first"), ("review_final_check", "Final check"), ("autopilot", "Autopilot"),
+          ("deploy", "Deploy"))   # layer 17a: declared with enforced false, so told as advice, never as switches
+MOVE_UP = "suggest Live product once, saying why (real users, payments); never apply one or move down"
+
+
+def preset_row(cfg):
+    """The settings note's Preset line (layer 17a): the preset that applies, the advice it carries that Shepherdr doesn't
+    enforce yet, and when the Assistant may suggest moving up."""
+    from .effective_settings import DEFAULT_PRESET, PRESETS, words
+    t = cfg.get("tasks") or {}
+    v = t.get("preset") if t.get("preset") in PRESETS else DEFAULT_PRESET
+    advice = ", ".join(f"{label} {words('tasks.' + k, t.get(k)) or ('on' if t.get(k) else 'off')}".replace(" True", " on")
+                       for k, label in ADVICE if k in t)
+    # short: every character here is one less for the project's vision in the session note (note_room)
+    text = (f"{PRESETS[v]['label']} ("
+            + (f"advice, not enforced, and a repo's own rule (its AGENTS.md's, deploy too) wins: {advice}. " if advice else "")
+            + (f"{MOVE_UP})" if v != "live_product" else "never move a project down)"))
+    return ("preset", "Preset", text, v, [("tasks", "preset")])
+
+
 def resolve(ls):
     """The values that apply, from DEFAULTS and the layers (most specific wins)."""
     out = {k: dict(v) for k, v in DEFAULTS.items()}
@@ -155,8 +175,8 @@ NOT_GREEN_SHORT = {"decides": "Shepherdr decides (a task whose rounds are used w
                    "ask": "ask the person (such a task waits for them at ready)",
                    "merge": "merge anyway (such a task merges as Merge says)"}
 BAN_SHORT = {"ask": "ask the person (a reviewer's ban-risk flag waits for their Accept)",
-             "decides": "you decide (a reviewer's ban-risk flag asks you at ready: read its line first; hold when the "
-                        "change makes Shepherdr touch an agent's sign-in, tokens, config files, screens or plan usage)",
+             "decides": "you decide (a ban-risk flag asks you at ready: read its line; hold if the change touches an "
+                        "agent's sign-in, tokens, config, screens or plan usage)",
              # dmalis/shepherdr#801
              "off": "off (no ban-risk check: briefs ask none, reviewers aren't asked, nothing waits for it)"}
 
@@ -171,14 +191,15 @@ def landing_rows(cfg):
     items = landing.items_of(t.get(landing.ASK_FIRST_KEY))
     ban = landing.ban_of(t.get(landing.BAN_KEY)) or landing.BAN_DEFAULT
     first = (("; ".join(items) + "; and always ban risk") if items else "only ban risk") if ban == "ask" else \
-        ("; ".join(items) if items else "none")
+        ("; ".join(items) if items else "none") + ("; ban risk: yours at ready" if ban == "decides" else "")
     note = t.get(daily_note.KEY) is not False
     return [
         ("not_green", landing.NOT_GREEN_LABEL, NOT_GREEN_SHORT[ng], ng, [("tasks", landing.NOT_GREEN_KEY)]),
         ("ask_first", landing.ASK_FIRST_LABEL, f"{first} (a change a reviewer says touches one waits for the person's "
          "Accept)", ",".join(items) or "none", [("tasks", landing.ASK_FIRST_KEY)]),
-        # Ban risk: said only when it isn't Ask me (that is said in Ask me first for), so the note stays short
-        *([("ban_risk", landing.BAN_LABEL, BAN_SHORT[ban], ban, [("tasks", landing.BAN_KEY)])] if ban != "ask" else []),
+        # Ban risk: said in Ask me first for at Ask me or My Assistant decides (#603's default), its own row only at
+        # Off, so the note stays short
+        *([("ban_risk", landing.BAN_LABEL, BAN_SHORT[ban], ban, [("tasks", landing.BAN_KEY)])] if ban == "off" else []),
         ("daily_note", "Daily note", "on (each morning, one note of what landed here the day before: pass on what "
          "matters)" if note else "off (no note of what landed)", "on" if note else "off", [("tasks", daily_note.KEY)]),
         ("switch_offer", "Repo switches", OFFER_ROW, "offer", []),
@@ -192,7 +213,8 @@ def rows(space, d=None, folder=None):
     settings file (read when None); folder: the repo the space sits on (space_folder when None)."""
     d = read_settings() if d is None else d
     folder = space_folder(space, d) if folder is None else folder
-    ls = layers(d, space, folder)
+    from .effective_settings import with_presets
+    ls = with_presets(d, layers(d, space, folder))   # layer 17a: the presets that apply, each below its scope's own
 
     def lines(cfg):
         t = cfg["tasks"]
@@ -217,8 +239,9 @@ def rows(space, d=None, folder=None):
              [("tasks", "review_rounds"), ("tasks", "must_fix"), ("reviewer", None)]),
             ("merge", "Merge", MERGE_SHORT[merge], merge, [("tasks", "merge")]),
             who_decides.row(cfg),  # dmalis/shepherdr#551: the person or the Assistant answers a task's questions
+            preset_row(cfg),  # layer 17a: the preset, and the advice it gives that nothing enforces yet
             overrides.row(cfg),  # dmalis/shepherdr#617: the rounds it may add itself, and that overrides are the person's
-            ("proof", "Proof", "on" if t.get("proof") is not False else "off (tasks show no proof artifact)",
+            ("proof", "Proof", "on" if t.get("proof") is not False else "off",
              "off" if t.get("proof") is False else "on", [("tasks", "proof")]),
             build_to_last.row(cfg),  # dmalis/shepherdr#794: how to split an ask, and the code-shape follow-ups kept
             ("agent", "Task agent", pick_words(cfg.get("worker"), "claude, its own default model and effort"),
@@ -252,7 +275,7 @@ def rows(space, d=None, folder=None):
                        for sec, f in parts)
         setters = [name for name, layer in ls if sets(layer)]
         scope = setters[-1] if setters else "everywhere"
-        by = setters[-1] if setters and text != default[key] else None
+        by = setters[-1] if setters and text != default.get(key) else None
         out.append({"key": key, "label": label, "text": text, "value": value, "by": by, "scope": scope})
     # SHEP-335: the repos that set their own task settings, so a task added in one is known to get them
     own = repo_lines(d)

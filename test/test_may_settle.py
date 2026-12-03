@@ -53,7 +53,9 @@ class TheRule(unittest.TestCase):
         r = needs_rule.rule
         self.assertEqual(r({"source": "prompt"}), {"row": 1, "level": 2, "owner": "person"})
         self.assertEqual(r({"source": "wait", "up": "asked"}), {"row": 2, "level": 2, "owner": "person"})
-        self.assertEqual(r({"source": "wait", "decision": True}), {"row": 3, "level": 2, "owner": "person"})
+        self.assertEqual(r({"source": "wait", "decision": True, "decides": "person"}), {"row": 3, "level": 2, "owner": "person"})
+        # Approvals is Auto by default (#603): a decision with no Approvals set is its Assistant's
+        self.assertEqual(r({"source": "wait", "decision": True}), {"row": 4, "level": 1, "owner": "assistant"})
         self.assertEqual(r({"source": "wait", "decision": True, "decides": "assistant"}), {"row": 4, "level": 1, "owner": "assistant"})
         self.assertEqual(r({"source": "hold", "hold": "base-moved"}), {"row": 4, "level": 1, "owner": "assistant"})
         self.assertIsNone(r({"source": "hold", "hold": "ban-risk", "banRisk": "off"}))

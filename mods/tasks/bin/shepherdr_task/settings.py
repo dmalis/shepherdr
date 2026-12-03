@@ -44,15 +44,15 @@ def template_name(role):
 def template_file(role):
     """A role's template file in herdr-core's folder, by its channel's name."""
     return os.path.join(TEMPLATES, template_name(role) + ".md")
-DEFAULTS = {"tasks": {"merge": "decides",  # dmalis/shepherdr#882: Your Assistant decides at ready (MERGE_DEFAULT)
+DEFAULTS = {"tasks": {"merge": "checks",  # #603 (2026-12-03): Prototype's, on its own when checks pass (MERGE_DEFAULT)
                       "review_rounds": 0, "must_fix": "major", "worktrees": True,
-                      "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": "", "branch": "",
+                      "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": False, "base": "", "branch": "",
                       "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [],
-                      "decides": "person",  # dmalis/shepherdr#551: who_decides.DEFAULT
+                      "decides": "assistant",  # Approvals (dmalis/shepherdr#551, #603): Auto, who_decides.DEFAULT
                       "vision": "VISION.md",  # dmalis/shepherdr#581: the Project vision plugin's file (vision.DEFAULT)
-                      "vision_changes": "accept",  # dmalis/shepherdr#616: a change to it waits for Accept (vision_hold.py)
+                      "vision_changes": "merge",  # dmalis/shepherdr#616, #603: Prototype's, as Merge says (vision_hold.py)
                       # dmalis/shepherdr#730: what lands when review isn't fully green, and what the person sees first
-                      "review_not_green": "decides", "ask_first_for": [], "ban_risk": "ask",  # (landing.py)
+                      "review_not_green": "decides", "ask_first_for": [], "ban_risk": "decides",  # (landing.py; #603: Prototype's)
                       "main_breaks": "hold",  # dmalis/shepherdr#730: merges wait while main is red (main_breaks.py)
                       "daily_note": True,  # dmalis/shepherdr#730: one note a day of what landed (daily_note.py)
                       "build_to_last": True},  # dmalis/shepherdr#794: advice to build for the next change (build_to_last.py)
@@ -72,6 +72,19 @@ LOCAL_MACHINE = "local"
 def read_settings():
     """The settings file as it is ({} when there is none or it can't be read)."""
     return json_dict(SETTINGS)
+
+
+def settings_unreadable():
+    """Whether the settings file is there but can't be read as settings (review round 1 of layer 17a): read_settings
+    gives {} for it, and Shepherdr's defaults (Prototype's) would then let a task merge on its own, so Merge waits for
+    the developer instead (merge_setting) until it can be read again."""
+    try:
+        with open(SETTINGS) as f:
+            return not isinstance(json.load(f), dict)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
 
 
 def pass_due(settings, state, every_ms=60000):
@@ -159,6 +172,7 @@ def settings_for(s, space=None, d=None):
     specific wins. The window no longer writes agent or task values for a machine (only its
     machine-only rows, read by machine_limits/machine_option); ones set before still apply here. Written by the settings window (~/.config/shepherdr/settings.json); shepherdr-task only
     reads them. d: the file as one read captured it (effective_settings.read), else read now."""
+    d = read_settings() if d is None else d
     everywhere, machine, pick = settings_layers(s, space, d)
     out = {k: dict(v) for k, v in DEFAULTS.items()}
 
@@ -168,9 +182,10 @@ def settings_for(s, space=None, d=None):
                 out[k].update({kk: vv for kk, vv in v.items() if vv is not None})
             elif k in out and v is not None:
                 out[k] = v
-    merge(everywhere)
-    merge(machine)
-    merge(pick)
+    # layer 17a: the presets that apply sit just below Everywhere's own and the repo's own (effective_settings.with_presets)
+    from .effective_settings import with_presets
+    for _src, layer in with_presets(d, [("everywhere", everywhere), ("legacy", machine), ("project", pick)]):
+        merge(layer)
     return out
 
 
@@ -178,15 +193,21 @@ def setting_sources(s, space=None, d=None):
     """Where each of a folder's task settings comes from (shepherdr-task config, SHEP-335): {"tasks.merge": "repo", ...},
     one of "repo" (its own, or "space" for a space's own), "machine" (set before machine scope went), "Everywhere" or
     "default"."""
+    d = read_settings() if d is None else d
     everywhere, machine, mine = settings_layers(s, space, d)
+    from .effective_settings import PRESETS, with_presets
     out = {}
+    # layer 17a: a preset's value says so ("Prototype preset")
+    ls = with_presets(d, [("everywhere", everywhere), ("machine", machine), ("project", mine)])
+    named = {p: f"{v['label']} preset" for p, v in PRESETS.items()} | {"everywhere": "Everywhere", "machine": "machine"}
     for section, vals in DEFAULTS.items():
         keys = list(vals) if vals else [None]
+        mine_word = "repo" if section in REPO_SECTIONS else "space"
         for key in keys:
             name = f"{section}.{key}" if key else section
             src = "default"
-            for word, layer in (("Everywhere", everywhere), ("machine", machine),
-                                ("repo" if section in REPO_SECTIONS else "space", mine)):
+            for word, layer in ls:
+                word = named.get(word, mine_word)
                 part = layer.get(section) if isinstance(layer, dict) else None
                 if (key and isinstance(part, dict) and part.get(key) is not None) or (not key and part):
                     src = word
@@ -534,18 +555,20 @@ def argv_speed(agent, argv):
 # dmalis/shepherdr#617: its Review, Review rounds, Merge and Who decides lines are the person's settings, which no
 # brief's words change; #730: When review isn't fully green and Ask me first for too (Final check: older tasks only)
 SETTINGS_HEAD = ("Settings: (from shepherdr-task show; its Review, Review rounds, Final check, When review isn't fully "
-                 "green, Ask me first for, Merge and Who decides lines win over the brief above; on the rest, where the "
+                 "green, Ask me first for, Merge and Approvals lines win over the brief above; on the rest, where the "
                  "brief says otherwise, it wins)")
 SET_BY = {"task": "set by the assistant for this task", "repo": "this repo's setting", "space": "its space's setting",
-          "folder": "this repo's setting", "machine": "this machine's setting", "all": "your setting everywhere"}
+          "folder": "this repo's setting", "machine": "this machine's setting", "all": "your setting everywhere",
+          "prototype": "the Prototype preset", "live_product": "the Live product preset"}   # layer 17a
 # Where a value comes from, in one word (shepherdr-task show and config, SHEP-335): by -> word; None is Herdr's default.
 FROM_WORDS = {"task": "task", "repo": "repo", "folder": "repo", "space": "space", "machine": "machine", "all": "Everywhere",
+              "prototype": "Prototype preset", "live_product": "Live product preset",
               None: "default"}
 # dmalis/shepherdr#882: the names say who acts. decides (Your Assistant decides at ready, the default): every ready task
 # is one landing decision of its Assistant once its checks finish (landing.checks_done, the same typed wait as When
 # review isn't fully green: decides);
 # ask (Ask the developer first, once Ask me first): it waits for their Accept. Old words still parse (MERGE_VALUES).
-MERGE_DEFAULT = "decides"
+MERGE_DEFAULT = "checks"   # #603: Shepherdr's defaults are Prototype's
 MERGE_WORDS = {"decides": "your Assistant decides at ready: once you say ready and its checks finish, your Assistant "
                           "gets one decision with their result (merge, merge and file a follow-up, one targeted fix, or "
                           "put it on hold) and it merges on that answer; what is the developer's still waits for them",
@@ -757,9 +780,15 @@ def by_layer(s, space, section, key, value, default):
     if value == default:
         return None
     everywhere, machine, mine = settings_layers(s, space)
-    for by, layer in (("repo" if section in REPO_SECTIONS else "space", mine), ("machine", machine), ("all", everywhere)):
-        if key in ((layer.get(section) or {}) if key else {}) or (not key and layer.get(section)):
-            return by
+    # layer 17a: the layer that wins, read from the same layering settings_for resolves (a repo's preset beats
+    # Everywhere's own value; an approval gate's preset lies below every explicit value): "prototype" or
+    # "live_product" for a preset's
+    from .effective_settings import with_presets
+    by = {"everywhere": "all", "legacy": "machine", "project": "repo" if section in REPO_SECTIONS else "space"}
+    for src, layer in reversed(with_presets(read_settings(), [("everywhere", everywhere), ("legacy", machine), ("project", mine)])):
+        part = layer.get(section) if isinstance(layer, dict) else None
+        if (key and isinstance(part, dict) and part.get(key) is not None) or (not key and part):
+            return by.get(src, src)
     return None
 
 
@@ -1311,7 +1340,10 @@ def merge_value(s, t):
 
 def merge_setting(s, t):
     """Task t's Merge value as set (its own --set merge, else Settings'), before merge_of reads it for t."""
-    p = (t.get("set") or {}).get("merge") or settings_for(s, t.get("space"))["tasks"].get("merge")
+    own = (t.get("set") or {}).get("merge")
+    if not own and settings_unreadable():
+        return "ask"   # the developer's own Merge can't be read: never a merge on Shepherdr's default
+    p = own or settings_for(s, t.get("space"))["tasks"].get("merge")
     return p if p in MERGE_WORDS else MERGE_DEFAULT
 
 
