@@ -94,7 +94,11 @@ Still behind `guard-intent`, off. Built on layer 7's durable Needs rows (`need_r
 - **A prompt in a runner's or end-to-end run** already stops it under Needs you (test/e2e, R's first part; its
   judge `setups.stops_on_a_prompt`). 11b adds the held command: an open `prompt` row raised from one of the run's own
   terminals is a prompt like any other, and stops the run.
-- **The numbers:** the prompt flow (`test/timing.py flows prompt`) run again on this branch, against layer 1's.
+- **The numbers:** the prompt flow (`test/timing.py flows prompt --runs 10`) on this branch, against layer 1's
+  baseline (communication.md, "The baseline (row 1)"), p50 / p95 in ms: seen 162 / 172 (was 162 / 170), on the socket
+  155 / 157 (was 156 / 157), agent turns 0.4 a run (was 1.0); load 3.5 to 4.8 on 32 cores. Nothing regressed past
+  the 20% gate. The developer sees a prompt about 0.16 s after it shows. The guard's own hold adds no flow of its
+  own here: it is a row like an agent's alert, read by the same path.
 
 ## Decided
 
