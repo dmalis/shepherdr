@@ -3,7 +3,7 @@
 // web app's Settings say the same. shepherdr-task reads the file (shepherdr_task/settings.py: settings_for); its defaults are
 // DEFAULTS there and here.
 // Shared core: the source is core/settings.js; bin/sync-shared copies it into the mods in lib/COPIES.
-import { NAMES, levelName, current, rowFor, menuFor, permAcross, speedName, speedFor } from "./agents.js";
+import { NAMES, levelName, current, rowFor, menuFor, speedName } from "./agents.js";
 import { SERVE } from "./host.js";
 
 // ---- the frame -------------------------------------------------------------------------------------------------
@@ -42,16 +42,6 @@ export const ROLES = [
   { id: "reviewer", title: "Reviewer", about: "Checks each task's work before it's ready.", file: "reviewer.md",
     told: "What every reviewer is told first" },
 ];
-// The instructions editor (mods/coordinator's instructions view, over Settings): its note under the text, by role,
-// and what it says once a change is in the file.
-export const INSTRUCTIONS = {
-  title: "Instructions", done: "Done", saved: "Saved.", notSaved: (why) => `Not saved: ${why}`,
-  notes: {
-    coordinator: "Every Assistant uses this. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply when an Assistant restarts.",
-    worker: "Every worker gets this first. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply to the next task that starts.",
-    reviewer: "Every reviewer gets this first. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply to the next review.",
-  },
-};
 export const LOADING_AGENTS = "Loading agents…";
 // An unset Reviewer's button: what runs, the other CLI.
 export const otherCliWords = (cli) => `Other CLI (${NAMES[cli] ?? cli})`;
@@ -152,20 +142,6 @@ export function roleSel(role, own, choices, worker) {
 // offer there, else the defaults (the first installed CLI's own).
 export function freshSel(st, choices) {
   return st?.agent && choices?.menus?.[st.agent] ? { perm: choices.permDefault?.[st.agent] ?? null, effort: null, fast: false, ...st } : { ...(choices?.defaults ?? {}) };
-}
-// A model picked in the menu: the effort and speed stay where it has them; another agent brings its own permission
-// modes, the nearest to the one chosen (agents.js permAcross).
-export function chooseModel(menus, permDefault, sel, agent, id) {
-  const m = menus?.[agent]?.models?.find((x) => x.id === id);
-  if (!m) return sel;
-  const next = { ...sel, agent, model: id };
-  if (next.effort && !m.efforts.includes(next.effort)) next.effort = null;
-  next.fast = speedFor(m, next.fast);
-  if (agent !== sel.agent) {
-    next.perm = permAcross(sel.perm, agent, permDefault);
-    next.fast = false;
-  }
-  return next;
 }
 
 // ---- Tasks -----------------------------------------------------------------------------------------------------

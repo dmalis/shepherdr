@@ -175,7 +175,6 @@ test("#1464: Codex's Approve for me starts with --approve-for-me, reads back, re
   const again = argvFor({ agent: "codex", perm: "approve" }, { agent: "codex", argv, session: "s1" });
   expect(again.argv.filter((a) => a === "--approve-for-me")).toHaveLength(1);
   expect(extraFlags("codex", argv)).toEqual([]);
-  expect(AGall.permAcross("approve", "claude")).toBe("auto");
 });
 
 // SHEP-298: what an Assistant really runs, never Settings: its CLI's arguments, its log, its resume label once it ended
