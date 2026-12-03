@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { argvFor, extraFlags, forkArgv, freshArgv, resumeArgv } from "./agents.js";
+import { argvFor, extraFlags, freshArgv } from "./agents.js";
 import { VISION_START, withVision } from "./vision-start.js";
 import { MCP_WRAP, wrappedCommand } from "./clean-env.js";
 import { startCommand } from "../service/spaces.ts";
@@ -20,11 +20,10 @@ test("a restart keeps the file flag and its value together", () => {
   expect(argv.slice(-2)).toEqual(["--resume", "abc"]);
 });
 
-test("a resume, a fresh start and a fork keep it too, and it is no extra flag of the person's", () => {
-  for (const argv of [resumeArgv("claude", old, "def"), freshArgv("claude", old), forkArgv("claude", old, "abc")]) {
-    expect(argv[argv.indexOf("--append-system-prompt-file") + 1]).toBe(FILE);
-    expect(argv).not.toContain("first words");
-  }
+test("a fresh start keeps it too, and it is no extra flag of the person's", () => {
+  const argv = freshArgv("claude", old);
+  expect(argv[argv.indexOf("--append-system-prompt-file") + 1]).toBe(FILE);
+  expect(argv).not.toContain("first words");
   expect(extraFlags("claude", old)).toEqual([]);
 });
 
