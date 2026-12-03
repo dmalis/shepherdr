@@ -1357,6 +1357,31 @@ class TerminalAndScreenInMenus(unittest.TestCase):
         self.assertNotIn('reg.header.push', self.src('voice'))
 
 
+class OneStartIntent(unittest.TestCase):
+    """Layer 3d (docs/specs/layers/3d-start-intent.md): who added a task and its start intent have one writer,
+    shepherdr_task/launch_gate.py (added, intend), and the Start gate's first entry (may_start) is asked by begin() and
+    switch, the two first starts of a worker. A second writer, or a first start that skips the gate, fails here."""
+
+    WRITE = re.compile(r"""\[["'](?:start_intent|added_by)["']\]\s*=(?!=)|\b(?:start_intent|added_by)=""")
+
+    def test_one_writer(self):
+        found = []
+        folder = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(".py") and name != "launch_gate.py":
+                with open(os.path.join(folder, name)) as f:
+                    found += [f"{name}:{i}" for i, line in enumerate(f, 1) if self.WRITE.search(line)]
+        self.assertEqual(found, [], "added_by and start_intent are written only by launch_gate.added / intend")
+
+    def test_the_first_starts_ask_the_gate(self):
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "start_gate.py")) as f:
+            src = f.read()
+        for fn in ("def begin(", "def cmd_switch("):
+            body = src[src.index(fn):]
+            body = body.split("\ndef ")[0]
+            self.assertIn("may_start(t)", body, f"{fn.split('(')[0][4:]} asks launch_gate.may_start before a first worker")
+
+
 class OneLaunchGate(unittest.TestCase):
     """dmalis/shepherdr#754: shepherdr_task/launch_gate.py is the one place an agent starts without the person's own action
     in that moment, so a provider's plan-limit stop is read fresh, right before every such start, in one place.

@@ -22,9 +22,47 @@ Reads only the agents' own session logs Shepherdr already reads (provider.provid
 sign-in files, and nothing is typed into an agent.
 """
 
-from .base import Fail, now, run
+from .base import Fail, now, plugin_off, run
 from . import provider_stop
 from .tick import last_cut, launch_held
+
+# ---- the start intent (layer 3d, docs/specs/layers/3d-start-intent.md): the one writer of added_by and start_intent ----
+ON = "start-intent"  # its switch (Settings › Plugins), off by default until its Insiders proof: off, the gate holds nothing
+
+
+def caller(args=None):
+    """Who calls, as a task's record keeps it: "person", "assistant" or "agent" (overrides.kind), until 5b's caller().
+    A call an agent sent on (--on, --detach) carries --by-agent: its terminal is lost on the way."""
+    from .launch import caller_labels
+    from .overrides import kind
+    return "agent" if getattr(args, "by_agent", False) else kind(caller_labels())
+
+
+def added(t, by):
+    """Every new task records who added it: "person", "assistant", "agent", "schedule" or "triage"."""
+    t["added_by"] = by
+
+
+def intend(t, when, by=None, args=None):
+    """What authorizes the work records it ("now", "at", "after"; decision 7: a plain add records none); None takes it
+    back (To do again). by: caller()'s, or a Shepherdr process's own name."""
+    if when is None:
+        return t.pop("start_intent", None)
+    by = by or caller(args)
+    t["start_intent"] = {"when": when, "by": "triage" if by == "person" and t.get("triage_fix") else by, "at": now()}
+
+
+def on():
+    """Its switch, start-intent, is on (Settings › Plugins: off by default)."""
+    return plugin_off(ON, "plugins_on") and not plugin_off(ON)
+
+
+def may_start(t):
+    """The Start gate's list, asked before a first worker (begin, switch): None, or why not. Today one entry: a task
+    never started with no start intent (a queued or scheduled one counts as one: an older install's write sets none)."""
+    if not t.get("started") and not t.get("start_intent") and t.get("state") not in ("queued", "scheduled") and on():
+        return "Nothing started it: it was added for later. Start it with shepherdr-task start."
+    return None
 
 
 class Refused(Fail):

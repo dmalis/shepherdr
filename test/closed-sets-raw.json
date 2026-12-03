@@ -636,7 +636,7 @@
  "mods/tasks/bin/shepherdr_task/start_gate.py": {
   "cmd_add: x[\"by\"] != \"task\"": 1,
   "cmd_resume: t[\"state\"] == \"done\"": 2,
-  "cmd_start: t[\"state\"] == \"done\"": 1,
+  "start_in: t[\"state\"] == \"done\"": 1,
   "cmd_switch: ((old or {}).get(\"status\") or {}).get(\"state\") in (\"working\", \"blocked\")": 1,
   "cmd_switch: t[\"state\"] == \"done\"": 1,
   "cmd_switch: t[\"state\"] in (\"todo\", \"scheduled\", \"queued\", \"done\")": 1,

@@ -102,11 +102,12 @@ def _install_done(line):
 _PLUGIN_OF = {"browser": "screens"}
 
 
-def plugin_off(name):
+def plugin_off(name, which="plugins_off"):
+    """Switched off in Settings › Plugins; which="plugins_on": an off-by-default one (offByDefault) switched on."""
     path = os.environ.get("SHEPHERDR_TASK_SETTINGS") or WHERE.path("settings")
     try:
         with open(path) as f:
-            off = (json.load(f).get("everywhere") or {}).get("plugins_off")
+            off = (json.load(f).get("everywhere") or {}).get(which)
     except (OSError, ValueError, AttributeError):
         return False
     return isinstance(off, list) and _PLUGIN_OF.get(name, name) in off

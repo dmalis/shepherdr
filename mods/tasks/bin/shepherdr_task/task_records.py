@@ -211,7 +211,7 @@ def cmd_state(args, state):
         if state != "done":
             unarchive(s, t)
         for k in ("merge_requested", "attention", "queue", "queued_at", "progress", "retry", "scheduled_for", "held", "auto_merge",
-                  "merge_failed", "merge_failed_at") if state != "running" else ("attention", "scheduled_for"):
+                  "merge_failed", "merge_failed_at", "start_intent") if state != "running" else ("attention", "scheduled_for"):
             t.pop(k, None)
         if state != "running":
             clear_stopped(t)

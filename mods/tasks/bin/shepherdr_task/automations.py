@@ -27,6 +27,7 @@ from .launch import own_path
 from .archive import archive_pass
 from .output import say
 from .scheduler import ensure_scheduler, follow, process_start, script_hash
+from .launch_gate import added, intend
 from .start_gate import begin, Held
 from .start_after import nap
 from .news import news_pass
@@ -745,6 +746,8 @@ def fire(s, a, why, brief=None, args=None):
     t = s.new(a["title"], prompt, a.get("mode") or ("worktree" if worktrees_on(s) else "here"))
     # 3.2 (step 42): every run is an ordinary task named after its schedule, which it carries (started by its schedule)
     t["automation"], t["automation_title"], t["automation_ref"] = a["id"], a["title"], auto_ref(s, a)
+    added(t, "schedule")
+    intend(t, "now", "schedule")  # layer 3d: its run is its start
     t["prompt"] = (t["prompt"].rstrip() + "\n\n" if t["prompt"].strip() else "") + run_rules(s, t)
     if a.get("may_update"):
         from .self_update import brief_words

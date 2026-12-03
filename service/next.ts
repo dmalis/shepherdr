@@ -52,6 +52,8 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // with its question tool (shepherdr-task alert --ask refuses a new one); one already asked stays a card until answered or
   // withdrawn, so its page part (web/plugins/open-asks) is not switched
   { id: "person-asks", name: "Question cards", about: "Your Assistant asks you on a card under Needs you and keeps working meanwhile. Off, it asks with its own question tool, which holds its turn until you answer; a question it already asked on a card stays there until you answer it." },
+  // layer 3d (docs/specs/layers/3d-start-intent.md): off until its Insiders proof, then removed with its off path
+  { id: "start-intent", name: "Start and Add for later", offByDefault: true, about: "A task added for later says so on its row, with who added it, and nothing starts it until a start." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 
@@ -749,6 +751,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       // a Ready task waiting on its pull request's checks: their state, for its row, header and checks card (dmalis/shepherdr#42)
       ...(x.checks_wait && t.status === "work" ? { checksWait: x.checks_wait } : {}),
       ...(after ? { afterTitle: after, ...(waits.length > 1 ? { afterMore: waits.length - 1 } : {}) } : {}),
+      // layer 3d (its switch start-intent): added for later, by whom (null: an older task's, unknown)
+      ...(t.status === "todo" && !t.started && pluginOn("start-intent") ? { addedBy: x.added_by ?? null } : {}),
       ...(f.waiting?.includes(`task:${t.id}`) ? { waitsDesktop: true } : {}),
     };
   });

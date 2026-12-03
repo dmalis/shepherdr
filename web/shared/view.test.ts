@@ -284,3 +284,14 @@ test("a schedule its provider stopped says so on its row", () => {
   expect(scheduleLine(row({ on: true, nextWords: 'in 9h', stop: { at, agent: 'Claude Code', limit: true } }), now)).toBe("Stopped by Claude Code's plan limit since today 14:02")
   expect(scheduleLine(row({}), now)).toBe('Paused')
 })
+
+// layer 3d (docs/specs/layers/3d-start-intent.md): a task added for later says so, and who added it; nothing starts it
+test('a task added for later says it is not started, and who added it', () => {
+  expect(taskLine(task({ status: 'todo', addedBy: 'assistant' }))).toBe('Not started · added by your Assistant')
+  expect(taskLine(task({ status: 'todo', addedBy: 'person' }))).toBe('Not started · added by you')
+  expect(taskLine(task({ status: 'todo', addedBy: 'triage' }))).toBe("Not started · added by Shepherdr's Triage")
+  expect(taskLine(task({ status: 'todo', addedBy: null }))).toBe('Not started')
+  expect(taskLine(task({ status: 'todo', addedBy: 'agent', afterTitle: 'Add the API route' }))).toBe('Not started · added by an agent · after Add the API route')
+  // its switch off (no addedBy): today's words
+  expect(taskLine(task({ status: 'todo' }))).toBe('')
+})

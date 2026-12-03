@@ -30,6 +30,7 @@ import * as S from "../core/spaces.js";
 const { sidebarOf, lastAssistantOf, isUnread, inOrder, byMachineOrder, machineOrderOf } = S as any;
 
 import { SHELL, runsCommand, inFront } from "../core/send.js";
+const ADDERS = ["person", "assistant", "agent", "schedule", "triage"];
 export { runsCommand };
 
 /** dmalis/shepherdr#560: a helper is its task's when a child of one of its agents (SHEP-54), or when it is the agent
@@ -420,6 +421,8 @@ export class Model {
           // dmalis/shepherdr#756: what a paused task keeps for its resume (ghnews.resting), said on its row
           stopped_kept: task.stopped_by === "you" ? [...(task.heads_up ? ["its base moved"] : []), ...(task.pr?.news || task.attention ? ["news on its pull request"] : [])] : null,
           merge_failed: task.merge_failed ?? null, attention_at: task.attention_at ?? null, after: task.after ?? null,
+          // layer 3d: who added it (shepherdr_task/launch_gate.py's closed set), for a row not started yet
+          added_by: ADDERS.includes(task.added_by) ? task.added_by : null,
           // dmalis/shepherdr#706: why a queued task can't start by itself (core queueHeld), for its row
           queue_held: queueHeld(task),
           // dmalis/shepherdr#576: an older record's earlier merge queue entry, never acted on (shepherdr_task/queue_owed.py)

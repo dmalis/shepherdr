@@ -675,6 +675,7 @@ def cmd_follow_up(args):
     """A merged task's commits after its merge, as a new task from its base (above): added and started (or queued, as
     start would)."""
     from .start_gate import begin
+    from .launch_gate import added, caller, intend
     from .launch import branch_for, default_space, fresh_start
     from .output import say, view
     from .queues import queue_reason
@@ -704,6 +705,8 @@ def cmd_follow_up(args):
             raise Fail(f"Already on {t.get('base') or 'main'}: {s.name(t)}'s {counted(got['n'])} after its merge {'is' if got['n'] == 1 else 'are'} there. Nothing to carry.")
         title = follow_title(got)
         n = s.new(title, "", "worktree")
+        added(n, caller(args))  # layer 3d: added and started (below) in this one write, by its caller
+        intend(n, "now", args=args)
         if t.get("space"):
             n["space"] = t["space"]
         if t.get("base_set"):
