@@ -61,6 +61,7 @@ the old paths (mods/tasks/bin/shepherdr_task/layout.py):
 """
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import glob
@@ -939,20 +940,108 @@ def managed_unit(root):
     return os.readlink(path) if os.path.islink(path) else None
 
 
+def unit_path(root, bun=None):
+    """The PATH a user unit runs with. hc, shepherdr-task and the helpers live in ~/.local/bin, which a user service's
+    PATH lacks; and the tools shepherdr-task and the agents run (gh, git, node, agent-browser, the CLIs…) where this
+    install finds them (mise, nvm, brew…); hc (herdr-core) too, wherever it is: a Nix or other package manager's install
+    isn't in ~/.local/bin (GitHub #1048)."""
+    tools = ["hc", "herdr-app", "gh", "git", "node", "agent-browser", "claude", "codex", "python3", "tailscale", "pw-record",
+             "pw-play", "jq"]
+    found = [tool_dir(t, p) for t in tools for p in [shutil.which(t)] if p]
+    dirs = [os.path.join(root, BIN), *([os.path.dirname(bun)] if bun else []), *found, "/usr/local/bin", "/opt/homebrew/bin",
+            "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+    return ":".join(dict.fromkeys(dirs))
+
+
+# Layer 5b's wiring (docs/specs/layers/5b-the-owner.md, "The wiring"): a per-user timer each minute runs the installed
+# `shepherdr-task scheduler --ensure`, so the task owner comes back with no CLI call. herdr-core stays its one
+# supervisor: the timer only asks `--ensure`. Behind the owner's switch (SHEPHERDR_OWNER_TIMER: off, the run starts
+# nothing). Not in the record's files: an older installer (a rollback's) would delete them and leave the timer dangling.
+OWNER_TIMER = (".config/systemd/user/shepherdr-owner.timer", ".config/systemd/user/shepherdr-owner.service")
+OWNER_PLIST, OWNER_AGENT = "Library/LaunchAgents/dev.shepherdr.owner.plist", "dev.shepherdr.owner"
+
+
+def owner_timer_files(root):
+    """{rel: text} of the timer's units here (systemd) or its launchd agent (macOS)."""
+    entry = os.path.join(root, SHARE, "mods", "tasks", "bin", "shepherdr-task")
+    env = {"PATH": unit_path(root), **env_for(root), **session_env(root), "SHEPHERDR_OWNER_TIMER": "1"}
+    if sys.platform == "darwin":
+        return {OWNER_PLIST: f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{OWNER_AGENT}</string>
+  <key>ProgramArguments</key><array><string>{entry}</string><string>scheduler</string><string>--ensure</string></array>
+  <key>EnvironmentVariables</key><dict>{"".join(f"<key>{k}</key><string>{v}</string>" for k, v in sorted(env.items()))}</dict>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+"""}
+    return {OWNER_TIMER[0]: """[Unit]
+Description=Shepherdr: keep the task owner running
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target
+""", OWNER_TIMER[1]: f"""[Unit]
+Description=Shepherdr: start the task owner if it isn't running
+
+[Service]
+Type=oneshot
+ExecStart={entry} scheduler --ensure
+{"".join(f"Environment={k}={v}{chr(10)}" for k, v in sorted(env.items()))}"""}
+
+
+def install_owner_timer(r, home):
+    """Writes the owner's timer; on the real home, enables it where a user manager answers (launchd always), else says
+    the owner comes back on the next shepherdr-task call. A scratch root only gets the files."""
+    if r.dry:
+        return
+    for rel, text in owner_timer_files(r.root).items():
+        if read(r.p(rel)) != text.encode():
+            atomic_write(r.p(rel), text.encode())
+    if not home:
+        return
+    if sys.platform == "darwin":
+        target = f"gui/{os.getuid()}"
+        subprocess.run(["launchctl", "bootout", f"{target}/{OWNER_AGENT}"], capture_output=True)
+        ok = subprocess.run(["launchctl", "bootstrap", target, r.p(OWNER_PLIST)], capture_output=True).returncode == 0
+    elif subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode != 0:
+        r.notes.append("no user manager here (systemctl --user): the task owner comes back on the next shepherdr-task call")
+        return
+    else:
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
+        ok = subprocess.run(["systemctl", "--user", "enable", "--now", "shepherdr-owner.timer"],
+                            capture_output=True).returncode == 0
+    if not ok:
+        r.notes.append("the task owner's timer didn't start: `shepherdr doctor` says more")
+
+
+def remove_owner_timer(r, home):
+    """Uninstall's: the timer stopped (the real home) and its files gone."""
+    if r.dry:
+        return
+    if home:
+        if sys.platform == "darwin":
+            subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{OWNER_AGENT}"], capture_output=True)
+        else:
+            subprocess.run(["systemctl", "--user", "disable", "--now", "shepherdr-owner.timer"], capture_output=True)
+    for rel in (OWNER_PLIST, *OWNER_TIMER):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(r.p(rel))
+
+
 def unit_text(root, bun, port=None):
     """The user service that keeps Shepherdr's service running (Linux), or its launchd agent (macOS). port: install's
     --port (SHEPHERDR_PORT; none: the service's own 7788). The CLI reads the port the service really took
     from its service.json, so this is the only place it is set. SHEPHERDR_HOME and XDG_* as the installer saw them go
     along, so the service finds the same folders, and HC_SESSION, so its agents land in Shepherdr's own session."""
     main = os.path.join(root, SHARE, "service", "main.ts")
-    # hc, shepherdr-task and the helpers live in ~/.local/bin, which a user service's PATH lacks; and the tools shepherdr-task
-    # and the agents run (gh, git, node, agent-browser, the CLIs…) where this install finds them (mise, nvm, brew…)
-    # hc (herdr-core) too, wherever it is: a Nix or other package manager's install isn't in ~/.local/bin (GitHub #1048)
-    tools = ["hc", "herdr-app", "gh", "git", "node", "agent-browser", "claude", "codex", "python3", "tailscale", "pw-record",
-             "pw-play", "jq"]
-    found = [tool_dir(t, p) for t in tools for p in [shutil.which(t)] if p]
-    dirs = [os.path.join(root, BIN), os.path.dirname(bun), *found, "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
-    path = ":".join(dict.fromkeys(dirs))
+    path = unit_path(root, bun)
     if sys.platform == "darwin":
         return PLIST, f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -2304,6 +2393,7 @@ def finish_install(a, r, rec, old, src, home, root, actions, old_files, gone, bu
     set_https_port(a, root)
     started = time.time()
     install_service(r, rec, home)
+    install_owner_timer(r, home)
     say_web(root, home, a, started)
     ensure_agent_browser(r, home)
     ensure_agent_desktop(r, home)
@@ -2674,6 +2764,7 @@ def cmd_uninstall(a):
             subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{AGENT}"], capture_output=True)
         elif not managed_unit(root):   # someone else's unit (#1048) is theirs to stop
             subprocess.run(["systemctl", "--user", "disable", "--now", "shepherdr.service"], capture_output=True)
+    remove_owner_timer(r, home)
     # Each file as Shepherdr left it goes; one changed since (a role instruction of yours) stays.
     for rel, sha in sorted(files.items()):
         cur = read(r.p(rel))
