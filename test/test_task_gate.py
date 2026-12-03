@@ -263,7 +263,35 @@ class AHoldBlocksMarkAsDone(_Gate):
 
     def test_the_card_that_showed_the_hold_merges_it(self):
         a = self.on_hold()
-        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7]))
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7],
+                                    on_hold_at=self.task["on_hold"]["at"]))
+
+    def test_an_old_cards_accept_never_passes_a_newer_hold_at_the_same_commit(self):
+        """Review round 1 (blocker): the card showed the Monday hold; its Assistant replaced it with a Tuesday cutover hold
+        at the same commit. That card's Merge anyway accepts nothing; the card showing the Tuesday hold merges it."""
+        a = self.on_hold()
+        monday = self.task["on_hold"]["at"]
+        self.GO_LIVE = "waits for the Tuesday cutover"
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": monday + 1, "next": landing.ON_HOLD_NEXT}
+        self.not_accepted(commit=a, into="main", card=True, on_hold=a[:7], on_hold_at=monday)
+        self.not_accepted(commit=a, into="main", card=True, on_hold=a[:7])   # an older page: no hold named
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7], on_hold_at=monday + 1))
+
+    def test_a_pull_request_already_in_githubs_queue_comes_out_when_its_assistant_holds_it(self):
+        """Review round 1 (blocker): accepted and queued in GitHub's merge queue; its Assistant then holds it at the same
+        commit. The scheduler takes it out of the queue, so GitHub never lands it on the earlier Accept."""
+        from shepherdr_task import tick
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True), "GitHub's merge: its queue")
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": 2, "next": landing.ON_HOLD_NEXT}
+        out = []
+        with mock.patch.object(tick, "queue_entry", lambda t: {"in": True, "auto": False}), \
+                mock.patch.object(tick, "unqueue", lambda q: out.append(q) or (True, "")):
+            self.assertTrue(tick.refuse_queue(self.store, self.task, self.view(a), {}))
+        self.assertEqual(len(out), 1, "taken out of GitHub's merge queue")
+        self.assertIn(self.GO_LIVE, self.task["queue_refused"]["why"])
 
     def test_an_agent_never_passes_it(self):
         from shepherdr_task import vision_hold
@@ -281,7 +309,8 @@ class AHoldBlocksMarkAsDone(_Gate):
         self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": 2, "next": landing.ON_HOLD_NEXT}
         self.assertEqual(self.scheduler(self.DONE, auto=None), (False, []), "the go-live hold holds its retry")
         self.assertIn("on_hold", self.task)
-        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7]))
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7],
+                                    on_hold_at=self.task["on_hold"]["at"]))
 
 
 class AFixForARedMain(unittest.TestCase):

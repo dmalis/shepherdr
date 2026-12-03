@@ -755,7 +755,7 @@ def cmd_accept(args):
         # dmalis/shepherdr#882: the record checked again under the lock it is saved under, with a pull request found
         # since on record first (as above)
         wt and not t.get("pr") and own_open_pr(s, t, anywhere=True)
-        if stale := landing.card_moved(t, args) or landing.red_main_moved(s, t, args):
+        if stale := landing.card_moved(t, args) or landing.red_main_moved(s, t, args) or landing.hold_moved(t, args):
             from .overrides import Stale
             raise Stale(f"{s.name(t)} isn't accepted. {stale}")
         t.pop("attention", None)

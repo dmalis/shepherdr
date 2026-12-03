@@ -1498,21 +1498,22 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).", "the developer's, said so")
 
     def accept(self, v, commit=None, into=None, merge=(True, "", ""), now=None, card=False, opened=None, head=None,
-               red_main=None, base_hold=None, on_hold=None):
+               red_main=None, base_hold=None, on_hold=None, on_hold_at=None):
         """The developer's own Accept on the task's card (merge_gate.cmd_accept from their own shell), its pull request
         read as v; the seams that aren't landing's, the merge's or the checks' quiet. commit, into: the head and the
         branch the card showed (its Accept sends them); merge: GitHub's answer to the merge call; now: the pull request
         as GitHub shows it right before that call (else v); card: sent from the app's card (service/actions.ts);
         opened: called at each open of the task list; head: a vision hold's pair's head (--head); red_main: the commit a
         red base's Accept offered (--red-main); base_hold: main_breaks.hold as it answers (else nothing holds); on_hold:
-        the commit an On hold card showed held (--on-hold). -> whether GitHub was asked to merge it."""
+        the commit an On hold card showed held (--on-hold), on_hold_at: when that hold was placed (--on-hold-at). ->
+        whether GitHub was asked to merge it."""
         from shepherdr_task import (cutoff, feedback_page, issue_link, launch, merge_gate, merge_guard, queue_owed,
                                     triage_fix)
         calls = []
 
         gh = github_as(lambda: now or v, calls, merge)
         args = argparse.Namespace(id="SHEP-1", folder=None, json=False, head=head, base=None, on_hold=on_hold,
-                                  by_agent=False, commit=commit, into=into, card=card, red_main=red_main)
+                                  on_hold_at=on_hold_at, by_agent=False, commit=commit, into=into, card=card, red_main=red_main)
         quiet = [(issue_link, "merge_hold", None), (queue_owed, "hold", None), (triage_fix, "queue_hold", None),
                  (triage_fix, "merge_hold", None), (vision_hold, "merge_hold", None), (vision_hold, "refused", None),
                  (vision_hold, "offer", None), (landing, "_put", lambda *x, **k: (None, False)),
@@ -3475,6 +3476,51 @@ class ADecisionSurvivesARebase(Base):
         self.assertEqual((d["head"], d["answer"], d["rebased_from"]), (b, "merge", a))
         self.assertEqual(self.policy("checks"), "checks")
         self.assertTrue(self.merged(b), "it merges at the rebased commit")
+
+    def union(self):
+        """app.txt merges with git's union driver; the task replaces line f, and main then replaces that same line:
+        the worker's rebase goes through on its own, keeping both lines (a changed patch). -> (a, b)."""
+        main = self.store.loc["folder"]
+        with open(os.path.join(main, ".gitattributes"), "w") as f:
+            f.write("app.txt merge=union\n")
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "union for app.txt")
+        self.git(self.wt, "rebase", "-q", "main")
+        self.task["start"] = self.git(self.wt, "rev-parse", "HEAD")
+        self.write(self.wt, self.LINES[:5] + ["setting=new"] + self.LINES[6:])
+        a = self.round(MUST, "the work")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        return a
+
+    def union_rebase(self):
+        main = self.store.loc["folder"]
+        self.write(main, self.LINES[:5] + ["setting=main"] + self.LINES[6:])
+        self.git(main, "commit", "-q", "-am", "another task sets it too")
+        self.git(self.wt, "rebase", "-q", "main")   # union: no conflict, both lines kept
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def test_a_union_merge_drivers_rebase_never_takes_an_answer(self):
+        """Review round 1 (blocker; #832: a merge driver that changes the edit means no carry): asked at a, rebased by
+        the union driver to b, which now sets it twice. The answer to a's request is refused, and b is asked again."""
+        a = self.union()
+        b = self.union_rebase()
+        with self.assertRaises(Fail) as e:
+            self.decide("merge")
+        self.assertIn("another base", str(e.exception))
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertEqual(self.task["ask"]["landing"], b)
+        self.assertIsNone(landing.decision(self.store, self.task, b), "nothing decided for b before its Assistant is")
+        self.assertIsNone(landing.decision(self.store, self.task, a))
+
+    def test_a_union_merge_drivers_rebase_never_carries_a_decision(self):
+        a = self.union()
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        b = self.union_rebase()
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd(), "asked again, never carried")
+        self.assertEqual(self.task["ask"]["landing"], b)
+        self.assertEqual(self.task["landing_decision"]["head"], a)
+        self.assertFalse(self.merged(b))
 
     def test_an_answer_after_a_rebase_that_changed_its_own_line_is_refused(self):
         a = self.work()

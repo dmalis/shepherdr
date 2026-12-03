@@ -1231,7 +1231,9 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const { ref, folder, machine } = taskOf(b);
       // dmalis/shepherdr#616: the pair its card showed held for a vision change, merged only while GitHub shows it
       // dmalis/shepherdr#730: an On hold card's Merge anyway: only the commit it showed held, never a newer hand-in
-      const held = typeof b.onHold === "string" && /^[0-9a-f]{7,40}$/.test(b.onHold) ? ["--on-hold", b.onHold] : [];
+      const held = typeof b.onHold === "string" && /^[0-9a-f]{7,40}$/.test(b.onHold) ? ["--on-hold", b.onHold,
+        // layer 8: and the hold it showed (when it was placed): a hold replaced since at the same commit is refused
+        ...(Number.isSafeInteger(b.onHoldAt) && b.onHoldAt > 0 ? ["--on-hold-at", String(b.onHoldAt)] : [])] : [];
       // dmalis/shepherdr#882: the approval record its card showed (commit, into): refused, nothing accepted, when it isn't the task's now
       const r = await task(["accept", ref, ...visionPairArgs(b), ...cardArgs(b), ...held], folder, machine);
       let out: any = null;

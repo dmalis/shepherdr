@@ -127,8 +127,13 @@ landing record, its save and the merge call stay `pr_merge`'s, after `decide`.
 - **An Assistant's hold blocks Mark as done** (other spaces' Assistants; the Assistant's answer, 2026-12-03): the
   developer passes On hold only from the card that showed it at its commit (`accept --on-hold`, kept on the Accept as
   the hold's mark, `landing.hold_mark`); any other Accept is refused with the hold's words, an agent never passes it,
-  and an Accept given before the hold never lands a later merge. Turned down: the developer's Accept passing any hold
-  (main before this), and refusing the developer until the Assistant lifts it (the developer is the owner).
+  and an Accept given before the hold never lands a later merge, nor a GitHub merge queue entry (`queued_out` takes it
+  out). The card names the hold itself (`--on-hold-at`, when it was placed), checked under each lock `cmd_accept`
+  holds, so an old card never passes a hold replaced since at the same commit. Turned down: the developer's Accept
+  passing any hold (main before this), and refusing the developer until the Assistant lifts it (the developer is the
+  owner).
+- **A merge driver means no carry** (#832; review round 1): a file the task changes with a `merge` attribute (union,
+  binary, a custom driver) makes `replayed` false, so neither a decision nor an answer carries over that rebase.
 - **An answer after a rebase is taken** when the worker's commit replays exactly the asked commit's change
   (`landing.rebased_only`, the carry rule's `replayed`): ready then carries it. Before, the request stayed open and
   each answer was refused with "asked for another base" while its worker waited for it.
