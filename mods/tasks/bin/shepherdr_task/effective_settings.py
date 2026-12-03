@@ -1,5 +1,5 @@
 """Effective settings' read side (layer 3c, docs/specs/layers/3c-effective-settings.md): the one declaration of every
-setting (lib/settings-schema.json, copied into settings_schema_gen.py) and the one merge that says, for a subject,
+setting (web/shared/settings-schema.json, copied into settings_schema_gen.py) and the one merge that says, for a subject,
 each setting's value and where it comes from. shepherdr-task config and the service (config --table) read through it.
 
 Interface:
@@ -162,7 +162,7 @@ def effective(r, subject, key):
     """key's value for subject, and its source. Null inherits; false, 0, "" and [] are values."""
     rw = row(key)
     if rw is None:
-        raise KeyError(f"{key} is not a declared setting (lib/settings-schema.json)")
+        raise KeyError(f"{key} is not a declared setting (web/shared/settings-schema.json)")
     if not trusted(r):
         return Effective(None, "unreadable")
     layers = _layers(r.d, subject, key.partition(".")[0])

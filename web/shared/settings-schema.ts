@@ -1,7 +1,7 @@
-// The settings declaration (lib/settings-schema.json), the app's adapter (layer 3c,
+// The settings declaration (web/shared/settings-schema.json), the app's adapter (layer 3c,
 // docs/specs/layers/3c-effective-settings.md, section 6): what a setting's source is called on the page. The values,
 // their words and defaults move here from each row's mirror file in 3c's second pull request.
-import SCHEMA from '../../lib/settings-schema.json'
+import SCHEMA from '../../web/shared/settings-schema.json'
 
 const SOURCES: Record<string, string> = Object.fromEntries(SCHEMA.sources as [string, string][])
 

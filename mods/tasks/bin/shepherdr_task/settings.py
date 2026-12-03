@@ -59,7 +59,7 @@ DEFAULTS = {"tasks": {"merge": "decides",  # dmalis/shepherdr#882: Your Assistan
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
-# #602, #588: the round cap a reviewed task gets with no count set, from the declaration (lib/settings-schema.json)
+# #602, #588: the round cap a reviewed task gets with no count set, from the declaration (web/shared/settings-schema.json)
 ROUND_CAP = next(r for r in _SCHEMA["settings"] if r["key"] == "tasks.review_rounds")["when_on"]
 
 

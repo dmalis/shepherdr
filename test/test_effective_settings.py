@@ -1,5 +1,5 @@
 """Effective settings' read side (layer 3c, docs/specs/layers/3c-effective-settings.md): one declaration of every
-setting (lib/settings-schema.json) and one merge, effective(), that names where each value comes from. The expected
+setting (web/shared/settings-schema.json) and one merge, effective(), that names where each value comes from. The expected
 values here are written by hand from the settings file each case saves, never taken from the code under test."""
 
 import home_guard  # noqa: F401  (first: a throwaway HOME)
@@ -227,7 +227,7 @@ class Declared(unittest.TestCase):
                 self.assertIsNotNone(es.row(section), section)
 
     def test_the_generated_copy_is_the_json(self):
-        with open(os.path.join(ROOT, "lib", "settings-schema.json")) as f:
+        with open(os.path.join(ROOT, "web", "shared", "settings-schema.json")) as f:
             self.assertEqual(json.load(f), es.DATA)
 
     def test_every_row_has_a_reader_or_a_later_layer(self):

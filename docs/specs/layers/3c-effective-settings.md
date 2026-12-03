@@ -46,7 +46,7 @@ wins over the brief's "delete now".
   `checks` and `ask`, and `auto` as its own older value (it waits only on the checks the base branch requires;
   `checks` waits on all), never an alias.
 
-## 3. The declaration: `lib/settings-schema.json`
+## 3. The declaration: `web/shared/settings-schema.json`
 
 One file. Python can't read `lib/` from the zipapp on a task-only machine, so `bin/settings-gen` writes it into
 `shepherdr_task/settings_schema_gen.py` (`DATA`), as `bin/protocol-gen` does for the contract; `--check` runs in CI.

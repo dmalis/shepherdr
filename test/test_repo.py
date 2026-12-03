@@ -42,7 +42,7 @@ class Repo(unittest.TestCase):
         self.assertTrue(os.path.isfile(J("mods", "artifacts", "bin", "shepherdr-artifact")))
         self.assertTrue(os.path.isfile(J("mods", "artifacts", "ARTIFACTS.md")))
         # layer 3c: lib/ also holds the settings declaration (docs/specs/layers/3c-effective-settings.md)
-        self.assertEqual(sorted(os.listdir(J("lib"))), ["addons.json", "settings-schema.json"])
+        self.assertEqual(sorted(os.listdir(J("lib"))), ["addons.json"])
         for f in ("ask-hook.sh", "ask-end.py", "session-note.sh"):
             self.assertTrue(os.path.isfile(J("hooks", f)), f)
 
@@ -2085,7 +2085,7 @@ class TaskStoreGuard(unittest.TestCase):
 class EffectiveSettingsOneDeclaration(unittest.TestCase):
     """Layer 3c (docs/specs/layers/3c-effective-settings.md): the settings declaration is read through the one module.
     Only settings.py (its DEFAULTS' cap) and effective_settings.py import its generated copy, and the service and the
-    app read lib/settings-schema.json only through service/effective.ts and web/shared/settings-schema.ts."""
+    app read web/shared/settings-schema.json only through service/effective.ts and web/shared/settings-schema.ts."""
 
     def test_the_declaration_has_one_reader_per_side(self):
         py = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
