@@ -58,10 +58,13 @@ test('#928: a setting request shows its setting, project, value now and the one 
   expect(text(<PersonAskCard a={req} />)).toContain('Review rounds in shop Now 1 Recommended 2')
   const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''))
   expect(buttons).toEqual(['Set to 2', 'Keep 1', 'Other…'])
-  expect(html).toContain('data-setting="tasks.review_rounds"')
   // Set: one action bound to the card's revision; the service checks, writes and answers (service/person-asks.ts setAsk)
   sent.length = 0
   expect(await setIt({ ...req, setting })()).toBeNull()
   expect(sent).toEqual([{ type: 'setting-ask', ask: 'r1', rev: 1000 }])
+  // Keep: the same action, only answered (the service words it)
+  sent.length = 0
+  expect(await setIt({ ...req, setting }, true)()).toBeNull()
+  expect(sent).toEqual([{ type: 'setting-ask', ask: 'r1', rev: 1000, keep: true }])
   void refuse
 })

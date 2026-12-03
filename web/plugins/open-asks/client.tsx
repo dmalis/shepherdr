@@ -13,7 +13,7 @@ import { attempt, definePlugin } from '@client/kernel.ts'
 import { ActBtn, ActError, Btn, useCardActs } from '@client/ui.tsx'
 import { press, waiting } from '@client/pending.ts'
 import { tierLabel } from '@shared/needs-words.ts'
-import { askKey, askRev, asksSent, asksShown, settingAnswer } from '@shared/person-asks.ts'
+import { askKey, askRev, asksSent, asksShown } from '@shared/person-asks.ts'
 import type { PersonAsk, SettingAsk, Snapshot } from '@shared/types.ts'
 import './open-asks.css'
 
@@ -22,24 +22,12 @@ import './open-asks.css'
 export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>, answer: { text: string }): { type: 'person-ask'; ask: string; rev: number; text: string } =>
   ({ type: 'person-ask', ask: a.id, rev: askRev(a), text: answer.text })
 
-/** #928: a setting request's Set: one action, bound to the card's revision. The service checks the saved request is
- *  still open as it showed and the setting still at its value now, then writes it through Settings' own write and
- *  answers (service/person-asks.ts setAsk): a withdrawn, re-asked or overtaken card changes nothing */
-export const setIt = (a: PersonAsk & { setting: SettingAsk }) => (): Promise<string | null> =>
-  attempt({ type: 'setting-ask', ask: a.id, rev: askRev(a) })
-
-/** #928: the setting a request names, its value now and the one its Assistant recommends, in its Settings row's words */
-function SettingLine({ s, id }: { s: SettingAsk; id: string }) {
-  return (
-    <div className="pa-set" id={id}>
-      <span className="pa-set-name">{s.label} <span className="pa-set-where">in {s.project}</span></span>
-      <dl>
-        <div><dt>Now</dt><dd>{s.wasWords}</dd></div>
-        <div className="pa-set-rec"><dt>Recommended</dt><dd>{s.valueWords}</dd></div>
-      </dl>
-    </div>
-  )
-}
+/** #928: a setting request's Set or Keep: one action, bound to the card's revision. For Set the service checks the
+ *  saved request is still open as it showed and the setting still at its value now, then writes it through Settings'
+ *  own write and answers; Keep only answers (service/person-asks.ts setAsk, which words both answers): a withdrawn,
+ *  re-asked or overtaken card changes nothing */
+export const setIt = (a: PersonAsk & { setting: SettingAsk }, keep = false) => (): Promise<string | null> =>
+  attempt({ type: 'setting-ask', ask: a.id, rev: askRev(a), ...(keep ? { keep } : {}) })
 
 export function PersonAskCard({ a }: { a: PersonAsk }) {
   // a re-ask with new words is a new state of the same card: a press on the old one settles
@@ -50,19 +38,27 @@ export function PersonAskCard({ a }: { a: PersonAsk }) {
   const say = (text: string) => () => attempt(answerOf(a, { text }))
   const choices = a.choices ?? []
   const s = a.setting
-  const described = [a.why ? `${id}-why` : '', s ? `${id}-set` : ''].filter(Boolean).join(' ')
   return (
-    <section className="card pa-card" data-card={askKey(a)} data-ask="" {...(s ? { 'data-setting': s.key } : {})} aria-labelledby={`${id}-q`} aria-describedby={described || undefined}>
+    <section className="card pa-card" data-card={askKey(a)} data-ask="" aria-labelledby={`${id}-q`} aria-describedby={a.why ? `${id}-why` : undefined}>
       <span className="t" id={`${id}-q`}>{tierLabel('person', a.q)}</span>
       {a.why && <span id={`${id}-why`} className="pa-why">{a.why}</span>}
-      {s && <SettingLine s={s} id={`${id}-set`} />}
+      {/* #928: the setting a request names, its value now and the one its Assistant recommends, in its row's words */}
+      {s && (
+        <div className="pa-set">
+          <span className="pa-set-name">{s.label} <span className="pa-set-where">in {s.project}</span></span>
+          <dl>
+            <div><dt>Now</dt><dd>{s.wasWords}</dd></div>
+            <div className="pa-set-rec"><dt>Recommended</dt><dd>{s.valueWords}</dd></div>
+          </dl>
+        </div>
+      )}
       {other === null ? (
         <>
           <div className="chips">
             {s && (
               <>
                 <ActBtn acts={acts} id="set" chip className="pa-rec" busy="Setting…" run={setIt({ ...a, setting: s })}>{`Set to ${s.valueWords}`}</ActBtn>
-                <ActBtn acts={acts} id="keep" chip busy="Sending…" run={say(settingAnswer(s, false))}>{`Keep ${s.wasWords}`}</ActBtn>
+                <ActBtn acts={acts} id="keep" chip busy="Sending…" run={setIt({ ...a, setting: s }, true)}>{`Keep ${s.wasWords}`}</ActBtn>
               </>
             )}
             {choices.map((c, i) => (

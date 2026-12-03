@@ -128,7 +128,8 @@ const outOf = (r: { code: number; stdout: string; stderr: string }) => {
   return r.code !== 0 || out?.error ? String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") : null;
 };
 
-/** #928: a setting request's Set, the developer's own. Nothing is written unless its saved request, read where its list
+/** #928: a setting request's Set or Keep (b.keep), the developer's own. Keep is only its answer, in the same words.
+ *  Set is the developer's own. Nothing is written unless its saved request, read where its list
  *  lives, is still open at the revision the card showed and the setting is still at the value it was asked over
  *  (shepherdr-task ask-answer --check): a withdrawn, re-asked or overtaken card changes no setting. Then Settings' own
  *  write (the config action Settings › Tasks sends), then the answer; a write refused answers nothing. */
@@ -138,6 +139,7 @@ export async function setAsk(b: any, run: Run, write: Write): Promise<{ ok: true
   if (!w) return { ok: false, error: "That question isn't open any more." };
   if (!w.setting) return { ok: false, error: "That question doesn't ask for a setting: answer it in words." };
   if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
+  if (b.keep === true) return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(w.setting, false) }, run);
   const refused = outOf(await run(["ask-answer", w.ask, "--rev", String(b.rev), "--check"], w.folder, w.machine));
   if (refused) return { ok: false, error: refused };
   const wrote = await write(settingAct(w.setting));

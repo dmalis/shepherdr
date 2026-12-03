@@ -245,6 +245,11 @@ test("#928, its review: Set writes nothing unless the saved request is still ope
   calls.length = 0; refuse = null; writeFails = true;
   expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: false, error: "That setting can't be changed here." });
   expect(calls.map((c) => c.at(-1))).toEqual(["--check"]);
+  // Keep: no check and no write, only its answer in the row's words
+  calls.length = 0; wrote.length = 0; writeFails = false;
+  expect(await setAsk({ ask: "r1", rev: NOW, keep: true }, run, write)).toEqual({ ok: true });
+  expect(calls).toEqual([["ask-answer", "r1", "--rev", String(NOW), "--text=Keep Merge at Ask the developer first."]]);
+  expect(wrote).toEqual([]);
   // no revision, or a plain question: nothing at all
   calls.length = 0;
   expect((await setAsk({ ask: "r1" }, run, write)).ok).toBe(false);
