@@ -189,5 +189,5 @@ const subscribe = (l: () => void) => {
   listeners.add(l)
   return () => void listeners.delete(l)
 }
-export const useAwake = () => useSyncExternalStore(subscribe, () => on)
-export const useAwakeNote = () => useSyncExternalStore(subscribe, awakeNote)
+export const useAwake = () => useSyncExternalStore(subscribe, () => on, () => on)
+export const useAwakeNote = () => useSyncExternalStore(subscribe, awakeNote, awakeNote)

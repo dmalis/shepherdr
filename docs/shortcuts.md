@@ -52,7 +52,9 @@ Menus show a row's shortcut at its end. Shortcut hints hide where a finger is th
 - **Typing in a box:** single letters, `?` and G-then sequences stay text. Chords with ⌘, Ctrl or ⌥ still work.
 - **A terminal or a screen you took over:** it keeps every key except ⌘K (the palette) and Ctrl+\` (your terminal),
   so the shell's Ctrl+B, Ctrl+K and Ctrl+L reach it.
-- **A menu, dialog, the palette or Settings open:** single letters wait; chords still work.
+- **A menu, dialog, the palette or Settings open:** single letters wait; chords still work. In Settings, ⌘K and ⌘F
+  go to its own search (dmalis/shepherdr#995), as in VS Code's and macOS's settings: ↑ and ↓ move through what it
+  found, Return opens one, Esc empties the search, and a second Esc closes Settings.
 - **The browser** keeps ⌘N, ⌘T, ⌘W (and with ⇧), ⌘Q and Ctrl+Tab: no page gets them, so none are used.
 - **Zoom:** ⌘=, ⌘−, ⌘0 change Settings › General › Zoom in place of the browser's zoom, as Figma, Notion and VS Code
   for the web do, in a tab and in the installed app. A short notice says the new value, with Reset.

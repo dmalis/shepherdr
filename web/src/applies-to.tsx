@@ -1,4 +1,4 @@
-// "Applies to" (SHEP-335, shared by fork #235): which level a settings page's rows set, Everything or one repo, as VS
+// "Applies to" (SHEP-335, shared by fork #235): which level a settings page's rows set, Everywhere or one repo, as VS
 // Code's User / Workspace scope. A searchable picker, since there can be dozens. Settings › Tasks and Settings › Triage
 // share the pick (ui.settings.repo), so switching page keeps the repo you were looking at.
 import { useState } from 'react'
@@ -22,13 +22,15 @@ export function RepoPicker({ snap, repos, value, onPick, close }: { snap: Snapsh
   }
   const machines = [...new Set(repos.map((r) => r.machine ?? snap.host))]
   const blocks = machines.map((m) => ({ m, list: repos.filter((r) => (r.machine ?? snap.host) === m && hit(r.name, r.folder, machineLabel(snap, m))) })).filter((b) => b.list.length)
-  const all = hit('Everything')
+  // dmalis/shepherdr#995: the level every project inherits from is Everywhere (the sources' word); Everything stays the
+  // root space's name
+  const all = hit('Everywhere', 'every project')
   return (
     <div className="pk">
       <PickerHead title="Applies to" close={close} />
       <input className="inp" name="rq" aria-label="Search repos and folders" placeholder="Search repos and folders" value={q} autoComplete="off" data-autofocus onChange={(e) => setQ(e.target.value)} />
       <div className="list">
-        {all && <Row icon="layers" label="Everything" current={!value} end={!value ? <I n="check" /> : undefined} onClick={() => pick(null)} />}
+        {all && <Row icon="layers" label="Everywhere" sub="Every project" current={!value} end={!value ? <I n="check" /> : undefined} onClick={() => pick(null)} />}
         {blocks.map((b) => (
           <div key={b.m} style={{ display: 'contents' }}>
             <div className="lab">{machineLabel(snap, b.m)}</div>
@@ -53,7 +55,7 @@ export function useAppliesTo(snap: Snapshot, repos: RepoConfig[] = snap.config?.
  *  (all of them unless said). */
 export function AppliesTo({ snap, repo, repos }: { snap: Snapshot; repo: RepoConfig | undefined; repos?: RepoConfig[] }) {
   const s = useUI((u) => u.settings)!
-  const name = repo ? repo.name : 'Everything'
+  const name = repo ? repo.name : 'Everywhere'
   const where = repo ? `${tilde(repo.folder)}${repo.machine ? ` · ${repoMachine(snap, repo)}` : ''}` : ''
   return (
     <div className="fld">

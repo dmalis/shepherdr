@@ -223,7 +223,7 @@ function watchPage() {
 export default definePlugin({
   name: 'analytics',
   setup(reg) {
-    reg.settings.push({ name: NAME, icon: 'pulse', order: 90, scope: 'all', View: AnalyticsSettings })
+    reg.settings.push({ name: NAME, icon: 'pulse', order: 90, scope: 'all', View: AnalyticsSettings, rows: ['Record how I use Shepherdr'] })
     reg.topBars.push(Note)
     watchPage()
   },

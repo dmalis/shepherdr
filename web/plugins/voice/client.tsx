@@ -9,7 +9,8 @@ import { useEffect, useRef, useState } from 'react'
 import { canStartCall, DictRow, SlotsView, TEXT_IN_CALL, useDictation } from '@client/dictate.tsx'
 import type { Sample } from '@client/meter.ts'
 import { boxPart } from '@client/commands.ts'
-import { definePlugin, getState, go, launchHref, notice, openArtifact, openSettings, openTask, setUI, tryAct, useStore, useUI, type SetText, type Thread } from '@client/kernel.ts'
+import { definePlugin, getState, go, launchHref, notice, openArtifact, openSettings, openTask, registry, setUI, tryAct, useStore, useUI, type SetText, type Thread } from '@client/kernel.ts'
+import { settingsSections } from '@client/settings-rows.tsx'
 import { closeTop as closeLayer } from '@client/overlay.tsx'
 import { later } from '@client/later.tsx'
 import { isEverything, placeOf, taskOf } from '@shared/view.ts'
@@ -17,7 +18,7 @@ import { callPhase, callSample, muteCall, sendWhere, startCall, stopCall, type N
 import { wantsCall, withoutVoice } from './launch.ts'
 import { CallMarkView } from './mark.tsx'
 import type { Head } from './screen.ts'
-import { NAME as VOICE_PAGE, needsKey, openVoiceSettings, VoiceSettings } from './settings.tsx'
+import { NAME as VOICE_PAGE, needsKey, openVoiceSettings, ROWS as VOICE_ROWS, VoiceSettings } from './settings.tsx'
 
 /** fork #163: what a call reads of the page (screen.ts) comes after the first screen, or when it first looks. The call
  *  itself (call.ts) is here from the start: its audio is made inside the tap that starts it */
@@ -92,7 +93,8 @@ export async function voiceNav(nav: Nav): Promise<NavAck> {
     return check(getState().ui.art === id, "the artifact didn't open")
   }
   if (nav.kind === 'settings') {
-    const names = ['General', 'Notifications', 'Agents', 'Tasks', 'Secrets', 'Machines', 'Usage', 'Plugins', VOICE_PAGE]
+    // Settings' own sections and every plugin's page, as the window lists them (dmalis/shepherdr#995)
+    const names = settingsSections(snap).map(([n]) => n)
     const want = str(nav.section).toLowerCase()
     const sec = want ? names.find((n) => n.toLowerCase().includes(want) || want.includes(n.toLowerCase())) : null
     if (want && !sec) return no(`Settings has no page like "${str(nav.section)}": its pages are ${names.join(', ')}`)
@@ -239,7 +241,7 @@ export default definePlugin({
       { id: 'voice.dictate', title: 'Dictate', area: 'Voice', icon: 'mic', keys: ['Mod+Shift+Space'], words: 'speech microphone voice typing', when: () => !!boxPart('[data-slot=mic]'), run: () => { const m = boxPart('[data-slot=mic]'); if (!m) return; const box = m.closest('.cbox')?.querySelector('textarea'); box?.focus(); m.click() } },
     )
     reg.overlays.push(CallWhere)
-    reg.settings.push({ name: VOICE_PAGE, icon: 'mic', order: 80, scope: 'all', View: VoiceSettings })
+    reg.settings.push({ name: VOICE_PAGE, icon: 'mic', order: 80, scope: 'all', View: VoiceSettings, rows: VOICE_ROWS })
     reg.views.boxEnd = BoxEnd
     reg.voiceWake = () => !getState().ui.call && toggleCall()
     // opened from the home screen's "Talk" shortcut (?voice=1): straight into a call

@@ -45,7 +45,7 @@ test("another channel's project: its words take the message box's place; this ch
   expect(app).toContain('{!down && !Body && Instead && <Instead thread={thread} />}')
 })
 
-test("phase 2: Settings › About on Stable says what Stable waits for before it moves up, with each value's source", () => {
+test("phase 2: Settings › Channels on Stable says what Stable waits for before it moves up, with each value's source", () => {
   const html = renderToStaticMarkup(<MovesRows moves={{ hours: 48, hoursFrom: 'Default', e2e: true, e2eFrom: 'From Everywhere' }} />)
   expect(html).toContain('Stable moves up after<small>Default</small>')
   expect(html).toContain('48 healthy hours on Insiders')

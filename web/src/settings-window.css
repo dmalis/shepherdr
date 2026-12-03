@@ -1,0 +1,42 @@
+/* The settings window's frame (dmalis/shepherdr#995, settings-window.tsx): the search over the sections, the sidebar's
+   groups, the scope over a project's pages and the line under it, a found row ringed for a moment. The rows' own look
+   is settings-look.css's. Every class here starts with st-. */
+
+/* the sidebar a little wider than ds.css's 200, for the search field and "Merge and landing" */
+.win.st{grid-template-columns:232px minmax(0,1fr)}
+.app.phone .win.st{grid-template-columns:minmax(0,1fr)}
+/* the sidebar, the page and a phone's window each scroll on their own: the end of one never scrolls the app behind */
+.win.st>.nav,.win.st>.pg,.app.phone .win.st{overscroll-behavior:contain}
+.win.st>.nav{display:block;padding:16px 8px 12px}
+.app.phone .win.st>.nav{padding:0 8px 16px}
+.win.st .st-t{margin:0;padding:0 8px 12px;font-size:var(--ui);line-height:var(--uil);font-weight:600}
+.win.st .st-pt{padding-inline-start:12px}.win.st .st-pt>.t1{margin:0;font:inherit}
+.win.st .st-nav{display:grid;gap:1px}
+/* a gap between the sidebar's groups, as macOS System Settings spaces its own */
+.win.st .st-nav>.st-brk{margin-bottom:12px}
+
+/* the search field: a glass, the words, then Clear or its key */
+.st-q{position:relative;margin:0 0 12px}
+.st-q>.i{position:absolute;inset-inline-start:10px;top:50%;translate:0 -50%;color:var(--muted);pointer-events:none}
+.st-q>.inp{padding-inline:calc(var(--ic) + 18px) 48px;-webkit-appearance:none;appearance:none}
+.st-q>.inp::-webkit-search-cancel-button,.st-q>.inp::-webkit-search-decoration{-webkit-appearance:none;appearance:none;display:none}
+.st-q>.ib{position:absolute;inset-inline-end:calc((var(--field) - var(--ib)) / 2);top:50%;translate:0 -50%}
+.st-q>.st-k{position:absolute;inset-inline-end:8px;top:50%;translate:0 -50%;padding:0 4px;border-radius:4px;box-shadow:inset 0 0 0 1px var(--line2);color:var(--muted);font:12px/18px var(--mono);pointer-events:none}
+.app.phone .win.st .st-q{margin:4px 8px 16px}
+
+/* results: a row per setting, its page under it; the one the arrow keys are on is lit as the current section is */
+.st-res{display:grid;gap:1px}
+.st-res>.st-r.on{background:var(--control);color:var(--fg)}
+/* the list of what a scope sets: its name and Done over it */
+.st-lh{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 8px 8px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.st-lh>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-none{padding:8px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}
+
+/* the scope over a project's page, and the line under it of what it sets */
+.win .pg .st-scope{display:grid;gap:8px;margin:0 0 24px}
+.win .pg .st-sum{margin:0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+
+/* a row search opened: a ring that fades, never a colour that moves (docs/design.md, Motion: opacity only) */
+.win .pg .kset{position:relative}
+.win .pg :is(.srow,.kset).st-spot::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 2px var(--fg);pointer-events:none;animation:st-spot 2.4s ease-out forwards}
+@keyframes st-spot{0%,55%{opacity:1}100%{opacity:0}}

@@ -475,7 +475,7 @@ export function FeedbackPage({ now = Date.now(), snap: given, at }: { now?: numb
         <Box snap={snap} place={place} />
         {list?.off && (
           <p className="fb-banner">
-            {W.offAll} <button type="button" className="lk" onClick={() => openSettings('all', 'Agents')}>{W.offAllLink}</button>
+            {W.offAll} <button type="button" className="lk" onClick={() => openSettings('all', 'Agents and models')}>{W.offAllLink}</button>
           </p>
         )}
         {list?.error && <p className="fb-banner">{W.stale}</p>}

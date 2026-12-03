@@ -36,6 +36,7 @@
 // the same with #shop's Shepherdr stopped, so it is yours.
 // `?case=saves` (dmalis/shepherdr#599): the warnings line names a save of the person's settings the service couldn't
 // make, and when they were last saved.
+// `?case=settings` (dmalis/shepherdr#995): Settings' day, every row with its source, shop, blog and notes with their own.
 // `?case=slowfiles` makes Files answer after 4 s (loading); #notes' folder is empty and #blog's can't be read (UI 18).
 // `?case=design` (dmalis/shepherdr#996) is the design pass's gallery of directions for the chat, tasks and cards, still
 // prototypes drawn with the app's tokens, not the app; `&d=<scene>` opens one (design/serve.ts, docs/specs/ui-rebuild.md).
@@ -69,7 +70,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop', 'waitingon', 'unsent', 'marks', 'settingask', 'held', 'stablemoves'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'insiders', 'late', 'latestop', 'waitingon', 'unsent', 'marks', 'settingask', 'held', 'stablemoves', 'settings'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }

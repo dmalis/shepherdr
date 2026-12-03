@@ -236,7 +236,7 @@ export default definePlugin({
   name: 'shortcuts',
   setup(reg) {
     reg.commands.push(...appCommands())
-    reg.settings.push({ name: 'Shortcuts', icon: 'keyboard', order: 40, scope: 'all', View: ShortcutsSettings })
+    reg.settings.push({ name: 'Shortcuts', icon: 'keyboard', order: 40, scope: 'all', View: ShortcutsSettings, rows: ['Single-letter keys'] })
   },
 })
 

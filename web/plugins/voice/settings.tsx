@@ -9,6 +9,8 @@ import { Btn, I } from '@client/ui.tsx'
 import { SRow } from '@client/settings-rows.tsx'
 
 export const NAME = 'Voice'
+/** its rows, for Settings' search (dmalis/shepherdr#995) */
+export const ROWS = ['ElevenLabs key']
 export const KEY = 'ELEVENLABS_API_KEY'
 
 export type Check = { ok: boolean; says: string; state: 'works' | 'refused' | 'none' | 'unreachable'; from?: string }
