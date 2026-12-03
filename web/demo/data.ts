@@ -688,6 +688,13 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
+// #928, ?case=settingask: #shop's Assistant asks the developer to change one of shop's settings (alert --ask --setting):
+// the card names it with its value now and the one recommended, under Needs you
+export const SETTING_ASK: PersonAsk = { id: 'pa-rounds', q: 'Three review rounds for shop?', place: P.shop, at: NOW - 9 * min,
+  why: 'Two rounds let a checkout bug through twice this week; the third round caught both on a rerun.',
+  setting: { key: 'tasks.review_rounds', label: 'Review rounds', value: 3, was: 2, valueWords: '3', wasWords: '2', project: 'shop', repo: '/Users/sam/dev/shop' } }
+const settingAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: [SETTING_ASK] })
+
 // #965, ?case=waitingon: the developer's screenshot, as it shows now. Nothing is under Needs you. SHOP-31 is done and
 // waits on Shepherdr for its later steps (quiet, since when). SHOP-32's landing request went to its idle Shepherdr, was
 // sent once more and still no answer: Stalled, with that cause. GARD-4's sits behind unsent words in #garden's
@@ -708,7 +715,7 @@ const waitingOnDay = (s: Snapshot): Snapshot => {
   }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' = 'normal'): Snapshot {
   if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'waitingon') return waitingOnDay(snapshot('normal'))  // #965
@@ -716,6 +723,7 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
   if (mode === 'landinggroup') return landingGroup(landingDay(snapshot('normal'), true))  // #883's follow-up
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
+  if (mode === 'settingask') return settingAskDay(snapshot('normal'))  // #928
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))

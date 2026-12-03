@@ -9,8 +9,12 @@ import { mockModule } from '@client/mock-module.ts'
 // card, with nothing to press.
 
 const snap: Snapshot = snapshot()
-await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap, attempt: () => {}, openTask: () => {}, definePlugin: (p: unknown) => p }))
-const { answerOf, PersonAskCard, personAskCards } = await import('./client.tsx')
+// the actions a card sends, kept; a config write refused while `refuse` says so
+const sent: Record<string, unknown>[] = []
+let refuse = false
+await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap, openTask: () => {}, definePlugin: (p: unknown) => p,
+  attempt: async (a: { type: string }) => { sent.push(a); return refuse && a.type === 'config' ? 'That setting can’t be changed here.' : null } }))
+const { answerOf, PersonAskCard, personAskCards, setIt } = await import('./client.tsx')
 
 const place = snap.places[0]!.id
 const ask: PersonAsk = { id: 'q1', q: 'Merge Dark theme?', place, at: 1000, again: 2000, choices: ['Yes, merge it', 'Not yet'] }
@@ -45,4 +49,24 @@ test('an answer kept for its Assistant is a quiet card in its space, with nothin
   const [f] = personAskCards({ ...snap, personAsks: [failing] }, { place })
   expect(text(f!.node)).toContain('Your answer: “Yes, today”. Not delivered yet: Shepherdr is retrying.')
   expect(text(f!.node)).not.toContain('isn’t running')
+})
+
+test('#928: a setting request shows its setting, project, value now and the one recommended, with Set and Keep', async () => {
+  const setting = { key: 'tasks.review_rounds', label: 'Review rounds', value: 2, was: 1, valueWords: '2', wasWords: '1', project: 'shop', repo: '/w/shop' }
+  const req: PersonAsk = { id: 'r1', q: 'Two review rounds for this project?', why: 'One round let two bugs through.', place, at: 1000, setting }
+  const html = renderToStaticMarkup(<PersonAskCard a={req} />)
+  expect(text(<PersonAskCard a={req} />)).toContain('Review rounds in shop Now 1 Recommended 2')
+  const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''))
+  expect(buttons).toEqual(['Set to 2', 'Keep 1', 'Other…'])
+  expect(html).toContain('data-setting="tasks.review_rounds"')
+  // Set: Settings' own write first, then the answer to its Assistant; a write refused says why and answers nothing
+  sent.length = 0
+  expect(await setIt({ ...req, setting })()).toBeNull()
+  expect(sent).toEqual([{ type: 'config', place: 'repo:/w/shop', key: 'review_rounds', value: 2 },
+    { type: 'person-ask', ask: 'r1', rev: 1000, text: 'Set Review rounds to 2.' }])
+  sent.length = 0
+  refuse = true
+  expect(await setIt({ ...req, setting })()).toBe('That setting can’t be changed here.')
+  expect(sent.map((a) => a.type)).toEqual(['config'])
+  refuse = false
 })
