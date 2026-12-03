@@ -14,13 +14,13 @@ new value, never after it under the old one.
 - ready(): whether a settle may read the copy now (its revision is the file's and its keys are the file's); a file
   newer than its copy (a crash between the save and the commit, a save made with the switch off, a hand edit) is
   refused, BEING_APPLIED, and caught up so the next settle goes through.
-- copy(): the copy, settings-shaped (only the authority keys), for settings.settings_for to resolve per task (10c).
+- copy(): the copy, settings-shaped (the authority keys, with the scope settings_for needs: "here", each legacy space's
+  folder), for settings.settings_for to resolve per task (10c) as it resolves the file.
 
 Switch off: every writer saves as before (settings_safe.write), and nothing here runs."""
 
 import json
 import os
-import re
 import sys
 
 from . import durable, needs_rule, outbox, settings_safe
@@ -114,14 +114,6 @@ def _put(d, key, value, present):
             del d[sec]
 
 
-def shaped(keys):
-    """The flat keys as a settings file holding only them (the copy's shape)."""
-    out = {}
-    for key in sorted(keys, key=lambda k: (k[0], k[1] or "", k[2])):
-        _put(out, key, keys[key], True)
-    return out
-
-
 def edits(base, next):
     """The authority keys the writer changed: {key: (present, value)} where next differs from base."""
     if base is None:
@@ -153,21 +145,48 @@ def _revision(d):
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
+def _scoped(d):
+    """The copy's settings: the authority keys as d holds them, with what settings.settings_for needs to resolve them
+    for a task (the file's "here", each legacy space's "folder", in the file's order: repo_own picks the first space on a
+    folder), so the copy and the file resolve to the same values."""
+    out = {}
+    if not isinstance(d, dict):
+        return out
+    if "here" in d:
+        out["here"] = d["here"]
+    keys = keys_of(d)
+    for sec in ("everywhere",) + LEVELS:
+        if sec == "everywhere":
+            for (s_, _e, f), v in keys.items():
+                if s_ == sec:
+                    out.setdefault(sec, {}).setdefault("tasks", {})[f] = v
+            continue
+        if not isinstance(d.get(sec), dict):
+            continue
+        for entry, layer in d[sec].items():
+            if not isinstance(layer, dict):
+                continue
+            one = {}
+            if sec == "spaces" and "folder" in layer:
+                one["folder"] = layer["folder"]
+            tasks = {f: keys[(sec, entry, f)] for f in FIELDS if (sec, entry, f) in keys}
+            if tasks:
+                one["tasks"] = tasks
+            if one:
+                out.setdefault(sec, {})[entry] = one
+    return out
+
+
 def _copy_of(d):
-    return _revision(d), shaped(keys_of(d))
-
-
-def _tmp(writer):
-    """The temp name beside the file: the writer's word, letters only (it comes from the service's request)."""
-    return (re.sub(r"[^a-z]", "", str(writer or "").lower())[:20] or "save") + "-tmp"
+    return _revision(d), _scoped(d)
 
 
 # ---- the boundary ----------------------------------------------------------------------------------------------------
 def save(next, base=None, *, path=None, reset=False, allow=(), trusted=False, writer="", storage=None):
     """Saves the settings file through the boundary -> its new revision. Refusals as settings_safe.write's
     (SettingsEmptied; trusted and allow as there), nothing written; NotConfirmed when the file was saved but its copy
-    wasn't committed. writer: who saves (page, sync, keeper, triage, analytics), for the words only. The file is kept
-    private (0600), as the service's writers keep it."""
+    wasn't committed. writer: who saves (page, sync, keeper, triage, analytics), for the words only. The file is
+    written as the service's confirmed writer writes it (settings_safe.write_whole, confirmed)."""
     path = path or default_path()
     saved = {}
 
@@ -176,8 +195,8 @@ def save(next, base=None, *, path=None, reset=False, allow=(), trusted=False, wr
             now = {} if reset else settings_safe.read_strict(path)
             out = merged(now, next, base)
             out[REVISION] = _revision(now) + 1
-            settings_safe.write_whole(path, out, reset=reset, allow=allow, trusted=trusted, tmp=_tmp(writer),
-                                      mode=0o600)
+            # confirmed on disk, through its own temp name (never a fenced one), its history kept apart too
+            settings_safe.write_whole(path, out, reset=reset, allow=allow, trusted=trusted, confirmed=True)
             saved["revision"] = out[REVISION]
             return _copy_of(out)
     try:
@@ -191,7 +210,7 @@ def save(next, base=None, *, path=None, reset=False, allow=(), trusted=False, wr
 
 
 def copy(storage=None):
-    """The copy as committed -> {"revision", "settings"} (settings-shaped, only the authority keys), or None."""
+    """The copy as committed -> {"revision", "settings"} (settings-shaped: _scoped), or None."""
     return outbox.authority_copy(storage)
 
 
@@ -247,6 +266,8 @@ def cmd_save(_args):
         return 0
     except NotConfirmed as e:
         print(json.dumps({"ok": False, "saved": True, "error": str(e)}))
-    except (settings_safe.SettingsEmptied, outbox.NotSaved, Fail, ValueError, OSError) as e:
+    except settings_safe.SettingsEmptied as e:
+        print(json.dumps({"ok": False, "refused": True, "error": str(e)}))
+    except (outbox.NotSaved, Fail, ValueError, OSError) as e:
         print(json.dumps({"ok": False, "error": str(e)}))
     sys.exit(1)

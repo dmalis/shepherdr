@@ -11,7 +11,7 @@ import { existsSync, readFileSync, statSync, watch } from "node:fs";
 import { CONFIRM_SH, putSh, saveOrThrow } from "./saves.ts";
 import { basename, dirname, join } from "node:path";
 import { HOME, settingsFile, throwaway, where, writableSettings, templateName } from "./paths.ts";
-import { BACKUP_SH, pushRefused, writeSettingsFile } from "./settings-safe.ts";
+import { BACKUP_SH, boundaryOn, pushRefused, writeSettingsFile } from "./settings-safe.ts";
 import * as C from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
 import { SH } from "../core/paths.js";
@@ -71,6 +71,7 @@ const ON = (v: unknown) => (v ? "on" : "off");
 // the window's push to other machines (mods/shepherdr-settings): each gets Everywhere, its machine's and its spaces'
 // (by their ids there), marked so it knows which machine it is; a file there without the mark is that machine's own
 // (its settings file wherever that machine keeps it: Shepherdr's folders, or ~/.herdr on an older one: core/paths.js SH).
+// A machine whose authority boundary is on (its .sync-tmp fenced, layer 10b) is never written so: it keeps its own.
 // The copy there before is kept as .1 to .5 (settings-safe.ts BACKUP_SH); one that holds no setting is never sent
 // (pushRefused, service/main.ts).
 // dmalis/shepherdr#599: a synced temp file renamed in (exit 1 when it can't be), then its folder synced (exit 5: in
@@ -78,6 +79,7 @@ const ON = (v: unknown) => (v ? "on" : "off");
 // has it confirmed again, so a warning from an earlier push clears only once it is.
 export const PUSH = `${SH}f="$SHEP_SETTINGS"; mkdir -p "$(dirname "$f")" || exit 1
 ${CONFIRM_SH}if [ -f "$f" ] && ! grep -q '"pushed_from"' "$f"; then echo own; exit 6; fi
+if [ -d "$f.sync-tmp" ]; then echo fenced; exit 6; fi
 if [ -f "$f" ] && [ "$(cat "$f")" = "$1" ]; then confirm "$f" "$(dirname "$f")"; exit 0; fi
 umask 077; ${BACKUP_SH}${putSh("$f", "printf '%s\\n' \"$1\"", "tmp")}
 confirm "$(dirname "$f")"`;
@@ -124,8 +126,12 @@ export function writeSettings(next: any, { reset = false, allow = [] }: { reset?
   // the copy this change started from (draftOf): with the authority boundary on, only the rows it changed move, so a
   // Who decides or Merge saved meanwhile is never put back (layer 10b). One made some other way: the file as it is now
   const base = drafts.get(next) ?? (() => { try { return readSettings(); } catch { return null; } })();
-  writeSettingsFile(writableSettings(), next, { reset, allow, base, writer: "page" });
-  for (const fn of written) fn(next);
+  const path = writableSettings();
+  writeSettingsFile(path, next, { reset, allow, base, writer: "page" });
+  // through the boundary, what was saved may differ from this draft (an authority key saved meanwhile is kept): the
+  // listeners (the push to other machines among them) get the file as saved, never the draft
+  const saved = boundaryOn(path) ? readSettings() : next;
+  for (const fn of written) fn(saved);
 }
 const written = new Set<(file: any) => void>();
 export const onWritten = (fn: (file: any) => void) => written.add(fn);

@@ -730,7 +730,7 @@ def authority_write(fn, storage=None):
             at = now()
             db.execute("insert into authority (id, revision, keys, at) values (1, ?, ?, ?) on conflict (id) do update "
                        "set revision = excluded.revision, keys = excluded.keys, at = excluded.at",
-                       (revision, canonical(settings), at))
+                       (revision, json.dumps(settings, separators=(",", ":")), at))   # its order kept: settings_for reads it
             _log(db, "authority", "settings", revision, at)
         return out
     return (storage or DbFile()).transaction(write)

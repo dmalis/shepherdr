@@ -140,6 +140,61 @@ class Saves(Boundary):
         self.assertEqual(authority.copy(self.store)["revision"], 1)
 
 
+class Review(Boundary):
+    """The review round's blockers, each as it was found."""
+
+    def test_a_synced_save_goes_through_with_the_older_peers_fence_up(self):
+        self.put({"version": 1, "everywhere": {**ON, "tasks": {"decides": "assistant"}}})
+        os.makedirs(f"{self.path}.sync-tmp")   # the fence (service/settings-keeper.ts fenceSync)
+        os.makedirs(f"{self.path}.host-tmp")
+        base = self.file()
+        nxt = json.loads(json.dumps(base))
+        nxt["everywhere"]["tasks"]["decides"] = "person"
+        self.save(nxt, base, writer="sync", trusted=True)
+        self.assertEqual(self.file()["everywhere"]["tasks"]["decides"], "person")
+        self.assertTrue(os.path.isdir(f"{self.path}.sync-tmp"))
+
+    def test_the_copy_resolves_as_the_file_does(self):
+        from types import SimpleNamespace
+        from shepherdr_task import settings
+        # a legacy space on the project's folder reserves its decisions; Everywhere leaves them to the Assistant
+        self.put({"version": 1, "here": "mini", "everywhere": {**ON, "tasks": {"decides": "assistant"}},
+                  "spaces": {"sp0": {"folder": "/r", "name": "first"}, "sp1": {"folder": "/r", "tasks": {"decides": "person"}},
+                             "sp2": {"folder": "/q", "tasks": {"decides": "person", "review": "off"}}}})
+        base = self.file()
+        self.save(base, base)
+        c = authority.copy(self.store)["settings"]
+        for folder, space in (("/r", None), ("/r", "sp1"), ("/q", None), ("/z", None)):
+            s_ = SimpleNamespace(loc={"folder": folder})
+            self.assertEqual(settings.settings_for(s_, space, c)["tasks"]["decides"],
+                             settings.settings_for(s_, space, self.file())["tasks"]["decides"], (folder, space))
+        self.assertEqual(settings.settings_for(SimpleNamespace(loc={"folder": "/r"}), "sp1", c)["tasks"]["decides"], "person")
+
+    def test_a_save_is_confirmed_and_vouched_for(self):
+        self.put({"version": 1, "everywhere": {**ON}})
+        base = self.file()
+        self.save(base, base)
+        with open(self.path) as f:
+            text = f.read()
+        with open(f"{self.path}.sum") as f:
+            self.assertEqual(f.read(), settings_safe.checksum(text) + "\n")
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+
+    def test_an_older_peers_refused_writes_never_take_the_boundarys_history(self):
+        self.put({"version": 1, "everywhere": {**ON, "n": 0}})
+        for n in range(1, 4):
+            d = self.file()
+            d["everywhere"]["n"] = n
+            self.save(d, d)
+        # five refused runs of an older peer's script: each rotates .1 to .5 with the file as it is, then fails
+        for _ in range(5):
+            settings_safe.back_up(self.path)
+        with open(f"{self.path}.kept.1") as f:
+            self.assertEqual(json.load(f)["everywhere"]["n"], 2)
+        with open(f"{self.path}.kept.3") as f:
+            self.assertEqual(json.load(f)["everywhere"]["n"], 0)
+
+
 class Crash(Boundary):
     def setUp(self):
         super().setUp()

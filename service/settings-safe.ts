@@ -102,6 +102,8 @@ function throughBoundary(path: string, next: unknown, o: { reset: boolean; allow
   const why = out?.error ?? (r.stderr.toString().trim().split("\n").pop() || `exit ${r.exitCode}`);
   // saved, its copy for settles not committed: settles wait until it is caught up (authority.ready)
   if (out?.saved) { console.error(`settings: ${why}`); return; }
+  // a refusal (a wipe, an unreadable file) wrote nothing; anything else is a save that failed: flagged (#599)
+  if (!out?.refused) refused("settings", "Settings", path, new Error(why));
   throw new SettingsEmptied(`Not written: ${why.replace(/^Not written: /, "")} (${path}). Nothing was changed.`);
 }
 

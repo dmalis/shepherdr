@@ -154,10 +154,16 @@ switch. **Off, every writer saves as before, byte for byte** (pinned).
   - **the authority keys as the file holds them under the lock,** never from the writer's earlier copy, **plus the
     writer's own edits:** the authority keys where `next` differs from `base`, the copy the writer started from. A
     writer with no `base` (the settings keeper, Triage, analytics) changes no authority key;
-  - the revision one past the file's; then `settings_safe.write_whole` (the wipe check, the backups, the checksum,
-    mode 0600); then the copy at that revision; then the commit. A refusal writes nothing. A commit that fails after
+  - the revision one past the file's; then `settings_safe.write_whole`, confirmed as the service's writer is (#599:
+    the checksum first holds the sum before and the new one, then the file synced, private, through a temp name of
+    its own, never a fenced one, then the new sum alone; the wipe check; the backups `.1` to `.5`, and a second
+    history `.kept.1` to `.5`, which an older peer's script never rotates: it rotates `.1` to `.5` even when the
+    fence then refuses its write); then the copy at that revision; then the commit. A refusal writes nothing. A commit that fails after
     the file was saved is `NotConfirmed`: the file stands, and `ready` refuses settles until the copy is caught up
     (the crash case).
+- **The copy's shape:** the authority keys at each level, with what `settings.settings_for` needs to resolve them as
+  it resolves the file: the file's `here` and every legacy space's `folder`, in the file's order (`repo_own` takes
+  the first space on a folder). Proven by resolving both for several folders and spaces.
 - **`ready(path)`:** whether a settle may read the copy now: the file's revision and authority keys (read without
   its lock: the file is replaced whole) against the copy's. A file that differs (a crash between the save and the
   commit, a save made with the switch off, turning the switch on, a hand edit) is refused, "a setting is being
@@ -175,6 +181,8 @@ switch. **Off, every writer saves as before, byte for byte** (pinned).
     count: never merged, never sent;
   - Serve from (`service/serve-from.ts`), the person's move of the settings to another machine: through that
     machine's boundary when it is fenced, its whole file as `next` and its file now as `base`, so every row moves;
+  - the window's push to machines that keep a pushed copy (`service/settings.ts` PUSH): it gets the file as saved,
+    never the draft, and never writes a machine whose `.sync-tmp` is fenced (that machine keeps its own file);
   - the settings keeper (`service/settings-keeper.ts`): no `base`, so what it puts back never carries an authority
     key from its own earlier copy;
   - Python's whole-file writers (Triage, analytics, through `settings_safe.write`): no `base`.
@@ -200,8 +208,8 @@ gives the developer) change `overrides.py`'s rule and each of its paths, and lan
 - `settings_safe.write_whole` (the file's own save) is called only by `authority.save` and by `settings_safe.write`
   with the switch off; each caller of the two safe writers (`settings_safe.write`, `writeSettingsFile`) is named,
   and each safe writer asks the switch first; `.sync-tmp` (the raw write on another machine) appears only in
-  `sync.ts`, `settings-keeper.ts` and `serve-from.ts`, each of which saves through the receiving boundary when it
-  is fenced.
+  `sync.ts`, `settings-keeper.ts`, `serve-from.ts` and `settings.ts` (the push), each of which saves through the
+  receiving boundary, or leaves the machine alone, when it is fenced.
 - The guard's spelling follow-up from 10a: `.get("receives")` and `['receives']` count as reads of the profiles too,
   with a test that each spelling is seen.
 
@@ -214,6 +222,9 @@ gives the developer) change `overrides.py`'s rule and each of its paths, and lan
 - The page's change moves only its own row; the sync's save here keeps a Who decides saved during its round; the
   sync to a fenced host goes through its boundary with the host's copy as base, never the revision; a fenced host
   that can't is too old and nothing is written; the fence; the warnings line's peers.
+- From the review round, each as found: a synced save with the fence up; the copy resolving as the file does; a
+  save confirmed and vouched for; an older peer's refused writes never taking the boundary's history; the push
+  getting the file as saved and never writing a fenced machine.
 - **Not proven here:** the synced revocation and the Stable peer's fence on two throwaway cores (the plan's live
   proofs) need a core each and a channel's tag; they run with 10c's switch-on proof, where settles first read the
   copy. Serve from's boundary path is covered by the guard only (its script needs a real core).

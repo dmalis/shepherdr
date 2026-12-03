@@ -2364,8 +2364,8 @@ class AuthorityGuard(unittest.TestCase):
                     "service/settings.ts", "service/sync.ts", "service/settings-keeper.ts", "service/settings-safe.ts"}
     # a raw whole-file write of the settings file on another machine (the fenced path): only these, each of which
     # goes through the receiving machine's boundary when it is fenced (sync.ts saveThere, serve-from.ts)
-    RAW_THERE = re.compile(r"sync-tmp|\bSYNC_TMP\b")
-    RAW_WRITERS = {"service/sync.ts", "service/settings-keeper.ts", "service/serve-from.ts"}
+    RAW_THERE = re.compile(r"sync-tmp|\bSYNC_TMP\b|f=\\?\"\$SHEP_SETTINGS\\?\"")
+    RAW_WRITERS = {"service/sync.ts", "service/settings-keeper.ts", "service/serve-from.ts", "service/settings.ts"}
 
     def test_the_needs_table_is_read_only_by_its_readers(self):
         files = ClosedSets.code_files()
@@ -2396,6 +2396,9 @@ class AuthorityGuard(unittest.TestCase):
                          "boundary: save through shepherdr-task _settings-save there")
         with open(J("service", "settings-safe.ts"), encoding="utf-8") as fh:
             self.assertIn("if (boundaryOn(path)) return throughBoundary(", fh.read(), "the service's one writer asks the switch first")
+        with open(J("service", "settings.ts"), encoding="utf-8") as fh:
+            self.assertIn('if [ -d "$f.sync-tmp" ]; then echo fenced; exit 6; fi', fh.read(),
+                          "the window's push leaves a machine whose boundary is on to its own file")
         with open(J("mods", "tasks", "bin", "shepherdr_task", "settings_safe.py"), encoding="utf-8") as fh:
             self.assertIn("if authority.on(path):\n        authority.save(", fh.read(), "shepherdr-task's asks the switch first")
 
@@ -2405,6 +2408,7 @@ class AuthorityGuard(unittest.TestCase):
         for line in ("settings_safe.write(path, d)", "writeSettingsFile(writableSettings(), next)"):
             self.assertTrue(self.SAFE_WRITE.search(line), line)
         self.assertTrue(self.RAW_THERE.search('cat > "$f.sync-tmp"'))
+        self.assertTrue(self.RAW_THERE.search('`${SH}f="$SHEP_SETTINGS"; mkdir -p'))
 
 
 class TaskStoreGuard(unittest.TestCase):

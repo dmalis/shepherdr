@@ -149,3 +149,36 @@ test("the sync's own save here goes through the boundary: the host's change come
   expect(s.last.error).toBeNull();
   expect(read().everywhere.tasks).toEqual({ decides: "assistant", merge: "checks" });
 });
+
+// ---- the review round's blockers ----------------------------------------------------------------------------------
+test("the push to other machines gets the file as saved, never a draft that held an older Who decides", async () => {
+  const { onWritten } = await import("./settings.ts");
+  put({ version: 1, everywhere: { ...ON, tasks: { decides: "assistant", review: "on" } } });
+  const draft = draftOf(readSettings());
+  const now = read();
+  writeSettingsFile(file, { ...now, everywhere: { ...now.everywhere, tasks: { decides: "person", review: "on" } } }, { base: now });
+  const got: any[] = [];
+  onWritten((f) => got.push(f));
+  draft.everywhere.tasks.review = "off";
+  writeSettings(draft);
+  expect(got.at(-1).everywhere.tasks).toEqual({ decides: "person", review: "off" });
+});
+
+test("the push never writes a machine whose boundary is on: its .sync-tmp fence keeps its own file", async () => {
+  const { PUSH } = await import("./settings.ts");
+  const pushed = JSON.stringify({ version: 1, pushed_from: "herdr-app", everywhere: { tasks: { decides: "assistant" } } });
+  writeFileSync(file, JSON.stringify({ version: 1, pushed_from: "herdr-app", everywhere: { tasks: { decides: "person" } } }));
+  fenceSync(file, true);
+  const r = Bun.spawnSync(["sh", "-c", `f="${file}"; ${PUSH.split('f="$SHEP_SETTINGS"; ')[1]}`, "sh", pushed]);
+  expect(r.exitCode).toBe(6);
+  expect(read().everywhere.tasks.decides).toBe("person");
+});
+
+test("a synced save through the real boundary goes through with the fence up", () => {
+  put({ version: 1, everywhere: { ...ON, tasks: { decides: "assistant" } } });
+  fenceSync(file);
+  const now = read();
+  writeSettingsFile(file, { ...now, everywhere: { ...now.everywhere, tasks: { decides: "person" } } }, { base: now, trusted: true, tmp: "sync-tmp", writer: "sync" });
+  expect(read().everywhere.tasks.decides).toBe("person");
+  expect(lstatSync(`${file}.sync-tmp`).isDirectory()).toBe(true);
+});
