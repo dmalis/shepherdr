@@ -59,11 +59,13 @@ export function baseWaitOf(v: unknown): BaseWait | null {
 
 /** dmalis/shepherdr#934: the Accept a task's red-main hold offers the person, while it waits for it: its task Working
  *  (merging by itself) or under Needs you for something else too, never accepted yet or archived. A Ready task's own
- *  card's Accept is that one; a merging or done one waits for nothing. The one reading of it: Needs
- *  (web/shared/attention.ts, needs.ts), its row, its card and its pinned decision all ask here */
-export function redAccept(t: { status?: string; accepting?: unknown; archived?: unknown; baseWait?: BaseWait }): BaseWaitAccept | null {
-  const a = t.baseWait?.accept
-  return a && !t.accepting && !t.archived && WAITING.has(t.status ?? '') ? a : null
+ *  card's Accept is that one; a merging or done one waits for nothing. Never beside another hold of the person's (On
+ *  hold, the vision file, Proof, a risk): that hold's own card decides, and a plain Accept here would pass it unseen.
+ *  The one reading of it: Needs (web/shared/attention.ts, needs.ts), its row, its card and its pinned decision ask here */
+export function redAccept(t: { status?: string; accepting?: unknown; archived?: unknown; baseWait?: BaseWait; visionHeld?: unknown;
+  settings?: { onHold?: string; holds?: { proof?: boolean; risk?: boolean; vision?: string } } }): BaseWaitAccept | null {
+  const a = t.baseWait?.accept, h = t.settings?.holds
+  return a && !t.accepting && !t.archived && WAITING.has(t.status ?? '') && !t.settings?.onHold && !t.visionHeld && !h?.vision && !h?.proof && !h?.risk ? a : null
 }
 const WAITING = new Set(['work', 'need'])
 

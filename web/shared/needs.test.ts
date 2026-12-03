@@ -542,6 +542,19 @@ describe('dmalis/shepherdr#934: a fix for a red main shows its Accept under Need
     }
   })
 
+  test('another hold of the person\'s keeps its own card: no red-main Accept beside On hold, the vision file, Proof or a risk', () => {
+    const others: Partial<Task>[] = [
+      { settings: { onHold: 'On hold: two refunds', onHoldAt: T0, onHoldHead: 'abc1234def' } as Task['settings'] },
+      { visionHeld: { head: 'abc1234def', base: 'main' } },
+      ...[{ vision: 'VISION.md changed' }, { proof: true }, { risk: true }].map((holds) => ({ settings: { holds } as Task['settings'] })),
+    ]
+    for (const o of others) {
+      const s = snapOf({ tasks: [held(o)] })
+      expect(needsOf(s, {}, NOW).filter((n) => n.why === WORDS)).toEqual([])
+      expect(openQuestions(s, { task: 'A' }, NOW).map((q) => q.what)).not.toContain(WORDS)
+    }
+  })
+
   test('a new head is a new need the person has not seen', () => {
     const one = (head: string) => needsYou(snapOf({ tasks: [held({}, { head, words: WORDS })] }), {}, NOW)[0].id
     expect(one('abc1234def')).not.toBe(one('fed4321cba'))
