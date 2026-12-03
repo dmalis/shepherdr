@@ -364,6 +364,28 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         v, text = self.reviewed()
         self.assertIn("already reviewed commit", text)
 
+    def test_a_must_fix_in_the_last_round_names_the_next_step(self):
+        # Feedback e5066f7a42: the one round said must fix and reviewed's output stopped at the verdict, so its worker
+        # couldn't tell that ready now takes the fix unreviewed
+        self.rounds = 1
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "1. major: retry breaks.\nVerdict: must fix")
+        v, text = self.reviewed()
+        self.assertIn("Its verdict: must fix", text)
+        self.assertIn(f"No review rounds are left (1 of 1 used): fix what must be fixed on {a[:7]}, commit, and say ready, "
+                      "writing in --details that the last fix wasn't reviewed again. Don't run reviewed again.", text)
+        self.assertNotIn("When you start the next round", text, "there is no next round")
+        # with a round left, the next round is the step, as before
+        self.rounds = 2
+        self.task["reviews"].clear()
+        self.task["review_launches"].clear()
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "1. major: retry breaks.\nVerdict: must fix")
+        v, text = self.reviewed()
+        self.assertNotIn("No review rounds are left", text)
+        self.assertIn("When you start the next round", text)
+
     def test_a_disputed_must_fix_is_reviewed_again_with_the_workers_reasons(self):
         a = self.commit("fixed")
         self.reviewed()

@@ -887,6 +887,12 @@ def cmd_reviewed(args):
                 elif rec.get("verdict") == "must_fix" and (more if rec.get("final") else
                                                             used + 1 < rounds or (final_check(s, t)[0] and more)):
                     then += ANSWER_WORDS.format(again=again[:-1])   # #578: the next round reads it beside the findings
+                elif rec.get("verdict") == "must_fix" and not rec.get("final") and not newer \
+                        and not final_check(s, t)[0]:
+                    # Feedback e5066f7a42: the last round found a must-fix: the one step left, said here, not at ready
+                    then += NO_ROUNDS_LEFT.format(used=used + 1, rounds=rounds, sha=rec["head"][:7]) + (
+                        f" When review isn't fully green: {landing.WORKER_LEFT[landing.not_green(s, t)[0]]}."
+                        if landing.new(t) else "")
                 if hasattr(s, "save"):
                     s.save()   # the round is kept before anything else can fail (its reviewer ended or not)
                 if rnd:
@@ -1329,6 +1335,9 @@ def refusal(s, t, wt, base_refusal, carried):
 DISPUTE_USED = ("all rounds are used, so say why in a line of your own, set your status line to \"Must-fix disputed\" and "
                 "end your turn: whoever decides for the task reads it and adds a round or moves it to a follow-up issue. "
                 "Don't ask for a round yourself")
+# Feedback e5066f7a42: a must-fix in the last round, no final check: what its worker does next
+NO_ROUNDS_LEFT = ("\n\nNo review rounds are left ({used} of {rounds} used): fix what must be fixed on {sha}, commit, and say "
+                  "ready, writing in --details that the last fix wasn't reviewed again. Don't run reviewed again.")
 ANSWER_WORDS = ("\n\nWhen you start the next round, say what you changed for each finding: {again} --answer \"<each "
                 "finding: what you changed, or why not>\"`. Its reviewer reads your words beside that round's findings.")
 FINAL_FOUND_AGAIN = ("\n\nThe final check found what must be fixed: fix it and commit, then run {again}: Herdr checks your "

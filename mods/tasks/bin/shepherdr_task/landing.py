@@ -1150,6 +1150,9 @@ def since_words(s, t, d, head):
 MODE_LEFT = {"decides": "if it isn't fully green then, its landing is yours to decide at ready",
              "ask": "if it isn't fully green then, the person decides at ready",
              "merge": "it then merges as Merge says, green or not"}
+# the same, said to its worker (review_records.NO_ROUNDS_LEFT)
+WORKER_LEFT = {"decides": "your Assistant decides its landing at ready", "ask": "the person decides its landing at ready",
+               "merge": "it merges as Merge says, green or not"}
 
 
 def review_left(s, t):

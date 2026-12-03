@@ -3113,6 +3113,15 @@ class AskedOnce(Base):
         self.assertIn("Next: a review round", text)
         self.assertIn("Next: a review round", v["next"])
 
+    def test_reviewed_says_what_follows_a_must_fix_in_the_last_round(self):
+        # Feedback e5066f7a42: reviewed's must-fix with no rounds left names the step, and what When review isn't
+        # fully green does then
+        a = self.round(MUST)
+        text = self.said[-1][1]
+        self.assertIn(f"No review rounds are left (1 of 1 used): fix what must be fixed on {a[:7]}, commit, and say "
+                      "ready", text)
+        self.assertIn("When review isn't fully green: your Assistant decides its landing at ready.", text)
+
     def test_status_says_the_only_round_once_the_work_is_done(self):
         # Feedback a73edcb2bc: after the first of three commits each status ended "Next: a review round … (1 of 1
         # left)", and following it would have spent the task's one round on a third of the work
