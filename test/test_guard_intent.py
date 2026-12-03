@@ -189,6 +189,42 @@ class Prompts(unittest.TestCase):
                 self.assertEqual(verdict(line, {}, Position.DEVELOPER, look=self.look(shown)).kind, g.RUN)
 
 
+class SendsDestination(unittest.TestCase):
+    """Only the terminal a send or keys goes to is read: its text and key names are never taken for another terminal.
+    t5 is at a trust prompt, t1 is not."""
+
+    def assertRead(self, kind, read, commands):
+        for command in commands:
+            seen = []
+            look = lambda t, _s: seen.append(t) or (_record("trust") if t == "t5" else (None, None))  # noqa: E731
+            with self.subTest(command):
+                self.assertEqual((verdict(command, look=look).kind, seen), (kind, read))
+
+    def test_text_that_looks_like_a_terminal_is_not_read(self):
+        self.assertRead(g.RUN, ["t1"], (
+            "hc send t1 t5", ["hc", "send", "t1", "t5"], "hc send --if idle --timeout=9 t1 t5", "hc send --wait t1 t5",
+            "hc send -- t1 t5", "hc send t1 -- t5", "hc keys t1 t5", "hc keys -- t1 t5"))
+        self.assertRead(g.RUN, ["t1"], ('hc send t1 -- "t5 hello"', ["hc", "send", "t1", "--", "t5 hello"]))
+
+    def test_the_destination_is_read_however_the_send_is_written(self):
+        self.assertRead(g.HOLD, ["t5"], (
+            "hc send t5 t1", "hc send --if idle t5 t1", "hc send --if=idle --timeout 5 --force --json --wait t5 t1",
+            "hc send -- t5 t1", "hc send t5 -- --on", "hc send t5 -- --help"))
+
+    def test_past_an_option_hc_does_not_know_the_next_word_is_read_too(self):
+        """dmalis/shepherdr#495: that option may take a value, so the destination may be the second word."""
+        self.assertRead(g.HOLD, ["x", "t5"], ("hc send --soon x t5 hi",))
+
+    def test_another_machine_is_not_read(self):
+        self.assertRead(g.RUN, [], ("hc send --on vm t5 hi", "hc send t5 --on=vm hi", "hc --on vm send t5 hi",
+                                    "hc --on=vm keys t5 enter"))
+
+    def test_help(self):
+        self.assertRead(g.RUN, [], ("hc send --help", "hc send -h", "hc keys --help", "hc help send"))
+        # with a terminal named, a help word is no way past its prompt (#495)
+        self.assertRead(g.HOLD, ["t5"], ("hc send t5 help", "hc send t5 --help", "hc keys -h t5 enter"))
+
+
 class Assistant(unittest.TestCase):
     """#349: the Assistant's terminal guarded like a task's. Its yes word (SHEPHERDR_GUARD_ASKED=1) is its own claim
     that the developer asked: on this path it no longer lets a command through, it is held for the developer."""
@@ -402,9 +438,7 @@ class Destination(unittest.TestCase):
             with self.subTest(given), mock.patch.object(base, "CALLER_SESSION", given), \
                     mock.patch.dict(os.environ, {"HC_SESSION": "shepherdr", "SHEPHERDR_GUARD_SESSION": "shepherdr"}):
                 self.assertEqual(g.cmd_guard(["hc", "send", "t5", "hi"], look=look, storage=need_rows.NeedsFile(tempfile.mkdtemp())), 0)
-                # each word that may be the terminal (part 1 reads two: #495) is looked up on the send's own session
-                self.assertEqual(seen[0], ("t5", want))
-                self.assertEqual({s for _, s in seen}, {want})
+                self.assertEqual(seen, [("t5", want)])   # the destination alone, on the send's own session
 
     def test_another_sessions_terminal_is_never_read_as_ours(self):
         with mock.patch.object(base, "hc_json", side_effect=AssertionError("read")):
