@@ -478,38 +478,40 @@ def settle_failed(p, dry_run=False, live=True, env=None, procs=None):
     if why:
         raise Refused("only the developer can settle a failed release, from a terminal of their own outside Herdr (a "
                       f"plain terminal or ssh): {why}. Nothing was changed.", outcome="stop", kind="permission")
-    if not p.channel or not os.path.isfile(p.state):
+    if not p.channel or not os.path.isfile(p.state) or not os.path.isfile(p.lock):
         raise Refused("only a channel's pipeline state is settled (--channel insiders), and it has none yet: nothing "
                       "was changed", outcome="stop")
     s, r, installer = site(p, live), root(p), tasks_module("channel_install")
-    runner = tasks_module("channel_run")
-    with state.locked(p) as st:
+    runner, stops = tasks_module("channel_run"), (installer.Refused, tasks_module("layout").RootRefused, OSError)
+    with state.locked(p) as st:     # held throughout: no run takes the lease between the checks and the move
         plan = settle_plan(s, r, runner, st)
         out = {"dry_run": dry_run, "from": plan["from"], "to": plan["to"], "baseline": plan["baseline"]}
         if dry_run:
             return dict(out, says=f"would disable the service's unit, move current from {plan['from']} to "
                                   f"{plan['to']} once both are seen stopped, name it healthy and take it as the "
                                   "baseline; nothing would be started")
+        try:    # both seen stopped before anything is written (point checks it again before the link moves)
+            still = r.real and runner.stop_both(r.root, confirm=True)
+        except stops as e:
+            still = f"it can't be seen stopped ({e})"
+        if still:
+            raise Refused(f"{still}: current stays on {r.current_id()}, nothing written or started", outcome="stop")
+        if r.real and installer.systemctl("disable", r.ch["unit"]).returncode != 0:
+            raise Refused("its unit couldn't be disabled: nothing written or started", outcome="stop")
         st["settling"] = {k: plan[k] for k in ("from", "to")}
-    no = None
-    with state.locked(p) as st:
-        if settle_plan(s, r, runner, st) != plan:
-            raise Refused("the state moved meanwhile: settle again", outcome="stop")
+        state.save(p, st)       # the plan on disk before the link moves: a call cut short is finished by the next
         try:
-            if r.real and installer.systemctl("disable", r.ch["unit"]).returncode != 0:
-                raise installer.Refused("its unit couldn't be disabled")
             if r.current_id() != plan["to"]:
                 installer.point(r, plan["to"])
-        except (installer.Refused, tasks_module("layout").RootRefused, OSError) as e:
-            no = f"{e}: current stays on {r.current_id()}, nothing started"
-            if r.current_id() == plan["from"]:
-                st.pop("settling", None)    # nothing moved: no plan is left to finish
-        if not no:
-            r.save(dict(r.record(), healthy=plan["to"]))
-            st["baseline"] = dict(plan["baseline"], captured=state.stamp(), adopted=True, settled_from=plan["from"])
-            st.pop("settling", None)
-    if no:
-        raise Refused(no, outcome="stop")
+        except stops as e:
+            if r.current_id() == plan["from"]:      # nothing moved: as it was, the unit enabled again
+                st.pop("settling", None)
+                state.save(p, st)
+                r.real and installer.systemctl("enable", r.ch["unit"])
+            raise Refused(f"{e}: current stays on {r.current_id()}, nothing started", outcome="stop")
+        r.save(dict(r.record(), healthy=plan["to"]))
+        st["baseline"] = dict(plan["baseline"], captured=state.stamp(), adopted=True, settled_from=plan["from"])
+        st.pop("settling", None)
     return dict(out, says=f"current moved from {plan['from']} to {plan['to']}, named healthy and taken as the "
                           "baseline, its unit disabled; nothing was started: the next install starts and enables it")
 
@@ -520,12 +522,14 @@ def settle_plan(s, r, runner, st):
     try:
         with open(runner.outcome_path(r.root)) as f:
             u = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         u = {}
-    lease, u = (st.get("lease") or {}).get("run"), u if isinstance(u, dict) else {}
+    except (OSError, ValueError):
+        u = {"state": "running"}    # an outcome that can't be read may be a run's: never taken as none
+    lease, u = (st.get("lease") or {}).get("run"), u if isinstance(u, dict) else {"state": "running"}
     if lease or st.get("phase") is not None or u.get("state") == "running":
         raise Refused(f"run {lease} holds the lease" if lease else f"the phase is {st['phase']}, not none" if
-                      st.get("phase") is not None else "Insiders' installer run is still under way", outcome="stop")
+                      st.get("phase") is not None else "Insiders' installer run may still be under way", outcome="stop")
     was, cur, rec = st.get("settling") or {}, r.current_id(), r.record()
     if was and cur in (was.get("from"), was.get("to")):
         fro, back, no = was["from"], was["to"], None

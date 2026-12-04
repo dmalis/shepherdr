@@ -3159,19 +3159,29 @@ class ChannelInstall(unittest.TestCase):
         way back a restart of the user manager would start it before the next install. Its unit is disabled first
         (the next install's activation enables it again); then point moves the link, after its own confirmed stop.
         Never a start, restart or enable."""
-        from shepherdr_task import channel_install
+        from shepherdr_task import channel_install, channel_run
         self.failed_at_current()
         r = channel.root(self.p)
         r.real = True
-        did = []
-        with mock.patch.object(channel, "root", lambda p: r), \
-                mock.patch.object(channel_install, "systemctl", lambda *a: did.append(a) or types.SimpleNamespace(
-                    returncode=0)), \
-                mock.patch.object(channel_install, "point", lambda r, rid, **kw: did.append(("point", rid))), \
-                mock.patch.object(channel_install, "service", side_effect=AssertionError("nothing is started")):
-            out = self.settle()
+        then = self.snapshot()
+
+        def run(still):
+            did = []
+            with mock.patch.object(channel, "root", lambda p: r), \
+                    mock.patch.object(channel_run, "stop_both", lambda root, **kw: did.append(("stop",)) or still), \
+                    mock.patch.object(channel_install, "systemctl", lambda *a: did.append(a) or types.SimpleNamespace(
+                        returncode=0)), \
+                    mock.patch.object(channel_install, "point", lambda r, rid, **kw: did.append(("point", rid))), \
+                    mock.patch.object(channel_install, "service", side_effect=AssertionError("nothing is started")):
+                return self.settle(), did
+        # the confirm check: a stop that can't be seen writes nothing, not even the unit's disable
+        out, did = run("its scheduler still runs")
+        self.assertIn("its scheduler still runs", out["refused"])
+        self.assertEqual(did, [("stop",)])
+        self.unchanged(then)
+        out, did = run(None)
         self.assertEqual(out["to"], self.B[:12], out)
-        self.assertEqual(did, [("disable", r.ch["unit"]), ("point", self.B[:12])])
+        self.assertEqual(did, [("stop",), ("disable", r.ch["unit"]), ("point", self.B[:12])])
 
     def test_settle_failed_refuses_and_changes_nothing_unless_it_is_that_state(self):
         """Only the developer's (allow-stable's caller rule), only with no run holding the lease, the phase none, no
@@ -3201,7 +3211,10 @@ class ChannelInstall(unittest.TestCase):
         os.makedirs(os.path.dirname(outcome), exist_ok=True)
         with open(outcome, "w") as f:
             json.dump({"state": "running", "run": "SYNC-9"}, f)
-        self.assertIn("installer run is still under way", self.settle()["refused"])
+        self.assertIn("installer run may still be under way", self.settle()["refused"])
+        with open(outcome, "w") as f:
+            f.write("{")        # the confirm check: an outcome that can't be read is never taken as no run
+        self.assertIn("installer run may still be under way", self.settle()["refused"])
         os.remove(outcome)
         with state.locked(self.p) as st:
             kept, st["quarantine"] = st["quarantine"], []
@@ -3229,6 +3242,10 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn("has none yet", self.attempt(channel.settle_failed, fresh, live=False, env={},
                                                    procs=self.PERSON)["refused"])
         self.assertFalse(os.path.exists(fresh.dir), "a refusal creates no pipeline folder or lock")
+        os.rename(self.p.lock, self.p.lock + ".away")       # the confirm check: state there, its lock not
+        self.assertIn("has none yet", self.settle(dry_run=True)["refused"])
+        self.assertFalse(os.path.exists(self.p.lock), "a refusal creates no lock")
+        os.rename(self.p.lock + ".away", self.p.lock)
         done = self.settle()
         self.assertEqual(done["to"], self.B[:12], done)
         self.assertIn("isn't a release that failed", self.settle()["refused"])
