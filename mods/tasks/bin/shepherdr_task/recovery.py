@@ -36,7 +36,7 @@ import time
 
 from . import boundary, durable
 from .base import Fail, WHERE, now
-from .store import Store, locate, read_list, store_path
+from .store import Store, TaskState, locate, read_list, store_path
 
 STATE = WHERE.roots["state"]
 HOLD = os.path.join(STATE, "recovery-hold")
@@ -193,7 +193,7 @@ def plan(spec):
         if state != "MERGED":
             problems.append(f"task {d['id']}: #{d['pr']} isn't merged on GitHub ({state or 'no answer'})")
         elif d["id"] in by:
-            ops.append({"op": "done", "id": d["id"], "pr": d["pr"]})
+            ops.append({"op": "merged", "id": d["id"], "pr": d["pr"]})
     for n in spec.get("carry") or []:
         if n in by:
             continue
@@ -228,7 +228,7 @@ def plan(spec):
             ops.append({"op": "stopped", "id": n, "worktree": by[n].get("worktree")})
     # the old code's own hold: nothing scheduled, nothing queued
     ops += [{"op": "pause", "id": a["id"]} for a in backup.get("automations") or [] if not a.get("paused")]
-    ops += [{"op": "unqueue", "id": t["id"]} for t in backup.get("tasks") or [] if t.get("state") == "queued"]
+    ops += [{"op": "unqueue", "id": t["id"]} for t in backup.get("tasks") or [] if t.get("state") == TaskState.QUEUED]
     for i in spec.get("installs") or []:
         problems += check_install(i)
     out = {"version": 1, "made": now(), "spec": spec, "folder": folder, "list": path,
@@ -246,7 +246,7 @@ def show(p):
     out = [f"Recovery · plan {p['id']} · store base: {p['base']}" + (
         "" if p["base"] == "carved" else f" (the carve isn't: {'; '.join(p['base_why'][:3])})")]
     out += [x for x in (
-        line("Done", " · ".join(f"{o['id']} #{o['pr']}" for o in rows.get("done", []))),
+        line("Done", " · ".join(f"{o['id']} #{o['pr']}" for o in rows.get("merged", []))),
         line("Carried", " · ".join(str(o["id"]) for o in rows.get("carry", []))),
         line("Bookkeeping", f"{len(rows.get('bookkeeping', []))} tasks, from the carve" if rows.get("bookkeeping") else ""),
     ) if x]
@@ -288,27 +288,34 @@ def apply(p):
         by = {t["id"]: t for t in s.data.get("tasks") or []}
         autos = {a.get("id"): a for a in s.data.get("automations") or []}
         mark = {"plan": p["id"], "at": now()}
+        def merged(o, t):
+            if t:
+                t.update(state=TaskState.DONE.value, done_at=t.get("done_at") or now(),
+                         recovery_done={**mark, "pr": o["pr"]})
+
+        def recreate(o, t):
+            n = s.new(o["title"], o["prompt"], "worktree")
+            n.update(space=o["space"], base=o["base"], recovery={**mark, "from": o["from"], "sources": o["sources"]})
+            if o.get("branch"):
+                n.update(branch=o["branch"], branch_set=True)
+
+        def pause(o, t):
+            a = autos.get(o["id"])
+            if a and not a.get("paused"):
+                a.update(paused=True, recovery_paused=p["id"])
+
+        def unqueue(o, t):
+            if t and t.get("state") == TaskState.QUEUED:
+                t.update(state=TaskState.TODO.value, recovery_unqueued=p["id"])
+        how = {"bookkeeping": lambda o, t: t and t.update(o["set"]),
+               "merged": merged,
+               "carry": lambda o, t: t or s.data["tasks"].append(dict(o["record"])),
+               "next": lambda o, t: s.data.update(next=max(s.data.get("next") or 1, o["at_least"])),
+               "recreate": recreate,
+               "stopped": lambda o, t: t and t.update(recovery_stopped=mark),
+               "pause": pause, "unqueue": unqueue}
         for o in p["ops"]:
-            t = by.get(o.get("id"))
-            if o["op"] == "bookkeeping" and t:
-                t.update(o["set"])
-            elif o["op"] == "done" and t:
-                t.update(state="done", done_at=t.get("done_at") or now(), recovery_done={**mark, "pr": o["pr"]})
-            elif o["op"] == "carry" and not t:
-                s.data["tasks"].append(dict(o["record"]))
-            elif o["op"] == "next":
-                s.data["next"] = max(s.data.get("next") or 1, o["at_least"])
-            elif o["op"] == "recreate":
-                n = s.new(o["title"], o["prompt"], "worktree")
-                n.update(space=o["space"], base=o["base"], recovery={**mark, "from": o["from"], "sources": o["sources"]})
-                if o.get("branch"):
-                    n.update(branch=o["branch"], branch_set=True)
-            elif o["op"] == "stopped" and t:
-                t["recovery_stopped"] = mark
-            elif o["op"] == "pause" and o["id"] in autos and not autos[o["id"]].get("paused"):
-                autos[o["id"]].update(paused=True, recovery_paused=p["id"])
-            elif o["op"] == "unqueue" and t and t.get("state") == "queued":
-                t.update(state="todo", recovery_unqueued=p["id"])
+            how[o["op"]](o, by.get(o.get("id")))
         s.data["recovery_applied"] = [*_mark(s), p["id"]]
         s.dirty = True
     lay_hold(spec.get("holds") or [HOLD], "incident 2026-12-04: recovery")
@@ -426,7 +433,7 @@ def done(p):
                 a.pop("recovery_paused")
         for t in s.data.get("tasks") or []:
             if t.get("recovery_unqueued") == p["id"]:
-                t["state"] = "queued"
+                t["state"] = TaskState.QUEUED.value
                 t.pop("recovery_unqueued")
         s.dirty = True
     lift_hold(p["spec"].get("holds") or [HOLD])
@@ -444,19 +451,20 @@ def cmd_reconcile(args):
         say(args, p, show(p) + f"\n(written to {out})")
         return 0 if not p["problems"] else 1
     p = _load(args.file)
-    if args.action == "show":
-        say(args, p, show(p))
-    elif args.action == "apply":
+
+    def applied():
         if not args.yes:
             raise Fail("apply writes the task list: give --yes once the plan reads right (`reconcile show`).")
         _person("Applying the recovery")
-        say(args, {"ok": True}, apply(p))
-    elif args.action in ("own", "leave"):
-        say(args, {"ok": True}, decide(p, int(args.task), args.action))
-    elif args.action == "tell":
+        return {"ok": True}, apply(p)
+
+    def told():
         with open(args.token) as f:
             token = f.read().strip()
-        say(args, {"told": tell(p, service_http(args.port, token), args.home)}, "Told.")
-    elif args.action == "done":
-        say(args, {"ok": True}, done(p))
+        return {"told": tell(p, service_http(args.port, token), args.home)}, "Told."
+    actions = {"show": lambda: (p, show(p)), "apply": applied, "tell": told,
+               "own": lambda: ({"ok": True}, decide(p, int(args.task), "own")),
+               "leave": lambda: ({"ok": True}, decide(p, int(args.task), "leave")),
+               "done": lambda: ({"ok": True}, done(p))}
+    say(args, *actions[args.action]())
     return 0

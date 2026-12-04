@@ -402,6 +402,7 @@ bun web/demo/landing-check.ts      # with Shepherdr stopped, a landing pick in t
 bun web/demo/shots.ts --self-check # the proof-shots helper fails loudly on a bad path, a blank page or a crash (the same)
 for f in install.sh bin/shepherdr-browser bin/shepherdr-desktop hooks/*.sh service/restart.sh; do bash -n "$f"; done
 python3 test/gate.py --check && python3 test/gate.py test_boundary test_guard test_boundary_868   # first: the sandbox
+python3 test/gate.py test_recovery   # the incident's reconcile (docs/recovery.md)
 python3 -m unittest discover -s test
 # the protocol's Python reference, the official jsonschema at its pin (in a scratch venv; CI installs it the same way):
 #   pip install --require-hashes -r test/protocol-reference-requirements.txt

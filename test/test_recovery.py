@@ -118,7 +118,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(p["problems"], [])
         ops = [(o["op"], o.get("id") or o.get("from")) for o in p["ops"]]
         self.assertIn(("bookkeeping", 2), ops)
-        self.assertIn(("done", 5), ops)
+        self.assertIn(("merged", 5), ops)
         self.assertIn(("carry", 11), ops)
         self.assertEqual([o["from"] for o in p["ops"] if o["op"] == "recreate"], [12, 13, 13])
         self.assertIn(("stopped", 3), ops)
@@ -145,7 +145,7 @@ class Recovery(unittest.TestCase):
         spec = self.spec()
         spec["recreate"][0]["sha"] = "0000000"
         p = recovery.plan(spec)
-        self.assertFalse([o for o in p["ops"] if o["op"] == "done"])
+        self.assertFalse([o for o in p["ops"] if o["op"] == "merged"])
         self.assertFalse([o for o in p["ops"] if o["op"] == "recreate" and o.get("branch")])
         self.assertTrue(any("#1015" in w for w in p["problems"]))
         self.assertTrue(any("recovery/863-pinned-bar" in w for w in p["problems"]))
