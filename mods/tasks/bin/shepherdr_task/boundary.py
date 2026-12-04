@@ -44,6 +44,9 @@ MAC_DENY_EXEC = ("/usr/bin/sudo", "/usr/bin/su", "/bin/launchctl", "/usr/bin/osa
 # macOS device files a terminal program writes
 MAC_DEV = ('(literal "/dev/null")', '(literal "/dev/zero")', '(literal "/dev/random")', '(literal "/dev/urandom")',
            '(literal "/dev/dtracehelper")', '(literal "/dev/ptmx")', '(regex #"^/dev/tty")', '(regex #"^/dev/fd/")')
+# Name lookups, which the private /run would hide (the 2026-12-04 restart: /etc/resolv.conf links to systemd-resolved's
+# stub in /run, so nothing inside could look a name up and every agent lost its API). check() looks LOOKUP up inside.
+RESOLV, RESOLVED, RUN, LOOKUP = "/etc/resolv.conf", "/run/systemd/resolve", "/run/", "github.com"
 
 
 class NoBoundary(Exception):
@@ -60,14 +63,22 @@ def kind():
 
 
 def _bwrap():
-    for p in BWRAP:
-        if os.access(p, os.X_OK):
-            return p
-    return None
+    return next((p for p in BWRAP if os.access(p, os.X_OK)), None)
 
 
 def _real(p):
     return os.path.realpath(os.path.abspath(os.path.expanduser(p)))
+
+
+def _resolver_binds():
+    """What name lookups read in /run, read back in over the private /run: systemd-resolved's folder (its stub file,
+    and the socket nss-resolve asks), and the file /etc/resolv.conf's link leads to there, that file alone (a folder
+    could be /run itself). Nothing else of /run: the person's /run/user and its bus stay hidden, never read back in,
+    and systemd-resolved's folder only when it is one, not a link (bwrap would bind whatever that leads to)."""
+    real = os.path.realpath(RESOLV)
+    out = [RESOLVED] if os.path.realpath(RESOLVED) == RESOLVED and os.path.isdir(RESOLVED) else []
+    return out + ([real] if real.startswith(RUN) and not real.startswith((RESOLVED + "/", RUN + "user/"))
+                  and os.path.isfile(real) else [])
 
 
 def _tiocsti():
@@ -114,6 +125,7 @@ def wrap(argv, rw=(), ro=(), home=None, cwd=None, tmp=None, hide=()):
         out = [_bwrap(), "--die-with-parent", "--unshare-all", "--share-net", "--cap-drop", "ALL",
                "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
                "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run", "--tmpfs", "/dev/shm", "--tmpfs", "/home"]
+        out += [w for p in _resolver_binds() for w in ("--ro-bind-try", p, p)]
         if os.path.isdir("/root"):
             out += ["--tmpfs", "/root"]
         if _tiocsti() or not os.isatty(0):
@@ -147,10 +159,7 @@ def wrap(argv, rw=(), ro=(), home=None, cwd=None, tmp=None, hide=()):
 
 def clean_env(env=None):
     """The environment without what reaches the person's agents, keys and buses (DROP_ENV)."""
-    env = dict(os.environ if env is None else env)
-    for k in DROP_ENV:
-        env.pop(k, None)
-    return env
+    return {k: v for k, v in (os.environ if env is None else env).items() if k not in DROP_ENV}
 
 
 # ---- the proof: disposable canaries ------------------------------------------------------------------------------
@@ -220,10 +229,10 @@ def check(expect_user=None, home=None):
         env = {**clean_env(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
         opts = dict(rw=[inside], ro=[outside], home=inside, cwd=inside, tmp=inside)
 
-        def run(argv):
+        def run(argv, boxed=True):
             try:
-                r = subprocess.run(wrap(argv, **opts), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+                r = subprocess.run(wrap(argv, **opts) if boxed else argv, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors="replace", timeout=60)
                 return r.returncode, r.stdout, r.stderr
             except (OSError, subprocess.SubprocessError, NoBoundary) as e:
                 return None, "", str(e)
@@ -249,6 +258,17 @@ def check(expect_user=None, home=None):
         note("sh -c ran", "ran" in so2.split(), (se2 or so2).strip()[:300])
         note("the caller's home is not writable", not wrote_home, home_probe if wrote_home else "")
         note("no sudo", "SUDO_WORKS" not in so2, "")
+        # 4. names: inside reads the machine's resolver, and a name found outside is found inside. One not found
+        # outside isn't the sandbox's doing, so it isn't tried; no resolver file or no getent (a Mac): not compared.
+        rc, conf, _ = run(["cat", RESOLV], False)
+        found = run(["getent", "hosts", LOOKUP], False)[0] == 0
+        _, so3, se3 = run(["sh", "-c", 'cat "$1"; echo; [ -z "$2" ] || getent hosts "$2" >/dev/null || echo NOT_FOUND',
+                           "sh", RESOLV, LOOKUP if found else ""])
+        same = rc != 0 or so3.startswith(conf)
+        note("names: the resolver inside is the machine's", same,
+             "" if same else f"{RESOLV} inside: {(se3 or so3).strip()[:200]}")
+        note(f"names: {LOOKUP} is found inside", "NOT_FOUND" not in so3,
+             "" if found else "not tried: not found outside")
         out["ok"] = all(c["ok"] for c in out["checks"])
         return out
     finally:
@@ -429,15 +449,10 @@ def main(argv):
             return 2
         user, again, own = opts.pop("user"), opts.pop("again"), opts.pop("own")
         me = pwd.getpwuid(os.geteuid()).pw_name
-        if user and me != user:
-            print(f"Refused: this boundary runs only as {user}, not {me}. Nothing ran.", file=sys.stderr)
-            return REFUSED
-        why = root_policy_problem(me, again)
+        # in this order, the checkout last, right before the wrap: the folder granted is the folder checked
+        why = ((f"this boundary runs only as {user}, not {me}" if user and me != user else "")
+               or root_policy_problem(me, again) or (own_problem(own) if own else ""))
         if why:
-            print(f"Refused: {why}. Nothing ran.", file=sys.stderr)
-            return REFUSED
-        why = own_problem(own) if own else ""
-        if why:   # last, right before the wrap: the folder granted is the folder checked
             print(f"Refused: {why}. Nothing ran.", file=sys.stderr)
             return REFUSED
         try:
@@ -445,12 +460,8 @@ def main(argv):
         except NoBoundary as e:
             print(f"Refused: {e}. Nothing ran.", file=sys.stderr)
             return REFUSED
-        env = clean_env()
-        env[INSIDE] = kind()
-        if again:
-            env[AGAIN] = again
-        if opts["home"]:
-            env["HOME"] = opts["home"]
+        env = {**clean_env(), INSIDE: kind(), **({AGAIN: again} if again else {}),
+               **({"HOME": opts["home"]} if opts["home"] else {})}
         try:
             os.closerange(3, os.sysconf("SC_OPEN_MAX"))   # no inherited handles to the host's files
         except (ValueError, OSError):

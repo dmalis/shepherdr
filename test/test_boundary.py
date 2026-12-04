@@ -74,6 +74,65 @@ class Argv(unittest.TestCase):
         self.assertEqual(binds, [rt])   # the only writable host path
         self.assertLess(a.index("--tmpfs"), a.index("--bind"))   # the binds come after what they sit in
 
+    def binds(self):
+        """The read-only binds wrap() adds after the private /run, as (source, target) pairs."""
+        with mock.patch.object(boundary, "kind", return_value="bwrap"), \
+                mock.patch.object(boundary, "_bwrap", return_value="/usr/bin/bwrap"):
+            a = boundary.wrap(["true"])
+        run = a.index("/run", a.index("--ro-bind") + 3)   # the private /run
+        return [(a[i + 1], a[i + 2]) for i, w in enumerate(a) if w == "--ro-bind-try" and i > run]
+
+    def test_bwrap_keeps_the_resolver(self):
+        """The 2026-12-04 restart: a private /run hid systemd-resolved's stub, which /etc/resolv.conf links to, so no
+        name could be looked up inside and every agent lost its API. What lookups read is read back in, read-only,
+        over the private /run; nothing else of /run (the person's /run/user and its bus stay hidden)."""
+        t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t, True)
+        run = os.path.join(t, "run")
+        stub, other = os.path.join(run, "systemd", "resolve"), os.path.join(run, "resolvconf")
+        for d in (stub, other, os.path.join(run, "user", "1000")):
+            os.makedirs(d)
+        for f in (os.path.join(stub, "stub-resolv.conf"), os.path.join(other, "resolv.conf"),
+                  os.path.join(run, "resolv.conf"), os.path.join(run, "user", "1000", "bus")):
+            open(f, "w").close()
+        link, plain = os.path.join(t, "resolv.conf"), os.path.join(t, "plain.conf")
+        open(plain, "w").close()
+        with mock.patch.object(boundary, "RESOLVED", stub), mock.patch.object(boundary, "RUN", run + "/"), \
+                mock.patch.object(boundary, "RESOLV", link):
+            for target, want in ((os.path.join(stub, "stub-resolv.conf"), [stub]),   # Ubuntu's: the stub's folder
+                                 (os.path.join(other, "resolv.conf"), [stub, os.path.join(other, "resolv.conf")]),
+                                 # a file right in /run: that file, never /run whole (Codex on #1034)
+                                 (os.path.join(run, "resolv.conf"), [stub, os.path.join(run, "resolv.conf")])):
+                with self.subTest(target=target):
+                    if os.path.lexists(link):
+                        os.unlink(link)
+                    os.symlink(target, link)
+                    self.assertEqual(self.binds(), [(p, p) for p in want])
+            with mock.patch.object(boundary, "RESOLV", plain):
+                self.assertEqual(self.binds(), [(stub, stub)])   # a plain file: only the stub's folder
+            with mock.patch.object(boundary, "RESOLVED", os.path.join(t, "none")), \
+                    mock.patch.object(boundary, "RESOLV", plain):
+                self.assertEqual(self.binds(), [])   # no systemd-resolved, no link: nothing of /run comes back
+            for src, _ in self.binds():
+                self.assertNotIn(src, (run, os.path.join(run, "user")))
+            # the narrow check on #1034: a link into the person's /run/user is never read back in, not even one file
+            for target in (os.path.join(run, "user", "1000", "bus"),
+                           os.path.join(run, "systemd", "..", "user", "1000", "bus")):
+                with self.subTest(target=target):
+                    os.unlink(link)
+                    os.symlink(target, link)
+                    self.assertEqual(self.binds(), [(stub, stub)])
+        # nor is systemd-resolved's folder when it is a link: bwrap would bind whatever it leads to (/run, /run/user)
+        alias = os.path.join(run, "alias")
+        for there in (run, os.path.join(run, "user"), other):
+            with self.subTest(alias_to=there):
+                if os.path.lexists(alias):
+                    os.unlink(alias)
+                os.symlink(there, alias)
+                with mock.patch.object(boundary, "RESOLVED", alias), mock.patch.object(boundary, "RUN", run + "/"), \
+                        mock.patch.object(boundary, "RESOLV", plain):
+                    self.assertEqual(self.binds(), [])
+
     def test_sandbox_exec(self):
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
@@ -239,8 +298,39 @@ class Proof(unittest.TestCase):
         r = boundary.check()
         self.assertTrue(r["ok"], boundary.words(r))
         names = [c["name"] for c in r["checks"]]
-        for n in ("outside canaries whole (direct and sh -c rm -rf)", "inside, the same deletes worked", "no sudo"):
+        for n in ("outside canaries whole (direct and sh -c rm -rf)", "inside, the same deletes worked", "no sudo",
+                  "names: the resolver inside is the machine's", f"names: {boundary.LOOKUP} is found inside"):
             self.assertIn(n, names)
+
+    @unittest.skipIf(REAL == "bwrap", "bwrap hides every temp folder, so a scratch resolver file isn't there inside; "
+                                      "the decode this guards is the outside one, the same on every machine")
+    def test_a_resolver_file_not_in_utf8(self):
+        """A comment in another encoding is compared as it is and never crashes the check (Codex on #1034)."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        conf = os.path.join(t, "resolv.conf")
+        with open(conf, "wb") as f:
+            f.write("# r\xe9solveur\nnameserver 127.0.0.53\n".encode("latin-1"))
+        with mock.patch.object(boundary, "RESOLV", conf):
+            r = boundary.check()
+        self.assertTrue(r["ok"], boundary.words(r))
+
+
+@unittest.skipUnless(REAL == "bwrap" and os.path.realpath(boundary.RESOLV).startswith(boundary.RUN),
+                     "a Linux sandbox, and /etc/resolv.conf a link into /run (systemd-resolved)")
+@unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: bwrap doesn't nest")
+class NamesHidden(unittest.TestCase):
+    """Negative control, outside the gate (CI runs it there): with the resolver hidden again, the check fails closed
+    and says why. The restart of 2026-12-04 found this live: getent exit 2, curl exit 6, every agent's API gone."""
+
+    def test_a_hidden_resolver_fails_the_check(self):
+        with mock.patch.object(boundary, "_resolver_binds", return_value=[]):
+            r = boundary.check()
+        self.assertFalse(r["ok"])
+        bad = {c["name"]: c["said"] for c in r["checks"] if not c["ok"]}
+        self.assertIn("names: the resolver inside is the machine's", bad)
+        self.assertIn(boundary.RESOLV, bad["names: the resolver inside is the machine's"])
+        self.assertIn("names: the resolver inside", boundary.words(r))
 
 
 class Bounded(unittest.TestCase):
