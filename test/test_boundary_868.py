@@ -30,7 +30,8 @@ class Shep868(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-m", "unittest", "-v", "regress_868"], cwd=HERE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, universal_newlines=True, start_new_session=True)
         try:
-            out, _ = p.communicate(timeout=float(os.environ.get("SHEPHERDR_GATE_868_TIMEOUT", "180")))
+            # GitHub's runner took 133 s and once over 180 s to reach its first refusal: room enough for a slow one
+            out, _ = p.communicate(timeout=float(os.environ.get("SHEPHERDR_GATE_868_TIMEOUT", "600")))
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)   # as 868's `timeout 300` did: the walk stops partway
             out, _ = p.communicate()
