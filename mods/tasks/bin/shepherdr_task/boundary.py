@@ -264,10 +264,14 @@ def check(expect_user=None, home=None):
 def words(result):
     """The check's answer in a few lines."""
     if result.get("refused"):
-        return "Refused: no sandbox on this machine, so nothing runs here (docs/boundary.md)."
-    bad = [c for c in result["checks"] if not c["ok"]]
-    if not bad:
+        return "Refused: no sandbox on this machine, so nothing runs here (docs/boundary.md)" + (
+            f" ({result['error']})." if result.get("error") else ".")
+    bad = [c for c in result.get("checks") or [] if not c["ok"]]
+    if result.get("ok") and not bad:
         return f"The boundary holds here ({result['kind']}, as {result['user']})."
+    if not bad:   # the verdict says no, with no check to name (the runner exited badly, or said nothing)
+        return ("The boundary does NOT hold here: its check " + (result.get("error") or "failed without saying why") +
+                " (docs/boundary.md).")
     return "\n".join([f"The boundary does NOT hold here ({result['kind']}, as {result['user']}):"] +
                      [f"  - {c['name']}" + (f": {c['said']}" if c["said"] else "") for c in bad])
 

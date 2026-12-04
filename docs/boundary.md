@@ -135,7 +135,9 @@ Writable, and nothing else:
 - the policy's own extra paths.
 
 An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_own`, written
-only at its `git worktree add` or by the owner's confirm; never one taken over with `--branch`, nor one `folder_for`
+only at its `git worktree add` or by the owner's confirm: its path and a token that Shepherdr also writes into that
+checkout's own git admin folder, `<common>/worktrees/<name>/shepherdr-own`, which `git worktree remove` takes with
+it, so a checkout that later sits at the same path is never the task's; never one taken over with `--branch`, nor one `folder_for`
 merely finds registered where the task's would go. `worktree_made`, which `codex_trust` reads, doesn't count: older
 Shepherdrs wrote it on reuse too. A worktree made before this check needs the owner to confirm it, as the incident's
 recovery list does), a linked worktree inside one of Shepherdr's task

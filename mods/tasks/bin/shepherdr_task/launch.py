@@ -749,7 +749,7 @@ def low_priority(argv, name):
 AGENT_STATE = (".claude", ".claude.json", ".codex", ".cache", ".npm", ".bun/install/cache", ".local/state/herdr-core")
 
 
-def boundary_runner(pol):
+def boundary_runner(pol, write=True):
     """[python, the runner] or Fail: the machine's root-owned copy when it names one, else this bundle's own."""
     from . import boundary
     if pol.get("error"):
@@ -774,7 +774,7 @@ def boundary_runner(pol):
                 same = f.read() == text
         except OSError:
             same = False
-        if not same:
+        if not same and write:
             from . import durable
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             durable.write(dest, text)
@@ -852,6 +852,41 @@ def proof_verdict(pol, runner):
     return {"checks": [], "kind": None, "user": "", **got, "ok": r.returncode == 0 and got.get("ok") is True}
 
 
+OWN_FILE = "shepherdr-own"
+
+
+def own_mark(path):
+    """The task's own checkout, as the execution boundary knows it: {path, token}, the token also written into that
+    checkout's own git admin folder (<common>/worktrees/<name>), which `git worktree remove` takes with it. So a
+    checkout that later sits at the same path (a person's own) is never this one. None when it can't be written."""
+    import secrets
+    ok, gd, _ = git(path, "rev-parse", "--path-format=absolute", "--git-dir")
+    token = secrets.token_hex(16)
+    try:
+        if not ok:
+            raise OSError(gd)
+        from . import durable
+        durable.write(os.path.join(gd, OWN_FILE), token + "\n")
+    except OSError:
+        return None
+    return {"path": path, "token": token}
+
+
+def own_checkout(own, folder):
+    """Whether folder is the checkout own_mark recorded: the same path, and its git admin folder still holds the
+    token (an older string record, or a checkout made since at that path, never is)."""
+    if not isinstance(own, dict) or not own.get("token"):
+        return False
+    if os.path.realpath(own.get("path") or "") != os.path.realpath(folder):
+        return False
+    ok, gd, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-dir")
+    try:
+        with open(os.path.join(gd, OWN_FILE)) as f:
+            return ok and f.read().strip() == own["token"]
+    except OSError:
+        return False
+
+
 def boundary_proof(pol, runner):
     """proof_verdict, or Fail: before every start from outside, and before carry-over ends a terminal it would start
     again here."""
@@ -885,7 +920,7 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     # the task's own: the worktree Shepherdr made for it (worktree_own: written only at its `git worktree add`, or
     # by the owner's confirm; never by a reuse, an adopt or an older Shepherdr), and a linked worktree in Shepherdr's
     # own folders
-    own = bool(made) and os.path.realpath(made) == os.path.realpath(folder)
+    own = own_checkout(made, folder)
     why = "" if checkout else (workspace_problem(folder) or ("" if own else "it isn't the worktree Shepherdr made for "
                                                                            "this task (one taken over with --branch, or "
                                                                            "made before this check and not yet confirmed "
@@ -1442,9 +1477,10 @@ def folder_for(s, task):
         task.update(worktree=path, branch=br, base=base, start=start)
         # #784: still the one Shepherdr made for this task only if it said so before: a checkout that merely sits
         # where this task's would go (a person's own, on a branch of a like name) is never made its own here
-        for k in ("worktree_made", "worktree_own"):
-            if os.path.realpath(task.get(k) or "") != os.path.realpath(path):
-                task.pop(k, None)
+        if os.path.realpath(task.get("worktree_made") or "") != os.path.realpath(path):
+            task.pop("worktree_made", None)
+        if not own_checkout(task.get("worktree_own"), path):
+            task.pop("worktree_own", None)
         return path
     if not own and not task.get("base") and not (task.get("pr") or {}).get("taken") \
             and not git(main, "symbolic-ref", "--quiet", "HEAD")[0]:
@@ -1477,7 +1513,7 @@ def folder_for(s, task):
         start = git(main, "merge-base", fresh_start(main, base), start)[1] or start
     task.update(worktree=path, branch=branch, base=task.get("base") or base, start=start,
                 worktree_made=path,   # dmalis/shepherdr#784: made here, not adopted (codex_trust.py)
-                worktree_own=path)    # #1029: only here, at its `git worktree add`, or the owner's confirm (bounded)
+                worktree_own=own_mark(path))   # #1029: only here, at its `git worktree add`, or the owner's confirm
     return path
 
 

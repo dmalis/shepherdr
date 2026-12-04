@@ -252,6 +252,17 @@ class BoundaryAgain(Stand):
                            cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.after_dashes()[:2], [self.again, "GUARD"])
+        # Codex 7: herdr-core's own bare PATH, the install's hc only in ~/.local/bin: it is still found behind the guard
+        os.unlink(self.log)
+        local = os.path.join(self.canary_home, ".local", "bin")
+        os.makedirs(local, exist_ok=True)
+        shutil.copy(os.path.join(self.fake, "hc"), os.path.join(local, "hc"))
+        bare = {**env, "PATH": self.helpers}
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", f"FAKE_LOG={self.log}", f"HOME={self.canary_home}",
+                            "sh", "-c", "hc run --bg -- echo hi"], env=bare, cwd=self.tmp, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.after_dashes()[:2], [self.again, "GUARD"])
 
     def test_a_run_without_its_dashes_is_refused(self):
         r = self.call("hc run echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)

@@ -1530,7 +1530,8 @@ class CodexTrustsTaskFolders(unittest.TestCase):
             got = self.trusts(self.worker_argv(t, s=self.S(tasks=[t])))
         self.assertTrue(os.path.realpath(t["worktree"]).startswith(os.path.realpath(root) + os.sep))
         self.assertEqual(t["worktree_made"], t["worktree"])
-        self.assertEqual(t["worktree_own"], t["worktree"])   # #1029: made here, so the boundary's own too
+        self.assertEqual(t["worktree_own"]["path"], t["worktree"])   # #1029: made here, so the boundary's own too
+        self.assertTrue(self.launch.own_checkout(t["worktree_own"], t["worktree"]))
         self.assertEqual(got, ["projects={" + json.dumps(os.path.realpath(t["worktree"])) + '={trust_level="trusted"}}'])
 
     def test_any_folder_name_is_valid_toml_for_codex(self):

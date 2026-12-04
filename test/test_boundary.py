@@ -269,6 +269,11 @@ class Bounded(unittest.TestCase):
         p = mock.patch.object(launch, "workspace_problem", return_value="")
         p.start()
         self.addCleanup(p.stop)
+        # a test's own path stands in for the checkout Shepherdr made for its task (own_checkout's own test below)
+        self.own_checkout = launch.own_checkout
+        p = mock.patch.object(launch, "own_checkout", side_effect=lambda own, folder: bool(own) and own == folder)
+        p.start()
+        self.addCleanup(p.stop)
         # this test's folder stands in for Shepherdr's task worktree folder
         p = mock.patch.object(launch, "task_worktree_roots", return_value=[self.t])
         p.start()
@@ -308,6 +313,24 @@ class Bounded(unittest.TestCase):
                 self.launch.bounded(["claude"], self.t, made=self.t)
             self.assertIn("can't be trusted", str(e.exception))
 
+    def test_the_grant_is_the_checkout_itself(self):
+        """Codex 7: the grant is bound to the checkout Shepherdr made, by a token in its own git admin folder: removed
+        with it, so a checkout that later sits at the same path (a person's own) is never the task's."""
+        repo = os.path.join(self.t, "repo")
+        os.makedirs(repo)
+        g = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        for c in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(g + c, cwd=repo, check=True)
+        wt = os.path.join(self.t, "wt")
+        subprocess.run(g + ["worktree", "add", "-q", "-b", "task/a", wt], cwd=repo, check=True)
+        own = self.launch.own_mark(wt)
+        self.assertTrue(self.own_checkout(own, wt))
+        self.assertFalse(self.own_checkout(wt, wt))   # an older plain-path record
+        self.assertFalse(self.own_checkout({**own, "token": "0" * 32}, wt))
+        subprocess.run(g + ["worktree", "remove", wt], cwd=repo, check=True)
+        subprocess.run(g + ["worktree", "add", "-q", "-b", "mine", wt], cwd=repo, check=True)   # the person's, there now
+        self.assertFalse(self.own_checkout(own, wt))
+
     def test_the_runner_is_resolved_once(self):
         """Codex 6: the file whose trust is checked is the file returned (and so marked and run): a link moved
         between the two can't hand over another one."""
@@ -338,6 +361,11 @@ class Bounded(unittest.TestCase):
                 self.launch.boundary_proof(pol, ["/py", "/r.py"])
         with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")):
             self.assertTrue(self.launch.proof_verdict(pol, ["/py", "/r.py"])["ok"])
+        # Codex 7: its words come from that verdict: a runner that exited badly, or said nothing, never reads "holds"
+        for out, rc in (('{"ok": true, "checks": [], "kind": "bwrap", "user": "u"}', 1), ("", 1), ("", 0)):
+            with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], rc, out, "")):
+                said = boundary.words(self.launch.proof_verdict(pol, ["/py", "/r.py"]))
+            self.assertNotIn("holds here", said)
 
     def test_every_start_goes_through_it(self):
         with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "launch.py")) as f:

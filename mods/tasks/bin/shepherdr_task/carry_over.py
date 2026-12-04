@@ -381,7 +381,7 @@ def local_unbounded(k, argv, dry=False):
         pol = boundary.policy(machine_option)
         required = pol["boundary"] == "required"
         try:
-            runner = boundary_runner(pol) if required else []
+            runner = boundary_runner(pol, write=not dry) if required else []   # a dry run writes nothing
             if required and not dry:
                 from .launch import boundary_proof
                 boundary_proof(pol, runner)   # the canaries, now: what starts it again here must hold (a dry run
