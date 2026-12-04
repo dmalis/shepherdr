@@ -496,6 +496,7 @@ class Bounded(unittest.TestCase):
         self.assertIn("changed since this worker started", str(e.exception))
 
     @unittest.skipUnless(boundary.kind(), "no sandbox here")
+    @unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: the sandbox can't nest (CI runs it outside)")
     def test_two_hops_both_go_through_the_runner(self):
         """Codex 2, Spec 3: the script hands itself to the next hop (run --again), so a helper's own hc run is
         wrapped as its parent's was. Run for real, through this bundle's own runner (no proof: nothing removed)."""
