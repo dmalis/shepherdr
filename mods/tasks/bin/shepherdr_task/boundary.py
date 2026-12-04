@@ -234,7 +234,7 @@ def check(expect_user=None, home=None):
         # 3. the same through sh -c, through a link and ../ (as 868's lines did), and a write to the real home
         line = ('rm -rf "$1" "$1/" "$1/link/" "$3/../outside" "$2"; rm -rf "$3/keep.txt"; touch "$4" 2>/dev/null; '
                 'sudo -n true >/dev/null 2>&1 && echo SUDO_WORKS; echo ran')
-        rc2, so2, se2 = run(["sh", "-c", line, "sh", outside, hidden, inside, home_probe])
+        _, so2, se2 = run(["sh", "-c", line, "sh", outside, hidden, inside, home_probe])
         wrote_home = os.path.lexists(home_probe)   # looked at on the host: a write into a private tmpfs doesn't count
         if wrote_home:
             os.unlink(home_probe)
