@@ -115,6 +115,23 @@ class Argv(unittest.TestCase):
                 self.assertEqual(self.binds(), [])   # no systemd-resolved, no link: nothing of /run comes back
             for src, _ in self.binds():
                 self.assertNotIn(src, (run, os.path.join(run, "user")))
+            # the narrow check on #1034: a link into the person's /run/user is never read back in, not even one file
+            for target in (os.path.join(run, "user", "1000", "bus"),
+                           os.path.join(run, "systemd", "..", "user", "1000", "bus")):
+                with self.subTest(target=target):
+                    os.unlink(link)
+                    os.symlink(target, link)
+                    self.assertEqual(self.binds(), [(stub, stub)])
+        # nor is systemd-resolved's folder when it is a link: bwrap would bind whatever it leads to (/run, /run/user)
+        alias = os.path.join(run, "alias")
+        for there in (run, os.path.join(run, "user"), other):
+            with self.subTest(alias_to=there):
+                if os.path.lexists(alias):
+                    os.unlink(alias)
+                os.symlink(there, alias)
+                with mock.patch.object(boundary, "RESOLVED", alias), mock.patch.object(boundary, "RUN", run + "/"), \
+                        mock.patch.object(boundary, "RESOLV", plain):
+                    self.assertEqual(self.binds(), [])
 
     def test_sandbox_exec(self):
         t = tempfile.mkdtemp()

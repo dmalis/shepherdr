@@ -73,10 +73,12 @@ def _real(p):
 def _resolver_binds():
     """What name lookups read in /run, read back in over the private /run: systemd-resolved's folder (its stub file,
     and the socket nss-resolve asks), and the file /etc/resolv.conf's link leads to there, that file alone (a folder
-    could be /run itself). Nothing else of /run: the person's /run/user and its bus stay hidden."""
-    real, out = os.path.realpath(RESOLV), [RESOLVED] if os.path.isdir(RESOLVED) else []
-    return out + ([real] if real.startswith(RUN) and not real.startswith(RESOLVED + "/") and os.path.isfile(real)
-                  else [])
+    could be /run itself). Nothing else of /run: the person's /run/user and its bus stay hidden, never read back in,
+    and systemd-resolved's folder only when it is one, not a link (bwrap would bind whatever that leads to)."""
+    real = os.path.realpath(RESOLV)
+    out = [RESOLVED] if os.path.realpath(RESOLVED) == RESOLVED and os.path.isdir(RESOLVED) else []
+    return out + ([real] if real.startswith(RUN) and not real.startswith((RESOLVED + "/", RUN + "user/"))
+                  and os.path.isfile(real) else [])
 
 
 def _tiocsti():
