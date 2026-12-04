@@ -382,9 +382,10 @@ def local_unbounded(k, argv, dry=False):
         required = pol["boundary"] == "required"
         try:
             runner = boundary_runner(pol) if required else []
-            if required:
+            if required and not dry:
                 from .launch import boundary_proof
-                boundary_proof(pol, runner)   # the canaries, now: what starts it again here must hold
+                boundary_proof(pol, runner)   # the canaries, now: what starts it again here must hold (a dry run
+                # writes none: doctor's is read only)
         except Fail as e:   # no trusted runner, or no wall: it can't start bounded, so it stays
             return f"{e} So it stays in the default session."
     if not required:

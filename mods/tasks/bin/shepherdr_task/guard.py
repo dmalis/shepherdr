@@ -106,8 +106,9 @@ if [ "$me" = shepherdr-guard ]; then
               -u|-C|-S|--unset|--chdir|--split-string) skip=1 ;;
               -*|*=*) ;;
               *) pre=
-                 # an emptied environment with no PATH of its own: this guard's, then the usual places
-                 [ -n "$clean" ] && [ -z "$haspath" ] && set -- "$@" "PATH=$here:/usr/local/bin:/usr/bin:/bin"
+                 # an emptied environment with no PATH of its own: this guard's own (itself first, then the
+                 # install's own places, where the real hc is)
+                 [ -n "$clean" ] && [ -z "$haspath" ] && set -- "$@" "PATH=$PATH"
                  set -- "$@" "SHEPHERDR_GUARD_SESSION=$s" \
                    ${SHEPHERDR_BOUNDARY_AGAIN:+"SHEPHERDR_BOUNDARY_AGAIN=$SHEPHERDR_BOUNDARY_AGAIN"} \
                    ${SHEPHERDR_BOUNDARY:+"SHEPHERDR_BOUNDARY=$SHEPHERDR_BOUNDARY"} ;;

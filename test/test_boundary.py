@@ -308,20 +308,51 @@ class Bounded(unittest.TestCase):
                 self.launch.bounded(["claude"], self.t, made=self.t)
             self.assertIn("can't be trusted", str(e.exception))
 
+    def test_the_runner_is_resolved_once(self):
+        """Codex 6: the file whose trust is checked is the file returned (and so marked and run): a link moved
+        between the two can't hand over another one."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        real = os.path.join(t, "runner-1.py")
+        open(real, "w").close()
+        link = os.path.join(t, "runner.py")
+        os.symlink(real, link)
+        seen = []
+
+        def trusted(path):
+            seen.append(path)
+            os.unlink(link)   # moved right after the check
+            os.symlink(os.path.join(t, "runner-2.py"), link)
+            return ""
+        with mock.patch.object(boundary, "trusted", side_effect=trusted):
+            got = self.launch.boundary_runner({"runner": link, "error": None})
+        self.assertEqual(seen, [os.path.realpath(real)])
+        self.assertEqual(got[-1], os.path.realpath(real))
+
+    def test_a_check_that_exits_badly_is_no_proof(self):
+        """Codex 6: ok only when the runner's check exited 0 and said ok, for launch and `boundary --json` alike."""
+        pol = {"user": ""}
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, '{"ok": true}', "")):
+            self.assertFalse(self.launch.proof_verdict(pol, ["/py", "/r.py"])["ok"])
+            with self.assertRaises(self.launch.Fail):
+                self.launch.boundary_proof(pol, ["/py", "/r.py"])
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")):
+            self.assertTrue(self.launch.proof_verdict(pol, ["/py", "/r.py"])["ok"])
+
     def test_every_start_goes_through_it(self):
         with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "launch.py")) as f:
             src = f.read()
         self.assertIn('inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), '
                       'folder_for(s, task),', src)
-        self.assertIn('rw=[tmp], made=task.get("worktree_made"))', src)
-        self.assertIn('rw=[tmp], made=task.get("worktree_made"))', src)
+        # #1029 (Codex 6): the creation-only record, never worktree_made, which older reuses wrote too
+        self.assertIn('rw=[tmp], made=task.get("worktree_own"))', src)
         self.assertIn("*low_priority(inner, name)]", src)
         self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
         here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
         with open(os.path.join(here, "after_accept.py")) as f:
             self.assertIn('bounded(["/bin/sh", "-c", cmd], cwd, checkout=True)', f.read())
         with open(os.path.join(here, "review_records.py")) as f:   # a reviewer its worker starts (reviewed)
-            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_made"))]', f.read())
+            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"))]', f.read())
 
     def test_inside_skips_the_check_but_still_wraps(self):   # no again script: the full wrap, no check
         self.opts["boundary"] = "required"
@@ -536,6 +567,9 @@ class CarryOver(unittest.TestCase):
             proof.side_effect = launch.Fail("no wall here now")
             # Codex 5: the canaries fail here now: what would start it again can't hold, so it stays
             self.assertIn("no wall here now", carry_over.local_unbounded(k, saved))
+            proof.reset_mock()
+            carry_over.local_unbounded(k, saved, dry=True)   # Codex 6: doctor's dry run writes no canaries
+            proof.assert_not_called()
             self.assertEqual(carry_over.local_unbounded({"labels": {}}, ["claude"]), "")   # an Assistant: later
 
     def test_one_on_another_machine_asks_that_machines_policy(self):

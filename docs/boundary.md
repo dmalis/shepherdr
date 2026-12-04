@@ -134,9 +134,10 @@ Writable, and nothing else:
 - herdr-core's socket (stage 1, below);
 - the policy's own extra paths.
 
-An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_made`, as
-`codex_trust` reads it, never one taken over with `--branch`, nor one `folder_for` merely finds registered where
-the task's would go; one made before that marker, 2026-12-01, needs the owner to confirm it, as the incident's
+An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_own`, written
+only at its `git worktree add` or by the owner's confirm; never one taken over with `--branch`, nor one `folder_for`
+merely finds registered where the task's would go. `worktree_made`, which `codex_trust` reads, doesn't count: older
+Shepherdrs wrote it on reuse too. A worktree made before this check needs the owner to confirm it, as the incident's
 recovery list does), a linked worktree inside one of Shepherdr's task
 worktree folders (the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
 a plain folder (a home-folder task) or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a

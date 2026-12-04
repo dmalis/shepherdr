@@ -755,10 +755,11 @@ def boundary_runner(pol):
     if pol.get("error"):
         raise Fail(f"Shepherdr won't start agents here: {pol['from']} can't be trusted ({pol['error']}).")
     if pol["runner"]:
-        why = boundary.trusted(pol["runner"])
+        real = os.path.realpath(pol["runner"])   # once: the file trusted is the file marked and run
+        why = boundary.trusted(real)
         if why:
             raise Fail(f"Shepherdr won't start agents here: the boundary's runner {pol['runner']} can't be trusted ({why}).")
-        return [sys.executable, os.path.realpath(pol["runner"])]
+        return [sys.executable, real]
     src = boundary.__file__
     if not os.path.isfile(src):   # inside the zipapp: write the one file out where the bundle keeps its own
         from .base import WHERE
@@ -836,18 +837,29 @@ def task_worktree_roots():
     return list(dict.fromkeys([*WHERE.worktree_roots(), *named]))
 
 
-def boundary_proof(pol, runner):
-    """The runner's canary check, here and now, or Fail: before every start from outside, and before carry-over ends
-    a terminal it would start again here."""
-    from . import boundary
+def proof_verdict(pol, runner):
+    """The runner's canary check, here and now: its answer, ok only when it exited 0 and said ok."""
+    no = {"ok": False, "checks": [], "kind": None, "user": "", "refused": True}
     try:
         r = subprocess.run(
             [*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
         got = json.loads(r.stdout or "{}")
     except (OSError, ValueError, subprocess.SubprocessError) as e:
-        raise Fail(f"Shepherdr won't start agents here: the boundary's check didn't answer ({e}).")
-    if r.returncode != 0 or not got.get("ok"):
+        return {**no, "error": f"the boundary's check didn't answer ({e})"}
+    if not isinstance(got, dict):
+        return no
+    return {"checks": [], "kind": None, "user": "", **got, "ok": r.returncode == 0 and got.get("ok") is True}
+
+
+def boundary_proof(pol, runner):
+    """proof_verdict, or Fail: before every start from outside, and before carry-over ends a terminal it would start
+    again here."""
+    from . import boundary
+    got = proof_verdict(pol, runner)
+    if got.get("error"):
+        raise Fail(f"Shepherdr won't start agents here: {got['error']}.")
+    if not got.get("ok"):
         raise Fail("Shepherdr won't start agents here: this machine requires the execution boundary and it doesn't "
                    "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
 
@@ -870,13 +882,14 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
             raise Fail("This machine's execution boundary changed since this worker started, so it starts nothing "
                        "more: resume the task to start it under the new one (docs/boundary.md).")
         return [again, *argv]
-    # the task's own: the worktree Shepherdr made for it (worktree_made, #784, as codex_trust reads it), never one
-    # taken over with --branch, and a linked worktree in Shepherdr's own folders
+    # the task's own: the worktree Shepherdr made for it (worktree_own: written only at its `git worktree add`, or
+    # by the owner's confirm; never by a reuse, an adopt or an older Shepherdr), and a linked worktree in Shepherdr's
+    # own folders
     own = bool(made) and os.path.realpath(made) == os.path.realpath(folder)
     why = "" if checkout else (workspace_problem(folder) or ("" if own else "it isn't the worktree Shepherdr made for "
                                                                            "this task (one taken over with --branch, or "
-                                                                           "made before 2026-12-01 and not yet confirmed "
-                                                                           "as its own in the recovery list)"))
+                                                                           "made before this check and not yet confirmed "
+                                                                           "as its own by the owner)"))
     if why:
         raise Fail(f"Shepherdr won't start an agent in {folder} here: {why}, and this machine requires the execution "
                    "boundary, so the agent could change all of it. Start the task in a worktree (docs/boundary.md).")
@@ -948,12 +961,7 @@ def cmd_boundary(args):
     except Fail as e:
         say(args, {"ok": False, **pol, "error": str(e)}, str(e))
         return 1
-    r = subprocess.run([*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
-                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=90)
-    try:
-        got = json.loads(r.stdout)
-    except ValueError:
-        got = {"ok": False, "checks": [], "kind": None, "user": "", "refused": True}
+    got = proof_verdict(pol, runner)
     head = (f"This machine requires the execution boundary ({pol['from']})." if pol["boundary"] == "required" else
             "The execution boundary is off on this machine: agents start as before (docs/boundary.md).")
     say(args, {**got, "policy": pol, "runner": runner}, head + "\n" + boundary.words(got))
@@ -1434,8 +1442,9 @@ def folder_for(s, task):
         task.update(worktree=path, branch=br, base=base, start=start)
         # #784: still the one Shepherdr made for this task only if it said so before: a checkout that merely sits
         # where this task's would go (a person's own, on a branch of a like name) is never made its own here
-        if os.path.realpath(task.get("worktree_made") or "") != os.path.realpath(path):
-            task.pop("worktree_made", None)
+        for k in ("worktree_made", "worktree_own"):
+            if os.path.realpath(task.get(k) or "") != os.path.realpath(path):
+                task.pop(k, None)
         return path
     if not own and not task.get("base") and not (task.get("pr") or {}).get("taken") \
             and not git(main, "symbolic-ref", "--quiet", "HEAD")[0]:
@@ -1467,7 +1476,8 @@ def folder_for(s, task):
         # Its pull request's commits are its own work (ready, Accept): it starts where they leave its base.
         start = git(main, "merge-base", fresh_start(main, base), start)[1] or start
     task.update(worktree=path, branch=branch, base=task.get("base") or base, start=start,
-                worktree_made=path)  # dmalis/shepherdr#784: made here, not adopted (codex_trust.py)
+                worktree_made=path,   # dmalis/shepherdr#784: made here, not adopted (codex_trust.py)
+                worktree_own=path)    # #1029: only here, at its `git worktree add`, or the owner's confirm (bounded)
     return path
 
 
@@ -1682,7 +1692,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
            *SHELL_QUIET]
     # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all
     inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
-                    rw=[tmp], made=task.get("worktree_made"))
+                    rw=[tmp], made=task.get("worktree_own"))
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
                                *low_priority(inner, name)],

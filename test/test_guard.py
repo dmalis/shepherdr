@@ -246,6 +246,12 @@ class BoundaryAgain(Stand):
         r = subprocess.run([guard_bin, "throwaway", "env", "-i", "sh", "-c", "command -v hc"], env=env, cwd=self.tmp,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(r.stdout.strip(), os.path.join(self.dir, "hc"), r.stderr)
+        # Codex 6: and what it starts reaches the install's own hc (here the recording one), through the runner
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", f"FAKE_LOG={self.log}", "sh", "-c",
+                            "hc run --bg -- echo hi"], env=env,
+                           cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.after_dashes()[:2], [self.again, "GUARD"])
 
     def test_a_run_without_its_dashes_is_refused(self):
         r = self.call("hc run echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
