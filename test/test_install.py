@@ -2327,6 +2327,49 @@ class AskHookTimeout(unittest.TestCase):
             with open(os.path.join(self.root, ".claude/settings.json")) as h:
                 self.assertEqual(json.load(h)["hooks"]["PermissionRequest"], [mine], add)
 
+    def write(self, f, hooks):
+        with open(os.path.join(self.root, f), "w") as h:
+            json.dump({"model": "x", "hooks": hooks}, h)
+
+    def hooks_of(self, f):
+        with open(os.path.join(self.root, f)) as h:
+            return json.load(h)["hooks"]
+
+    def test_a_retired_hook_in_the_developers_own_group_takes_out_only_its_command(self):
+        # dmalis/shepherdr#847 follow-up: the retired question hook shared a matcher group with the developer's own
+        # command; the cleanup took the whole group, their command and matcher with it
+        mine = {"type": "command", "command": "mine --ask", "timeout": 60}
+        for add in (True, None, False):
+            self.write(".claude/settings.json", {"PermissionRequest": [
+                {"matcher": "Bash", "hooks": [{"type": "command", "command": self.ours, "timeout": 1800}, mine]}]})
+            self.sh.set_hooks(self.sh.Run(self.root, False), {}, add)
+            self.assertEqual(self.hooks_of(".claude/settings.json")["PermissionRequest"],
+                             [{"matcher": "Bash", "hooks": [mine]}], add)
+
+    def test_an_uninstall_takes_only_shepherdrs_commands_out_of_a_shared_group(self):
+        # the same in Codex's hooks file: an uninstall takes out our hooks, the developer's beside them stay
+        share = os.path.join(self.root, SHARE)
+        note = f"sh '{share}/hooks/session-note.sh'"
+        mine = {"type": "command", "command": "mine --start"}
+        mine_ask = {"type": "command", "command": "mine --ask"}
+        for f in (".codex/hooks.json", ".claude/settings.json"):
+            self.write(f, {"SessionStart": [{"matcher": "startup", "hooks": [mine, {"type": "command", "command": note}]}],
+                           "PermissionRequest": [{"hooks": [{"type": "command", "command": self.ours}, mine_ask]}]})
+            rec = {"created": [f]}
+            self.sh.set_hooks(self.sh.Run(self.root, False), rec, False)
+            self.assertEqual(self.hooks_of(f), {"SessionStart": [{"matcher": "startup", "hooks": [mine]}],
+                                                "PermissionRequest": [{"hooks": [mine_ask]}]}, f)
+
+    def test_a_31_hook_in_the_developers_own_group_takes_out_only_its_command(self):
+        # 3.1's entries (…/herdr-app/mods/chat/) go on every run; a sibling of the developer's in their group stays
+        old = "sh '/x/.config/herdr-app/mods/chat/ask-hook.sh'"
+        mine = {"type": "command", "command": "mine --ask"}
+        for f in (".codex/hooks.json", ".claude/settings.json"):
+            self.write(f, {"PermissionRequest": [{"matcher": "*", "hooks": [mine, {"type": "command", "command": old}]},
+                                                 {"hooks": [{"type": "command", "command": old}]}]})
+            self.sh.set_hooks(self.sh.Run(self.root, False), {}, None)
+            self.assertEqual(self.hooks_of(f), {"PermissionRequest": [{"matcher": "*", "hooks": [mine]}]}, f)
+
     def test_the_hook_waits_as_long_as_its_timeouts(self):
         # ask-hook.sh's own limit for Claude is the timeout each launch gives it; Codex's stays 30 minutes
         with open(os.path.join(ROOT, "hooks", "ask-hook.sh")) as f:
