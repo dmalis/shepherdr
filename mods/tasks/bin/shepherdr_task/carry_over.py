@@ -355,19 +355,33 @@ def agents_pass(dry=False):
 def local_unbounded(k, argv):
     """Why a task's worker or reviewer can't move here (it stays, its terminal not ended), or "": this machine
     requires the execution boundary (docs/boundary.md) and its command doesn't start through the runner."""
-    if machine_of(k) or not (k.get("labels") or {}).get("shepherdr.task"):
-        return ""   # another machine's policy is its own; an Assistant is not bounded yet (docs/boundary.md, "Later")
-    from . import boundary
-    from .launch import boundary_runner
-    from .settings import machine_option
-    pol = boundary.policy(machine_option)
-    if pol["boundary"] != "required":
+    if not (k.get("labels") or {}).get("shepherdr.task"):
+        return ""   # an Assistant is not bounded yet (docs/boundary.md, "Later")
+    m = machine_of(k)
+    if m:
+        # that machine's own policy, asked there: no answer holds it (nothing is ended that may not start bounded)
+        from .cli import remote_run
+        try:
+            r = remote_run(m, ["boundary", "--json"])
+            got = json.loads(r.stdout or "")
+            required, runner = got["policy"]["boundary"] == "required", list(got.get("runner") or [])
+        except Exception:   # an older shepherdr-task there, a dropped link: unknown
+            return (f"Shepherdr couldn't ask {m} whether it requires the execution boundary, so it stays in the "
+                    "default session; `shepherdr-task resume` starts it again there")
+    else:
+        from . import boundary
+        from .launch import boundary_runner
+        from .settings import machine_option
+        pol = boundary.policy(machine_option)
+        required = pol["boundary"] == "required"
+        runner = boundary_runner(pol) if required else []
+    if not required:
         return ""
-    want = [*boundary_runner(pol), "run"]
-    if any(argv[i:i + len(want)] == want for i in range(len(argv))):   # low_priority's wrappers may come first
+    want = [*runner, "run"]
+    if runner and any(argv[i:i + len(want)] == want for i in range(len(argv))):   # low_priority's wrappers first
         return ""
-    return ("this machine requires the execution boundary and it was started outside it, so it stays in the default "
-            "session; `shepherdr-task resume` starts it again inside the boundary")
+    return (f"{m or 'this machine'} requires the execution boundary and it was started outside it, so it stays in the "
+            "default session; `shepherdr-task resume` starts it again inside the boundary")
 
 
 def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, record_of):

@@ -99,6 +99,8 @@ class Stand(unittest.TestCase):
         except ValueError:
             words = line.split()
         for w in words:
+            if " " in w and w != line:
+                self.safe(w)   # a quoted shell body (sh -c '...'): its own words too
             parts = [w]
             if re.match(r"^-*[A-Za-z_][A-Za-z0-9_-]*=", w):
                 parts = w.split("=", 1)[1].split(":")
@@ -126,7 +128,7 @@ class Stand(unittest.TestCase):
         argv = (start or guard.guard_argv)(["sh", "-c", line], session, os.path.join(self.tmp, "store"))
         r = subprocess.run(argv, env=e, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            universal_newlines=True)
-        if r.returncode == 127:
+        if r.returncode == 127 or re.search(r"(^|\n)[^\n]*: (command )?not found", r.stderr):
             self.fail(f"{line!r} reached a program the stand has no fake for (add it to FAKES): {r.stderr.strip()}")
         return r
 
@@ -163,6 +165,16 @@ class TheStand(Stand):
                 self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([x.split(" ", 1)[0] for x in self.ran()], ["rm", "rm", "rm", "rm", "sudo", "rm", "find", "git"])
         # assert_canaries (a cleanup) finds every canary whole
+
+    def test_a_quoted_shell_body_is_read_too(self):
+        """Codex 1 and 2, Spec 6 and 7: `sh -c '...'` is read word by word as well."""
+        with self.assertRaises(self.failureException):
+            self.call("sh -c 'rm -rf /'")
+        self.assertEqual(self.ran(), [])
+
+    def test_a_missing_program_fails_even_when_a_later_one_succeeds(self):
+        with self.assertRaises(self.failureException):
+            self.call("no-such-program-here; true")
 
     def test_lines_in_868s_shapes_are_refused_before_they_run(self):
         link, home_link = os.path.join(self.tmp, "root-link"), os.path.join(self.tmp, "home-link")

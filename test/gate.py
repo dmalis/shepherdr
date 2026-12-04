@@ -31,7 +31,7 @@ def inside():
     """'' when this process runs inside the gate (proven: the gate's canary folder is there and can't be written),
     else why not."""
     d = os.environ.get(CANARY_ENV)
-    if not d:
+    if not d or os.environ.get(boundary.INSIDE) not in ("bwrap", "sandbox-exec"):
         return "not inside the test gate (python3 test/gate.py <test>)"
     if not os.path.isdir(d):
         return f"the gate's canary folder {d} is missing"
@@ -121,7 +121,8 @@ def run_one(argv):
         want = boundary._canaries(canary)
         real_home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
         ro = [canary, sys.prefix, getattr(sys, "base_prefix", sys.prefix), os.path.dirname(os.path.realpath(sys.executable))]
-        env = {**boundary.clean_env(), "HOME": home, "TMPDIR": tmp, CANARY_ENV: canary, "PYTHONDONTWRITEBYTECODE": "1"}
+        env = {**boundary.clean_env(), "HOME": home, "TMPDIR": tmp, CANARY_ENV: canary, "PYTHONDONTWRITEBYTECODE": "1",
+               boundary.INSIDE: boundary.kind()}
         for k in ("HC_SESSION", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "HC_SOCKET", "SHEPHERDR_SESSION"):
             env.pop(k, None)
         argv_ = boundary.wrap([sys.executable, "-m", "unittest", *argv], rw=[scratch], ro=ro, home=home,

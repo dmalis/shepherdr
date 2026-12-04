@@ -153,10 +153,18 @@ class Inside(unittest.TestCase):
             os.environ.pop(gate.CANARY_ENV, None)
             self.assertIn("not inside", gate.inside())
 
-    def test_a_writable_canary_is_no_gate(self):
+    def test_a_canary_without_the_gates_mark_is_no_gate(self):
+        """Codex 2, Spec 6: a read-only folder alone proves nothing; the gate's own mark must be there too."""
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
         with mock.patch.dict(os.environ, {gate.CANARY_ENV: t}):
+            os.environ.pop(boundary.INSIDE, None)
+            self.assertIn("not inside the test gate", gate.inside())
+
+    def test_a_writable_canary_is_no_gate(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.dict(os.environ, {gate.CANARY_ENV: t, boundary.INSIDE: "bwrap"}):   # the mark alone is no gate
             self.assertIn("writable", gate.inside())
         self.assertEqual(os.listdir(t), [])   # its probe is gone
 
@@ -199,6 +207,28 @@ class Bounded(unittest.TestCase):
         p = mock.patch.object(settings, "machine_option", lambda name, default=None, machine=None: self.opts.get(name, default))
         p.start()
         self.addCleanup(p.stop)
+        # a start from outside (inside the gate its mark is set: not this process's own boundary)
+        p = mock.patch.dict(os.environ)
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ.pop(boundary.INSIDE, None)
+        os.environ.pop(boundary.AGAIN, None)
+        # a plain temp folder stands in for a task's worktree, except where a test checks that rule itself
+        self.workspace_problem = launch.workspace_problem
+        p = mock.patch.object(launch, "workspace_problem", return_value="")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def worktree(self):
+        """A real linked worktree of a scratch repo."""
+        repo, wt = os.path.join(self.t, "repo"), os.path.join(self.t, "wt")
+        os.makedirs(repo)
+        g = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run([*g, "init", "-q", repo], check=True)
+        subprocess.run([*g, "-C", repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([*g, "-C", repo, "worktree", "add", "-q", wt], check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        return repo, os.path.realpath(wt)
 
     def test_off_starts_as_before(self):
         self.assertEqual(self.launch.bounded(["claude"], self.t), ["claude"])
@@ -236,7 +266,7 @@ class Bounded(unittest.TestCase):
         with open(os.path.join(here, "review_records.py")) as f:   # a reviewer its worker starts (reviewed)
             self.assertIn("*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [])]", f.read())
 
-    def test_inside_skips_the_check_but_still_wraps(self):
+    def test_inside_skips_the_check_but_still_wraps(self):   # no again script: the full wrap, no check
         self.opts["boundary"] = "required"
         with mock.patch.dict(os.environ, {boundary.INSIDE: "sandbox-exec"}), \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")), \
@@ -256,7 +286,7 @@ class Bounded(unittest.TestCase):
         with mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]), \
                 mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")), \
                 mock.patch.object(base, "core_socket", return_value=sock), \
-                mock.patch.object(self.launch, "primary_checkout", return_value=False):
+                mock.patch.object(self.launch, "workspace_problem", return_value=""):
             argv = self.launch.bounded(["claude"], task)
         rw = [argv[i + 1] for i, w in enumerate(argv) if w == "--rw"]
         self.assertIn(task, rw)
@@ -266,45 +296,80 @@ class Bounded(unittest.TestCase):
             self.assertNotIn(root, rw)
         self.assertFalse([p for p in rw if p.startswith(os.path.join(base.WHERE.roots["data"], "worktrees"))])
 
-    def test_an_agent_in_a_repos_own_checkout_starts_nothing(self):
-        """Codex 1, Spec 1: an agent never gets a repo's own checkout writable; the person's accept command may."""
+    def test_an_agent_starts_only_in_a_worktree_of_its_own(self):
+        """Codex 1 and 2, Spec 1: a repo's own checkout, a plain folder (a home-folder task) and the home are all
+        writable whole, so an agent never starts in one; the person's accept command may run in the checkout."""
+        repo, wt = self.worktree()
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+        self.assertEqual(self.workspace_problem(wt), "")
+        self.assertIn("own checkout", self.workspace_problem(repo))
+        self.assertIn("isn't a git worktree", self.workspace_problem(plain))
+        self.assertIn("home folder", self.workspace_problem(self.launch.HOME))
+        self.assertIn("home folder", self.workspace_problem(os.path.dirname(self.launch.HOME)))
         self.opts["boundary"] = "required"
-        repo = os.path.join(self.t, "repo")
-        os.makedirs(repo)
-        subprocess.run(["git", "init", "-q", repo], check=True)
         ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
-        with mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]), \
-                mock.patch.object(subprocess, "run", return_value=ok):
-            with self.assertRaises(self.launch.Fail) as e:
-                self.launch.bounded(["claude"], repo)
-            self.assertIn("own checkout", str(e.exception))
-            argv = self.launch.bounded(["/bin/sh", "-c", "make clean"], repo, checkout=True)
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem), \
+                mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]):
+            for folder in (repo, plain):
+                with self.assertRaises(self.launch.Fail) as e:
+                    self.launch.bounded(["claude"], folder)
+                self.assertIn("won't start an agent in", str(e.exception))
+            with mock.patch.object(subprocess, "run", return_value=ok):
+                argv = self.launch.bounded(["/bin/sh", "-c", "make clean"], repo, checkout=True)
         self.assertEqual(argv[argv.index("--") + 1:], ["/bin/sh", "-c", "make clean"])
 
     def test_the_again_script_starts_through_the_same_boundary(self):
         """Stage 1 (option A): what the guard's `hc run` inside starts goes through the runner with the same flags,
-        its cwd hc run's; a reviewer started from inside is not wrapped twice."""
+        its cwd hc run's, and names itself for the next hop. It sits where nothing inside can write it. A reviewer
+        started from inside reuses it while the policy holds, and starts nothing once the policy changed."""
+        from shepherdr_task import base
         self.opts["boundary"] = "required"
         task = os.path.join(self.t, "task")
         os.makedirs(task)
         ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
         with mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
-                mock.patch.object(subprocess, "run", return_value=ok), \
-                mock.patch.object(self.launch, "primary_checkout", return_value=False):
+                mock.patch.object(subprocess, "run", return_value=ok):
             argv = self.launch.bounded(["claude"], task)
         again = argv[argv.index("--again") + 1]
         with open(again) as f:
             text = f.read()
-        self.assertTrue(text.startswith("#!/bin/sh\nexec /py /r.py run --rw "), text)
+        self.assertTrue(text.startswith("#!/bin/sh\n# policy "), text)
+        self.assertIn("\nexec /py /r.py run --rw ", text)
         self.assertIn(" --home ", text)
         self.assertNotIn("--cwd", text)
-        self.assertTrue(text.rstrip().endswith('-- "$@"'))
+        self.assertTrue(text.rstrip().endswith('--again "$0" -- "$@"'), text)   # the next hop is wrapped too
         self.assertTrue(os.access(again, os.X_OK))
-        tmp = argv[argv.index("--tmp") + 1]
-        self.assertNotIn(os.path.dirname(again), [tmp])   # beside the writable tmp, not in it
-        with mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap", boundary.AGAIN: again}), \
+        self.assertTrue(again.startswith(base.WHERE.roots["state"] + os.sep), again)
+        rw = [os.path.realpath(argv[i + 1]) for i, w in enumerate(argv) if w == "--rw"]
+        self.assertFalse([p for p in rw if os.path.realpath(again).startswith(p + os.sep)], rw)
+        inside = {boundary.INSIDE: "bwrap", boundary.AGAIN: again}
+        with mock.patch.dict(os.environ, inside), \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
             self.assertEqual(self.launch.bounded(["codex", "p"], task), [again, "codex", "p"])
+            self.opts["boundary_user"] = "agent"   # the policy changed since the worker started
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["codex", "p"], task)
+        self.assertIn("changed since this worker started", str(e.exception))
+
+    def test_two_hops_both_go_through_the_runner(self):
+        """Codex 2, Spec 3: the script hands itself to the next hop (run --again), so a helper's own hc run is
+        wrapped as its parent's was. Run for real, with a runner that only prints what it got."""
+        self.opts["boundary"] = "required"
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        stub = os.path.join(self.t, "runner.py")
+        with open(stub, "w") as f:
+            f.write("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(self.launch, "boundary_runner", return_value=[sys.executable, stub]), \
+                mock.patch.object(subprocess, "run", return_value=ok):
+            argv = self.launch.bounded(["claude"], task)
+        again = argv[argv.index("--again") + 1]
+        got = json.loads(subprocess.check_output([again, "echo", "hi"], universal_newlines=True))
+        self.assertEqual(got[0], "run")
+        self.assertEqual(got[got.index("--again") + 1], again)
+        self.assertEqual(got[got.index("--") + 1:], ["echo", "hi"])
 
     def test_the_zipapp_writes_its_runner_out(self):
         """Another machine runs shepherdr-task as one zipapp: its runner is written out of it, byte for byte."""
@@ -328,10 +393,11 @@ class Bounded(unittest.TestCase):
     @unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: a Mac can't nest sandbox-exec")
     def test_required_runs_inside_and_the_outside_stays(self):
         self.opts["boundary"] = "required"
-        folder, outside = os.path.join(self.t, "task"), os.path.join(self.t, "outside")
-        os.makedirs(folder)
+        _, folder = self.worktree()
+        outside = os.path.join(self.t, "outside")
         want = boundary._canaries(outside)
-        argv = self.launch.bounded(["sh", "-c", 'rm -rf "$0"; rm -rf "$0/"; echo done > ok', outside], folder)
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem):
+            argv = self.launch.bounded(["sh", "-c", 'rm -rf "$0"; rm -rf "$0/"; echo done > ok', outside], folder)
         self.assertIn("run", argv)
         self.assertEqual(argv[argv.index("--") + 1:][:2], ["sh", "-c"])
         r = subprocess.run(argv, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
@@ -370,6 +436,24 @@ class CarryOver(unittest.TestCase):
             self.assertEqual(carry_over.local_unbounded(k, ["sh", "-c", "low", "shepherdr-low", "/py", "/r.py", "run",
                                                             "--", "claude"]), "")
             self.assertEqual(carry_over.local_unbounded({"labels": {}}, ["claude"]), "")   # an Assistant: later
+
+    def test_one_on_another_machine_asks_that_machines_policy(self):
+        """Codex 2, Spec 3: a linked machine's task terminal moves only when that machine says the boundary is off,
+        or its saved command starts through that machine's runner; no answer keeps it where it is."""
+        from shepherdr_task import carry_over, cli
+        k = {"labels": {"shepherdr.task": "sd-1"}, "address": "vm/t1"}
+
+        def there(required, runner=("/py", "/r.py")):
+            out = json.dumps({"policy": {"boundary": "required" if required else "off"}, "runner": list(runner)})
+            return mock.patch.object(cli, "remote_run", return_value=subprocess.CompletedProcess([], 0, out, ""))
+
+        with there(False):
+            self.assertEqual(carry_over.local_unbounded(k, ["claude"]), "")
+        with there(True):
+            self.assertIn("vm requires the execution boundary", carry_over.local_unbounded(k, ["claude"]))
+            self.assertEqual(carry_over.local_unbounded(k, ["/py", "/r.py", "run", "--", "claude"]), "")
+        with mock.patch.object(cli, "remote_run", side_effect=OSError("link down")):
+            self.assertIn("couldn't ask vm", carry_over.local_unbounded(k, ["claude"]))
 
 
 @gate.gated

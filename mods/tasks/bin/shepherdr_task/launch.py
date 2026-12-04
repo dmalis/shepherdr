@@ -798,11 +798,28 @@ def boundary_paths(folder, more=(), extra=()):
     return [p for p in rw if p and os.path.exists(p)], tmp
 
 
-def primary_checkout(folder):
-    """True when folder is a repo's own checkout (not a worktree of it): its git folder is the shared one."""
+def workspace_problem(folder):
+    """Why folder is no workspace of an agent's own, or "": it must be a git worktree of its own (a linked worktree:
+    its git folder isn't the repo's shared one), and neither the home folder nor a folder above it. A repo's own
+    checkout, a plain folder or the home would all be writable whole."""
+    f = os.path.realpath(folder)
+    home = os.path.realpath(HOME)
+    if f == home or home.startswith(f.rstrip(os.sep) + os.sep):
+        return "it is the home folder or holds it"
     ok, gd, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-dir")
     ok2, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return bool(ok and ok2 and gd and os.path.realpath(gd) == os.path.realpath(common))
+    if not (ok and ok2 and gd and common):
+        return "it isn't a git worktree"
+    if os.path.realpath(gd) == os.path.realpath(common):
+        return "it is the repo's own checkout, not a worktree of it"
+    return ""
+
+
+def policy_mark(pol):
+    """The policy an again script was written for (bounded): a worker's reviewer reuses it only while it holds."""
+    import hashlib
+    keep = {k: pol.get(k) for k in ("boundary", "runner", "user", "rw", "from")}
+    return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def bounded(argv, folder, rw=(), checkout=False):
@@ -817,11 +834,21 @@ def bounded(argv, folder, rw=(), checkout=False):
         return argv
     again = os.environ.get(boundary.AGAIN) or ""
     if os.environ.get(boundary.INSIDE) and os.path.isfile(again):
-        return [again, *argv]   # a worker's reviewer: the worker's own boundary, once more (the guard sees it is)
-    if not checkout and primary_checkout(folder):
-        raise Fail("Shepherdr won't start an agent in a repo's own checkout here: this machine requires the execution "
-                   f"boundary, and the agent could change everything in {folder}. Start the task in a worktree "
-                   "(docs/boundary.md).")
+        # a worker's reviewer: the worker's own boundary, once more (the guard sees it is), while the policy it was
+        # written for still holds (a user added since, say, means the worker starts again first)
+        try:
+            with open(again) as f:
+                same = f"# policy {policy_mark(pol)}\n" in f.read()
+        except OSError:
+            same = False
+        if not same:
+            raise Fail("This machine's execution boundary changed since this worker started, so it starts nothing "
+                       "more: resume the task to start it under the new one (docs/boundary.md).")
+        return [again, *argv]
+    why = "" if checkout else workspace_problem(folder)
+    if why:
+        raise Fail(f"Shepherdr won't start an agent in {folder} here: {why}, and this machine requires the execution "
+                   "boundary, so the agent could change all of it. Start the task in a worktree (docs/boundary.md).")
     runner = boundary_runner(pol)
     # A worker starting its reviewer is inside already: its start ran the check, and a Mac can't nest sandbox-exec.
     # The wrap below still applies (herdr-core starts the reviewer outside), and `run` still refuses with no sandbox.
@@ -839,11 +866,17 @@ def bounded(argv, folder, rw=(), checkout=False):
     rw, tmp = boundary_paths(folder, [p for p in rw if p], pol.get("rw") or [])
     flags = [*(w for p in rw for w in ("--rw", p)), "--ro", HOME, "--home", HOME, "--tmp", tmp,
              *(["--user", pol["user"]] if pol["user"] else [])]
-    # what the guard's `hc run` inside starts its command with: herdr-core starts it outside this sandbox, as its
-    # owner, so through the same boundary again (its cwd is hc run's). Beside tmp, not in it: nothing inside changes it.
-    again = tmp + ".again"
+    # What the guard's `hc run` inside starts its command with: herdr-core starts it outside this sandbox, as its
+    # owner, so through the same boundary again (its cwd is hc run's), and with itself as the next hop's script. In
+    # Shepherdr's state folder, which no start may write: nothing inside changes it.
+    from .base import WHERE
+    again = os.path.join(WHERE.roots["state"], "boundary", os.path.basename(tmp) + ".again")
+    if any(again == p or again.startswith(p.rstrip(os.sep) + os.sep) for p in map(os.path.realpath, rw)):
+        raise Fail(f"Shepherdr won't start agents here: the boundary's own script would be writable inside ({again}).")
+    os.makedirs(os.path.dirname(again), exist_ok=True)
     from . import durable
-    durable.write(again, "#!/bin/sh\nexec " + shlex.join([*runner, "run", *flags]) + ' -- "$@"\n')
+    durable.write(again, f"#!/bin/sh\n# policy {policy_mark(pol)}\nexec " + shlex.join([*runner, "run", *flags]) +
+                  ' --again "$0" -- "$@"\n')
     os.chmod(again, 0o755)
     return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
 
@@ -867,7 +900,7 @@ def cmd_boundary(args):
         got = {"ok": False, "checks": [], "kind": None, "user": "", "refused": True}
     head = (f"This machine requires the execution boundary ({pol['from']})." if pol["boundary"] == "required" else
             "The execution boundary is off on this machine: agents start as before (docs/boundary.md).")
-    say(args, {**got, "policy": pol}, head + "\n" + boundary.words(got))
+    say(args, {**got, "policy": pol, "runner": runner}, head + "\n" + boundary.words(got))
     return 0 if got.get("ok") or pol["boundary"] != "required" else 1
 
 

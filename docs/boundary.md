@@ -67,8 +67,9 @@ name. The only real programs on the line's `PATH` are `HELPERS`:
 Anything else exits 127, and the stand fails the test with "no fake". Each test gets a scratch HOME
 (`self.canary_home`, which `~` and `$HOME` point at) with canaries, and `self.canary_root`, a folder standing in for
 `/`. A line in 868's shapes fails before it runs: one that names `/`, `--no-preserve-root`, a folder above the
-test's own, or the real home or a folder above it, whether by name, through `..` or through a link. Every canary
-must be whole when the test ends.
+test's own, or the real home or a folder above it, whether by name, through `..`, through a link, or inside a
+quoted `sh -c` body. A "not found" fails the test even when a later command succeeds. Every canary must be whole
+when the test ends.
 
 A test that must run a real destructive program runs only inside the gate:
 
@@ -98,16 +99,20 @@ Where a machine requires it, these start through the runner:
   sandbox, so it starts through the runner again;
 - every other `hc run … -- cmd` an agent runs inside (a helper, a reviewer started by hand): the guard's `hc`
   stand-in puts the runner's script (`SHEPHERDR_BOUNDARY_AGAIN`) in front of `cmd`, and refuses an `hc run` with no
-  `--` there;
+  `--` there. The script names itself to the next hop (`run --again "$0"`), so a helper's own `hc run` is wrapped
+  too. It lives in Shepherdr's state folder, which no start may write, and carries the policy it was written for;
 - the accept command (`after_accept.run_command`). It is the person's own command from Settings, so it may run in
   the repo's own checkout, which an agent never may.
 
-`carry-over` never ends a task's terminal whose command doesn't start through the runner: it stays where it is, and
-`shepherdr-task resume` starts it again inside.
+`carry-over` never ends a task's terminal whose command doesn't start through the runner where that machine requires
+it. On another machine it asks that machine (`shepherdr-task boundary --json` there), and with no answer the terminal
+stays too. `shepherdr-task resume` starts it again inside.
 
 `run` sets `SHEPHERDR_BOUNDARY` inside. A start made from inside (a worker's reviewer) skips the canary check, which
-its own start already ran and which a Mac can't nest, and goes through the same runner script again. `run --user`
-refuses a start as anyone but the policy's user, the starts that skipped the check too.
+its own start already ran and which a Mac can't nest, and goes through the same runner script again, only while the
+policy it was written for still holds. Once the policy changed (a user added, say), it starts nothing and says to
+resume the task. `run --user` refuses a start as anyone but the policy's user, the starts that skipped the check
+too.
 
 Writable, and nothing else:
 - the task's folder (its worktree), its own temp folder (`task_tmp`) and its repo's shared git folder
@@ -119,8 +124,9 @@ Writable, and nothing else:
 - herdr-core's socket (stage 1, below);
 - the policy's own extra paths.
 
-An agent never starts in a repo's own checkout (a task without a worktree): under `required` that start fails and
-says to use a worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
+An agent starts only in a git worktree of its own: never a repo's own checkout, a plain folder (a home-folder task)
+or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
+worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
 there is no sandbox, or the runner can't be trusted, `launch` raises `Fail` and `hc run` is never called. So scheduled
 work stays off too. `shepherdr-task boundary` shows the policy and the proof.
 
@@ -168,8 +174,6 @@ from the person.
   agent user with nftables (`meta skuid agent`).
 - **Assistants and coordinators** (`revive.py`, and carry-over of an Assistant) don't go through `bounded` yet. They
   run in the space's own folder. With option B they run as `agent` anyway.
-- **The stand reads a line's top-level words.** A path inside a quoted `sh -c` body isn't checked before it runs. The
-  fakes still record it, and nothing real is reachable.
 - **Actions from the window** (`--detach`, `link.local_start`) are Shepherdr's own code started by the person, not
   agent code. An agent that runs `shepherdr-task --detach` does so inside its own sandbox.
 - **The Mac.** There is no separate user, and reads stay open. Codex's own Seatbelt sandbox can't nest inside ours,
