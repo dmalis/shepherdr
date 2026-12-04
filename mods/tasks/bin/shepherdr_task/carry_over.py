@@ -367,6 +367,9 @@ def local_unbounded(k, argv, dry=False):
             r = remote_run(m, ["boundary", "--json"])
             got = json.loads(r.stdout or "")
             required, runner = got["policy"]["boundary"] == "required", list(got.get("runner") or [])
+            if required and (r.returncode != 0 or not got.get("ok")):
+                return (f"{m} requires the execution boundary and its check fails there now, so it stays in the "
+                        "default session; `shepherdr-task boundary --on " + m + "` says why")
         except Exception:   # an older shepherdr-task there, a dropped link: unknown
             return (f"Shepherdr couldn't ask {m} whether it requires the execution boundary, so it stays in the "
                     "default session; `shepherdr-task resume` starts it again there")
@@ -379,7 +382,10 @@ def local_unbounded(k, argv, dry=False):
         required = pol["boundary"] == "required"
         try:
             runner = boundary_runner(pol) if required else []
-        except Fail as e:   # no trusted runner here now: it can't start bounded, so it stays
+            if required:
+                from .launch import boundary_proof
+                boundary_proof(pol, runner)   # the canaries, now: what starts it again here must hold
+        except Fail as e:   # no trusted runner, or no wall: it can't start bounded, so it stays
             return f"{e} So it stays in the default session."
     if not required:
         return ""

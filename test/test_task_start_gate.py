@@ -1602,9 +1602,10 @@ class CodexTrustsTaskFolders(unittest.TestCase):
         self.assertLess(src.index('argv = expand(rv["command"])'), src.index('codex_trust.trusted(s, t, argv, wt, t.get("space"))'))
         self.assertIn("wt", inspect.signature(self.records.start).parameters)
         self.assertEqual(list(inspect.signature(self.launch.folder_for).parameters), ["s", "task"])
-        # folder_for records each worktree it makes (both its own ones); adopt_branch, which takes one, never does
+        # folder_for records each worktree it makes; one it finds registered keeps the mark only if the task had it
+        # (#1029, Codex 5: test_task_delivery's reuse test); adopt_branch, which takes one, never does
         src = inspect.getsource(self.launch.folder_for)
-        self.assertEqual(src.count("worktree_made=path"), 2)
+        self.assertEqual(src.count("worktree_made=path"), 1)
         self.assertNotIn("worktree_made", inspect.getsource(self.launch.adopt_branch))
 
 

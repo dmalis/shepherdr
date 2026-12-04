@@ -110,8 +110,8 @@ Where a machine requires it, these start through the runner:
 `carry-over` never ends a task's terminal whose command doesn't start through the runner where that machine requires
 it. On another machine it asks that machine (`shepherdr-task boundary --json` there), and with no answer the terminal
 stays too. A dry run (doctor's) never asks. Before ending anything, the destination checks the saved command's again
-script still holds (`_boundary-again <script>`, there or here): written under another policy, or its runner no
-longer trusted, it stays.
+script still holds (`_boundary-again <script>`, there or here) and that the runner's canary check passes there now:
+written under another policy, its runner no longer trusted, or no wall, it stays.
 `shepherdr-task resume` starts it again inside.
 
 `run` sets `SHEPHERDR_BOUNDARY` inside. A start made from inside (a worker's reviewer) skips the canary check, which
@@ -119,7 +119,10 @@ its own start already ran and which a Mac can't nest, and goes through the same 
 policy it was written for still holds. Once the policy changed (a user added, say), it starts nothing and says to
 resume the task. `run --user` refuses a start as anyone but the policy's user, the starts that skipped the check
 too. With a root-owned policy file, `run` also reads that file itself at every start, whatever argv a start saved (a
-moved terminal, a re-entry): its user, its runner (this file must be it) and that runner's trust.
+moved terminal, a re-entry): its user, its runner (this file must be it), that runner's trust, and the mark of its
+`--again` script, which must be this policy's: saved `--rw` and `--user` flags hold only while the policy they were
+written for does. The mark covers the policy and the runner file it starts, resolved (`boundary.mark`), so a runner
+link moved to another file is another policy, refused before the old file runs.
 
 Writable, and nothing else:
 - the task's folder (its worktree), its own temp folder (`task_tmp`) and its repo's shared git folder
@@ -132,8 +135,9 @@ Writable, and nothing else:
 - the policy's own extra paths.
 
 An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_made`, as
-`codex_trust` reads it, never one taken over with `--branch`; one made before that marker, 2026-12-01, needs the
-owner to confirm it, as the incident's recovery list does), a linked worktree inside one of Shepherdr's task
+`codex_trust` reads it, never one taken over with `--branch`, nor one `folder_for` merely finds registered where
+the task's would go; one made before that marker, 2026-12-01, needs the owner to confirm it, as the incident's
+recovery list does), a linked worktree inside one of Shepherdr's task
 worktree folders (the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
 a plain folder (a home-folder task) or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
 worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or

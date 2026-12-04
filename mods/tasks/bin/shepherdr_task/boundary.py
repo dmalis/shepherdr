@@ -315,7 +315,26 @@ def policy(option=None):
             "user": str(get("boundary_user", "") or ""), "rw": _paths(get("boundary_rw", [])), "from": "settings"}
 
 
-def root_policy_problem(me):
+def mark(pol, runner):
+    """What an again script was written for: the policy, and the runner file it starts (resolved, so a runner link
+    moved to another file is another mark)."""
+    import hashlib
+    keep = {k: pol.get(k) for k in ("boundary", "runner", "user", "rw", "from")}
+    keep["exec"] = os.path.realpath(runner)
+    return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def marked(script):
+    """The mark an again script carries, or ""."""
+    try:
+        with open(script) as f:
+            f.readline()
+            return f.readline().partition("# policy ")[2].strip()
+    except (OSError, TypeError):
+        return ""
+
+
+def root_policy_problem(me, again=None):
     """Why the root-owned policy file, as it is now, forbids this run, or "": whatever argv a start saved (a moved
     terminal, a helper's re-entry), the runner itself holds the policy's user, its runner and that runner's trust."""
     pol = policy()
@@ -334,6 +353,10 @@ def root_policy_problem(me):
         why = trusted(pol["runner"])
         if why:
             return f"this machine's boundary runner can't be trusted ({why})"
+    # the grants a start saved (its --rw, --user) were written for one policy: they hold only while it does
+    if not again or marked(again) != mark(pol, __file__):
+        return ("this machine's boundary policy changed since this start was written (or it names no again "
+                "script), so its saved grants no longer hold")
     return ""
 
 
@@ -382,7 +405,7 @@ def main(argv):
         if user and me != user:
             print(f"Refused: this boundary runs only as {user}, not {me}. Nothing ran.", file=sys.stderr)
             return REFUSED
-        why = root_policy_problem(me)
+        why = root_policy_problem(me, again)
         if why:
             print(f"Refused: {why}. Nothing ran.", file=sys.stderr)
             return REFUSED

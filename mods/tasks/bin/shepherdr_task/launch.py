@@ -836,11 +836,20 @@ def task_worktree_roots():
     return list(dict.fromkeys([*WHERE.worktree_roots(), *named]))
 
 
-def policy_mark(pol):
-    """The policy an again script was written for (bounded): a worker's reviewer reuses it only while it holds."""
-    import hashlib
-    keep = {k: pol.get(k) for k in ("boundary", "runner", "user", "rw", "from")}
-    return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+def boundary_proof(pol, runner):
+    """The runner's canary check, here and now, or Fail: before every start from outside, and before carry-over ends
+    a terminal it would start again here."""
+    from . import boundary
+    try:
+        r = subprocess.run(
+            [*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
+        got = json.loads(r.stdout or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        raise Fail(f"Shepherdr won't start agents here: the boundary's check didn't answer ({e}).")
+    if r.returncode != 0 or not got.get("ok"):
+        raise Fail("Shepherdr won't start agents here: this machine requires the execution boundary and it doesn't "
+                   "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
 
 
 def bounded(argv, folder, rw=(), checkout=False, made=None):
@@ -857,12 +866,7 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     if os.environ.get(boundary.INSIDE) and os.path.isfile(again):
         # a worker's reviewer: the worker's own boundary, once more (the guard sees it is), while the policy it was
         # written for still holds (a user added since, say, means the worker starts again first)
-        try:
-            with open(again) as f:
-                same = f"# policy {policy_mark(pol)}\n" in f.read()
-        except OSError:
-            same = False
-        if not same:
+        if not again_holds(again):
             raise Fail("This machine's execution boundary changed since this worker started, so it starts nothing "
                        "more: resume the task to start it under the new one (docs/boundary.md).")
         return [again, *argv]
@@ -879,17 +883,8 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     runner = boundary_runner(pol)
     # A worker starting its reviewer is inside already: its start ran the check, and a Mac can't nest sandbox-exec.
     # The wrap below still applies (herdr-core starts the reviewer outside), and `run` still refuses with no sandbox.
-    inside = bool(os.environ.get(boundary.INSIDE))
-    try:
-        r = None if inside else subprocess.run(
-            [*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
-        got = {"ok": True} if inside else json.loads(r.stdout or "{}")
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
-        raise Fail(f"Shepherdr won't start agents here: the boundary's check didn't answer ({e}).")
-    if not inside and (r.returncode != 0 or not got.get("ok")):
-        raise Fail("Shepherdr won't start agents here: this machine requires the execution boundary and it doesn't "
-                   "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
+    if not os.environ.get(boundary.INSIDE):
+        boundary_proof(pol, runner)
     rw, tmp = boundary_paths(folder, [p for p in rw if p], pol.get("rw") or [])
     flags = [*(w for p in rw for w in ("--rw", p)), "--ro", HOME, "--home", HOME, "--tmp", tmp,
              *(["--user", pol["user"]] if pol["user"] else [])]
@@ -904,7 +899,7 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     os.makedirs(os.path.dirname(again), exist_ok=True)
     from . import durable
     from .base import ENTRY
-    mark = policy_mark(pol)
+    mark = boundary.mark(pol, runner[-1])
     # its first step asks this machine's policy again: a helper, a reviewer or a moved terminal started after the
     # policy changed (a user added, say) starts nothing
     durable.write(again, f"#!/bin/sh\n# policy {mark}\n" + shlex.join([sys.executable, ENTRY, "_boundary-again", mark]) +
@@ -919,18 +914,15 @@ def again_holds(mark):
     from . import boundary
     from .settings import machine_option
     if os.sep in mark:
-        try:
-            with open(mark) as f:
-                f.readline()
-                mark = f.readline().partition("# policy ")[2].strip()
-        except OSError:
-            return False
+        mark = boundary.marked(mark)
     pol = boundary.policy(machine_option)
+    if pol["boundary"] != "required" or not mark:
+        return False
     try:
-        sound = not pol.get("error") and bool(boundary_runner(pol))
+        runner = boundary_runner(pol)   # trusted now, resolved: the file the script will start
     except Fail:
-        sound = False
-    return bool(mark) and sound and pol["boundary"] == "required" and policy_mark(pol) == mark
+        return False
+    return boundary.mark(pol, runner[-1]) == mark
 
 
 def cmd_boundary_again(args):
@@ -1439,7 +1431,11 @@ def folder_for(s, task):
         br = have.get("branch") or branch
         base = task.get("base") or base
         start = task.get("start") or git(main, "merge-base", base, have.get("head") or br)[1] or have.get("head")
-        task.update(worktree=path, branch=br, base=base, start=start, worktree_made=path)  # #784
+        task.update(worktree=path, branch=br, base=base, start=start)
+        # #784: still the one Shepherdr made for this task only if it said so before: a checkout that merely sits
+        # where this task's would go (a person's own, on a branch of a like name) is never made its own here
+        if os.path.realpath(task.get("worktree_made") or "") != os.path.realpath(path):
+            task.pop("worktree_made", None)
         return path
     if not own and not task.get("base") and not (task.get("pr") or {}).get("taken") \
             and not git(main, "symbolic-ref", "--quiet", "HEAD")[0]:

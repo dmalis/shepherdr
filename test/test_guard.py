@@ -242,6 +242,10 @@ class BoundaryAgain(Stand):
                             'echo "$SHEPHERDR_BOUNDARY_AGAIN|$SHEPHERDR_BOUNDARY|$SHEPHERDR_GUARD_SESSION"'],
                            env=env, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(r.stdout.strip(), f"{self.again}|bwrap|throwaway", r.stderr)
+        # Codex 5: and with no PATH of its own, the guard's first, so its bare `hc run` is the guard's again
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", "sh", "-c", "command -v hc"], env=env, cwd=self.tmp,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.stdout.strip(), os.path.join(self.dir, "hc"), r.stderr)
 
     def test_a_run_without_its_dashes_is_refused(self):
         r = self.call("hc run echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)

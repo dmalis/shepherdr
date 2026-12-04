@@ -94,17 +94,21 @@ if [ "$me" = shepherdr-guard ]; then
   shift
   case "${1:-}" in
     env|*/env)
-      n=$# i=0 pre=1 skip=
+      n=$# i=0 pre=1 skip= clean= haspath=
       for a in "$@"; do
         i=$((i + 1))
         if [ "$i" -gt 1 ] && [ -n "$pre" ]; then
           if [ -n "$skip" ]; then skip=
           else
             case "$a" in
-              PATH=*) a="PATH=$here:${a#PATH=}" ;;
+              PATH=*) a="PATH=$here:${a#PATH=}" haspath=1 ;;
+              -i|--ignore-environment|-) clean=1 ;;
               -u|-C|-S|--unset|--chdir|--split-string) skip=1 ;;
               -*|*=*) ;;
-              *) pre=; set -- "$@" "SHEPHERDR_GUARD_SESSION=$s" \
+              *) pre=
+                 # an emptied environment with no PATH of its own: this guard's, then the usual places
+                 [ -n "$clean" ] && [ -z "$haspath" ] && set -- "$@" "PATH=$here:/usr/local/bin:/usr/bin:/bin"
+                 set -- "$@" "SHEPHERDR_GUARD_SESSION=$s" \
                    ${SHEPHERDR_BOUNDARY_AGAIN:+"SHEPHERDR_BOUNDARY_AGAIN=$SHEPHERDR_BOUNDARY_AGAIN"} \
                    ${SHEPHERDR_BOUNDARY:+"SHEPHERDR_BOUNDARY=$SHEPHERDR_BOUNDARY"} ;;
             esac

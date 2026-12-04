@@ -2532,6 +2532,13 @@ class ReadyMergeGit(unittest.TestCase):
         self.assertEqual(launch.folder_for(self.store, t), path)
         self.assertEqual((t["worktree"], t["branch"], t["base"]), (path, "task/1-flow-reland", "main"))
         self.assertEqual(t["start"], self.git(self.main, "rev-parse", "main"))
+        # #1029, Codex 5: a checkout found where this task's would go isn't made its own (a person's, on a branch of
+        # a like name, could sit there): it keeps the mark only when the task already named that folder
+        self.assertNotIn("worktree_made", t)
+        t2 = {"id": 1, "title": "Flow", "state": "running", "mode": "worktree", "agents": [], "worktree_made": path}
+        self.store.data["tasks"] = [t2]
+        launch.folder_for(self.store, t2)
+        self.assertEqual(t2["worktree_made"], path)
 
 
     def test_a_detached_folder_gives_no_base(self):
