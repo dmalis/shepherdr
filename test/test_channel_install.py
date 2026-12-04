@@ -604,7 +604,7 @@ class Recovery(Home):
         self.assertIsNone(stop(down, none), "inactive, and no scheduler listed: stopped")
         self.assertIsNone(stop("echo failed; exit 3", listed("")))
         # hc 0.1.23 leaves "name" out for an unnamed terminal (an Assistant): a row with its address and no name is
-        # that terminal, never the scheduler (fleet-box, 2026-12-04: phase 4's Insiders Assistant held every install)
+        # that terminal, never the scheduler (incident 2026-12-04: a running Insiders Assistant held every install)
         unnamed = '{"address": "t2v", "agent": "claude-code", "state": "live", "status": "blocked", "turn": 1}'
         self.assertIsNone(stop(down, listed(unnamed)), "an unnamed Assistant, no scheduler: stopped")
         self.assertIsNone(stop(down, listed(unnamed + ", " + '{"address": "t2w", "name": "another", "state": "live"}')))
@@ -621,7 +621,8 @@ class Recovery(Home):
                                  (down, listed(sched("exited")), "its scheduler can't be seen stopped"),
                                  (down, listed('"x"'), "its scheduler can't be seen stopped"),
                                  (down, "echo '{\"terminals\": 3}'", "its scheduler can't be seen stopped"),
-                                 # #846's must-keep 1: a list that isn't a list of named rows says nothing about a scheduler
+                                 # #846's must-keep 1: a list that isn't a list of terminal rows (named, or unnamed by a string address alone)
+                                 # says nothing about a scheduler: one malformed row makes the whole list inconclusive
                                  (down, "echo '{\"terminals\": {}}'", "its scheduler can't be seen stopped"),
                                  (down, "echo '{\"terminals\": \"\"}'", "its scheduler can't be seen stopped"),
                                  (down, "echo '{\"terminals\": null}'", "its scheduler can't be seen stopped"),
