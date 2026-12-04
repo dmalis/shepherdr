@@ -166,6 +166,10 @@ class Store:
     def __exit__(self, *a):
         return False
 
+    def save(self):
+        """A save in the middle of a command (begin()'s launch claim, layer 5): kept in memory, nothing to confirm."""
+        self.dirty = False
+
     def find(self, ref):
         return next(t for t in self.data["tasks"] if t["id"] == int(str(ref).split("-")[-1]))
 

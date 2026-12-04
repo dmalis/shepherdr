@@ -2984,6 +2984,17 @@ class TaskStoreGuard(unittest.TestCase):
                         bad.append(f)
         self.assertEqual(bad, [], "a list's archive is written by store.Store only")
 
+    def test_a_launch_claim_is_written_only_by_its_module(self):
+        """The launch claim (layer 5, launch_claim.py): a task's `launching` is set, dropped and adopted only there,
+        so no second start path launches a worker before its claim is saved."""
+        bad = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f != "launch_claim.py":
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    if re.search(r"""\[["']launching["']\]\s*=(?!=)|\.pop\(["']launching["']|setdefault\(["']launching["']""", fh.read()):
+                        bad.append(f)
+        self.assertEqual(bad, [], "a task's launch claim goes through launch_claim.py (claim, done, undo, adopt)")
+
 
 class CallerGuard(unittest.TestCase):
     """Layer 5b part 3 (docs/specs/layers/5b-the-owner.md, "caller()"): who calls is worked out in one place,

@@ -957,6 +957,25 @@ class Next32(unittest.TestCase):
         self.run_cmd(lambda a: self.commands.cmd_state(a, "reopen"), id="1")
         self.assertNotIn("closed_unmerged", self.task(1))
 
+    def test_list_says_how_many_archived_tasks_it_leaves_out(self):
+        """Layer 5 (#844, Feedback a85f87e2ee): 24 archived queued tasks looked gone in `list --json`. Every list it
+        reads, --all's too, says in words how many archived tasks it left out and how to see them."""
+        self.add("Live")
+        self.add("Old idea")
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        words = "1 archived task not shown: list --archived shows it"
+        got = self.run_cmd(self.commands.cmd_list, all=False, archived=False)
+        self.assertEqual(([v["title"] for v in got["tasks"]], got["archived"], got["not_shown"]), (["Live"], 1, words))
+        every = self.run_cmd(self.commands.cmd_list, all=True, archived=False)
+        every_words = "1 archived task not shown: list --all --archived shows it"   # the review: --all keeps its scope
+        self.assertEqual([g.get("not_shown") for g in every if g["folder"] == self.folder], [every_words])
+        for all_, said in ((False, words), (True, every_words)):
+            out = self.io.StringIO()
+            with self.redirect(out):
+                self.commands.cmd_list(self.argparse.Namespace(folder=self.folder, json=False, all=all_, archived=False))
+            self.assertIn(f"({said})", out.getvalue())
+        self.assertNotIn("not_shown", self.run_cmd(self.commands.cmd_list, all=False, archived=True))
+
     def test_archive_and_unarchive_by_hand(self):
         import shepherdr_task.archive as archive
         self.add("Old idea")

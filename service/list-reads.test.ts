@@ -121,6 +121,8 @@ test("a list that can't be read whole shows on the warnings line by its name and
   const cut = await shown(core.hub);
   expect(cut.warnings.map((w) => w.text)).toEqual(["home-dev-busy-repo's task list can't be read: too big to read whole"]);
   expect(cut.rows.map((r) => r.title)).toEqual(["Small one"]);
+  // marked as a list's, so Tasks › Now names it too, whatever its filter (layer 5, #844)
+  expect(cut.warnings.map((w) => w.list)).toEqual([true]);
   expect(Math.max(...core.execs)).toBeLessThan(CAP);
   // a damaged file: named, with why
   const damaged = await shown(coreOver(storeWith({ "home-dev-small.json": "{ \"folder\": \"/home/dev/small\", \"tasks\": [" })).hub);

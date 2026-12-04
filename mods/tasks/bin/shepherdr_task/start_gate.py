@@ -1,9 +1,10 @@
 """The Start gate: add, edit, start, resume and switch, and the one way an agent is begun again (start_again)."""
 
+import copy
 import os
 import re
 
-from . import brief_rounds, sandbox, triage_fix, urgent
+from . import brief_rounds, launch_claim, sandbox, triage_fix, urgent
 from .agent_state import back_to_work
 from .agents import agent_running, clear_stopped, detail, live_agents, STATUSES
 from .archive import unarchive
@@ -274,6 +275,13 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
     no = may_start(t) or start_refusal(s, t)
     if no:
         raise Fail(no)
+    # layer 5 (#844): an earlier launch whose save was lost: its worker, live, is adopted and nothing starts again;
+    # gone, this start keeps what that one saved (launch_claim.py)
+    adopted = launch_claim.reconcile(t, s.name(t))
+    if adopted:
+        s.dirty = True
+        return adopted
+    had_claim, was = bool(t.get("launching")), copy.deepcopy(t)
     from .queue_stall import before_start, put_back
     before, plan = before_start(t), ({"argv": argv, "space": space, "parent": parent} if t.get("state") == "queued" or hold else None)
     reviewer_pick(s, t, space)
@@ -290,7 +298,7 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
     folder_for(s, t)
     # Settings > Tasks > Before the agent starts: run first in a new worktree, in the agent's terminal (launch.py).
     setup = setup_for(s, t, space, had)
-    if t.get("mode") != "worktree" and s.loc["kind"] == "repo":
+    if t.get("mode") != "worktree" and s.loc["kind"] == "repo" and not (had_claim and t.get("folder_start")):
         # The folder's commit as it starts: still there, and nothing tracked changed, at ready means
         # it changed nothing, so there is nothing to review (review_refusal, #744).
         t["folder_start"] = git(s.loc["folder"], "rev-parse", "HEAD")[1] or None
@@ -310,10 +318,16 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
         # dmalis/shepherdr#754: the gate reads the stop again inside launch(), after the brief is written
         text = brief(s, t, parent, space, argv)
         _conversation(s, t, space, text)   # layer 10d: its conversation recorded before its agent gets the brief
+        # layer 5 (#844, 3d's must-keep): this launch's claim saved and confirmed with what the start decided (its
+        # worktree, its brief's frozen settings, its space) before its worker starts; a save that fails raises here,
+        # and nothing starts (launch_claim.py)
+        launch_claim.claim(s, t, before, bare(space))
         a = launch(s, t, argv, space, text, parent=parent, setup=setup, by=by, pressed=pressed)
+        launch_claim.done(t)
         _conversation(s, t, space, text, a)
         return a
     except Refused as e:
+        launch_claim.done(t)
         said = {k: t[k] for k in ("attention", "attention_at") if k in t}
         put_back(t, before)
         if plan:
@@ -324,6 +338,9 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
         held = Held(str(e))
         held.save_store = True  # a command's store keeps the refusal on its row (Store.__exit__)
         raise held
+    except Exception:
+        launch_claim.undo(s, t, was)   # nothing started: the task as it was, its new worktree kept
+        raise
 
 
 def tilde(p):
@@ -392,8 +409,16 @@ def start_in(s, t, args, first=False):
     add's, which keeps the tasks it comes after, never going past them). Returns told()'s (v, reason, a, anyway,
     argv, space); refusals raise before anything is begun."""
     live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
+    # layer 5 (#844): a start whose save was lost after its launch: the worker its claim launched, live (also while
+    # it still shows its startup shell), is recorded and nothing starts again (launch_claim.py)
+    adopted = launch_claim.reconcile(t, s.name(t))
+    if adopted:
+        s.dirty = True
+        live = [adopted]
     if live:
-        raise Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
+        e = Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
+        e.save_store = bool(adopted)   # an adopted worker stays recorded
+        raise e
     if t["state"] == "done":
         raise Fail(f"{s.name(t)} is done. Reopen it first.")
     unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)

@@ -194,3 +194,25 @@ test('the pane: the views row under Now; Needs you alone in its view; Done today
   expect(text(html)).toContain('Nothing urgent')
   expect(text(html)).toContain('Show all tasks')
 })
+
+// Layer 5 (#844, Feedback bf62be784f): a task list the service couldn't read is named in Tasks › Now whatever the
+// filter or view, and when no task shows at all: never a panel that looks empty with no word why
+test('a list that couldn\'t be read is named whatever the filter, and when no task shows at all', () => {
+  plugin.setup(registry)
+  const Pane = registry.panes.find((p) => p.id === 'tasks')!.View
+  const why = "site's task list can't be read: its file isn't valid JSON"
+  const warnings = [{ id: 'u:Claude:week', kind: 'usage' as const, text: "You've used 80% of this week's Claude plan" }, { id: 'lists::site.json:json', kind: 'machine' as const, text: why, list: true as const }]
+  const shownWith = (snap: Snapshot, tf: typeof NO_FILTER) => {
+    Object.assign(getState(), { snap })
+    setUI({ pane: 'tasks', task: null, tab: 'Now', tf, at: 'home', open: {} })
+    return text(renderToStaticMarkup(<Pane />)).replaceAll('&#x27;', "'")
+  }
+  for (const tf of [NO_FILTER, { ...NO_FILTER, repo: ['mini:/w/site'] }, { ...NO_FILTER, space: ['blog'], view: 'working' as const }]) {
+    const html = shownWith({ ...small, warnings }, tf)
+    expect(html).toContain(why)
+    expect(html).not.toContain('80% of this week')   // only the lists' own warnings: the rest stay on the warnings line
+  }
+  expect(shownWith({ ...small, tasks: [], warnings }, NO_FILTER)).toContain(why)
+  expect(shownWith({ ...small, tasks: [], warnings }, NO_FILTER)).toContain('No tasks yet')
+  expect(shownWith({ ...small, warnings: warnings.slice(0, 1) }, NO_FILTER)).not.toContain("can't be read")
+})

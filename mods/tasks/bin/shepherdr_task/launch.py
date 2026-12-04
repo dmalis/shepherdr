@@ -1444,6 +1444,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     else:
         from .who_decides import labels as decides_labels  # dmalis/shepherdr#551: its session note says it again
         labels += decides_labels(s, task)
+        from .launch_claim import labels as claim_labels  # layer 5 (#844): the launch its saved claim names
+        labels += claim_labels(task)
     rel = ["--parent", parent, "--outlive-parent"] if parent else ["--no-parent"]
     name = agent_name(s, task, "review" if role else None)
     # SHEPHERDR_BROWSER_TASK and SHEPHERDR_BROWSER_SPACE: whose tab shepherdr-browser drives in which space's browser, and whose
