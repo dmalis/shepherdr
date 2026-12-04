@@ -123,10 +123,13 @@ class MemoryForge:
 
     LIMIT = "HTTP 429: API rate limit exceeded"
 
-    def __init__(self, prs=(), checks=None, bases=None):
+    def __init__(self, prs=(), checks=None, bases=None, tips=None, parents=None):
         self.pull = {(p["repo"], p["number"]): {k: v for k, v in p.items() if k != "repo"} for p in prs}
         self.check_rows = dict(checks or {})   # (repo, sha) -> (rows, whole)
         self.base_reads = dict(bases or {})    # (repo, branch) -> {commits, required, seen_ci}
+        self.tips = dict(tips or {})           # (repo, branch) -> the branch's newest commit; a merge moves it
+        self.parents = dict(parents or {})     # sha -> its parents' shas: what a commit has in its history
+        self.queues = set()                    # (repo, branch): lands through GitHub's merge queue
         self.limited = False                   # GitHub's request limit is out: nothing answers
         self.merges = []                       # what was merged: (repo, number, head, method, author_email)
 
@@ -159,10 +162,31 @@ class MemoryForge:
             return False, "Head branch was modified. Review the changes and try the merge again."
         p["state"] = "MERGED"
         self.merges.append((repo, number, head, method, author_email))
+        into = (repo, p.get("baseRefName") or "main")
+        if into in self.tips:   # a squash: one new commit on the base, its only parent the base's last one
+            self.parents[f"merge-{len(self.merges)}"], self.tips[into] = [self.tips[into]], f"merge-{len(self.merges)}"
         return True, ""
 
     def base(self, repo, branch):
         return None if self.limited else copy.deepcopy(self.base_reads.get((repo, branch)))
+
+    def tip(self, repo, branch):
+        return None if self.limited else self.tips.get((repo, branch))
+
+    def has_queue(self, repo, branch):
+        return None if self.limited else (repo, branch) in self.queues
+
+    def contains(self, repo, head, sha):
+        if self.limited or head not in self.parents:
+            return None
+        seen, todo = set(), [head]
+        while todo:
+            c = todo.pop()
+            if c == sha:
+                return True
+            seen.add(c)
+            todo += [p for p in self.parents.get(c, []) if p not in seen]
+        return False
 
 
 class MemoryLists:

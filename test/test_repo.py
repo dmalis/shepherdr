@@ -2660,6 +2660,27 @@ class ReviewLedgerGuard(unittest.TestCase):
             self.assertFalse(self.WRITE.search(line), line)
 
 
+class LandLineGuard(unittest.TestCase):
+    """Layer 8, what lands is what was checked (#832): the Merge gate learns its base's newest commit only from the
+    GitHub port's tip(), the branch itself. A pull request's baseRefOid lags (#1005 merged on one three merges old), so
+    no hold of the gate reads it, and the line's own record (land_line.KEY) is written only by land_line.py."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+
+    def test_the_gate_never_reads_a_views_base_commit(self):
+        for f in ("merge_gate.py", "merge_guard.py", "pre_ready.py", "land_line.py"):
+            with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                self.assertNotRegex(fh.read(), r"""["']baseRefOid["']""", f)
+
+    def test_only_land_line_writes_the_line(self):
+        found = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f != "land_line.py":
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    found += [f] if re.search(r"""["']land_line["']""", fh.read()) else []
+        self.assertEqual(found, [], "the line to land is land_line.py's record")
+
+
 class PageGuard(unittest.TestCase):
     """Layer 12 (docs/specs/layers/12-the-page.md): the page over revisioned patches and Delivery's record. A page's
     revision and its steps go through patch.ts's Feed (the service's one feed, live.ts) and follow() (the page's one

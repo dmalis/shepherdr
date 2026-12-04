@@ -174,7 +174,7 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     # base, its issue lines, an earlier queue entry, the repo's pre-ready checks on its base's newest commit
     from . import landing
     from .merge_gate import decide
-    held, v = decide(s, t, head, v, accept, call)
+    held, v = decide(s, t, head, v, accept, call, forge)
     if held:
         return False, held.words, True
     if s is not None:

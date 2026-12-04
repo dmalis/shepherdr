@@ -16,7 +16,7 @@ aren't the task's).
 **At the merge too** (dmalis/shepherdr#934, layer 8): two pull requests that each passed against their own base can go
 over together (main went red on the code-size ceiling). Each run is kept on the task (KEY: the commit it checked and the
 base commit it was merged with), and the Merge gate's hold (hold()) lets a merge go only when the run is of the commit
-being merged on the base commit GitHub shows now. Else the merge waits (AGAIN) and the scheduler runs the list again on
+being merged on the base's newest commit, read from the branch. Else the merge waits (AGAIN) and the scheduler runs the list again on
 the base's newest commit, the task list's lock let go (run_owed()); a failure there goes to its worker as any failed
 check, with what the list printed."""
 import os
@@ -172,13 +172,17 @@ def refusal(s, t, wt, forge=None):
     return f"The repo's pre-ready checks ({FILE}), which GitHub runs too, failed:\n\n{out[-6000:]}\n\nFix what they say, commit, and run ready again. Nothing was handed in." if code else None
 
 
-def hold(t, head, v):
-    """The Merge gate's hold: None when the last run checked head on the base commit GitHub shows now (v's baseRefOid)
-    and passed, or when there is nothing to compare (no run kept: a repo without the list; GitHub didn't say its base
-    commit). AGAIN, a wait, while a run on them is owed (OWED, for run_owed()); its worker's words when it failed."""
-    rec, on = t.get(KEY), (v or {}).get("baseRefOid")
-    if not isinstance(rec, dict) or not head or not on:
+def hold(t, head, on):
+    """The Merge gate's hold: None when the last run checked head on `on`, its base's newest commit read from the branch
+    (layer 8: never a view's baseRefOid, which lags), and passed, or when there is no run to compare (a repo without the
+    list). AGAIN, a wait, while a run on them is owed (OWED, for run_owed()); its worker's words when it failed;
+    land_line.UNREAD while GitHub can't show the base's newest commit."""
+    rec = t.get(KEY)
+    if not isinstance(rec, dict) or not head:
         return None
+    if not on:
+        from .land_line import UNREAD
+        return UNREAD
     if rec.get("head") != head or rec.get("base") != on:
         if t.get(OWED) != {"head": head, "base": on}:
             t[OWED] = {"head": head, "base": on}

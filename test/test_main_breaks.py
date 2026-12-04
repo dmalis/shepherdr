@@ -25,6 +25,7 @@ import no_base_ci  # noqa: E402  (dmalis/shepherdr#889: the merge's author is no
 
 def setUpModule():
     no_base_ci.fixed_author()
+    no_base_ci.up_to_date()   # layer 8's Land only up to date: test_land_up_to_date.py's
 
 
 def tearDownModule():

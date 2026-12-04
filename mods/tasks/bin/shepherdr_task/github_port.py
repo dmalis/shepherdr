@@ -10,6 +10,7 @@ import json
 
 from . import ghbudget, github
 
+QUEUE = "query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) { mergeQueue(branch: $branch) { id } } }"
 MOVED = "Its pull request on GitHub merges into another branch now: "   # GhCli.merge's refusal, the branch after it
 
 
@@ -76,6 +77,27 @@ class GhCli:
         ok, _, err = call("pr", "merge", str(number), "--repo", repo, method, "--match-head-commit", head or "",
                           "--author-email", author_email)
         return ok, err
+
+    def tip(self, repo, branch):
+        """The branch's newest commit, read from the branch itself (the refs API), or None when GitHub didn't answer.
+        Never a pull request's baseRefOid: GitHub refreshes that only when it next works out the pull request's
+        mergeability, and #1005 merged on one three merges old (layer 8, land_line)."""
+        ok, out, _ = (self.call or github.gh)("api", f"repos/{repo}/git/ref/heads/{branch}", "--jq", ".object.sha")
+        return out.strip() or None if ok else None
+
+    def contains(self, repo, head, sha):
+        """Whether commit head has commit sha in its history (the compare API: sha...head is ahead or identical), or
+        None when GitHub didn't answer."""
+        ok, out, _ = (self.call or github.gh)("api", f"repos/{repo}/compare/{sha}...{head}", "--jq", ".status")
+        return out.strip() in ("ahead", "identical") if ok and out.strip() else None
+
+    def has_queue(self, repo, branch):
+        """Whether the branch lands through GitHub's merge queue (which checks each entry on the base's newest commit
+        itself), or None when GitHub didn't answer."""
+        owner, _, name = repo.partition("/")
+        ok, out, _ = (self.call or github.gh)("api", "graphql", "-f", f"query={QUEUE}", "-F", f"owner={owner}",
+                                              "-F", f"name={name}", "-F", f"branch={branch}", "--jq", ".data.repository.mergeQueue.id")
+        return bool(out.strip()) and out.strip() != "null" if ok else None
 
     def base(self, repo, branch):
         """The base's newest commits and what judges them (main_breaks.read): {commits, required (the required checks'

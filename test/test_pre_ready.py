@@ -441,15 +441,15 @@ class AtTheMerge(Scratch):
              "worktree": self.root, "auto_merge": "checks"}
         self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root, self.forge), "ready: it passes against its base")
         head, base = self.git("rev-parse", "HEAD"), self.git("--git-dir", self.origin, "rev-parse", "main")
-        self.assertIsNone(pre_ready.hold(t, head, {"baseRefOid": base}), "merged on the base it was checked on: go")
+        self.assertIsNone(pre_ready.hold(t, head, base), "merged on the base it was checked on: go")
         newest = self.another_merge()
-        said = pre_ready.hold(t, head, {"baseRefOid": newest})
+        said = pre_ready.hold(t, head, newest)
         self.assertTrue(pre_ready.waits(said), "main moved: it waits for a run there")
         self.assertEqual(t[pre_ready.OWED], {"head": head, "base": newest})
         s = self.store(t)
         pre_ready.run_owed(s, forge=self.forge)
         self.assertNotIn(pre_ready.OWED, t)
-        said = pre_ready.hold(t, head, {"baseRefOid": newest})
+        said = pre_ready.hold(t, head, newest)
         self.assertFalse(pre_ready.waits(said), "a failure is no wait: its worker's")
         self.assertIn("mods/tasks 43349 over its ceiling 43022", said)
         self.assertIn("Rebase onto main", said)
@@ -466,14 +466,14 @@ class AtTheMerge(Scratch):
         head, newest = self.git("rev-parse", "HEAD"), self.another_merge()
         self.list_on("task/fix-it", body)
         head = self.git("rev-parse", "HEAD")
-        self.assertTrue(pre_ready.waits(pre_ready.hold(t, head, {"baseRefOid": newest})))
+        self.assertTrue(pre_ready.waits(pre_ready.hold(t, head, newest)))
         pre_ready.run_owed(self.store(t), forge=self.forge)
         return t, head, newest
 
     def test_a_failure_that_prints_only_to_stderr_still_fails_with_its_words(self):
         """Review round 1: a list that exits non-zero printing nothing on stdout never clears the gate."""
         t, head, newest = self.merge_time_run("import sys\nsys.stderr.write('Traceback: boom on the new base')\nraise SystemExit(2)\n")
-        said = pre_ready.hold(t, head, {"baseRefOid": newest})
+        said = pre_ready.hold(t, head, newest)
         self.assertFalse(pre_ready.waits(said))
         self.assertIn("Traceback: boom on the new base", said)
 
@@ -484,7 +484,7 @@ class AtTheMerge(Scratch):
                                               "'-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'meanwhile'])\n")
         later = self.git("rev-parse", "HEAD")
         self.assertNotEqual(later, head)
-        self.assertTrue(pre_ready.waits(pre_ready.hold(t, later, {"baseRefOid": newest})), "no answer given to it")
+        self.assertTrue(pre_ready.waits(pre_ready.hold(t, later, newest)), "no answer given to it")
 
     def test_a_hand_in_ready_could_not_check_after_an_earlier_run_is_checked_before_its_merge(self):
         """Its title changes in this hand-in: nothing runs at ready, and the old run's answer isn't taken for this one."""
@@ -496,10 +496,10 @@ class AtTheMerge(Scratch):
         t.update(head=head, pr_title="Another", pr_title_new=True)
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root, self.forge))
-        self.assertTrue(pre_ready.waits(pre_ready.hold(t, head, {"baseRefOid": base})))
+        self.assertTrue(pre_ready.waits(pre_ready.hold(t, head, base)))
         # at the merge nothing is pushed: GitHub's title is the one read
         pre_ready.run_owed(self.store(t), forge=self.forge)
-        self.assertIsNone(pre_ready.hold(t, head, {"baseRefOid": base}))
+        self.assertIsNone(pre_ready.hold(t, head, base))
 
     def test_a_run_owed_that_cannot_be_made_now_is_tried_again(self):
         self.list_on("task/fix-it", self.BODY)
@@ -507,7 +507,7 @@ class AtTheMerge(Scratch):
              "worktree": self.root, "auto_merge": "checks"}
         self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root, self.forge))
         head, newest = self.git("rev-parse", "HEAD"), self.another_merge()
-        self.assertTrue(pre_ready.waits(pre_ready.hold(t, head, {"baseRefOid": newest})))
+        self.assertTrue(pre_ready.waits(pre_ready.hold(t, head, newest)))
         self.forge.limited = True
         pre_ready.run_owed(self.store(t), forge=self.forge)
         self.assertEqual(t[pre_ready.OWED], {"head": head, "base": newest})
@@ -516,7 +516,7 @@ class AtTheMerge(Scratch):
         t = {"branch": "task/fix-it", "title": "SD-1: Fix it"}
         self.assertIsNone(pre_ready.refusal(self.S(self.root), t, self.root))
         self.assertNotIn(pre_ready.KEY, t)
-        self.assertIsNone(pre_ready.hold(t, "a" * 40, {"baseRefOid": "b" * 40}))
+        self.assertIsNone(pre_ready.hold(t, "a" * 40, "b" * 40))
 
 
 class ThePullRequestAsGithubWillSeeIt(Scratch):
