@@ -5,12 +5,17 @@ so a failure is told to the agent before it hands in, and .github/workflows/chec
 (`--only <id>`): a command is written once, here.
 
     tools/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--pr N --repo R] [--merged] [--only ID ...] [--no-prepare | --prepare-only]
+    tools/pre-ready --steps
 
 CHECKS: `run` is a command, `prepare` the commands that make the tree ready to check (the first screen's needs the built
 app: GitHub's build job makes it with --prepare-only and its next step passes --no-prepare), `needs` the values a check cannot do without. In
 a command `{base}` is the ref the branch is compared with, `{branch}` and `{title}` the pull request's own; an argument
 naming a value that isn't there is left out, and a check that needs one it hasn't is skipped (and said). It prints what
-each check said and, when any failed, the end of each one's words last; exits 1 then. A check skipped is said on stderr.
+each check said and, when any failed, the end of each one's words last; exits 1 then. A check that couldn't be made here
+(its program not on this machine, exit 127, or its tree not made: a prepare command failing, a package download) didn't
+fail: exits 127 when nothing else did, its last line saying which. A check skipped is said on stderr. STEPS and BASES are
+what check.yml does with this file: its calls, and the base branches whose pull requests it runs for (--steps prints both;
+test/tools/test_check_workflow.py holds them equal to check.yml's), for ready to make the same calls, in order (#897).
 --merged runs the checks, by the merged tree's own copy of this file, in a clean checkout of the branch merged with the
 base, as GitHub's run does (committed work only). It and --pr are what an installed ready from before gives (the new one
 makes the merged tree and reads the pull request itself). SIGTERM stops the running command's group too. Standard library
@@ -37,6 +42,11 @@ CHECKS = [
      "prepare": [["bun", "install", "--frozen-lockfile"], ["bun", "web/build-plugins.ts"], ["bun", "run", "build"]],
      "run": ["bun", "web/first-screen.ts"]},
 ]
+
+# check.yml's calls of this file, `{base}`, `{branch}` and `{title}` the pull request's (its RATCHET_* values)
+STEPS = [["--only", "ratchet-ceiling", "--only", "ratchet-counts", "--no-prepare", "--base", "{base}", "--branch", "{branch}",
+          "--title", "{title}"], ["--only", "first-screen", "--prepare-only"], ["--only", "first-screen", "--no-prepare"]]
+BASES = ["main"]   # check.yml's on.pull_request.branches
 
 
 def execute(argv, root, timeout=TIMEOUT):
@@ -128,12 +138,15 @@ def run(checks, root, base=None, branch=None, title=None, only=None, prepare=Tru
         if any(not values[k] for k in c.get("needs", [])):
             skipped.append(c["id"])
             continue
-        for argv in [*(c.get("prepare", []) if prepare else []), *([c["run"]] if check else [])]:
+        made = c.get("prepare", []) if prepare else []
+        for i, argv in enumerate([*made, *([c["run"]] if check else [])]):
             argv = [a.format(**values) for a in argv if not any("{%s}" % k in a and not v for k, v in values.items())]
             code, out = execute(argv, root, timeout)
             if code:
                 break
-        ran.append({"id": c["id"], "title": c["title"] if check else "Made ready for: " + c["title"], "command": " ".join(argv), "ok": not code, "output": out})
+        # missing: not made here (a program not on this machine, or its tree not made), which GitHub's runner has
+        ran.append({"id": c["id"], "title": c["title"] if check else "Made ready for: " + c["title"], "command": " ".join(argv),
+                    "ok": not code, "missing": bool(code) and (code == 127 or i < len(made)), "output": out})
     return ran, skipped
 
 
@@ -149,7 +162,11 @@ def main(argv=None):
     p.add_argument("--merged", action="store_true", help="check the branch merged with --base, in a scratch copy")
     p.add_argument("--no-prepare", action="store_true", help="the tree is made already: skip each check's prepare")
     p.add_argument("--prepare-only", action="store_true", help="only make the tree ready for the checks")
+    p.add_argument("--steps", action="store_true", help="print GitHub's calls of this file and its bases, as JSON")
     a = p.parse_args(argv)
+    if a.steps:
+        print(json.dumps({"bases": BASES, "calls": STEPS}))
+        return 0
     unknown = set(a.only or []) - {c["id"] for c in CHECKS}
     if unknown:
         p.error(f"no check named {', '.join(sorted(unknown))}")
@@ -163,13 +180,16 @@ def main(argv=None):
                             *(["--no-prepare"] if a.no_prepare else []), *(["--prepare-only"] if a.prepare_only else [])], a.base)
     ran, skipped = run(CHECKS, ROOT, a.base, a.branch, a.title, a.only, not a.no_prepare, check=not a.prepare_only)
     for r in ran:
-        print(f"{'ok' if r['ok'] else 'FAILED'}: {r['title']} (`{r['command']}`)\n{r['output'].rstrip()}\n")
-    failed = [r for r in ran if not r["ok"]]
+        print(f"{'ok' if r['ok'] else 'not run here' if r['missing'] else 'FAILED'}: {r['title']} (`{r['command']}`)\n{r['output'].rstrip()}\n")
+    failed = [r for r in ran if not r["ok"] and not r["missing"]]
     for r in failed:   # last, where a caller that keeps only an output's end still has each one's numbers and advice
         print(f"FAILED: {r['title']} (`{r['command']}`)\n" + "\n".join(r["output"].rstrip().splitlines()[-LAST:]) + "\n")
     for c in skipped:
         print(f"not run, with no base to compare with: {c}", file=sys.stderr)
-    return 1 if failed else 0
+    missing = [r["command"] for r in ran if r["missing"]]
+    if missing and not failed:   # last: the line ready says when it goes on
+        print(f"couldn't run {', '.join(missing)} on this machine")
+    return 1 if failed else 127 if missing else 0
 
 
 if __name__ == "__main__":

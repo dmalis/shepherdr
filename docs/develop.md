@@ -300,6 +300,10 @@ screen's script under its budget (`bun web/first-screen.ts`, after a build the l
 file, a job at a time (`--only <id>`; the build job makes the tree with `--prepare-only`, its next step runs the check
 with `--no-prepare`), so a command is written once, in `tools/pre-ready`'s `CHECKS`. `test/test_pre_ready.py` tests it.
 A check that compares with the base is skipped, and said, where there is no base (a branch's first push).
+`tools/pre-ready --steps` prints check.yml's calls of the file and the base branches its pull requests run for (`STEPS`,
+`BASES`; `test/tools/test_check_workflow.py` holds them equal to check.yml's), for ready to make the same calls (#897). A
+check that couldn't be made on this machine (its program missing, exit 127, or a prepare command failing) is no failure:
+the list exits 127 when nothing else failed, its last line `couldn't run <command> on this machine`.
 
 ### The supply chain's checks
 
