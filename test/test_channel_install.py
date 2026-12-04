@@ -603,6 +603,13 @@ class Recovery(Home):
         down, none = "echo inactive; exit 3", listed('{"name": "another", "state": "live"}')
         self.assertIsNone(stop(down, none), "inactive, and no scheduler listed: stopped")
         self.assertIsNone(stop("echo failed; exit 3", listed("")))
+        # hc 0.1.23 leaves "name" out for an unnamed terminal (an Assistant): a row with its address and no name is
+        # that terminal, never the scheduler (incident 2026-12-04: a running Insiders Assistant held every install)
+        unnamed = '{"address": "t2v", "agent": "claude-code", "state": "live", "status": "blocked", "turn": 1}'
+        self.assertIsNone(stop(down, listed(unnamed)), "an unnamed Assistant, no scheduler: stopped")
+        self.assertIsNone(stop(down, listed(unnamed + ", " + '{"address": "t2w", "name": "another", "state": "live"}')))
+        self.assertEqual(stop(down, listed(unnamed + ', {"address": "t2t", "name": "shepherdr-automations", "state": "live"}')),
+                         "its scheduler still runs")
         # a fresh root has no unit yet (the first install): systemd's own answer that it isn't loaded is a positive one
         self.assertIsNone(stop("echo unknown; exit 4", none, load="not-found"), "no such unit: nothing runs")
         self.assertEqual(stop("echo unknown; exit 4", none), "its service can't be seen stopped")
@@ -614,13 +621,18 @@ class Recovery(Home):
                                  (down, listed(sched("exited")), "its scheduler can't be seen stopped"),
                                  (down, listed('"x"'), "its scheduler can't be seen stopped"),
                                  (down, "echo '{\"terminals\": 3}'", "its scheduler can't be seen stopped"),
-                                 # #846's must-keep 1: a list that isn't a list of named rows says nothing about a scheduler
+                                 # #846's must-keep 1: a list that isn't a list of terminal rows (named, or unnamed by a string address alone)
+                                 # says nothing about a scheduler: one malformed row makes the whole list inconclusive
                                  (down, "echo '{\"terminals\": {}}'", "its scheduler can't be seen stopped"),
                                  (down, "echo '{\"terminals\": \"\"}'", "its scheduler can't be seen stopped"),
                                  (down, "echo '{\"terminals\": null}'", "its scheduler can't be seen stopped"),
                                  (down, "echo '{}'", "its scheduler can't be seen stopped"),
                                  (down, listed("{}"), "its scheduler can't be seen stopped"),
                                  (down, listed('{"name": 3}'), "its scheduler can't be seen stopped"),
+                                 # no name and no address, a name that isn't a string: still not a row that says anything
+                                 (down, listed('{"state": "live"}'), "its scheduler can't be seen stopped"),
+                                 (down, listed('{"address": "t2v", "name": null}'), "its scheduler can't be seen stopped"),
+                                 (down, listed('{"address": 7}'), "its scheduler can't be seen stopped"),
                                  (unreachable, unreachable,
                                   "its service can't be seen stopped; its scheduler can't be seen stopped"),
                                  ("echo active", listed(sched("live")), "its service still runs; its scheduler still runs")):
