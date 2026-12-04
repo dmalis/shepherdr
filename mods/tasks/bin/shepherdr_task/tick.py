@@ -88,10 +88,12 @@ def merge_held(s, t):
     dmalis/shepherdr (Needs you only when it's yours): a merged task's ready never opens a second pull request (#48), so
     a reopened one held until ready sat Working, its rounds reset, until someone finished it by hand. Once its agent
     rests it is done again, merged; what it committed since is offered as a follow-up (finish()). Its folder holding
-    anything not committed (an untracked draft too, which finish()'s cleanup doesn't look at) keeps it open."""
+    anything not committed (an untracked draft too, which finish()'s cleanup doesn't look at) keeps it open.
+    dmalis/shepherdr#1037: a pull request it took (`edit --pr`, after a ready that couldn't open its own) is its hand-in
+    as a ready one is: merged anywhere, it is done once its agent rests, never held by an idle agent that said ready."""
     if t.get("kept_open"):
         return at_work(s, t) or unsaved_files(t)
-    if t.get("ready_at"):
+    if t.get("ready_at") or t["pr"].get("taken"):
         return any(agent_state(k).state is WORKING for k in mid_turn_agents(live_agents(s.key(t)), detail))
     return at_work(s, t) or holds_open(s, t)
 
