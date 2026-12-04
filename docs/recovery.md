@@ -8,13 +8,11 @@ it. Code: `mods/tasks/bin/shepherdr_task/recovery.py`. Tests: `python3 test/gate
 shepherdr-task reconcile plan  SPEC.json [--out plan.json]   checks every claim, writes the plan, lays the hold
 shepherdr-task reconcile show  plan.json                     the plan as rows
 shepherdr-task reconcile apply plan.json --yes               the person's: the changes, once
-shepherdr-task reconcile own   plan.json N                   the person's: stopped task N's worktree is its own
-shepherdr-task reconcile leave plan.json N                   the person's: stopped task N stays as it is
 shepherdr-task reconcile tell  plan.json --token F [--port P] [--home SPACE]   every space's Assistant, once
 shepherdr-task reconcile done  plan.json                     the person's Jobs on: the holds come off
 ```
 
-`apply`, `own`, `leave` and `done` are the person's, run on the machine itself from a terminal of their own outside
+`apply` and `done` are the person's, run on the machine itself from a terminal of their own outside
 Shepherdr (ssh, a plain terminal): `caller.caller()` must say the developer. An agent's are refused. No `reconcile`
 command is ever sent with `--on` or `--detach` (layer 5b: such a call is never the developer's). Paths in the spec may
 start with `~`.
@@ -73,10 +71,11 @@ nothing, and a plan made again from the same evidence recreates no task twice. N
   commit is fetched and checked before a local branch is made from it, and a local branch already elsewhere is kept
   (the apply refuses). Its worktree is made then, from that branch, with the ownership mark the execution boundary
   needs (`launch.folder_for`, as for any new task). A checkout already at that path must be that branch at that
-  commit (else the apply refuses), and it isn't marked: it waits for the person's `own`, as a stopped task does.
-  Nothing is started.
-- **Stopped:** a task whose agent the wipe ended. It waits for the person's `own` or `leave`. `own` confirms its
-  worktree for the execution boundary: a worktree made before #1029 has no ownership mark, so it wouldn't start.
+  commit (else the apply refuses), and it isn't marked: its start moves the task to a fresh worktree of its branch
+  (`launch.own_worktree`, #1061). Nothing is started.
+- **Stopped:** a task whose agent the wipe ended, marked and listed. Its worktree needs no answer: a worktree made
+  before #1029 has no ownership mark, and its next start confirms it as the task's own when Shepherdr made it, or moves
+  the task to a fresh worktree of its branch (`launch.own_worktree`, #1061; docs/boundary.md).
 - **Held**, in every task list of the channel (each under its own lock, the others first, each copied first): every
   automation paused, every queued or scheduled task out of the queue, and every task held on its row, a done one too. The
   old scheduler starts a queued task in any list, for one when the task it waits on merges.
@@ -114,7 +113,6 @@ Assistant gets the whole list. The rest hear that a recovery is on.
 Only the person, and only when:
 
 - the plan is the one applied last to the list, and has no problems;
-- every stopped task in the list is decided, whichever plan marked it;
 - this machine requires the execution boundary and its canary proof holds (`shepherdr-task boundary`, #1029), and so
   does each running channel's own code (`channels`). The restored code predates #1029, so Jobs on waits until each
   channel runs a release with #1029 and reconcile (allow-stable for Stable, once Insiders proved them). Run it only

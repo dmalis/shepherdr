@@ -1598,12 +1598,12 @@ class CodexTrustsTaskFolders(unittest.TestCase):
         """pins the two places it is called from, after upstream's own argv is built (launch.launch, review_records.start)"""
         import inspect
         src = inspect.getsource(self.launch.launch)
-        self.assertLess(src.index("own_argv(cmd, folder_for(s, task), tmp)"),
+        self.assertLess(src.index("own_argv(cmd, own_worktree(s, task), tmp)"),   # #1061: confirmed or moved first
                         src.index("codex_trust.trusted(s, task, cmd, folder_for(s, task), space)"))
         src = inspect.getsource(self.records.start)
         self.assertLess(src.index('argv = expand(rv["command"])'), src.index('codex_trust.trusted(s, t, argv, wt, t.get("space"))'))
         self.assertIn("wt", inspect.signature(self.records.start).parameters)
-        self.assertEqual(list(inspect.signature(self.launch.folder_for).parameters), ["s", "task"])
+        self.assertEqual(list(inspect.signature(self.launch.folder_for).parameters), ["s", "task", "away"])
         # folder_for records each worktree it makes; one it finds registered keeps the mark only if the task had it
         # (#1029, Codex 5: test_task_delivery's reuse test); adopt_branch, which takes one, never does
         src = inspect.getsource(self.launch.folder_for)

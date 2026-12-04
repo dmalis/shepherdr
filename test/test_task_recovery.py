@@ -1,5 +1,5 @@
-"""`shepherdr-task reconcile` (the 2026-12-04 incident's restart; docs/recovery.md): plan, show, apply, own/leave,
-tell and done, and the recovery hold. A real task list in a throwaway store and git repo; GitHub (`gh`), `git
+"""`shepherdr-task reconcile` (the 2026-12-04 incident's restart; docs/recovery.md): plan, show, apply, tell
+and done, and the recovery hold. A real task list in a throwaway store and git repo; GitHub (`gh`), `git
 ls-remote` and the service's send are stood in for. Never the real home, the box or a real install.
 
 Run it inside the gate: `python3 test/gate.py test_task_recovery`."""
@@ -180,7 +180,7 @@ class Recovery(unittest.TestCase):
             p = recovery.plan(self.spec(folder="~/shepherdr-dev", holds=["~/state/recovery-hold"]))
         self.assertEqual(p["folder"], os.path.realpath(self.folder))
         self.assertTrue(os.path.isfile(os.path.join(self.state, "recovery-hold")))
-        self.assertIn(f"reconcile own <plan.json> 3", recovery.show(p))   # a command that runs as printed
+        self.assertIn(f"{'Stopped':<13} 3 ", recovery.show(p))
 
     # ---- apply ---------------------------------------------------------------------------------------------------
 
@@ -269,7 +269,6 @@ class Recovery(unittest.TestCase):
             self.assertTrue(s.data["automations"][0]["paused"])
         copies = [f for _, _, fs in os.walk(os.path.join(self.state, "taken-in")) for f in fs]
         self.assertEqual(len(copies), 2)   # Codex 3-2: each changed list's copy, before it changed
-        recovery.decide(p, 3, "leave")
         with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
                 mock.patch.object(launch, "proof_verdict", return_value={"ok": True}), \
                 mock.patch.object(recovery.boundary, "policy", return_value={"boundary": "required"}):
@@ -292,7 +291,6 @@ class Recovery(unittest.TestCase):
             self.assertIn("recovery", launch_gate.task_stop(s, new))
             self.assertIn("recovery", launch_gate.task_stop(s, s.find("3")))   # a stopped one's resume too
             self.assertIn("recovery", launch_gate.task_stop(s, s.find("5")))   # Codex 4-1: done, its Resume too
-        recovery.decide(p, 3, "leave")
         with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
                 mock.patch.object(launch, "proof_verdict", return_value={"ok": True}), \
                 mock.patch.object(recovery.boundary, "policy", return_value={"boundary": "required"}):
@@ -300,22 +298,18 @@ class Recovery(unittest.TestCase):
         by = {t["id"]: t for t in self.list_now()["tasks"]}
         self.assertEqual([n for n, t in by.items() if t.get("stop_hold")], [7])
 
-    def test_a_matching_checkout_already_there_waits_for_the_persons_own(self):
-        """Codex 4-3: the right branch at the right commit, made by someone else: apply records it unmarked, stopped;
-        only the person's `own` marks it."""
+    def test_a_matching_checkout_already_there_is_never_marked_its_own(self):
+        """Codex 4-3: the right branch at the right commit, made by someone else: apply records it unmarked, and its
+        start moves it to a fresh worktree (#1061: no decision waits for the person)."""
         at = os.path.join(self.tmp, "worktrees", "shepherdr-dev", "recovery-863-pinned-bar")
         p = recovery.plan(self.spec())
         recovery.fetch_branch(self.folder, "origin", "recovery/863-pinned-bar", self.pinned)
         subprocess.run(GIT + ["-C", self.folder, "worktree", "add", "-q", at, "recovery/863-pinned-bar"], check=True)
         said = recovery.apply(p)
         t = next(t for t in self.list_now()["tasks"] if (t.get("recovery") or {}).get("from") == 12)
-        self.assertIn(f"Task {t['id']} ({at}) waits for your `reconcile own|leave", said)   # Codex 5-4
+        self.assertIn(f"Task {t['id']}: {at} was already there, so its start moves it to a fresh worktree.", said)
         self.assertFalse(t.get("worktree_own"))
-        self.assertTrue(t.get("recovery_stopped"))
-        with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "worktrees")]):
-            recovery.decide(p, t["id"], "own")
-        t = next(x for x in self.list_now()["tasks"] if x["id"] == t["id"])
-        self.assertTrue(t.get("worktree_own"))
+        self.assertFalse(t.get("worktree_made"))   # so launch.own_worktree never confirms it
 
     def test_the_sync_hold_stays_until_jobs_on_whatever_an_install_does(self):
         """Codex 5-3, 6-1: the sync marker is the one rule every helper reads (task, artifact, secret): an install
@@ -353,18 +347,6 @@ class Recovery(unittest.TestCase):
         self.assertIn("isn't recovery/863-pinned-bar at", str(e.exception))
         self.assertEqual(self.list_now()["revision"], self.backup["revision"])
 
-    def test_a_later_plan_never_skips_an_undecided_stop(self):
-        """Codex 2-2."""
-        recovery.apply(recovery.plan(self.spec()))
-        later = recovery.plan(self.spec(stopped=[], recreate=[], carry=[]))
-        recovery.apply(later)
-        with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
-                mock.patch.object(launch, "proof_verdict", return_value={"ok": True}), \
-                mock.patch.object(recovery.boundary, "policy", return_value={"boundary": "required"}):
-            with self.assertRaises(Fail) as e:
-                recovery.done(later)
-        self.assertIn("3", str(e.exception))
-
     def test_a_list_moved_since_the_plan_is_refused(self):
         p = recovery.plan(self.spec())
         with store.Store(store.locate(self.folder)) as s:
@@ -395,7 +377,7 @@ class Recovery(unittest.TestCase):
             tick.cmd_tick(mock.Mock(folder=None, machine=None, hold=None, json=True))
         self.assertEqual(len(ran), 1 + len(tick.PASSES))
 
-    # ---- own / leave, done ---------------------------------------------------------------------------------------
+    # ---- done ---------------------------------------------------------------------------------------------------
 
     def applied(self):
         p = recovery.plan(self.spec())
@@ -406,7 +388,7 @@ class Recovery(unittest.TestCase):
         """Codex 1-2: over --on (or as a job) the terminal that asked can't be read there."""
         with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}), \
                 mock.patch.object(cli, "remote", side_effect=AssertionError("sent on")):
-            for verb in ("done", "apply", "own", "leave"):
+            for verb in ("done", "apply"):
                 with mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "box", "reconcile", verb, "plan.json"]):
                     self.assertEqual(cli.main(), 1)
         with mock.patch.object(cli, "remote", side_effect=AssertionError("sent on")), \
@@ -417,43 +399,7 @@ class Recovery(unittest.TestCase):
             self.assertEqual(cli.main(), 1)   # Codex 4-S2: all of it runs on that machine, whatever its words
         sent.assert_not_called()
 
-    def test_only_the_person_decides_a_stopped_task(self):
-        p = self.applied()
-        with mock.patch("shepherdr_task.caller.caller", return_value="worker:SD-3"):
-            with self.assertRaises(Fail) as e:
-                recovery.decide(p, 3, "leave")
-            self.assertIn("the person's", str(e.exception))
-        recovery.decide(p, 3, "leave")
-        self.assertEqual({t["id"]: t for t in self.list_now()["tasks"]}[3]["recovery_decision"], "leave")
-        with self.assertRaises(Fail):
-            recovery.decide(p, 4, "own")                    # not one of the stopped tasks
-
-    def test_own_confirms_the_worktree_for_the_boundary(self):
-        p = self.applied()
-        wt = os.path.join(self.tmp, "worktrees", "t3")
-        subprocess.run(GIT + ["-C", self.folder, "worktree", "add", "-q", "-b", "task/3x", wt], check=True)
-        with store.Store(store.locate(self.folder)) as s:
-            s.find("3")["worktree"] = wt
-            s.dirty = True
-        with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "worktrees")]):
-            recovery.decide(p, 3, "own")
-        t = {t["id"]: t for t in self.list_now()["tasks"]}[3]
-        self.assertEqual(t["recovery_decision"], "own")
-        self.assertTrue(launch.own_checkout(t["worktree_own"], wt))
-        with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "elsewhere")]):
-            with self.assertRaises(Fail):                   # never one outside Shepherdr's worktree folders
-                recovery.decide(p, 3, "own")
-        other = os.path.join(self.tmp, "other")             # Codex 1-10: another repository's worktree at its path
-        subprocess.run(GIT + ["init", "-q", "-b", "main", other], check=True)
-        subprocess.run(GIT + ["-C", other, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
-        subprocess.run(GIT + ["-C", self.folder, "worktree", "remove", "--force", wt], check=True)
-        subprocess.run(GIT + ["-C", other, "worktree", "add", "-q", "-b", "y", wt], check=True)
-        with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "worktrees")]):
-            with self.assertRaises(Fail) as e:
-                recovery.decide(p, 3, "own")
-        self.assertIn("another repository", str(e.exception))
-
-    def test_done_needs_the_person_every_decision_and_the_boundary(self):
+    def test_done_needs_the_person_and_the_boundary(self):
         p = self.applied()
         hold = os.path.join(self.state, "recovery-hold")
         ok = {"ok": True}
@@ -466,10 +412,6 @@ class Recovery(unittest.TestCase):
                     recovery.done(p)                        # sent over --on, or an agent's: refused
             with self.assertRaises(Fail):
                 recovery.done(recovery.plan(self.spec(stopped=[])))   # Codex 1-3: a plan never applied
-            with self.assertRaises(Fail) as e:
-                recovery.done(p)
-            self.assertIn("still to decide", str(e.exception))   # task 3
-            recovery.decide(p, 3, "leave")
             with mock.patch.object(launch, "proof_verdict", return_value={"ok": False}):
                 with self.assertRaises(Fail) as e:
                     recovery.done(p)

@@ -2,8 +2,9 @@
 (docs/recovery.md; the design: the incident folder's shepherdr-fix/reconcile.md).
 
 A spec (JSON, written from the incident's evidence) says what happened; `plan` checks every claim and writes the
-changes as concrete operations; `apply` makes them; the person decides each stopped task (`own` or `leave`); `tell`
-gives every space's Assistant its rows; `done` (the person's Jobs on) undoes the holds.
+changes as concrete operations; `apply` makes them; `tell` gives every space's Assistant its rows; `done` (the
+person's Jobs on) undoes the holds. A stopped or recreated task's worktree needs no decision: its next start confirms it
+as its own when Shepherdr made it, or moves the task to a fresh worktree of its branch (launch.own_worktree, #1061).
 
 - plan(spec) -> plan: read only (but for laying the hold down). It checks:
   - the carved list against the backup's (validates: the same tasks with the same id, title, branch, created and
@@ -21,12 +22,10 @@ gives every space's Assistant its rows; `done` (the person's Jobs on) undoes the
     scheduler's rounds, the tick's passes but the Assistants' own, and carry-over of a task's terminal refuse;
   - in every list of the store: every automation paused and every queued or scheduled task back to todo, each
     marked, so `done` puts back exactly what the hold changed.
-- decide(plan, id, "own"|"leave"): the person's, per stopped task. "own" confirms its worktree as the task's own for
-  the execution boundary (launch.own_mark), only a linked worktree in Shepherdr's worktree folders.
 - tell(plan, http): one message to every space's Assistant through the service's own send (cid per plan and space:
   never typed twice), once per plan.
 - done(plan): the person's (caller.caller: the developer, never an agent or a call sent on); the plan applied last;
-  every stopped task in the list decided; this machine requires the execution boundary and its proof holds (#1029).
+  this machine requires the execution boundary and its proof holds (#1029).
   Then the holds are undone, in every list."""
 
 import hashlib
@@ -283,8 +282,7 @@ def show(p):
         out.append(f"{'Recreated':<13} ← {o['from']} {o['title']}   " +
                    (f"branch {o['branch']} at {o['sha']}" if o.get("branch") else f"new, from {o['base']}"))
     for o in rows.get("stopped", []):
-        out.append(f"{'Stopped':<13} {o['id']}   {o.get('worktree') or 'no worktree'}   "
-                   f"`shepherdr-task reconcile own <plan.json> {o['id']}` or `… leave <plan.json> {o['id']}`")
+        out.append(f"{'Stopped':<13} {o['id']}   {o.get('worktree') or 'no worktree'}")
     for o in rows.get("held", []):
         out.append(f"{'Held':<13} {o['runnable']} automations and queued or scheduled tasks, in {o['lists']} lists; "
                    "the recovery hold is on")
@@ -336,9 +334,9 @@ def apply(p):
                 if not (git(wt, "rev-parse", "HEAD")[1].startswith(o["sha"])
                         and git(wt, "symbolic-ref", "--short", "HEAD")[1] == o["branch"]):
                     raise Fail(f"{wt} isn't {o['branch']} at {o['sha']}: nothing was written.")
-                if not n.get("worktree_own"):   # a checkout already there (an earlier try's, or anyone's): the person's
-                    n["recovery_stopped"] = mark   # `own` confirms it, as for a stopped task (launch.own_mark)
-                    left.append(f"Task {n['id']} ({wt}) waits for your `reconcile own|leave <plan.json> {n['id']}`.")
+                if not n.get("worktree_own"):   # a checkout already there (an earlier try's, or anyone's): never
+                    # trusted; its start moves it to a fresh worktree of its branch (launch.own_worktree, #1061)
+                    left.append(f"Task {n['id']}: {wt} was already there, so its start moves it to a fresh worktree.")
 
         how = {"bookkeeping": lambda o, t: t and t.update(o["set"]),
                "merged": merged,
@@ -356,7 +354,7 @@ def apply(p):
     return "\n".join([f"Applied plan {p['id']}: {len(p['ops'])} changes. Nothing was started.", *left])
 
 
-# ---- the person's decisions, tell, done ---------------------------------------------------------------------------
+# ---- the person's, tell, done ---------------------------------------------------------------------------------------
 
 def _person(what):
     from .caller import DEVELOPER, caller
@@ -365,35 +363,13 @@ def _person(what):
                    "on the machine itself, never an agent's. Nothing was done.")
 
 
-def decide(p, task_id, how):
-    _person("A recovered task's decision")
-    from . import launch
-    with Store(locate(p["folder"])) as s:
-        t = s.find(str(task_id))
-        if not t.get("recovery_stopped"):
-            raise Fail(f"Task {task_id} isn't one the recovery left for you to decide.")
-        if how == "own":
-            wt = t.get("worktree") or ""
-            why = launch.workspace_problem(wt) if wt and os.path.isdir(wt) else "it has no worktree here"
-            why = why or (locate(wt)["common"] != locate(p["folder"])["common"] and "it is a checkout of another repository")
-            if why:
-                raise Fail(f"Task {task_id}'s worktree can't be confirmed as its own: {why}. Nothing was done.")
-            own = launch.own_mark(wt)
-            if not own:
-                raise Fail(f"Couldn't mark {wt} as task {task_id}'s own. Nothing was done.")
-            t["worktree_own"] = own
-        t["recovery_decision"] = how
-        s.dirty = True
-    return f"Task {task_id}: {how}."
-
-
 def message(p, rows, everything):
     lines = [f"Shepherdr was restored after the 2026-12-04 incident (plan {p['id']}, store base: {p['base']}).",
              "Before anything else, " + ("the whole recovery list:" if everything else "what changed in your space:"),
              *([f"- {r}" for r in rows] or ["- none of your tasks changed"]),
              "Nothing starts until the person presses Jobs on (`shepherdr-task reconcile done`). Until then, go "
-                 "through these rows with the person: confirm each recreated task's brief, and ask about each stopped "
-                 "task (own its worktree, or leave it). Change no files outside your space. Once Jobs on is pressed, "
+                 "through these rows with the person: confirm each recreated task's brief. A stopped task's "
+                 "worktree needs no answer: its next start confirms it or moves it to a fresh one. Change no files outside your space. Once Jobs on is pressed, "
                  "carry on with your tasks as before."]
     return "\n".join(lines)
 
@@ -461,14 +437,10 @@ def done(p):
     from . import launch
     from .settings import machine_option
     with Store(locate(p["folder"]), write=False) as s:
-        by = {t["id"]: t for t in s.data.get("tasks") or []}
         last = (_mark(s) or [None])[-1]
     if p["problems"] or last != p["id"]:
         raise Fail("Jobs stay off: Jobs on is for the plan applied last, without problems (" + (
             "; ".join(p["problems"]) or f"the list's last applied plan is {last}") + ").")
-    left = [n for n, t in by.items() if t.get("recovery_stopped") and not t.get("recovery_decision")]
-    if left:
-        raise Fail("Jobs stay off: still to decide (own or leave): " + ", ".join(map(str, left)) + ".")
     pol = boundary.policy(machine_option)
     try:
         if pol["boundary"] != "required":
@@ -511,7 +483,6 @@ def cmd_reconcile(args):
             token = f.read().strip()
         return {"told": tell(p, service_http(args.port, token), args.home)}, "Told."
     actions = {"show": lambda: (p, show(p)), "apply": applied, "tell": told,
-               **{k: (lambda k=k: ({"ok": True}, decide(p, int(args.task), k))) for k in ("own", "leave")},
                "done": lambda: ({"ok": True}, done(p))}
     say(args, *actions[args.action]())
     return 0

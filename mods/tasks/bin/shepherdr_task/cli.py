@@ -1036,11 +1036,10 @@ def main():
     cmd("boundary", cmd_boundary, "whether this machine requires the execution boundary for agents, and its canary "
         "proof here (docs/boundary.md)", id=False)
     c = cmd("reconcile", lambda a: __import__("shepherdr_task.recovery", fromlist=["cmd_reconcile"]).cmd_reconcile(a),
-            "the 2026-12-04 incident's recovery: plan, show, apply, own|leave a stopped task, tell the Assistants, "
-            "done (Jobs on) (docs/recovery.md)", id=False)
-    c.add_argument("action", choices=["plan", "show", "apply", "own", "leave", "tell", "done"])
+            "the 2026-12-04 incident's recovery: plan, show, apply, tell the Assistants, done (Jobs on) "
+            "(docs/recovery.md)", id=False)
+    c.add_argument("action", choices=["plan", "show", "apply", "tell", "done"])
     c.add_argument("file", help="plan: the spec (JSON); else the plan plan wrote")
-    c.add_argument("task", nargs="?", help="own, leave: the stopped task's number")
     c.add_argument("--out", help="plan: where to write the plan (default plan.json)")
     c.add_argument("--yes", action="store_true", help="apply: write it")
     c.add_argument("--port", type=int, default=7788, help="tell: the service's port (7788 Stable, 7789 Insiders)")

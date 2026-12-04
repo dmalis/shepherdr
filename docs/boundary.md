@@ -161,12 +161,15 @@ layout.py also names as Stable's install place) stays walled even for the instal
 worktree and the task store, and a run never updates Stable.
 
 An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_own`, written
-only at its `git worktree add` or by the owner's confirm: its path and a token that Shepherdr also writes into that
+only at its `git worktree add` or by its start's confirm, below: its path and a token that Shepherdr also writes into that
 checkout's own git admin folder, `<common>/worktrees/<name>/shepherdr-own`, which `git worktree remove` takes with
 it, so a checkout that later sits at the same path is never the task's; never one taken over with `--branch`, nor one `folder_for`
-merely finds registered where the task's would go. `worktree_made`, which `codex_trust` reads, doesn't count: older
-Shepherdrs wrote it on reuse too. A worktree made before this check needs the owner to confirm it, as the incident's
-recovery list does), a linked worktree inside one of Shepherdr's task
+merely finds registered where the task's would go. `worktree_made`, which `codex_trust` reads, doesn't count alone:
+older Shepherdrs wrote it on reuse too. A worktree made before this check is confirmed at its task's next start, with no
+card, when Shepherdr made it (`launch.own_worktree`, #1061: in Shepherdr's task worktree folders, registered with the
+task's repo, the task's branch checked out, and `worktree_made` naming it; the record keeps `worktree_confirmed`).
+Any other is never trusted: where the boundary is required, the start moves the task to a fresh worktree of its
+branch, the old one letting go of the branch with its files kept (`worktree_moved`)), a linked worktree inside one of Shepherdr's task
 worktree folders (the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
 a plain folder (a home-folder task) or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
 worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
