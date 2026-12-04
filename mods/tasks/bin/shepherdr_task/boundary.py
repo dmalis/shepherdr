@@ -355,7 +355,7 @@ def own_problem(spec):
         with open(os.path.join(path, gd, OWN_FILE)) as f:   # join keeps an absolute gitdir as it is
             if token and f.read().strip() == token:
                 return ""
-    except OSError:
+    except (OSError, ValueError):   # unreadable or undecodable: not its own, refused like any other
         pass
     return f"the checkout it may write ({path}) is no longer the one Shepherdr made for its task"
 

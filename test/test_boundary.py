@@ -335,6 +335,9 @@ class Bounded(unittest.TestCase):
         # Codex 9: the runner itself checks it where it applies the grant, so a saved launch replayed after the swap
         # (carry-over's) starts nothing either
         self.assertIn("no longer the one Shepherdr made", boundary.own_problem(spec))
+        with open(os.path.join(wt, ".git"), "wb") as f:   # Codex 10: undecodable, refused with its reason too
+            f.write(b"gitdir: \xff\xfe\n")
+        self.assertIn("no longer the one Shepherdr made", boundary.own_problem(spec))
         err = io.StringIO()
         with mock.patch.object(os, "execve", side_effect=AssertionError("ran")), mock.patch.object(sys, "stderr", err):
             self.assertEqual(boundary.main(["run", "--rw", wt, "--own", spec, "--", "true"]), boundary.REFUSED)
