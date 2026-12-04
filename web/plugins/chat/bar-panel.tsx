@@ -15,7 +15,7 @@
 // machine out of reach: its card to read with why; settled answers still on their way (the conversations plugin's
 // pinned rows) under the open ones.
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { openTask, registry, useSnap, useUI, type Thread } from '@client/kernel.ts'
+import { openTask, registry, useChat, useSnap, useUI, type Thread } from '@client/kernel.ts'
 import { focusBox } from '@client/commands.ts'
 import { openItem } from '@client/needs-count.tsx'
 import { Btn, I, IB } from '@client/ui.tsx'
@@ -74,6 +74,9 @@ const CARD: Record<ActionKind, DecisionKind | null> = { review: 'hand-in', ask: 
 const rowId = (i: Pick<BarItem, 'key'>) => `pbrow-${i.key.replace(/[^\w-]/g, '-')}`
 const cardId = (i: Pick<BarItem, 'key'>) => `pbcard-${i.key.replace(/[^\w-]/g, '-')}`
 
+/** how soon after a press its item leaving counts as your answer (a send's slowest confirm, pending.ts) */
+const ANSWERED_WITHIN = 60_000
+
 const MOVE = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End'])
 
 export function BarPanel({ thread, parts, close, first, wide }: { thread: Thread; parts: PanelParts; close: () => void; first?: string; wide: boolean }) {
@@ -88,8 +91,9 @@ export function BarPanel({ thread, parts, close, first, wide }: { thread: Thread
   const gone = !cur && sel ? last.current : null
   const settled = snap ? registry.pinned.filter((p) => p.count(snap, thread) > 0) : []
   const box = useRef<HTMLDivElement>(null)
-  // the card you last pressed in: once it leaves, the line says you answered it, else that it went on its own
-  const pressed = useRef<string | null>(null)
+  // the card whose button you last pressed, and when: once it leaves soon after, the line says you answered it, else
+  // that it went on its own (withdrawn, or answered elsewhere)
+  const pressed = useRef<{ key: string; at: number } | null>(null)
   const doneRef = useRef<HTMLDivElement>(null)
   const empty = !items.length && !settled.length
   // nothing left to show (the last one answered elsewhere, and none open here): the panel closes, the box takes focus
@@ -116,8 +120,12 @@ export function BarPanel({ thread, parts, close, first, wide }: { thread: Thread
   const named = !!scope.place
   const pick = (i: BarItem) => {
     setSel(i.key)
-    // a sheet: the card is on top, in reach; the panel keeps the row where it is
-    if (!wide) requestAnimationFrame(() => box.current?.closest('[data-panel]')?.scrollTo({ top: 0 }))
+    // a sheet: the card is on top, in reach, and the row leaves the list, so the card takes the focus (WCAG 2.4.3);
+    // the panel keeps the row where it is
+    if (!wide) requestAnimationFrame(() => {
+      box.current?.closest('[data-panel]')?.scrollTo({ top: 0 })
+      document.getElementById(cardId(i))?.focus({ preventScroll: true })
+    })
   }
   const row = (i: BarItem) => {
     const who = named ? whoOf(snap, i) : ''
@@ -144,14 +152,18 @@ export function BarPanel({ thread, parts, close, first, wide }: { thread: Thread
   }
   const others = wide ? items : items.filter((i) => i.key !== sel)
   const card = cur ? (
-    <div className="pinp-card" id={cardId(cur)} key={cur.key} onClickCapture={() => { pressed.current = cur.key }}>
+    <div className="pinp-card" id={cardId(cur)} key={cur.key} tabIndex={-1}
+      onClickCapture={(e) => { if ((e.target as Element).closest('button')) pressed.current = { key: cur.key, at: Date.now() } }}>
       <ItemCard snap={snap} i={cur} thread={thread} parts={parts} close={close} named={named} />
     </div>
-  ) : gone ? (
+  ) : gone ? (() => {
+    const mine = pressed.current?.key === gone.key && Date.now() - pressed.current.at < ANSWERED_WITHIN
+    return (
     <div className="pinp-card" ref={doneRef} tabIndex={-1}>
-      <DecisionDone id={`gone:${gone.key}`} title={gone.q?.what ?? gone.action.what} said={pressed.current === gone.key ? 'Answered' : 'Answered or withdrawn elsewhere'} icon={pressed.current === gone.key ? 'check' : 'minus'} />
+      <DecisionDone id={`gone:${gone.key}`} title={gone.q?.what ?? gone.action.what} said={mine ? 'Answered' : 'Answered or withdrawn elsewhere'} icon={mine ? 'check' : 'minus'} />
     </div>
-  ) : null
+    )
+  })() : null
   return (
     <div className={wide ? 'pinp wide' : 'pinp'} ref={box} data-pinp={thread.chat}>
       <div className="pinp-h">
@@ -181,8 +193,10 @@ export function BarPanel({ thread, parts, close, first, wide }: { thread: Thread
 
 /** the open entry's card: its own card when the open-questions model has its question, else why it waits and where to answer */
 function ItemCard({ snap, i, thread, parts, close, named }: { snap: Snapshot; i: BarItem; thread: Thread; parts: PanelParts; close: () => void; named: boolean }) {
-  if (i.q) return <Answer snap={snap} q={i.q} thread={thread} parts={parts} close={close} />
   const a = i.action
+  // a space's own Shepherdr (no task) waiting at a prompt on its screen, with no card of the app's own open
+  const own = useChat(!a.task && !i.q ? a.chat : null)
+  if (i.q) return <Answer snap={snap} q={i.q} thread={thread} parts={parts} close={close} />
   const t = a.task ? snap.tasks.find((x) => x.id === a.task) : undefined
   const frame = { id: a.id, kind: barKind(snap, i), title: a.what, who: named ? whoOf(snap, i) : undefined, since: a.since || undefined }
   const there = () => {
@@ -198,6 +212,14 @@ function ItemCard({ snap, i, thread, parts, close, named }: { snap: Snapshot; i:
       switchView(taskChat(t), true)
     }
     return <DecisionCard {...frame} why={`Only you can answer it: ${t.name} waits at a prompt in its own terminal.`} actions={<Btn kind="pri" onClick={term}>Open its terminal</Btn>} />
+  }
+  if (own && a.chat && (atPrompt(snap, i) || (IN_CHAT[a.kind] && !!own.blocked && !own.messages.some((m) => m.question && m.question.sent === undefined && !m.question.closed)))) {
+    const chat = a.chat
+    const term = () => {
+      close()
+      switchView(chat, true)
+    }
+    return <DecisionCard {...frame} why="Only you can answer it: Shepherdr waits at a prompt in its own terminal." actions={<Btn kind="pri" onClick={term}>Open its terminal</Btn>} />
   }
   if (a.id.startsWith('hands:') && t)
     return <DecisionCard {...frame} why={`${t.name} needs your hands for a step only you can do, in its browser.`} actions={<Btn kind="pri" onClick={there}>Open {t.name}</Btn>} />

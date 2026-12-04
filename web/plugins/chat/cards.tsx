@@ -261,7 +261,8 @@ export function OtherBox({ value, set, busy, last, go, button, label = 'Your ans
         aria-label={label}
         placeholder={label}
         autoComplete="off"
-        // its Escape goes back to the choices before any layer it is in closes (overlay.tsx)
+        // in a layer (the pinned bar's panel), its Escape goes back to the choices before the layer closes (overlay.tsx);
+        // `own` stops it in the page too, where an Escape that bubbles up does something else
         data-own-escape=""
         enterKeyHint={last ? 'send' : 'next'}
         // eslint-disable-next-line jsx-a11y/no-autofocus
