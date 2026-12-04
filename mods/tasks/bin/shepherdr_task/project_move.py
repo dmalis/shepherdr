@@ -43,6 +43,8 @@ HC_CONFLICT = "conflict"              # herdr-core's doc.set error kind: written
 MOVED = ".moved"                     # under a task store: the lists a move took out, kept, never deleted
 DRAIN_EVERY = 2                       # seconds between drain's looks while --wait lasts
 SWITCHES = {"settlement": "the settings boundary (Settings › Plugins)"}
+SPANS = ("A question this project's Assistant handed up also covers another project's questions: answer or withdraw it "
+         "first, then move. Nothing was changed.")
 
 
 class Refused(Fail):
@@ -399,6 +401,9 @@ def plan(folder, to, sides=None):
         slugs = (rec or {}).get("slugs") or [_slug(p) for p, _ in lists]
         spaces = spaces_of(src, repo)
         ids = sorted({*((rec or {}).get("spaces") or []), *(x["id"] for x in spaces)})
+        spans = outbox.carry_out(ids, storage=outbox.DbFile(src.store))["spans"]
+        if spans:
+            raise Refused(SPANS)
         clash = _art_clash(src, dst, repo, rec)
         if clash:
             raise Refused(f"Shepherdr {label(to)} already keeps an artifact {clash} that this move didn't carry: "
@@ -627,6 +632,8 @@ def _conversations(ctx, tries=5):
     ids = _space_ids(ctx)
     for _ in range(tries):
         rows = outbox.carry_out(ids, storage=outbox.DbFile(src.store))
+        if rows["spans"]:
+            raise Refused(SPANS.replace("Nothing was changed.", "The move stays at its conversations step."))
         if not rows["ids"]:
             return
         outbox.carry_in(rows, storage=outbox.DbFile(dst.store))
@@ -638,12 +645,17 @@ def _conversations(ctx, tries=5):
     raise Fail("the project's conversations kept changing while the move carried them: run the move again")
 
 
-def _art_files(src, dst):
+def _art_files(src, dst, whole=False, copied=lambda: None):
     """One artifact's kept versions (files/<id>) moved whole to the target's files: a rename, else (another disk) a
-    copy put in place by a rename, then the source's removed. What the target holds there is this move's own (checked
-    and recorded before), a copy cut short: replaced."""
+    copy put in place by a rename, recorded whole (copied()) before the source's is removed. whole: the record says the
+    target's copy is whole already, so only the source's removal is left. Else what the target holds there is this
+    move's own (checked and recorded before) and the source's is still whole: replaced by a new copy."""
     if not os.path.isdir(src):
         return   # moved already
+    if whole:
+        shutil.rmtree(src, ignore_errors=True)   # a removal cut short: the copy is whole and kept
+        durable.sync_dir(os.path.dirname(src))
+        return
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.lexists(dst):
         shutil.rmtree(dst)
@@ -657,6 +669,7 @@ def _art_files(src, dst):
         shutil.copytree(src, tmp, symlinks=True)
         os.rename(tmp, dst)
         durable.sync_dir(os.path.dirname(dst))
+        copied()
         shutil.rmtree(src)
     durable.sync_dir(os.path.dirname(dst))
     durable.sync_dir(os.path.dirname(src))
@@ -683,7 +696,8 @@ def _artifacts(ctx):
                 rec["artifacts"] = sorted({*mine, *ids})   # before any file moves: a crash after finds its own
                 _save(common, rec)
                 for i in ids:
-                    _art_files(os.path.join(src.artifacts, "files", i), os.path.join(dst.artifacts, "files", i))
+                    _art_files(os.path.join(src.artifacts, "files", i), os.path.join(dst.artifacts, "files", i),
+                               i in (rec.get("whole") or []), lambda i=i: _whole(ctx, i))
                 have = read_list(there)
                 have = have if isinstance(have, dict) and have.get("folder") == folder and isinstance(have.get("artifacts"), list) else {}
                 carried = set(ids)
@@ -693,6 +707,13 @@ def _artifacts(ctx):
                                    "slug": os.path.basename(there)[:-5], "artifacts": arts})
                 durable.sync_dir(dst.artifacts)
             _aside_index(src, p)
+
+
+def _whole(ctx, i):
+    """Artifact i's copy on the target is whole: recorded before the source's files are removed."""
+    rec = ctx["rec"]
+    rec["whole"] = sorted({*(rec.get("whole") or []), i})
+    _save(ctx["common"], rec)
 
 
 def _aside_index(s, path):

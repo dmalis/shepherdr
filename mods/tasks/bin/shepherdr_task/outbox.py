@@ -1047,11 +1047,37 @@ class Changed(Fail):
 
 
 def _carry_rows(db, ids):
+    """The rows of these messages, by table; a table an older store lacks (operations, migration 2) reads as none."""
+    if db is None:
+        return {t: [] for t in _COLS}
     want = json.dumps(sorted(ids))
     key = {"messages": "id", "marks": "message", "operations": "message"}
+    have = {r[0] for r in db.execute("select name from sqlite_master where type = 'table'")}
     return {t: [list(r) for r in db.execute(f"select {', '.join(cols)} from {t} where {key[t]} in "
-                                            "(select value from json_each(?)) order by rowid", (want,))]
-            for t, cols in _COLS.items()} if db is not None else {t: [] for t in _COLS}
+                                            "(select value from json_each(?)) order by rowid", (want,))] if t in have else []
+            for t, cols in _COLS.items()}
+
+
+class _Pinned:
+    """A storage whose reads are one connection already open: carry_out's reads in one snapshot."""
+
+    def __init__(self, db):
+        self.db = db
+
+    @contextlib.contextmanager
+    def reading(self):
+        yield self.db
+
+
+def _spans(db, ids):
+    """The carried hand-ups that also cover a question not carried (another project's): splitting one between two
+    stores would take it from the other's conversations."""
+    out = []
+    for mid, env in db.execute("select id, envelope from messages where kind = ? and id in (select value from "
+                               "json_each(?)) order by rowid", (Kind.HAND_UP.value, json.dumps(sorted(ids)))):
+        if any(c not in ids for c in (json.loads(env).get("payload") or {}).get("covers") or []):
+            out.append(mid)
+    return out
 
 
 def _beside(db, ids, spaces):
@@ -1065,13 +1091,22 @@ def _beside(db, ids, spaces):
 
 def carry_out(spaces, storage=None):
     """Every message of these spaces' conversations (messages_of's, replies and hand-ups with them), with its marks and
-    operations as recorded -> {"ids": [...], "spaces": [...], "beside": [...], "messages", "marks", "operations"}."""
-    ids = set()
-    for s in spaces:
-        for c in messages_of(f"space:{s}", limit=1 << 30, storage=storage)["conversations"]:
-            ids |= {m["id"] for m in c["messages"]}
+    operations as recorded, all read in one snapshot (a message recorded meanwhile is either in it or news to
+    carry_drop) -> {"ids": [...], "spaces": [...], "beside": [...], "spans": [hand-ups that also cover a question not
+    carried: the carry is refused while any], "messages", "marks", "operations"}."""
     with (storage or DbFile()).reading() as db:
-        return {"ids": sorted(ids), "spaces": sorted(spaces), "beside": _beside(db, ids, spaces), **_carry_rows(db, ids)}
+        if db is None:
+            return {"ids": [], "spaces": sorted(spaces), "beside": [], "spans": [], **_carry_rows(None, ())}
+        db.execute("begin")
+        try:
+            ids = set()
+            for s in spaces:
+                for c in messages_of(f"space:{s}", limit=1 << 30, storage=_Pinned(db))["conversations"]:
+                    ids |= {m["id"] for m in c["messages"]}
+            return {"ids": sorted(ids), "spaces": sorted(spaces), "beside": _beside(db, ids, spaces),
+                    "spans": _spans(db, ids), **_carry_rows(db, ids)}
+        finally:
+            db.execute("rollback")
 
 
 def carry_in(rows, storage=None):

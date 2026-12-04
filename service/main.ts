@@ -865,7 +865,12 @@ const voiceIO: VoiceIO = {
       return out;
     } finally { f.stop(); }
   },
-  async send(key, text) { await act(hub, { type: "send", chat: key, text, human: true }, compat); note("message.sent", { chat: key, how: "talk" }); },
+  async send(key, text) {
+    // a send refused before anything was typed (a moving project's hold, Delivery's record) is no "Sent": Talk says why
+    const r: any = await act(hub, { type: "send", chat: key, text, human: true }, compat);
+    if (r?.ok === false) throw new Error(String(r.error || "It wasn't sent."));
+    note("message.sent", { chat: key, how: "talk" });
+  },
   async action(body) {
     const answeredAt = Date.now();
     const r = await doAction(body);

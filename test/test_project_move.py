@@ -451,6 +451,52 @@ class Move(unittest.TestCase):
         self.assertEqual(self.artifacts("stable", self.repo), [])
         self.assertFalse(os.path.exists(os.path.join(self.arts["stable"], "files", "plan-ef56")))
 
+    # ---- the review round's blockers, each pinned ----
+    def test_a_hand_up_that_also_covers_another_projects_question_refuses_the_move(self):
+        outbox.deliver("hand-up:sp1:1", "hand-up", ["developer"], "Both ask the same.", sender="assistant:sp1",
+                       payload={"need": "decision", "title": "Which?", "covers": ["question:PRJ-2:1", "question:OTH-1:1"]},
+                       made="2026-12-01T09:20:00Z", storage=self.db("stable"))
+        p = pm.plan(self.repo, "insiders", sides=self.sides())
+        self.assertIn("also covers another project's questions", p["refused"])
+        with self.assertRaises(pm.Refused):
+            self.move()
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+        # the other project's conversation keeps its hand-up
+        self.assertIn("hand-up:sp1:1", [c["id"] for c in outbox.messages_of(storage=self.db("stable"))["conversations"]])
+
+    def test_a_store_from_before_operations_moves_its_conversations(self):
+        os.remove(os.path.join(self.stores["stable"], outbox.FILE))
+        with mock.patch.object(outbox, "MIGRATIONS", outbox.MIGRATIONS[:1]):
+            self.say("PRJ-2", "sp1", self.repo)
+            self.say("OTH-1", "sp2", self.other)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual([c["id"] for c in self.conversations("insiders", "sp1")], ["question:PRJ-2:1"])
+        self.assertEqual(self.conversations("stable", "sp1"), [])
+
+    def test_a_crash_while_a_copy_on_another_disk_is_removed_resumes_without_losing_a_version(self):
+        """On another disk the files are copied, recorded whole, then removed: a removal cut short never costs the copy."""
+        real_rename, real_rmtree = os.rename, shutil.rmtree
+        src_files = os.path.join(self.arts["stable"], "files")
+        cut = []
+
+        def rename(a, b):
+            if str(a).startswith(src_files):
+                raise OSError(18, "Invalid cross-device link")   # EXDEV
+            return real_rename(a, b)
+
+        def rmtree(path, *a, **kw):
+            if str(path).startswith(src_files) and not cut:
+                cut.append(path)
+                os.remove(os.path.join(path, "v1", "index.html"))   # part of the removal, then the crash
+                raise Crash("removing the source")
+            return real_rmtree(path, *a, **kw)
+        with mock.patch.object(pm.os, "rename", rename), mock.patch.object(pm.shutil, "rmtree", rmtree):
+            with self.assertRaises(Crash):
+                self.move()
+            self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual([self.page("insiders", "report-ab12", v) for v in (1, 2)], ["<p>report-ab12 v1</p>", "<p>report-ab12 v2</p>"])
+        self.assertFalse(os.path.exists(os.path.join(src_files, "report-ab12")))
+
     def test_a_project_under_a_dot_folder_moves_its_artifacts_too(self):
         """shepherdr-artifact names ~/.config/x's index ".config-x.json": found by what it holds."""
         index = store.folder_store_path(os.path.realpath(self.repo), self.arts["stable"])[1]
