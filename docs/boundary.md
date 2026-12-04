@@ -34,9 +34,9 @@ python3 boundary.py run --rw DIR... [--ro DIR]... [--home DIR] [--cwd DIR] [--tm
   `--cap-drop ALL`, and `no_new_privs`, so setuid doesn't work and neither does sudo. The network is the host's
   (agents need the internet). `--new-session` is added when the kernel still allows TIOCSTI or there is no terminal.
   Name lookups need two things from `/run`, so these are read back in, read-only, over the private tmpfs
-  (`_resolver`): systemd-resolved's folder `/run/systemd/resolve` (its stub file, and the socket nss-resolve asks), and
-  the folder `/etc/resolv.conf`'s link leads into when that is under `/run`. Nothing else of `/run` is: the person's
-  `/run/user` and its session bus stay hidden. Without them, a machine whose `/etc/resolv.conf` links to the stub (Ubuntu's
+  (`_resolver_binds`): systemd-resolved's folder `/run/systemd/resolve` (its stub file, and the socket nss-resolve
+  asks), and the file `/etc/resolv.conf`'s link leads to when that is under `/run`: that file alone, never its folder,
+  which could be `/run` itself. Nothing else of `/run` is: the person's `/run/user` and its session bus stay hidden. Without them, a machine whose `/etc/resolv.conf` links to the stub (Ubuntu's
   default) can look no name up inside, and every agent loses its API (the 2026-12-04 restart: `getent` exit 2, curl
   exit 6).
 - **macOS: sandbox-exec** (Seatbelt). Writes are refused outside the `--rw` paths and a few device files. sudo, su,

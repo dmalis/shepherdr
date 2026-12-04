@@ -70,13 +70,13 @@ def _real(p):
     return os.path.realpath(os.path.abspath(os.path.expanduser(p)))
 
 
-def _resolver():
-    """The folders of /run that name lookups read, read back in over the private /run: systemd-resolved's (its stub
-    file, and the socket nss-resolve asks), and the one /etc/resolv.conf's link leads into. Nothing else of /run: the
-    person's /run/user and its bus stay hidden."""
-    real = os.path.realpath(RESOLV)
-    return sorted({p for p in (RESOLVED, os.path.dirname(real) if real.startswith(RUN) else "")
-                   if p and os.path.isdir(p)})
+def _resolver_binds():
+    """What name lookups read in /run, read back in over the private /run: systemd-resolved's folder (its stub file,
+    and the socket nss-resolve asks), and the file /etc/resolv.conf's link leads to there, that file alone (a folder
+    could be /run itself). Nothing else of /run: the person's /run/user and its bus stay hidden."""
+    real, out = os.path.realpath(RESOLV), [RESOLVED] if os.path.isdir(RESOLVED) else []
+    return out + ([real] if real.startswith(RUN) and not real.startswith(RESOLVED + "/") and os.path.isfile(real)
+                  else [])
 
 
 def _tiocsti():
@@ -123,7 +123,7 @@ def wrap(argv, rw=(), ro=(), home=None, cwd=None, tmp=None, hide=()):
         out = [_bwrap(), "--die-with-parent", "--unshare-all", "--share-net", "--cap-drop", "ALL",
                "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
                "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", "/run", "--tmpfs", "/dev/shm", "--tmpfs", "/home"]
-        out += [w for p in _resolver() for w in ("--ro-bind-try", p, p)]
+        out += [w for p in _resolver_binds() for w in ("--ro-bind-try", p, p)]
         if os.path.isdir("/root"):
             out += ["--tmpfs", "/root"]
         if _tiocsti() or not os.isatty(0):
@@ -230,7 +230,7 @@ def check(expect_user=None, home=None):
         def run(argv, boxed=True):
             try:
                 r = subprocess.run(wrap(argv, **opts) if boxed else argv, env=env, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, errors="replace", timeout=60)
                 return r.returncode, r.stdout, r.stderr
             except (OSError, subprocess.SubprocessError, NoBoundary) as e:
                 return None, "", str(e)
