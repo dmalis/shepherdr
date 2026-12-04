@@ -20,9 +20,7 @@ from .agents import detail, EXITED_MARK, live_agents, ROW_MAX, SUMMARY_MAX
 from .github import finish, remote_of
 from .guard import guard_argv
 from .browsers import browser_env, browser_line, browser_path, desktop_path
-from . import issue_link, layout, task_tmp
-from . import github_ssh
-from . import review_sandbox
+from . import channel_run, durable, github_ssh, issue_link, layout, review_sandbox, task_tmp
 
 
 # ---- an agent's own shepherdr-task commands never ask -------------------------------------------
@@ -775,7 +773,6 @@ def boundary_runner(pol, write=True):
         except OSError:
             same = False
         if not same and write:
-            from . import durable
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             durable.write(dest, text)
         src = dest
@@ -790,8 +787,7 @@ def boundary_paths(folder, more=(), extra=()):
     from .base import STORE, WHERE, core_socket
     rw = [folder, *more]
     ok, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if ok and common:
-        rw.append(common)
+    rw += [common] if ok and common else []
     rw += [os.path.join(HOME, rel) for rel in AGENT_STATE]
     rw += [STORE, WHERE.path("artifacts"), WHERE.path("browser"), core_socket(), *extra]
     tmp = os.path.join(WHERE.roots["cache"], "boundary-tmp", secrets.token_hex(4))
@@ -868,7 +864,6 @@ def own_mark(path):
     try:
         if not ok:
             raise OSError(gd)
-        from . import durable
         from .boundary import OWN_FILE
         durable.write(os.path.join(gd, OWN_FILE), token + "\n")
     except OSError:
@@ -947,8 +942,6 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     if any(real == p or real.startswith(p.rstrip(os.sep) + os.sep) for p in map(os.path.realpath, rw)):
         raise Fail(f"Shepherdr won't start agents here: the boundary's own script would be writable inside ({again}).")
     os.makedirs(os.path.dirname(again), exist_ok=True)
-    from . import durable
-    from .base import ENTRY
     mark = boundary.mark(pol, runner[-1])
     # its first step asks this machine's policy again: a helper, a reviewer or a moved terminal started after the
     # policy changed (a user added, say) starts nothing
@@ -1745,9 +1738,10 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     env =[*browser_env(key, bare(space)), f"SHEPHERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
            *github_ssh.shell_env(folder_for(s, task)),  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
            *SHELL_QUIET]
-    # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all
+    # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all; the
+    # install step's own run (not its reviewer) also writes what only the install step owns
     inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
-                    rw=[tmp], made=task.get("worktree_own"))
+                    rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"))
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
                                *low_priority(inner, name)],

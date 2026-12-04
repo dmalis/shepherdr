@@ -16,7 +16,8 @@ import os
 
 def state_path():
     """The fork's sync state (tools/sync/state.py's Paths), read only."""
-    return os.path.join(os.path.expanduser("~"), ".local", "state", "shepherdr-fork", "sync", "state.json")
+    from .layout import FORK_SYNC
+    return os.path.join(os.path.expanduser("~"), *FORK_SYNC, "state.json")
 
 
 def read_state():

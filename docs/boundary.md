@@ -145,6 +145,18 @@ Writable, and nothing else:
 - herdr-core's socket (stage 1, below);
 - the policy's own extra paths.
 
+### The install run
+
+AGENTS.md lets only the install step change the install folders, and since the wall that step runs inside it too.
+So one run more gets more (dmalis/shepherdr#1042): a run, on Stable, of a schedule the person let install a channel
+(`shepherdr insiders allow "<schedule>"`, kept in that channel's `config/install-allow.json`: the one record that a
+schedule is the install step). It may also write each channel's root whole (its install, releases and its own
+pipeline state) and Stable's pipeline state (`layout.FORK_SYNC`, `~/.local/state/shepherdr-fork/sync`). That is
+`channel_run.install_grant`, which `launch()` passes to `bounded` for the run itself, never for its reviewer. Every
+other task and every other schedule's run gets nothing more. Stable's data root (`~/.local/share/shepherdr`, which
+layout.py also names as Stable's install place) stays walled even for the install run: it holds every task's
+worktree and the task store, and a run never updates Stable.
+
 An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_own`, written
 only at its `git worktree add` or by the owner's confirm: its path and a token that Shepherdr also writes into that
 checkout's own git admin folder, `<common>/worktrees/<name>/shepherdr-own`, which `git worktree remove` takes with
@@ -204,6 +216,8 @@ the runner or policy files in the middle of one start.
 
 ## What this does not do yet (later)
 
+- **The install run's services.** Inside the wall `systemctl --user` can't reach the person's user bus (`/run/user`
+  stays hidden), so an install that stops and starts a channel's service from the run can't do it there yet.
 - **The control socket.** See "Stage 1": the socket is reachable inside, so a task can still start something outside
   its sandbox, as the same user. With the agent user that is the agent's own account. Without it, it is the
   person's. Next: a socket that passes a task only its own verbs (`run` only through the runner).

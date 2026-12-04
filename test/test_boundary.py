@@ -480,7 +480,8 @@ class Bounded(unittest.TestCase):
         self.assertIn('inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), '
                       'folder_for(s, task),', src)
         # #1029 (Codex 6): the creation-only record, never worktree_made, which older reuses wrote too
-        self.assertIn('rw=[tmp], made=task.get("worktree_own"))', src)
+        # the install step's own run writes what only it owns; its reviewer (role) never (#1042)
+        self.assertIn('rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"))', src)
         self.assertIn("*low_priority(inner, name)]", src)
         self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
         here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
@@ -668,6 +669,61 @@ class Bounded(unittest.TestCase):
         self.assertEqual(boundary._tree(outside), want, r.stderr)
         with open(os.path.join(folder, "ok")) as f:
             self.assertEqual(f.read(), "done\n")   # it ran, and could write its own folder
+
+
+class InstallRun(unittest.TestCase):
+    """#1042: only a run of the schedule the person let install a channel (`shepherdr insiders allow`) writes what the
+    install step owns: each channel's root and Stable's pipeline state. A task agent and another schedule's run don't."""
+    def setUp(self):
+        Bounded.setUp(self)   # its scratch folder, policy and launch stand-ins, without running Bounded's tests again
+        from shepherdr_task import channel_run, layout
+        self.channel_run, self.layout = channel_run, layout
+        self.home = os.path.expanduser("~")   # home_guard's throwaway HOME
+        self.assertNotEqual(os.path.realpath(self.home), os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))
+        self.project = os.path.join(self.t, "project")
+        self.insiders = layout.channel_root("insiders")
+        self.stable_state = os.path.join(self.home, ".local", "state", "shepherdr-fork", "sync")
+        for d in (self.project, os.path.join(self.insiders, "state", "fork-sync"), self.stable_state):
+            os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, os.path.join(self.home, ".local"), True)
+        layout.write_marker(self.insiders, "insiders")
+        os.makedirs(os.path.join(self.insiders, "config"), exist_ok=True)
+        with open(channel_run.allow_path(self.insiders), "w") as f:   # the person's yes for schedule 4 of this project
+            json.dump({"schedules": [{"folder": self.project, "schedule": 4, "title": "Install each merge"}]}, f)
+        self.store = mock.Mock(loc={"folder": self.project})
+
+    def grant(self, task):
+        return self.channel_run.install_grant(self.store, task)
+
+    def test_the_install_run_gets_the_install_steps_folders(self):
+        self.assertEqual(self.grant({"id": 9, "automation": 4}), [self.insiders, self.stable_state])
+
+    def test_a_task_agent_and_another_schedules_run_get_nothing(self):
+        self.assertEqual(self.grant({"id": 9}), [])                         # a task agent
+        self.assertEqual(self.grant({"id": 9, "automation": 7}), [])        # another schedule's run
+        self.store.loc = {"folder": os.path.join(self.t, "other")}
+        self.assertEqual(self.grant({"id": 9, "automation": 4}), [])        # schedule 4 of another project
+
+    def test_never_from_a_channels_own_root(self):   # Insiders' own scheduler: its runs install nothing
+        with mock.patch.dict(os.environ, {self.layout.ROOT_VAR: self.insiders}):
+            self.assertEqual(self.grant({"id": 9, "automation": 4}), [])
+
+    def test_the_wall_gets_it_and_still_not_stables_data_root(self):
+        from shepherdr_task import base
+        self.opts["boundary"] = "required"
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        with mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]), \
+                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")):
+            def rw(t):
+                argv = self.launch.bounded(["claude"], task, rw=self.grant(t), made=task)
+                return [argv[i + 1] for i, w in enumerate(argv) if w == "--rw"]
+            run, agent = rw({"id": 9, "automation": 4}), rw({"id": 9})
+        self.assertIn(self.insiders, run)
+        self.assertIn(self.stable_state, run)
+        self.assertNotIn(self.insiders, agent)
+        self.assertNotIn(self.stable_state, agent)
+        self.assertNotIn(base.WHERE.roots["data"], run)
 
 
 class Cleanup(unittest.TestCase):
