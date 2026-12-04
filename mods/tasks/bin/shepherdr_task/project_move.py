@@ -253,9 +253,9 @@ def kept_conversations(s, ids):
 
 def artifact_lists_of(s, repo):
     """[(path, index)] of the project's artifact indexes in a channel's artifacts folder (shepherdr-artifact's, one per
-    folder: a repo's is its main folder's)."""
-    names = sorted(f for f in os.listdir(s.artifacts) if f.endswith(".json") and not f.startswith(".")) \
-        if os.path.isdir(s.artifacts) else []
+    folder: a repo's is its main folder's). A folder under a dot folder of the home has a name that starts with a dot
+    (".config-x.json"): an index is known by what it holds, never by its name."""
+    names = sorted(f for f in os.listdir(s.artifacts) if f.endswith(".json")) if os.path.isdir(s.artifacts) else []
     out = []
     for n in names:
         p = os.path.join(s.artifacts, n)

@@ -451,6 +451,16 @@ class Move(unittest.TestCase):
         self.assertEqual(self.artifacts("stable", self.repo), [])
         self.assertFalse(os.path.exists(os.path.join(self.arts["stable"], "files", "plan-ef56")))
 
+    def test_a_project_under_a_dot_folder_moves_its_artifacts_too(self):
+        """shepherdr-artifact names ~/.config/x's index ".config-x.json": found by what it holds."""
+        index = store.folder_store_path(os.path.realpath(self.repo), self.arts["stable"])[1]
+        dotted = os.path.join(self.arts["stable"], ".config-proj.json")
+        os.rename(index, dotted)
+        self.assertEqual(pm.plan(self.repo, "insiders", sides=self.sides())["artifacts"], 1)
+        self.move()
+        self.assertEqual(self.artifacts("insiders", self.repo), ["report-ab12"])
+        self.assertFalse(os.path.exists(dotted))
+
     def test_an_artifact_id_insiders_keeps_already_refuses_the_move(self):
         os.makedirs(os.path.join(self.arts["insiders"], "files", "report-ab12"))
         p = pm.plan(self.repo, "insiders", sides=self.sides())
