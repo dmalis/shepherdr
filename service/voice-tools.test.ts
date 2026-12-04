@@ -7,6 +7,8 @@ import { ACTS, ASK_FIRST } from "../core/voice.js";
 import { statusWord } from "../web/shared/view.ts";
 
 const now = Date.now();
+// A time as the screen says it: "9:05", or "Thu 23:59" once it fell on the day before (a run just after midnight).
+const SINCE = "(?:[A-Z][a-z]{2} )?\\d{1,2}:\\d\\d";
 const pick = { agent: "claude", model: "opus", effort: "high", fast: false, perm: null };
 const base = { age: "", state: "", on: "", created: "" };
 const snap: any = {
@@ -136,7 +138,7 @@ test("look tasks: as Tasks › Now groups them, each row in the screen's own wor
   expect(all).toContain('"Voice reads the new app" in #shop: Working, 10 min left. Writing tests');
   expect(all).toContain('"Fast switch in the picker" in #shop: Ready for review, for 2h. The Fast switch is back');
   // fork Needs you 5/6: a stop at its plan's limit is its space's Shepherdr's first: quiet, no time
-  expect(all).toMatch(/"Nightly links" in #shop: Waiting on Shepherdr since \S+\. It hit its plan's limit\./);  // #965: whom it waits on, since when
+  expect(all).toMatch(new RegExp(`"Nightly links" in #shop: Waiting on Shepherdr since ${SINCE}\\. It hit its plan's limit\\.`));  // #965: whom it waits on, since when
   expect(all).toContain('"Sign in to the store" in #shop: Needs you, for 1m. Needs your hands: Sign in to the store');
   expect(all).toContain('"Later work" in #shop: Up next. Starts after Voice reads the new app');
   expect(all).not.toContain("Old thing");
@@ -170,7 +172,7 @@ test("look task: by words of its title or 'this'; a Ready one with what Mark as 
   expect(need).toContain("It asks: Which list? (choices: Sweden, Norway).");
   expect(await look({ what: "task", id: "sign in" })).toContain("It needs your hands on its Screen: Sign in to the store.");
   expect(await look({ what: "task", id: "check the links" })).toContain("Done, nothing to do");
-  expect(await look({ what: "task", id: "nightly links" })).toMatch(/Waiting on Shepherdr since \S+, It hit its plan's limit\./);
+  expect(await look({ what: "task", id: "nightly links" })).toMatch(new RegExp(`Waiting on Shepherdr since ${SINCE}, It hit its plan's limit\\.`));
 });
 
 test("look needs: every question, command, step for the person's hands, review and stop, each once", async () => {
