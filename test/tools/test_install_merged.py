@@ -495,11 +495,14 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
         in Stable's list, never with `shepherdr-task show`, which saves into it."""
         from sync import precheck
         self.write(self.list_file, {"folder": self.space, "tasks": [
-            {"id": 1, "state": "running"}, {"id": 2, "state": "done"}]})
+            {"id": 1, "state": "running"}, {"id": 2, "state": "done"},
+            {"id": 4, "state": "running", "stopped_by": "you"}, {"id": 5, "state": "running", "archived": True}]})
         before = self.snapshot()
         owner = state.owner_for(state.Paths(self.home, channel="insiders"))
         self.assertEqual([owner("SD-1", self.space), owner("SD-2", self.space), owner("SD-3", self.space)],
                          ["open", "done", "missing"])
+        # #848 phase 2: the person's Stop, or an archived task, gave the lease up there too (state.GONE)
+        self.assertEqual([owner("SD-4", self.space), owner("SD-5", self.space)], ["stopped", "archived"])
         self.assertEqual(owner("SD-1", os.path.join(self.home, "nowhere")), "unknown", "no list: never a guess")
         self.assertEqual(self.snapshot(), before)
         p = state.Paths(self.home, channel="insiders")

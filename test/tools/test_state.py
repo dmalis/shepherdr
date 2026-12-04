@@ -264,8 +264,17 @@ class Lease(unittest.TestCase):
                 self.assertEqual(st["lease"]["run"], "RUN-A")
                 self.assertEqual(calls, ["RUN-A"])
 
-    def test_only_a_done_or_missing_owner_is_taken_over(self):
-        for answer in ("done", "missing"):
+    def test_an_open_owner_is_named_in_the_refusal(self):
+        st = self.leased("installing")
+        look, _ = self.owner("open")
+        with self.assertRaises(Refused) as e:
+            state.take_lease(st, "RUN-B", "/space", owner=look)
+        self.assertEqual(e.exception.fields["holder"], "RUN-A")
+        self.assertIn("RUN-A", e.exception.why)
+
+    def test_only_a_gone_owner_is_taken_over(self):
+        """Done, missing, or (#848 phase 2, feedback 0a215ad457) stopped or archived by the person."""
+        for answer in ("done", "missing", "stopped", "archived"):
             for phase in (None, "healthy", "tried", "installing", "rolling-back"):
                 with self.subTest(answer=answer, phase=phase):
                     st = self.leased(phase)
@@ -318,6 +327,16 @@ class OwnerFromHerdrTask(unittest.TestCase):
                 ('echo \'{"id": 3, "state": "done"}\'', "done"),
                 ('echo \'{"id": 3, "state": "running"}\'', "open"),
                 ('echo \'{"id": 3, "state": "todo"}\'', "open"),
+                # the person's Stop (Needs you), an archived task, both: the run gave the lease up
+                ('echo \'{"state": "running", "status": "needs", "stopped_by": "you"}\'', "stopped"),
+                ('echo \'{"state": "running", "status": "needs", "archived": true}\'', "archived"),
+                ('echo \'{"state": "todo", "archived": true}\'', "archived"),
+                ('echo \'{"state": "running", "status": "needs", "stopped_by": "you", "archived": true}\'', "stopped"),
+                # its agent at work again, or stopped by a crash or a limit (the next message carries it on): open
+                ('echo \'{"state": "running", "status": "working", "archived": true}\'', "open"),
+                ('echo \'{"state": "running", "status": "needs", "stopped_by": "error"}\'', "open"),
+                ('echo \'{"state": "running", "status": "needs", "stopped_by": "limit"}\'', "open"),
+                ('echo \'{"state": "done", "archived": true}\'', "done"),
                 ('echo "No task \\"RUN-A\\" in ~/space." >&2; exit 1', "missing"),
                 ('echo "shepherdr-task broke" >&2; exit 1', "unknown"),
                 ('echo "not json"', "unknown"),

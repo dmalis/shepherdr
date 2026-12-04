@@ -493,6 +493,19 @@ It builds on phase 1's one root and changes none of it. Two parts:
   sends it round, once. Started again after the yes (its worktree kept), the run begins again rather than replaying
   the held line it ended with; `--from finish` still gives that line. Turned down: leaving preflight's pending out for a run's own fresh lease (a takeover needs it,
   test_merged's), and a finish that skips its own title (the same title can be another run's merge).
+- **A run that found the lease another run's says so, and starts again** (feedback 469506a1a0). Its preflight ends
+  `nothing` naming the run that holds the install's lease and why (still open, or its state can't be read); the walk
+  keeps that (`waited`) and its done line's `why` says it, with how to go on. A call without `--from` after it
+  begins the run again, as after a held end, so its preflight asks once more; `--from finish` still gives the saved
+  line, and a `nothing` end with the lease its own (nothing to install) is replayed as before. A record the old code
+  saved is read from its done line's `[preflight, False, nothing]` step. Turned down: a run that waits for the lease
+  itself (a call must fit a shell call; the agent or the schedule calls again).
+- **A stopped or archived run gives the lease up** (feedback 0a215ad457). The lease's owner is GONE
+  (`state.GONE`, the one rule take_lease, the schedule's check and the 24-hour question read) when it is done,
+  missing, stopped by the person (`stopped_by: you`) or archived, unless its agent is at work again. A takeover
+  resumes its unfinished phase as it always has; the stopped run's own steps then refuse (`owns_lease`, stop). An
+  agent that crashed or hit a limit keeps the lease: the person's next message carries it on. Nothing else in how
+  the lease guards two installs changed.
 - The schedule's `may_update` stays: Stable's installed code (its updater) still asks for it. The yes is the
   install step's gate in front of it, given per run.
 

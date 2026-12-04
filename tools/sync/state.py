@@ -4,7 +4,8 @@
   renamed over it. A run that dies mid-write leaves the last whole state, never half of one.
 - One `flock` on the `lock` file beside it around every read and write (`locked()`), so two runs never interleave.
 - The lease: which run owns the pipeline. Another run's lease holds while `shepherdr-task show <its key> --json` says
-  that task isn't done; a done or missing owner is taken over.
+  that task is open; a done or missing owner is taken over, and so is one the person stopped or archived whose agent
+  isn't at work (GONE, #848 phase 2: feedback 0a215ad457).
 - The phase, written before each step acts, so a run that dies is resumed there, never repeated blindly.
 - The held records, one per blocker, and the quarantine.
 
@@ -295,8 +296,25 @@ def resume_point(st):
 
 # --- the lease ---
 
+# An owner in one of these states holds no lease: it is taken over (take_lease), the schedule's check starts a run
+# for it (precheck) and its 24-hour question is asked again (question_due). One rule, here.
+GONE = ("done", "missing", "stopped", "archived")
+
+
+def given_up(t):
+    """'stopped' (the person's Stop) or 'archived' for an open task that gave its run up, or None. A task whose agent
+    is at work again holds on: a message after a Stop, or an archived task still running. Its agent crashing or
+    hitting a limit isn't giving up: the person's next message carries it on."""
+    if t.get("status") == "working":
+        return None
+    if t.get("stopped_by") == "you":
+        return "stopped"
+    return "archived" if t.get("archived") else None
+
+
 def task_state(run, folder):
-    """'open', 'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
+    """'open', 'done', 'missing', 'stopped', 'archived' or 'unknown', from `shepherdr-task show <run> --folder
+    <folder> --json` (GONE: the states that hold no lease)."""
     try:
         r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"],
                            capture_output=True, text=True, timeout=60)
@@ -310,7 +328,7 @@ def task_state(run, folder):
         return "unknown"
     if not isinstance(t, dict) or not t.get("state"):
         return "unknown"
-    return "done" if t["state"] == "done" else "open"
+    return "done" if t["state"] == "done" else given_up(t) or "open"
 
 
 def stable_list(folder, home=None, env=None):
@@ -334,7 +352,7 @@ def task_state_read_only(run, folder, home=None):
     t = next((x for x in data.get("tasks") or [] if isinstance(x, dict) and x.get("id") == n), None)
     if t is None:
         return "missing"
-    return "done" if t.get("state") == "done" else "open"
+    return "done" if t.get("state") == "done" else given_up(t) or "open"
 
 
 def owner_for(p):
@@ -347,8 +365,8 @@ def owner_for(p):
 
 def take_lease(st, run, folder, owner=task_state, now=None):
     """The run takes the lease. Another run's holds while that task is open (or can't be read: never a guess);
-    a done or missing owner is taken over, and the caller resumes its unfinished phase. Returns who was taken over
-    from, or None."""
+    an owner that is GONE (done, missing, or stopped or archived by the person) is taken over, and the caller resumes
+    its unfinished phase. Returns who was taken over from, or None. A refusal names the owner (`holder`)."""
     if not run or not folder:
         raise Refused("a run is named by its task key and space folder", outcome="stop")
     cur = st.get("lease")
@@ -356,9 +374,11 @@ def take_lease(st, run, folder, owner=task_state, now=None):
     if cur and (cur.get("run"), cur.get("folder")) != (run, folder):
         seen = owner(cur.get("run"), cur.get("folder"))
         if seen == "open":
-            raise Refused(f"run {cur.get('run')} owns the lease and is still open", outcome="nothing")
-        if seen not in ("done", "missing"):
-            raise Refused(f"run {cur.get('run')} owns the lease and whether it is done can't be read", outcome="nothing")
+            raise Refused(f"run {cur.get('run')} owns the lease and is still open", outcome="nothing",
+                          holder=cur.get("run"))
+        if seen not in GONE:
+            raise Refused(f"run {cur.get('run')} owns the lease and whether it is done can't be read", outcome="nothing",
+                          holder=cur.get("run"))
         took = {"run": cur.get("run"), "was": seen}
     if not cur or took:
         st["lease"] = {"run": run, "folder": folder, "at": stamp(now)}
@@ -525,7 +545,7 @@ def question_due(rec, now=None, owner=task_state):
         return (time.time() if now is None else now) - parse_stamp(rec["first_seen"]) > QUESTION_AFTER_S
     if int(q.get("asks") or 0) >= QUESTION_ASKS:
         return False
-    return owner(q.get("run"), q.get("folder")) in ("done", "missing")
+    return owner(q.get("run"), q.get("folder")) in GONE
 
 
 # --- the broken phase ---
