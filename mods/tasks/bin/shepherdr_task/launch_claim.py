@@ -28,8 +28,10 @@ from .base import Fail, hc_json, now
 from .queue_stall import START_FIELDS
 
 LABEL = "shepherdr.launch"
-# what a start recorded beyond START_FIELDS that a launch that started nothing keeps: the worktree it made
-WORKTREE = ("worktree", "branch", "base", "start", "worktree_made", "worktree_own")
+# what a start recorded beyond START_FIELDS that a launch that started nothing keeps: the worktree it made, confirmed
+# or moved to (#1061)
+WORKTREE = ("worktree", "branch", "base", "start", "worktree_made", "worktree_own", "worktree_confirmed",
+            "worktree_moved")
 
 
 def _put(t, fields):

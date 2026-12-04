@@ -719,6 +719,135 @@ class Bounded(unittest.TestCase):
             self.assertEqual(f.read(), "done\n")   # it ran, and could write its own folder
 
 
+class OwnWorktreeAtStart(unittest.TestCase):
+    """#1061: a worker's start (launch.launch) on a machine that requires the boundary, with no card and no question.
+    A worktree Shepherdr made for the task before the ownership check is confirmed as its own, and the record says so;
+    any other (taken over with --branch, outside Shepherdr's folders, nested in a worktree) is never trusted, and the
+    task moves to a fresh worktree of its branch, the old one keeping its files."""
+
+    G = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+
+    def setUp(self):
+        from shepherdr_task import launch, settings
+        self.launch = launch
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.repo = os.path.join(self.t, "repo")
+        self.root = os.path.join(self.t, "worktrees")   # Shepherdr's task worktree folder
+        os.makedirs(self.repo)
+        for c in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(self.G + c, cwd=self.repo, check=True)
+        self.opts = {"boundary": "required"}
+        for p in (mock.patch.object(boundary, "POLICY", os.path.join(self.t, "no-policy.json")),
+                  mock.patch.object(settings, "machine_option",
+                                    lambda name, default=None, machine=None: self.opts.get(name, default)),
+                  mock.patch.dict(os.environ),
+                  mock.patch.object(launch, "WORKTREES", self.root),
+                  mock.patch.object(launch, "task_worktree_roots", return_value=[self.root]),
+                  # the runner and its canary proof stand in: this test is about which checkout it may write
+                  mock.patch.object(launch, "boundary_runner", return_value=["/r"]),
+                  mock.patch.object(launch, "proof_verdict", return_value={"ok": True})):
+            p.start()
+            self.addCleanup(p.stop)
+        os.environ.pop(boundary.INSIDE, None)
+        os.environ.pop(boundary.AGAIN, None)
+
+    def checkout(self, path, branch="task/a", made=True, dirty=False):
+        """A worktree as a Shepherdr from before the check left it: its record names it, with no worktree_own."""
+        subprocess.run(self.G + ["worktree", "add", "-q", "-b", branch, path], cwd=self.repo, check=True)
+        if dirty:
+            with open(os.path.join(path, "notes.txt"), "w") as f:
+                f.write("not committed\n")
+        return {"id": 7, "title": "x", "mode": "worktree", "agents": [], "state": "todo", "worktree": path,
+                "branch": branch, "base": "main", **({"worktree_made": path} if made else {})}
+
+    def start(self, task):
+        """The worker's real start: (the folder hc run starts it in, the checkout its boundary may write)."""
+        seen = []
+
+        def run(cmd, *a, **kw):
+            seen.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"address": "t1"}), "")
+
+        class S:
+            loc = {"folder": self.repo, "kind": "repo"}
+            data = {"tasks": [task]}
+            dirty = False
+            key = ref = name = lambda self, t: "X-7"
+        with mock.patch.object(self.launch, "run", run), mock.patch.object(self.launch, "track", lambda *a: None), \
+                mock.patch.object(self.launch, "agent_name", lambda *a: "x-7"), \
+                mock.patch.object(self.launch.task_tmp, "ensure", lambda *a: None), \
+                mock.patch.dict(os.environ, {"SHEPHERDR_MCP": os.path.join(self.t, "no-mcp")}):
+            self.launch.launch(S(), task, ["claude"], "sp1")
+        argv = seen[-1]
+        cwd = argv[argv.index("--cwd") + 1]
+        own = argv[argv.index("--own") + 1] if "--own" in argv else None
+        return cwd, own
+
+    def branch_at(self, path):
+        return subprocess.run(["git", "-C", path, "branch", "--show-current"], stdout=subprocess.PIPE,
+                              text=True).stdout.strip()
+
+    def test_a_worktree_shepherdr_made_before_the_check_is_confirmed_at_its_start(self):
+        wt = os.path.join(self.root, "repo", "task-a")
+        task = self.checkout(wt)
+        cwd, own = self.start(task)
+        self.assertEqual(cwd, wt)
+        self.assertEqual(own, f"{wt}={task['worktree_own']['token']}")
+        self.assertEqual(task["worktree_confirmed"]["path"], wt)
+        self.assertNotIn("worktree_moved", task)
+        self.assertEqual(self.start(task), (cwd, own))   # once: the next start finds it its own already
+
+    def moved(self, task, old, why):
+        cwd, own = self.start(task)
+        self.assertNotEqual(os.path.realpath(cwd), os.path.realpath(old))
+        self.assertTrue(cwd.startswith(os.path.join(self.root, "repo") + os.sep), cwd)
+        self.assertEqual(self.branch_at(cwd), task["branch"])
+        self.assertEqual(own, f"{cwd}={task['worktree_own']['token']}")
+        m = task["worktree_moved"]
+        self.assertEqual((m["from"], m["to"]), (old, cwd))
+        self.assertIn(why, m["why"])
+        self.assertEqual(self.branch_at(old), "")   # let go of the branch, its files kept
+        return m
+
+    def test_one_taken_over_with_branch_moves_to_a_fresh_worktree(self):
+        wt = os.path.join(self.root, "repo", "task-a")
+        task = self.checkout(wt, made=False, dirty=True)
+        m = self.moved(task, wt, "Shepherdr didn't make it")
+        self.assertTrue(m["left"])
+        self.assertTrue(os.path.isfile(os.path.join(wt, "notes.txt")))
+
+    def test_one_outside_shepherdrs_folders_moves(self):
+        wt = os.path.join(self.t, "mine", "task-a")
+        self.moved(self.checkout(wt), wt, "isn't one of Shepherdr's task worktrees")
+
+    def test_one_an_agent_made_inside_its_own_worktree_moves(self):
+        """the wall lets an agent write its own worktree, so a checkout nested in it is never where Shepherdr makes one"""
+        outer = os.path.join(self.root, "repo", "task-b")
+        self.checkout(outer, branch="task/b")
+        wt = os.path.join(outer, "inner")
+        self.moved(self.checkout(wt), wt, "isn't where Shepherdr makes")
+
+    def test_one_with_another_branch_checked_out_moves(self):
+        wt = os.path.join(self.root, "repo", "task-a")
+        task = self.checkout(wt, branch="other")
+        task["branch"] = "task/a"
+        subprocess.run(self.G + ["branch", "task/a"], cwd=self.repo, check=True)
+        cwd, _ = self.start(task)
+        self.assertEqual(self.branch_at(cwd), "task/a")
+        self.assertEqual(self.branch_at(wt), "other")   # not the task's branch: left as it was
+        self.assertIn("checked out", task["worktree_moved"]["why"])
+
+    def test_with_the_boundary_off_nothing_moves(self):
+        self.opts["boundary"] = "off"
+        wt = os.path.join(self.root, "repo", "task-a")
+        task = self.checkout(wt, made=False)
+        cwd, own = self.start(task)
+        self.assertEqual((cwd, own), (wt, None))
+        self.assertNotIn("worktree_moved", task)
+        self.assertNotIn("worktree_own", task)
+
+
 class InstallRun(unittest.TestCase):
     """#1042: only a run of the schedule the person let install a channel (`shepherdr insiders allow`) writes what the
     install step owns: each channel's root and Stable's pipeline state. A task agent and another schedule's run don't."""

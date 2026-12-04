@@ -915,13 +915,11 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
             raise Fail(f"This worker starts nothing more: {why} (docs/boundary.md).")
         return [again, *argv]
     # the task's own: the worktree Shepherdr made for it (worktree_own: written only at its `git worktree add`, or
-    # by the owner's confirm; never by a reuse, an adopt or an older Shepherdr), and a linked worktree in Shepherdr's
-    # own folders
+    # by own_worktree's confirm of one its record says Shepherdr made; never by a reuse or an adopt), and a linked
+    # worktree in Shepherdr's own folders
     own = own_checkout(made, folder)
     why = "" if checkout else (workspace_problem(folder) or ("" if own else "it isn't the worktree Shepherdr made for "
-                                                                           "this task (one taken over with --branch, or "
-                                                                           "made before this check and not yet confirmed "
-                                                                           "as its own by the owner)"))
+                                                                           "this task (one taken over with --branch, say)"))
     if why:
         raise Fail(f"Shepherdr won't start an agent in {folder} here: {why}, and this machine requires the execution "
                    "boundary, so the agent could change all of it. Start the task in a worktree (docs/boundary.md).")
@@ -1452,7 +1450,9 @@ def branch_for(s, task):
     return name
 
 
-def folder_for(s, task):
+def folder_for(s, task, away=None):
+    """The folder the task's agent works in, its worktree made when it has none. away: a worktree it must not take
+    again (own_worktree's move): a new one beside it instead."""
     if task.get("mode") != "worktree":
         return s.loc["folder"]
     if task.get("worktree") and os.path.isdir(task["worktree"]):
@@ -1473,6 +1473,11 @@ def folder_for(s, task):
     if any(o is not task and o.get("worktree") and os.path.realpath(o["worktree"]) == os.path.realpath(path)
            for o in s.data.get("tasks") or []):
         path = f"{path}-{task['id']}"
+    if away:   # #1061: a fresh one, never the refused checkout nor any folder already there
+        first, n = path, 1
+        while os.path.lexists(path) or os.path.realpath(path) == os.path.realpath(away):
+            path = f"{first}-{task['id']}" + (f"-{n}" if n > 1 else "")
+            n += 1
     fence_node(root)
     # Its own base (--base) branches from that branch; else from what the folder has checked out.
     own = task.get("base") if task.get("base_set") else None
@@ -1524,8 +1529,73 @@ def folder_for(s, task):
         start = git(main, "merge-base", fresh_start(main, base), start)[1] or start
     task.update(worktree=path, branch=branch, base=task.get("base") or base, start=start,
                 worktree_made=path,   # dmalis/shepherdr#784: made here, not adopted (codex_trust.py)
-                worktree_own=own_mark(path))   # #1029: only here, at its `git worktree add`, or the owner's confirm
+                worktree_own=own_mark(path))   # #1029: only here, at its `git worktree add`, or own_worktree's confirm
     return path
+
+
+def made_here_problem(s, task, path):
+    """Why path can't be confirmed as the worktree Shepherdr made for this task, or "": a linked worktree of the task's
+    repo in one of Shepherdr's task worktree folders (which no agent inside the wall can write), with the task's
+    branch checked out, that the task's record names as the one Shepherdr made for it (worktree_made, which Shepherdr
+    alone writes: never on --branch's take-over, nor for a checkout it merely found where its worktree would go)."""
+    why = workspace_problem(path)
+    if why:
+        return why
+    # where folder_for puts one, <root>/<repo>/<name>: an agent may write inside its own worktree, never beside it
+    where = os.path.dirname(os.path.realpath(path))
+    if not any(where == os.path.realpath(os.path.join(r, os.path.basename(s.loc["folder"])))
+               for r in task_worktree_roots()):
+        return "it isn't where Shepherdr makes a task's worktree"
+    if os.path.realpath(task.get("worktree_made") or "") != os.path.realpath(path):
+        return "Shepherdr didn't make it for this task (one taken over with --branch, or a checkout found where its " \
+               "worktree would go)"
+    have = registered_worktree(s.loc["folder"], path)
+    if not have:
+        return "it isn't a worktree of this task's repository"
+    if not task.get("branch") or have.get("branch") != task["branch"]:
+        return f"it has {have.get('branch') or 'no branch'} checked out, not the task's {task.get('branch')}"
+    return ""
+
+
+def own_worktree(s, task):
+    """#1061: before a worker starts, its worktree is its own for the execution boundary (worktree_own), with no card
+    and no question. One Shepherdr made for this task before that check existed (made_here_problem) is confirmed at
+    once, and the record says so (worktree_confirmed). Any other is never trusted: where this machine requires the
+    boundary, the task moves to a fresh worktree of its branch (worktree_moved: from, to, why, and whether changes
+    nobody committed stay behind); elsewhere nothing refuses it, and it stays. Returns the folder to start in."""
+    path = folder_for(s, task)
+    if task.get("mode") != "worktree" or s.loc["kind"] != "repo" or own_checkout(task.get("worktree_own"), path):
+        return path
+    why = made_here_problem(s, task, path)
+    if not why:
+        own = own_mark(path)
+        if own:
+            task.update(worktree_own=own, worktree_confirmed={"path": path, "at": now()})
+            s.dirty = True
+            return path
+        why = "its git admin folder can't be written"
+    from . import boundary
+    from .settings import machine_option
+    if boundary.policy(machine_option)["boundary"] != "required":
+        return path
+    main = s.loc["folder"]
+    branch = task.get("branch")
+    there = checked_out(main, branch) if branch else None
+    left = bool(git(path, "status", "--porcelain")[1]) if os.path.isdir(path) else False
+    if there and os.path.realpath(there["path"]) != os.path.realpath(path):
+        raise Fail(f"Shepherdr won't start an agent in {path} here: {why}, and its branch {branch} is checked out in "
+                   f"{there['path']}, so it can't have a fresh worktree. Switch that folder to another branch.")
+    if there:
+        # git checks a branch out in one worktree only: the old one lets go of it, keeping its files as they are
+        ok, _, err = git(there["path"], "checkout", "--quiet", "--detach")
+        if not ok:
+            raise Fail(f"Couldn't move the task off {there['path']} ({why}): {err}")
+    for k in ("worktree", "worktree_made", "worktree_own", "worktree_confirmed"):
+        task.pop(k, None)
+    new = folder_for(s, task, away=path)
+    task["worktree_moved"] = {"from": path, "to": new, "why": why, "at": now(), **({"left": True} if left else {})}
+    s.dirty = True
+    return new
 
 
 NODE_FENCE = b'{"private": true, "description": "Shepherdr: keeps task worktrees off the package.json of a folder above"}\n'
@@ -1709,7 +1779,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # shell after it run (task_tmp.py, dmalis/shepherdr#216); a worker reads and writes it without asking (#528).
     tmp = task_tmp.ensure(s, task)
     if not role:
-        cmd = own_argv(cmd, folder_for(s, task), tmp)
+        cmd = own_argv(cmd, own_worktree(s, task), tmp)   # #1061: its own, confirmed or moved, before it starts
     from . import codex_trust  # dmalis/shepherdr#784: Trust task folders, the task's own worktree only
     cmd = codex_trust.trusted(s, task, cmd, folder_for(s, task), space)
     cmd = mcp_wrap(cmd, folder_for(s, task))

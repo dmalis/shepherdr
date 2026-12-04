@@ -156,6 +156,12 @@ def cmd_show(args):
     text = [line(v), f"folder: {v['folder']}"] + (["Urgent: yes"] if v.get("urgent") else [])  # dmalis/shepherdr#119
     if v.get("worktree"):
         text.append(f"worktree: {v['worktree']} (branch {v['branch']}, base {v.get('base')})")
+        if v.get("worktree_moved"):   # #1061: what its start did with a worktree that wasn't its own
+            m = v["worktree_moved"]
+            text.append(f"worktree moved: from {m['from']} ({m['why']}) at {m['at']}" +
+                        ("; changes nobody committed stay there" if m.get("left") else ""))
+        elif v.get("worktree_confirmed"):
+            text.append(f"worktree confirmed as its own: at {v['worktree_confirmed']['at']}, Shepherdr made it")
     elif v.get("branch") and v.get("mode") == "worktree":
         text.append(f"branch: {v['branch']} (set for this task)")
     if v.get("base_set"):
