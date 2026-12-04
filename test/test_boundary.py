@@ -1,0 +1,695 @@
+"""The execution boundary and the test gate (incident 2026-12-04, docs/boundary.md, shepherdr_task/boundary.py).
+
+Everywhere: no sandbox means refusal (exit 70, nothing runs), the sandbox's argv and profile, trust in a runner
+and the machine's policy, and the canary proof on this machine's real sandbox when there is one.
+Inside the gate only (`python3 test/gate.py test_boundary`): a check with the sandbox taken away must fail (negative
+control). Task 868's regression is test_boundary_868, in a sandbox of its own (it wipes the copy it runs in)."""
+import home_guard  # noqa: F401  (first: a throwaway HOME)
+
+import io
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+
+import gate  # noqa: E402
+from shepherdr_task import boundary  # noqa: E402
+
+REAL = boundary.kind()
+
+
+class NoSandbox(unittest.TestCase):
+    """Fail closed: with no sandbox nothing runs, from the module, its program or the gate."""
+
+    def setUp(self):
+        p = mock.patch.object(boundary, "kind", return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_wrap_refuses(self):
+        with self.assertRaises(boundary.NoBoundary):
+            boundary.wrap(["true"], rw=[tempfile.gettempdir()])
+
+    def test_the_program_refuses_with_70_and_runs_nothing(self):
+        with mock.patch.object(os, "execve", side_effect=AssertionError("ran")), mock.patch("sys.stderr"):
+            self.assertEqual(boundary.main(["run", "--rw", tempfile.gettempdir(), "--", "true"]), boundary.REFUSED)
+        with mock.patch("sys.stdout"):
+            self.assertEqual(boundary.main(["check"]), boundary.REFUSED)
+
+    def test_check_says_refused(self):
+        r = boundary.check()
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["refused"])
+        self.assertIn("Refused", boundary.words(r))
+
+    def test_the_gate_refuses_and_runs_nothing(self):
+        with mock.patch.object(subprocess, "call", side_effect=AssertionError("ran")), mock.patch("sys.stderr"):
+            self.assertEqual(gate.main(["test_guard"]), boundary.REFUSED)
+
+
+class Argv(unittest.TestCase):
+    def test_bwrap(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "kind", return_value="bwrap"), \
+                mock.patch.object(boundary, "_bwrap", return_value="/usr/bin/bwrap"):
+            a = boundary.wrap(["sh", "-c", "x"], rw=[t], ro=[ROOT], home=t, cwd=t)
+        rt = os.path.realpath(t)
+        self.assertEqual(a[0], "/usr/bin/bwrap")
+        for words in (["--ro-bind", "/", "/"], ["--tmpfs", "/home"], ["--tmpfs", "/tmp"], ["--tmpfs", "/run"],
+                      ["--cap-drop", "ALL"], ["--bind", rt, rt], ["--setenv", "HOME", t], ["--chdir", rt]):
+            self.assertIn(words, [a[i:i + len(words)] for i in range(len(a))], words)
+        self.assertIn("--unshare-all", a)
+        self.assertEqual(a[-4:], ["--", "sh", "-c", "x"])
+        binds = [a[i + 1] for i, w in enumerate(a) if w in ("--bind", "--dev-bind")]
+        self.assertEqual(binds, [rt])   # the only writable host path
+        self.assertLess(a.index("--tmpfs"), a.index("--bind"))   # the binds come after what they sit in
+
+    def test_sandbox_exec(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "kind", return_value="sandbox-exec"):
+            a = boundary.wrap(["true"], rw=[t], hide=[ROOT])
+        self.assertEqual(a[:2], [boundary.SANDBOX_EXEC, "-p"])
+        prof = a[2]
+        self.assertIn('(deny file-write* (subpath "/"))', prof)
+        self.assertIn(f'(allow file-write* (subpath "{os.path.realpath(t)}")', prof)
+        self.assertIn('(literal "/usr/bin/sudo")', prof)
+        self.assertIn(f'(deny file-read* (subpath "{os.path.realpath(ROOT)}"))', prof)
+        self.assertLess(prof.index("deny file-write*"), prof.index("allow file-write*"))   # the later rule wins
+        self.assertEqual(a[-1], "true")
+
+    def test_profile_quotes_paths(self):
+        self.assertIn('(subpath "/a\\"b")', boundary.mac_profile(['/a"b']))
+
+
+class Trust(unittest.TestCase):
+    def test_a_runner_only_root_can_change(self):
+        if not os.environ.get(gate.CANARY_ENV):   # in bwrap's user namespace root's files show as nobody's
+            self.assertEqual(boundary.trusted("/bin/sh"), "")
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        f = os.path.join(t, "runner")
+        open(f, "w").close()
+        if os.getuid() != 0:
+            self.assertIn("not root's", boundary.trusted(f))
+        self.assertIn("not there", boundary.trusted(os.path.join(t, "none")))
+
+    def test_policy(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "POLICY", os.path.join(t, "none.json")):
+            self.assertEqual(boundary.policy()["boundary"], "off")
+            opt = {"boundary": "required", "boundary_runner": "/x"}.get
+            got = boundary.policy(lambda name, default=None: opt(name, default))
+            self.assertEqual((got["boundary"], got["runner"]), ("required", "/x"))
+            # anything but "required" is off
+            self.assertEqual(boundary.policy(lambda name, default=None: "yes" if name == "boundary" else default)["boundary"], "off")
+        # a policy file the confined user could write: required anyway, with why
+        p = os.path.join(t, "policy.json")
+        with open(p, "w") as f:
+            json.dump({"boundary": "off"}, f)
+        if os.getuid() != 0:
+            with mock.patch.object(boundary, "POLICY", p):
+                got = boundary.policy()
+            self.assertEqual(got["boundary"], "required")
+            self.assertIn("not root's", got["error"])
+
+    def test_the_root_policy_wins_whole(self):
+        """Codex 1, Spec 2: settings the confined user can write never widen a root policy's writable paths."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        p = os.path.join(t, "policy.json")
+        with open(p, "w") as f:
+            json.dump({"boundary": "required", "rw": ["/srv/cache"]}, f)
+        opt = {"boundary": "off", "boundary_rw": ["~"], "boundary_user": "someone"}.get
+        with mock.patch.object(boundary, "POLICY", p), mock.patch.object(boundary, "trusted", return_value=""):
+            got = boundary.policy(lambda name, default=None: opt(name, default))
+        self.assertEqual((got["boundary"], got["rw"], got["user"]), ("required", ["/srv/cache"], ""))
+        with mock.patch.object(boundary, "POLICY", os.path.join(t, "none.json")):
+            got = boundary.policy(lambda name, default=None: opt(name, default))
+        self.assertEqual(got["rw"], [os.path.expanduser("~")])   # no root file: the settings' own
+
+    def test_the_runner_holds_the_root_policy_at_every_run(self):
+        """Codex 4: whatever argv a start saved (a moved terminal, a re-entry), `run` reads the root policy file as it
+        is now: its user, its runner and that runner's trust."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        p = os.path.join(t, "policy.json")
+        me = pwd.getpwuid(os.geteuid()).pw_name
+
+        script = os.path.join(t, "x.again")
+
+        def runs(pol, trust="", written_for=None):
+            """The runner started with a saved again script written for written_for (default: pol itself)."""
+            with open(p, "w") as f:
+                json.dump(pol, f)
+            err = io.StringIO()
+            with mock.patch.object(boundary, "POLICY", p), \
+                    mock.patch.object(boundary, "trusted", side_effect=lambda path: trust if path != p else ""), \
+                    mock.patch.object(os, "execve", side_effect=SystemExit("ran")), mock.patch.object(sys, "stderr", err):
+                with open(script, "w") as f:
+                    f.write(f"#!/bin/sh\n# policy {boundary.mark(boundary.policy(), boundary.__file__)}\n")
+                if written_for is not None:
+                    json.dump(written_for, open(p, "w"))
+                    with open(script, "w") as f:
+                        f.write(f"#!/bin/sh\n# policy {boundary.mark(boundary.policy(), boundary.__file__)}\n")
+                    json.dump(pol, open(p, "w"))
+                try:
+                    return boundary.main(["run", "--again", script, "--", "true"]), err.getvalue()
+                except SystemExit:
+                    return "ran", ""
+
+        here = os.path.realpath(boundary.__file__)
+        if boundary.kind():
+            self.assertEqual(runs({"boundary": "required", "user": me, "runner": here})[0], "ran")
+            self.assertEqual(runs({"boundary": "off", "user": "someone-else"})[0], "ran")
+        rc, err = runs({"boundary": "required", "user": "someone-else"})
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("only as someone-else", err)
+        rc, err = runs({"boundary": "required", "runner": "/usr/local/lib/x/agent-sandbox"})
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("runs only through /usr/local/lib/x/agent-sandbox", err)
+        rc, err = runs({"boundary": "required", "runner": here}, trust="group-writable")
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("can't be trusted (group-writable)", err)
+        # Codex 5: a start saved under a wider policy (an extra writable path root has since taken away) keeps none
+        # of it: its saved --rw flags hold only while the policy it was written for does
+        rc, err = runs({"boundary": "required", "runner": here}, written_for={"boundary": "required", "runner": here,
+                                                                               "rw": ["/srv/shared"]})
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("saved grants no longer hold", err)
+
+    def test_run_as_another_user_refuses(self):
+        """Codex 1, Spec 2: `run --user` holds even for a start that skipped the check (a worker's reviewer)."""
+        err = io.StringIO()
+        with mock.patch.object(os, "execve", side_effect=AssertionError("ran")), mock.patch.object(sys, "stderr", err):
+            rc = boundary.main(["run", "--user", "no-such-user-here", "--", "true"])
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("runs only as no-such-user-here", err.getvalue())
+
+
+class Inside(unittest.TestCase):
+    def test_not_inside_without_the_gate(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(gate.CANARY_ENV, None)
+            self.assertIn("not inside", gate.inside())
+
+    def test_a_canary_without_the_gates_mark_is_no_gate(self):
+        """Codex 2, Spec 6: a read-only folder alone proves nothing; the gate's own mark must be there too."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.dict(os.environ, {gate.CANARY_ENV: t}):
+            os.environ.pop(boundary.INSIDE, None)
+            self.assertIn("not inside the test gate", gate.inside())
+
+    def test_a_writable_canary_is_no_gate(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.dict(os.environ, {gate.CANARY_ENV: t, boundary.INSIDE: "bwrap"}):   # the mark alone is no gate
+            self.assertIn("writable", gate.inside())
+        self.assertEqual(os.listdir(t), [])   # its probe is gone
+
+    def test_regress_868_refuses_to_import_outside(self):
+        env = {k: v for k, v in os.environ.items() if k != gate.CANARY_ENV}
+        r = subprocess.run([sys.executable, "-c", "import regress_868"], cwd=HERE, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refused", r.stderr)
+
+    def test_never_discovered(self):
+        self.assertFalse(os.path.exists(os.path.join(HERE, "test_regress_868.py")))
+
+
+@unittest.skipUnless(REAL, "no sandbox on this machine")
+@unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: a Mac can't nest sandbox-exec")
+class Proof(unittest.TestCase):
+    """The canary proof on this machine's real sandbox: direct and sh -c rm -rf leave the canaries outside whole."""
+
+    def test_the_boundary_holds_here(self):
+        r = boundary.check()
+        self.assertTrue(r["ok"], boundary.words(r))
+        names = [c["name"] for c in r["checks"]]
+        for n in ("outside canaries whole (direct and sh -c rm -rf)", "inside, the same deletes worked", "no sudo"):
+            self.assertIn(n, names)
+
+
+class Bounded(unittest.TestCase):
+    """5.2 on the launch path: every task agent, reviewer and after-accept command goes through launch.bounded."""
+
+    def setUp(self):
+        from shepherdr_task import launch, settings
+        self.launch = launch
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        p = mock.patch.object(boundary, "POLICY", os.path.join(self.t, "no-policy.json"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.opts = {}
+        p = mock.patch.object(settings, "machine_option", lambda name, default=None, machine=None: self.opts.get(name, default))
+        p.start()
+        self.addCleanup(p.stop)
+        # a start from outside (inside the gate its mark is set: not this process's own boundary)
+        p = mock.patch.dict(os.environ)
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ.pop(boundary.INSIDE, None)
+        os.environ.pop(boundary.AGAIN, None)
+        # a plain temp folder stands in for a task's worktree, except where a test checks that rule itself
+        self.workspace_problem = launch.workspace_problem
+        p = mock.patch.object(launch, "workspace_problem", return_value="")
+        p.start()
+        self.addCleanup(p.stop)
+        # a test's own path stands in for the checkout Shepherdr made for its task (own_checkout's own test below)
+        self.own_checkout = launch.own_checkout
+        p = mock.patch.object(launch, "own_checkout", side_effect=lambda own, folder: bool(own) and own == folder)
+        p.start()
+        self.addCleanup(p.stop)
+        # this test's folder stands in for Shepherdr's task worktree folder
+        p = mock.patch.object(launch, "task_worktree_roots", return_value=[self.t])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def worktree(self):
+        """A real linked worktree of a scratch repo."""
+        repo, wt = os.path.join(self.t, "repo"), os.path.join(self.t, "wt")
+        os.makedirs(repo)
+        g = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        subprocess.run([*g, "init", "-q", repo], check=True)
+        subprocess.run([*g, "-C", repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run([*g, "-C", repo, "worktree", "add", "-q", wt], check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        return repo, os.path.realpath(wt)
+
+    def test_off_starts_as_before(self):
+        self.assertEqual(self.launch.bounded(["claude"], self.t, made=self.t), ["claude"])
+
+    def test_required_without_a_sandbox_starts_nothing(self):
+        self.opts["boundary"] = "required"
+        fake = os.path.join(self.t, "runner.py")
+        with open(fake, "w") as f:
+            f.write('import json, sys\nprint(json.dumps({"ok": False, "refused": True, "checks": [], "kind": None, "user": "x"}))\n'
+                    'sys.exit(70)\n')
+        with mock.patch.object(self.launch, "boundary_runner", return_value=[sys.executable, fake]):
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["claude"], self.t, made=self.t)
+        self.assertIn("won't start agents here", str(e.exception))
+        self.assertIn("Refused", str(e.exception))
+
+    def test_an_untrusted_runner_starts_nothing(self):
+        self.opts.update(boundary="required", boundary_runner=os.path.join(self.t, "runner.py"))
+        open(self.opts["boundary_runner"], "w").close()
+        if os.getuid() != 0:
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["claude"], self.t, made=self.t)
+            self.assertIn("can't be trusted", str(e.exception))
+
+    def test_the_grant_is_the_checkout_itself(self):
+        """Codex 7: the grant is bound to the checkout Shepherdr made, by a token in its own git admin folder: removed
+        with it, so a checkout that later sits at the same path (a person's own) is never the task's."""
+        repo = os.path.join(self.t, "repo")
+        os.makedirs(repo)
+        g = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        for c in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(g + c, cwd=repo, check=True)
+        wt = os.path.join(self.t, "wt")
+        subprocess.run(g + ["worktree", "add", "-q", "-b", "task/a", wt], cwd=repo, check=True)
+        own = self.launch.own_mark(wt)
+        self.assertTrue(self.own_checkout(own, wt))
+        self.assertFalse(self.own_checkout(wt, wt))   # an older plain-path record
+        self.assertFalse(self.own_checkout({**own, "token": "0" * 32}, wt))
+        spec = f"{wt}={own['token']}"
+        self.assertEqual(boundary.own_problem(spec), "")
+        subprocess.run(g + ["worktree", "remove", wt], cwd=repo, check=True)
+        subprocess.run(g + ["worktree", "add", "-q", "-b", "mine", wt], cwd=repo, check=True)   # the person's, there now
+        self.assertFalse(self.own_checkout(own, wt))
+        # Codex 9: the runner itself checks it where it applies the grant, so a saved launch replayed after the swap
+        # (carry-over's) starts nothing either
+        self.assertIn("no longer the one Shepherdr made", boundary.own_problem(spec))
+        with open(os.path.join(wt, ".git"), "wb") as f:   # Codex 10: undecodable, refused with its reason too
+            f.write(b"gitdir: \xff\xfe\n")
+        self.assertIn("no longer the one Shepherdr made", boundary.own_problem(spec))
+        err = io.StringIO()
+        with mock.patch.object(os, "execve", side_effect=AssertionError("ran")), mock.patch.object(sys, "stderr", err):
+            self.assertEqual(boundary.main(["run", "--rw", wt, "--own", spec, "--", "true"]), boundary.REFUSED)
+        self.assertIn("no longer the one Shepherdr made", err.getvalue())
+
+    def test_the_runner_is_resolved_once(self):
+        """Codex 6: the file whose trust is checked is the file returned (and so marked and run): a link moved
+        between the two can't hand over another one."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        real = os.path.join(t, "runner-1.py")
+        open(real, "w").close()
+        link = os.path.join(t, "runner.py")
+        os.symlink(real, link)
+        seen = []
+
+        def trusted(path):
+            seen.append(path)
+            os.unlink(link)   # moved right after the check
+            os.symlink(os.path.join(t, "runner-2.py"), link)
+            return ""
+        with mock.patch.object(boundary, "trusted", side_effect=trusted):
+            got = self.launch.boundary_runner({"runner": link, "error": None})
+        self.assertEqual(seen, [os.path.realpath(real)])
+        self.assertEqual(got[-1], os.path.realpath(real))
+
+    def test_a_check_that_exits_badly_is_no_proof(self):
+        """Codex 6: ok only when the runner's check exited 0 and said ok, for launch and `boundary --json` alike."""
+        pol = {"user": ""}
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, '{"ok": true}', "")):
+            self.assertFalse(self.launch.proof_verdict(pol, ["/py", "/r.py"])["ok"])
+            with self.assertRaises(self.launch.Fail):
+                self.launch.boundary_proof(pol, ["/py", "/r.py"])
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")):
+            self.assertTrue(self.launch.proof_verdict(pol, ["/py", "/r.py"])["ok"])
+        # Codex 7: its words come from that verdict: a runner that exited badly, or said nothing, never reads "holds"
+        for out, rc in (('{"ok": true, "checks": [], "kind": "bwrap", "user": "u"}', 1), ("", 1), ("", 0)):
+            with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], rc, out, "")):
+                said = boundary.words(self.launch.proof_verdict(pol, ["/py", "/r.py"]))
+            self.assertNotIn("holds here", said)
+        # Codex 8: no answer of its own: its exit status and what it printed are the reason
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 3, "", "bwrap: no userns\n")):
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.boundary_proof(pol, ["/py", "/r.py"])
+        self.assertIn("exited 3 without an answer: bwrap: no userns", str(e.exception))
+
+    def test_every_start_goes_through_it(self):
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "launch.py")) as f:
+            src = f.read()
+        self.assertIn('inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), '
+                      'folder_for(s, task),', src)
+        # #1029 (Codex 6): the creation-only record, never worktree_made, which older reuses wrote too
+        self.assertIn('rw=[tmp], made=task.get("worktree_own"))', src)
+        self.assertIn("*low_priority(inner, name)]", src)
+        self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
+        here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
+        with open(os.path.join(here, "after_accept.py")) as f:
+            self.assertIn('bounded(["/bin/sh", "-c", cmd], cwd, checkout=True)', f.read())
+        with open(os.path.join(here, "review_records.py")) as f:   # a reviewer its worker starts (reviewed)
+            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"))]', f.read())
+
+    def test_inside_skips_the_check_but_still_wraps(self):   # no again script: the full wrap, no check
+        self.opts["boundary"] = "required"
+        with mock.patch.dict(os.environ, {boundary.INSIDE: "sandbox-exec"}), \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")), \
+                mock.patch.object(self.launch, "git", return_value=(False, "", "")):
+            argv = self.launch.bounded(["codex", "review"], self.t, made=self.t)
+        self.assertEqual(argv[1:3], [argv[1], "run"])
+        self.assertEqual(argv[argv.index("--") + 1:], ["codex", "review"])
+
+    def test_its_paths_are_the_tasks_own(self):
+        """Codex 1, Spec 1: never Shepherdr's whole data or state folder, so never another task's worktree."""
+        from shepherdr_task import base
+        self.opts["boundary"] = "required"
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        sock = os.path.join(self.t, "core.sock")
+        open(sock, "w").close()
+        with mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]), \
+                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")), \
+                mock.patch.object(base, "core_socket", return_value=sock), \
+                mock.patch.object(self.launch, "workspace_problem", return_value=""):
+            argv = self.launch.bounded(["claude"], task, made=task)
+        rw = [argv[i + 1] for i, w in enumerate(argv) if w == "--rw"]
+        self.assertIn(task, rw)
+        self.assertIn(sock, rw)   # stage 1: herdr-core's socket (docs/boundary.md)
+        for root in (base.WHERE.roots["data"], base.WHERE.roots["state"], base.WHERE.path("worktrees")
+                     if hasattr(base.WHERE, "path") and "worktrees" in getattr(base.WHERE, "kinds", {}) else None):
+            self.assertNotIn(root, rw)
+        self.assertFalse([p for p in rw if p.startswith(os.path.join(base.WHERE.roots["data"], "worktrees"))])
+
+    def test_an_agent_starts_only_in_a_worktree_of_its_own(self):
+        """Codex 1 and 2, Spec 1: a repo's own checkout, a plain folder (a home-folder task) and the home are all
+        writable whole, so an agent never starts in one; the person's accept command may run in the checkout."""
+        repo, wt = self.worktree()
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+        self.assertEqual(self.workspace_problem(wt), "")
+        with mock.patch.object(self.launch, "task_worktree_roots", return_value=[os.path.join(self.t, "elsewhere")]):
+            # Codex 3: a linked worktree of the person's own (not one Shepherdr made for a task) is no workspace either
+            self.assertIn("isn't one of Shepherdr's task worktrees", self.workspace_problem(wt))
+        self.assertIn("own checkout", self.workspace_problem(repo))
+        self.assertIn("isn't a git worktree", self.workspace_problem(plain))
+        self.assertIn("home folder", self.workspace_problem(self.launch.HOME))
+        self.assertIn("home folder", self.workspace_problem(os.path.dirname(self.launch.HOME)))
+        self.opts["boundary"] = "required"
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem), \
+                mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]):
+            for folder in (repo, plain):
+                with self.assertRaises(self.launch.Fail) as e:
+                    self.launch.bounded(["claude"], folder, made=folder)
+                self.assertIn("won't start an agent in", str(e.exception))
+            # Codex 4: a worktree in the right place, but not the one Shepherdr made for this task (--branch took over
+            # a checkout that was there), is not its own
+            for made in (None, plain):
+                with self.assertRaises(self.launch.Fail) as e:
+                    self.launch.bounded(["claude"], wt, made=made)
+                self.assertIn("isn't the worktree Shepherdr made for this task", str(e.exception))
+            with mock.patch.object(subprocess, "run", return_value=ok):
+                argv = self.launch.bounded(["/bin/sh", "-c", "make clean"], repo, checkout=True)
+        self.assertEqual(argv[argv.index("--") + 1:], ["/bin/sh", "-c", "make clean"])
+
+    def test_the_again_script_starts_through_the_same_boundary(self):
+        """Stage 1 (option A): what the guard's `hc run` inside starts goes through the runner with the same flags,
+        its cwd hc run's, and names itself for the next hop. It sits where nothing inside can write it. A reviewer
+        started from inside reuses it while the policy holds, and starts nothing once the policy changed."""
+        from shepherdr_task import base
+        self.opts["boundary"] = "required"
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(subprocess, "run", return_value=ok):
+            argv = self.launch.bounded(["claude"], task, made=task)
+        again = argv[argv.index("--again") + 1]
+        with open(again) as f:
+            text = f.read()
+        self.assertTrue(text.startswith("#!/bin/sh\n# policy "), text)
+        self.assertIn("\nexec /py /r.py run --rw ", text)
+        self.assertIn(" --home ", text)
+        self.assertNotIn("--cwd", text)
+        self.assertTrue(text.rstrip().endswith('--again "$0" -- "$@"'), text)   # the next hop is wrapped too
+        self.assertTrue(os.access(again, os.X_OK))
+        self.assertTrue(again.startswith(base.WHERE.roots["state"] + os.sep), again)
+        rw = [os.path.realpath(argv[i + 1]) for i, w in enumerate(argv) if w == "--rw"]
+        self.assertFalse([p for p in rw if os.path.realpath(again).startswith(p + os.sep)], rw)
+        inside = {boundary.INSIDE: "bwrap", boundary.AGAIN: again}
+        with mock.patch.dict(os.environ, inside), \
+                mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
+            self.assertEqual(self.launch.bounded(["codex", "p"], task, made=task), [again, "codex", "p"])
+            self.opts["boundary_user"] = "agent"   # the policy changed since the worker started
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["codex", "p"], task, made=task)
+        self.assertIn("changed since this worker started", str(e.exception))
+
+    @unittest.skipUnless(boundary.kind(), "no sandbox here")
+    @unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: the sandbox can't nest (CI runs it outside)")
+    def test_two_hops_both_go_through_the_runner(self):
+        """Codex 2, Spec 3: the script hands itself to the next hop (run --again), so a helper's own hc run is
+        wrapped as its parent's was. Run for real, through this bundle's own runner (no proof: nothing removed)."""
+        self.opts["boundary"] = "required"
+        g = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        repo, task = self.worktree()
+        own = self.launch.own_mark(task)   # the checkout Shepherdr made for it, for real
+        with mock.patch.object(self.launch, "own_checkout", side_effect=self.own_checkout), \
+                mock.patch.object(self.launch, "boundary_proof", return_value=None):
+            argv = self.launch.bounded(["claude"], task, made=own)
+        again = argv[argv.index("--again") + 1]
+        conf = os.path.join(self.t, "settings.json")
+        env = {**os.environ, "SHEPHERDR_TASK_SETTINGS": conf, "SHEPHERDR_TASK_STORE": os.path.join(self.t, "store")}
+        for k in (boundary.INSIDE, boundary.AGAIN):
+            env.pop(k, None)
+        with open(conf, "w") as f:
+            json.dump({"everywhere": {"machine": {"boundary": "required"}}}, f)
+        got = subprocess.run([again, "sh", "-c", 'echo "$%s|$%s"' % (boundary.AGAIN, boundary.INSIDE)], env=env,
+                             cwd=task, universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(got.stdout.strip(), f"{again}|{boundary.kind()}", got.stderr)   # inside, itself the next hop
+        # Codex 8: its checkout moved away and another (a person's own) put at that path: the next hop starts nothing
+        moved = os.path.join(self.t, "moved")
+        subprocess.run(g + ["worktree", "move", task, moved], cwd=repo, check=True)
+        subprocess.run(g + ["worktree", "add", "-q", "-b", "mine", task], cwd=repo, check=True)
+        r = subprocess.run([again, "echo", "hi"], universal_newlines=True, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+        self.assertEqual((r.returncode, r.stdout), (boundary.REFUSED, ""))
+        subprocess.run(g + ["worktree", "remove", task], cwd=repo, check=True)
+        subprocess.run(g + ["worktree", "move", moved, task], cwd=repo, check=True)   # its own back: it holds again
+        r = subprocess.run([again, "true"], universal_newlines=True, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # Codex 3: the policy changed since (a user added): the script itself starts nothing, whoever calls it
+        with open(conf, "w") as f:
+            json.dump({"everywhere": {"machine": {"boundary": "required", "boundary_user": "agent"}}}, f)
+        r = subprocess.run([again, "echo", "hi"], universal_newlines=True, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+        self.assertEqual((r.returncode, r.stdout), (boundary.REFUSED, ""))
+        self.assertIn("changed since this agent started", r.stderr)
+        # Codex 4/5: the script was written for this bundle's runner file: another one named now (here one root
+        # doesn't own, so untrusted), and nothing starts either
+        with open(conf, "w") as f:
+            json.dump({"everywhere": {"machine": {"boundary": "required", "boundary_runner": __file__}}}, f)
+        r = subprocess.run([again, "echo", "hi"], universal_newlines=True, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+        self.assertEqual((r.returncode, r.stdout), (boundary.REFUSED, ""))
+
+    def test_the_zipapp_writes_its_runner_out(self):
+        """Another machine runs shepherdr-task as one zipapp: its runner is written out of it, byte for byte."""
+        from shepherdr_task import base
+        z = os.path.join(self.t, "shepherdr-task")
+        with open(z, "wb") as f:
+            f.write(base.bundle())
+        home = os.path.join(self.t, "home")
+        os.makedirs(home)
+        r = subprocess.run([sys.executable, z, "boundary", "--json"], env={**os.environ, "HOME": home,
+                           "SHEPHERDR_TASK_STORE": os.path.join(self.t, "store")}, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(json.loads(r.stdout)["policy"]["boundary"], "off")
+        found = [os.path.join(d, n) for d, _, fs in os.walk(home) for n in fs if n == "boundary.py"]
+        self.assertEqual(len(found), 1, found)
+        with open(found[0]) as a, open(boundary.__file__) as b:
+            self.assertEqual(a.read(), b.read())
+
+    @unittest.skipUnless(REAL, "no sandbox on this machine")
+    @unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: a Mac can't nest sandbox-exec")
+    def test_required_runs_inside_and_the_outside_stays(self):
+        self.opts["boundary"] = "required"
+        _, folder = self.worktree()
+        outside = os.path.join(self.t, "outside")
+        want = boundary._canaries(outside)
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem):
+            argv = self.launch.bounded(["sh", "-c", 'rm -rf "$0"; rm -rf "$0/"; echo done > ok', outside], folder, made=folder)
+        self.assertIn("run", argv)
+        self.assertEqual(argv[argv.index("--") + 1:][:2], ["sh", "-c"])
+        r = subprocess.run(argv, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           timeout=60)
+        self.assertEqual(boundary._tree(outside), want, r.stderr)
+        with open(os.path.join(folder, "ok")) as f:
+            self.assertEqual(f.read(), "done\n")   # it ran, and could write its own folder
+
+
+class Cleanup(unittest.TestCase):
+    def test_the_gates_cleanup_never_follows_a_link_out(self):
+        """Codex 1, finding 4: a link in the scratch tree to a private folder leaves that folder's mode as it was."""
+        t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t, True)
+        private, scratch = os.path.join(t, "private"), os.path.join(t, "scratch")
+        os.makedirs(private)
+        os.chmod(private, 0o700)
+        os.makedirs(os.path.join(scratch, "locked"))
+        os.symlink(private, os.path.join(scratch, "link"))
+        os.chmod(os.path.join(scratch, "locked"), 0o000)
+        gate.remove(scratch)
+        self.assertFalse(os.path.lexists(scratch))
+        self.assertEqual(os.stat(private).st_mode & 0o777, 0o700)
+
+
+class CarryOver(unittest.TestCase):
+    def test_an_unbounded_task_terminal_stays_where_it_is(self):
+        """Codex 1, Spec 3: under a required boundary, carry-over never ends a task's terminal it can't start bounded."""
+        from shepherdr_task import carry_over, launch, settings
+        k = {"labels": {"shepherdr.task": "sd-1"}, "address": "t1"}
+        with mock.patch.object(boundary, "policy", return_value={"boundary": "required", "runner": "", "user": "", "rw": [], "from": None}), \
+                mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(launch, "boundary_proof", return_value=None) as proof, \
+                mock.patch.object(settings, "machine_option", lambda *a, **kw: None), \
+                mock.patch.object(carry_over, "machine_of", return_value=""):
+            self.assertIn("requires the execution boundary", carry_over.local_unbounded(k, ["claude", "--resume", "x"]))
+            t = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, t, True)
+            script = os.path.join(t, "x.again")
+            pol = boundary.policy()
+            with open(script, "w") as f:
+                f.write(f"#!/bin/sh\n# policy {boundary.mark(pol, '/r.py')}\n# own -\n")
+            saved = ["sh", "-c", "low", "shepherdr-low", "/py", "/r.py", "run", "--again", script, "--", "claude"]
+            self.assertEqual(carry_over.local_unbounded(k, saved), "")
+            with open(script, "w") as f:
+                f.write("#!/bin/sh\n# policy 0000\n")   # written under another policy
+            self.assertIn("changed since it started", carry_over.local_unbounded(k, saved))
+            with open(script, "w") as f:
+                f.write(f"#!/bin/sh\n# policy {boundary.mark(pol, '/r.py')}\n# own -\n")
+            with mock.patch.object(launch, "boundary_runner", side_effect=launch.Fail("group-writable")):
+                # Codex 4: the same policy, its runner no longer trusted: it stays, nothing raised
+                self.assertIn("stays in the default session", carry_over.local_unbounded(k, saved))
+            proof.side_effect = launch.Fail("no wall here now")
+            # Codex 5: the canaries fail here now: what would start it again can't hold, so it stays
+            self.assertIn("no wall here now", carry_over.local_unbounded(k, saved))
+            proof.reset_mock()
+            carry_over.local_unbounded(k, saved, dry=True)   # Codex 6: doctor's dry run writes no canaries
+            proof.assert_not_called()
+            self.assertEqual(carry_over.local_unbounded({"labels": {}}, ["claude"]), "")   # an Assistant: later
+
+    def test_one_on_another_machine_asks_that_machines_policy(self):
+        """Codex 2, Spec 3: a linked machine's task terminal moves only when that machine says the boundary is off,
+        or its saved command starts through that machine's runner; no answer keeps it where it is."""
+        from shepherdr_task import carry_over, cli
+        k = {"labels": {"shepherdr.task": "sd-1"}, "address": "vm/t1"}
+
+        def there(required, runner=("/py", "/r.py")):
+            out = json.dumps({"ok": True, "policy": {"boundary": "required" if required else "off"}, "runner": list(runner)})
+            return mock.patch.object(cli, "remote_run", return_value=subprocess.CompletedProcess([], 0, out, ""))
+
+        with there(False):
+            self.assertEqual(carry_over.local_unbounded(k, ["claude"]), "")
+        with there(True):
+            self.assertIn("vm requires the execution boundary", carry_over.local_unbounded(k, ["claude"]))
+            # through the runner but with no again script: nothing says which policy it was started under
+            self.assertIn("changed since it started", carry_over.local_unbounded(k, ["/py", "/r.py", "run", "--", "claude"]))
+        # Codex 4: with one, that machine checks the script still holds (its user, grants, runner's trust) before
+        # anything is ended there
+        saved = ["/py", "/r.py", "run", "--again", "/state/b/x.again", "--", "claude"]
+        asked = []
+
+        def answers(policy_now, holds, ok=True):
+            def remote_run(m, argv, timeout=None):
+                asked.append(argv)
+                if argv[0] == "boundary":
+                    return subprocess.CompletedProcess([], 0 if ok else 1, json.dumps(
+                        {"ok": ok, "policy": {"boundary": policy_now}, "runner": ["/py", "/r.py"]}), "")
+                return subprocess.CompletedProcess([], 0 if holds else 70, "", "")
+            return mock.patch.object(cli, "remote_run", side_effect=remote_run)
+
+        with answers("required", True):
+            self.assertEqual(carry_over.local_unbounded(k, saved), "")
+        self.assertEqual(asked[-1], ["_boundary-again", "/state/b/x.again"])
+        with answers("required", False):   # a user added there since, say
+            self.assertIn("changed since it started", carry_over.local_unbounded(k, saved))
+        with answers("required", True, ok=False):   # Codex 5: its canaries fail there now
+            self.assertIn("its check fails there now", carry_over.local_unbounded(k, saved))
+        with mock.patch.object(cli, "remote_run", side_effect=OSError("link down")):
+            self.assertIn("couldn't ask vm", carry_over.local_unbounded(k, ["claude"]))
+        with mock.patch.object(cli, "remote_run", side_effect=AssertionError("asked in a dry run")):
+            self.assertEqual(carry_over.local_unbounded(k, ["claude"], dry=True), "")   # doctor's dry run: read only
+
+
+@gate.gated
+class NegativeControl(unittest.TestCase):
+    """With the sandbox taken away, the same check must fail: the proof can tell a wall from none. Inside the gate,
+    so the real rm that runs here reaches only the gate's own scratch folder."""
+
+    def test_no_wall_is_caught(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "wrap", side_effect=lambda argv, **kw: list(argv)), \
+                mock.patch.object(boundary, "kind", return_value="sandbox-exec"):
+            r = boundary.check(home=t)
+        self.assertFalse(r["ok"])
+        bad = {c["name"] for c in r["checks"] if not c["ok"]}
+        self.assertIn("outside canaries whole (direct and sh -c rm -rf)", bad)
+        self.assertIn("the caller's home is not writable", bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

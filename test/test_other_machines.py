@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "mods", "tasks", "bin")
@@ -674,6 +675,12 @@ class CarryOver(unittest.TestCase):
 
     def test_another_machines_agent_moves_there_and_a_failed_start_says_how_to_go_on(self):
         co = self.co
+        # that machine says its execution boundary is off (docs/boundary.md): its task terminal may move as it was
+        from shepherdr_task import cli
+        off = subprocess.CompletedProcess([], 0, json.dumps({"policy": {"boundary": "off"}, "runner": []}), "")
+        p = mock.patch.object(cli, "remote_run", return_value=off)
+        p.start()
+        self.addCleanup(p.stop)
         self.agent("mini/t3", {"shepherdr.task": "shop#3"})
         out = co.carry_over()
         [row] = out["agents"]
@@ -687,6 +694,17 @@ class CarryOver(unittest.TestCase):
         self.assertEqual(row["state"], "failed")
         self.assertIn("shepherdr-task resume", row["why"])
         self.assertFalse(out["ok"])
+
+    def test_another_machine_that_requires_the_boundary_keeps_an_unbounded_task_terminal(self):
+        from shepherdr_task import cli
+        req = subprocess.CompletedProcess([], 0, json.dumps({"policy": {"boundary": "required"}, "runner": ["/py", "/r.py"]}), "")
+        with mock.patch.object(cli, "remote_run", return_value=req):
+            self.agent("mini/t3", {"shepherdr.task": "shop#3"})
+            out = self.co.carry_over()
+        [row] = out["agents"]
+        self.assertEqual(row["state"], "waiting")
+        self.assertIn("mini requires the execution boundary", row["why"])
+        self.assertEqual([a for _, a in self.runs() if a[0] in ("run", "kill")], [], "nothing ended, nothing started")
 
     def test_shep_305_a_carried_secrets_record_names_the_new_ids_only(self):
         self.old("shepherdr.secrets", {"id": "old-here", "at": 5, "by": "old-here", "auto": True})

@@ -231,6 +231,11 @@ A task is done when the next change in its area is no harder than this one was, 
 - Still write tests with your change: the installer's in `test/test_install.py`, the repo's rules in
   `test/test_repo.py`, shepherdr-task's in `test/test_task_<module>.py`, one file per module (`task_kit.py` holds what they share). shepherdr-task's can use a real throwaway git repo
   (tempfile) for git logic and mock only hc and gh.
+- Destructive commands (rm, rmdir, mv, find -delete, git clean, dd and the like) are tested only through
+  `test_guard.Stand`'s recording fakes, never the real program, and a test line never names `/`, a folder above its own, the real home or a link to
+  them (use `self.canary_root` and `self.canary_home`). A test that must run a real one is `@gate.gated` and runs only through
+  `python3 test/gate.py <module>`, which refuses (exit 70) where there is no sandbox. Never run
+  `test/regress_868.py` any other way: it is the test that deleted a person's home ([docs/boundary.md](docs/boundary.md)).
 
 ## Trying a change
 

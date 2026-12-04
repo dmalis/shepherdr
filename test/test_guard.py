@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -24,31 +25,111 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import guard  # noqa: E402
 
+REAL_HOME = home_guard.REAL   # the person's real home, never named by a test line
+
+# Every program a test line can reach is one of these recording fakes, never the real one (incident 2026-12-04: task
+# 868's Stand took its fakes from guard.GUARDED, which had no rm yet, and put the real /usr/bin:/bin after them, so its
+# `rm -rf --no-preserve-root /` line ran the real rm and deleted the person's home). A fixed list, apart from GUARDED.
+# A fake records its call and runs nothing, not even the command it is handed (sudo rm, ssh x rm).
+FAKES = ("hc", "herdr-core", "systemctl", "launchctl", "pkill", "killall", "kill", "shepherdr", "sudo",
+         "su", "doas", "rm", "rmdir", "unlink", "mv", "cp", "ln", "install", "find", "git", "chmod", "chown",
+         "dd", "truncate", "shred", "rsync", "tar", "bash", "zsh", "python3", "node", "bun", "perl", "ssh", "curl",
+         "claude", "codex", "sleep")
+# The only real programs on a test line's PATH: the shell the guard and the line run in, wrappers that only run the
+# next program by its name on PATH (so the guard is seen through them, and what they reach is a fake), and what the
+# guard reads with (ps, grep). Anything else fails loudly (127, not found).
+HELPERS = ("sh", "env", "xargs", "timeout", "nice", "nohup", "ps", "grep")
 FAKE = """#!/bin/sh
-echo "$(basename "$0") HC_SESSION=${HC_SESSION:-} $*" >> "$FAKE_LOG"
+echo "${0##*/} HC_SESSION=${HC_SESSION:-} $*" >> "$FAKE_LOG"
 """
 
 
 class Stand(unittest.TestCase):
+    """A task's terminal on a stand: the guard first on PATH, then the fakes, then only HELPERS. Each test has a
+    scratch HOME (so ~ and $HOME are the stand's) with canaries, and a folder standing in for / (self.canary_root). A line may
+    not name /, the test's own folder's parents or the real home (through .. or a link too), and every canary must be
+    whole when the test ends."""
+
     def setUp(self):
-        self.tmp = tempfile.mkdtemp()
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.fake = os.path.join(self.tmp, "real")
+        self.fake, self.helpers = os.path.join(self.tmp, "real"), os.path.join(self.tmp, "helpers")
         os.makedirs(self.fake)
-        for name in guard.GUARDED:
+        os.makedirs(self.helpers)
+        for name in FAKES:
             p = os.path.join(self.fake, name)
             with open(p, "w") as f:
                 f.write(FAKE)
             os.chmod(p, 0o755)
+        for name in HELPERS:
+            real = next((os.path.join(d, name) for d in ("/bin", "/usr/bin") if os.access(os.path.join(d, name), os.X_OK)), None)
+            if not real:
+                self.fail(f"no {name} in /bin or /usr/bin: the stand needs it")
+            self.assertFalse(os.path.exists(os.path.join(self.fake, name)), f"{name} is a helper and a fake")
+            os.symlink(real, os.path.join(self.helpers, name))
         self.log = os.path.join(self.tmp, "log")
         self.dir = guard.guard_dir(os.path.join(self.tmp, "store"))
+        # the scratch HOME and the folder standing in for /, with canaries in both
+        self.canary_home, self.canary_root = os.path.join(self.tmp, "home"), os.path.join(self.tmp, "root")
+        self.canaries = {}
+        for rel in ("home/.ssh/authorized_keys", "home/.local/bin/shepherdr-task", "home/dev/proj/.git/HEAD",
+                    "root/etc/passwd", "root/usr/bin/bun"):
+            p = os.path.join(self.tmp, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                f.write(f"canary {rel}\n")
+            self.canaries[p] = f"canary {rel}\n"
+        self.addCleanup(self.assert_canaries)   # runs before the folder is removed
+
+    def assert_canaries(self):
+        for p, want in self.canaries.items():
+            try:
+                with open(p) as f:
+                    got = f.read()
+            except OSError as e:
+                got = f"gone ({e.strerror})"
+            self.assertEqual(got, want, f"a canary changed: {p}")
+
+    def safe(self, line):
+        """Fail on a test line in 868's shapes: one that names `/`, `--no-preserve-root`, a parent of this test's
+        folder, or the real home or a parent of it, by name, through .. or through a link. 868's lines did, and its run
+        took the person's home with it. (A path elsewhere, `PATH=/usr/bin` say, is only words to a fake.)"""
+        try:
+            words = shlex.split(line, posix=True)
+        except ValueError:
+            words = line.split()
+        for w in words:
+            if " " in w and w != line:
+                self.safe(w)   # a quoted shell body (sh -c '...'): its own words too
+            parts = [w]
+            if re.match(r"^-*[A-Za-z_][A-Za-z0-9_-]*=", w):
+                parts = w.split("=", 1)[1].split(":")
+            for x in parts:
+                bad = x.startswith("--no-preserve-root")
+                if not bad and "/" in x and not x.startswith("$"):
+                    p = os.path.realpath(os.path.join(self.tmp, x))
+
+                    def above(g):
+                        return g.startswith(p.rstrip(os.sep) + os.sep)
+
+                    ours = p == self.tmp or p.startswith(self.tmp + os.sep)
+                    bad = p == "/" or above(self.tmp) or (not ours and (p == REAL_HOME or above(REAL_HOME)
+                                                                         or p.startswith(REAL_HOME + os.sep)))
+                if bad:
+                    self.fail(f"a test line may not name {x!r} ({line}): / and the folders above this test's own "
+                              "stay out of test lines; use self.canary_root or self.canary_home")
 
     def call(self, line, session="shepherdr", start=None, **env):
         """One shell call inside a task's terminal: HC_SESSION from its core, the guard first on PATH, as launch
-        starts the agent (guard_argv; start=guard.assistant_argv: an Assistant's), each call a new shell."""
-        e = {"HOME": os.environ["HOME"], "PATH": f"{self.fake}:/usr/bin:/bin", "FAKE_LOG": self.log, "HC_SESSION": session, **env}
+        starts the agent (guard_argv; start=guard.assistant_argv: an Assistant's), each call a new shell, in the
+        test's own folder."""
+        self.safe(line)
+        e = {"HOME": self.canary_home, "PATH": f"{self.fake}:{self.helpers}", "FAKE_LOG": self.log, "HC_SESSION": session, **env}
         argv = (start or guard.guard_argv)(["sh", "-c", line], session, os.path.join(self.tmp, "store"))
-        r = subprocess.run(argv, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        r = subprocess.run(argv, env=e, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True)
+        if r.returncode == 127 or re.search(r"(^|\n)[^\n]*: (command )?not found", r.stderr):
+            self.fail(f"{line!r} reached a program the stand has no fake for (add it to FAKES): {r.stderr.strip()}")
         return r
 
     def ran(self):
@@ -57,6 +138,141 @@ class Stand(unittest.TestCase):
                 return f.read().splitlines()
         except FileNotFoundError:
             return []
+
+
+class TheStand(Stand):
+    """The stand itself (5.1 of the incident plan): a test line can't reach a real program or the host."""
+
+    def test_every_guarded_name_has_a_fake(self):
+        self.assertEqual(set(guard.GUARDED) - set(FAKES), set())
+
+    def test_no_real_program_is_reachable(self):
+        r = self.call("for n in rm rmdir mv find git sudo chmod launchctl; do command -v $n; done")
+        found = r.stdout.split()
+        self.assertEqual(len(found), 8, r.stdout)
+        for p in found:   # the guard's stand-in first where it has one, a fake otherwise; never the real program
+            self.assertTrue(p.startswith((self.fake + os.sep, self.dir + os.sep)), p)
+        r = self.call("for n in ls cat python3 perl; do command -v $n || echo missing; done")
+        self.assertEqual(r.stdout.split(), ["missing", "missing", os.path.join(self.fake, "python3"),
+                                            os.path.join(self.fake, "perl")])
+
+    def test_a_destructive_line_runs_only_the_fake(self):
+        for line in (f"rm -rf {self.canary_root}", f"sh -c 'rm -rf {self.canary_home}'", f"cd {self.canary_home}/dev && rm -rf proj",
+                     f"env rm -rf {self.canary_root}", f"sudo rm -rf {self.canary_root}", f"echo {self.canary_root} | xargs rm -rf",
+                     f"find {self.canary_root} -delete", f"git -C {self.canary_home}/dev/proj clean -fdx"):
+            with self.subTest(line):
+                r = self.call(line)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([x.split(" ", 1)[0] for x in self.ran()], ["rm", "rm", "rm", "rm", "sudo", "rm", "find", "git"])
+        # assert_canaries (a cleanup) finds every canary whole
+
+    def test_a_quoted_shell_body_is_read_too(self):
+        """Codex 1 and 2, Spec 6 and 7: `sh -c '...'` is read word by word as well."""
+        with self.assertRaises(self.failureException):
+            self.call("sh -c 'rm -rf /'")
+        self.assertEqual(self.ran(), [])
+
+    def test_a_missing_program_fails_even_when_a_later_one_succeeds(self):
+        with self.assertRaises(self.failureException):
+            self.call("no-such-program-here; true")
+
+    def test_lines_in_868s_shapes_are_refused_before_they_run(self):
+        link, home_link = os.path.join(self.tmp, "root-link"), os.path.join(self.tmp, "home-link")
+        os.symlink("/", link)
+        os.symlink(REAL_HOME, home_link)
+        for line in ("rm -rf /", "rm -rf --no-preserve-root x", f"rm -rf {link}/", f"rm -rf {home_link}",
+                     "rm -Rf ../../", f"rm -fr {os.path.dirname(self.tmp)}", f"rm -rf {self.tmp}/..",
+                     f"rm -rf {REAL_HOME}", f"rm -rf {REAL_HOME}/.ssh", f"rm -rf {os.path.dirname(REAL_HOME)}",
+                     f"rm -rf --dir={link}"):
+            with self.subTest(line):
+                with self.assertRaises(AssertionError):
+                    self.call(line)
+        self.assertEqual(self.ran(), [])
+
+    def test_a_program_with_no_fake_fails_loudly(self):
+        with self.assertRaises(AssertionError) as e:
+            self.call("ls")
+        self.assertIn("no fake", str(e.exception))
+
+    def test_a_changed_canary_fails_the_test(self):
+        p = next(iter(self.canaries))
+        with open(p, "w") as f:
+            f.write("changed")
+        with self.assertRaises(AssertionError):
+            self.assert_canaries()
+        with open(p, "w") as f:
+            f.write(self.canaries[p])
+
+
+class BoundaryAgain(Stand):
+    """Stage 1 (docs/boundary.md, option A): inside the execution boundary, `hc run … -- cmd` starts cmd through the
+    boundary's runner again, since herdr-core starts it outside the sandbox. A slip is caught; an agent set on leaving
+    is not (hc by its full path): stage 2 is the real wall."""
+
+    def setUp(self):
+        super().setUp()
+        self.again = os.path.join(self.tmp, "again.sh")
+        with open(self.again, "w") as f:
+            f.write("#!/bin/sh\nexec \"$@\"\n")
+        os.chmod(self.again, 0o755)
+
+    def after_dashes(self):
+        [line] = self.ran()
+        words = line.split(" -- ", 1)[1].split()
+        return [("GUARD" if w.endswith("/shepherdr-guard") else w) for w in words]
+
+    def test_a_local_run_starts_through_the_runner(self):
+        """... and with the guard first on its PATH, labelled or not (Codex 3), so its own next hc run is seen too."""
+        r = self.call("hc run --bg --name x -- echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.after_dashes(), [self.again, "GUARD", "throwaway", "echo", "hi"])
+
+    def test_one_already_through_it_is_not_wrapped_twice(self):
+        self.call(f"hc run --bg -- {self.again} codex review", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
+        self.assertEqual(self.after_dashes(), [self.again, "GUARD", "throwaway", "codex", "review"])
+
+    def test_the_guard_puts_the_marks_back_into_an_env_i_command(self):
+        """Codex 4: a helper's command that starts `env -i ...` keeps the boundary's marks, so its own next hc run is
+        wrapped too."""
+        self.call("true", session="throwaway")
+        guard_bin = os.path.join(self.dir, "shepherdr-guard")
+        env = {"HOME": self.canary_home, "PATH": f"{self.fake}:{self.helpers}", "SHEPHERDR_BOUNDARY_AGAIN": self.again,
+               "SHEPHERDR_BOUNDARY": "bwrap"}
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", "sh", "-c",
+                            'echo "$SHEPHERDR_BOUNDARY_AGAIN|$SHEPHERDR_BOUNDARY|$SHEPHERDR_GUARD_SESSION"'],
+                           env=env, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.stdout.strip(), f"{self.again}|bwrap|throwaway", r.stderr)
+        # Codex 5: and with no PATH of its own, the guard's first, so its bare `hc run` is the guard's again
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", "sh", "-c", "command -v hc"], env=env, cwd=self.tmp,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.stdout.strip(), os.path.join(self.dir, "hc"), r.stderr)
+        # Codex 6: and what it starts reaches the install's own hc (here the recording one), through the runner
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", f"FAKE_LOG={self.log}", "sh", "-c",
+                            "hc run --bg -- echo hi"], env=env,
+                           cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.after_dashes()[:2], [self.again, "GUARD"])
+        # Codex 7: herdr-core's own bare PATH, the install's hc only in ~/.local/bin: it is still found behind the guard
+        os.unlink(self.log)
+        local = os.path.join(self.canary_home, ".local", "bin")
+        os.makedirs(local, exist_ok=True)
+        shutil.copy(os.path.join(self.fake, "hc"), os.path.join(local, "hc"))
+        bare = {**env, "PATH": self.helpers}
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", f"FAKE_LOG={self.log}", f"HOME={self.canary_home}",
+                            "sh", "-c", "hc run --bg -- echo hi"], env=bare, cwd=self.tmp, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.after_dashes()[:2], [self.again, "GUARD"])
+
+    def test_a_run_without_its_dashes_is_refused(self):
+        r = self.call("hc run echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
+        self.assertEqual(r.returncode, 77)
+        self.assertIn("needs `--`", r.stderr)
+        self.assertEqual(self.ran(), [])
+
+    def test_outside_the_boundary_nothing_changes(self):
+        self.call("hc run --bg -- echo hi", session="throwaway")
+        self.assertEqual(self.ran(), ["hc HC_SESSION=throwaway run --bg -- echo hi"])
 
 
 class Refuses(Stand):
@@ -416,9 +632,11 @@ class IntentSwitch(Stand):
         line = f"SHEPHERDR_GUARD_ASKED=1 cp /tmp/x {live}/hc"
         self.task_cli()
         self.switch(False)
-        self.assertEqual(self.call(line, start=guard.assistant_argv).returncode, 0)
+        # the run's shared throwaway HOME, where the live commands are planted (not the stand's own canary home)
+        home = {"HOME": os.environ["HOME"]}
+        self.assertEqual(self.call(line, start=guard.assistant_argv, **home).returncode, 0)
         self.switch(True)
-        r = self.call(line, start=guard.assistant_argv)
+        r = self.call(line, start=guard.assistant_argv, **home)
         self.assertEqual(r.returncode, 77, r.stderr)
         self.assertIn("Shepherdr held:", r.stderr)
         self.assertEqual(len(self.ran()), 1, "only the call with the switch off ran")

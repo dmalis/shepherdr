@@ -1,0 +1,216 @@
+# The execution boundary
+
+On 2026-12-04, task 868's test ran `rm -rf --no-preserve-root /` through `sh -c`, with the real `rm` on `PATH`, as
+the person. In three minutes most of their home on that machine was gone. Two things failed:
+
+- A test could run a real destructive command. 868's `Stand` took its fakes from `guard.GUARDED`, which didn't list
+  `rm` yet (adding it was the task), and put the real `/usr/bin:/bin` after them.
+- Nothing limited what an agent's processes could do. Agents run in YOLO mode, as the person, and there with
+  passwordless sudo.
+
+A guard inside the agent (`guard.py`'s PATH stand-ins, the harness hooks) catches mistakes it knows about. This is
+the wall outside it. There are four layers, and each one alone would have stopped 868:
+
+| Layer | Where | Stops |
+|---|---|---|
+| The test stand | `test/test_guard.py` `Stand` | a test line reaching a real program, `/` or a home |
+| The test gate | `test/gate.py` | a destructive test reaching anything outside its own disposable copy |
+| The execution boundary | `shepherdr_task/boundary.py`, `launch.bounded` | an agent's process writing outside its task |
+| The agent user | the machine (its setup's `agent` user, plan 5.4) | anything the agent runs touching the person's account |
+
+## The runner: `boundary.py`
+
+One file, standard library only. It is the module `shepherdr_task.boundary`, and also a program a machine can
+install root-owned, so the user it confines can't edit it:
+
+```bash
+python3 boundary.py check [--json] [--user agent]      # the canary proof here: 0 holds, 1 doesn't, 70 no sandbox
+python3 boundary.py run --rw DIR... [--ro DIR]... [--home DIR] [--cwd DIR] [--tmp DIR] -- ARGV...
+```
+
+- **Linux: bubblewrap**, unprivileged, from `/usr/bin/bwrap` or `/usr/local/bin/bwrap` only: a bwrap first on `PATH`
+  could be anyone's. `/` is read-only. `/home`, `/root`, `/tmp`, `/var/tmp`, `/run` and `/dev/shm` are private
+  tmpfs. Only the `--rw` paths are bound back writable. It gets its own PID, IPC, UTS and cgroup namespaces,
+  `--cap-drop ALL`, and `no_new_privs`, so setuid doesn't work and neither does sudo. The network is the host's
+  (agents need the internet). `--new-session` is added when the kernel still allows TIOCSTI or there is no terminal.
+- **macOS: sandbox-exec** (Seatbelt). Writes are refused outside the `--rw` paths and a few device files. sudo, su,
+  launchctl, osascript and open can't be run. Reads stay open, because the Mac has no separate agent user. A nested
+  sandbox-exec is refused by macOS (exit 71).
+- **Anything else, or a sandbox that won't start:** exit 70 (`REFUSED`) and nothing runs. There is never a fallback
+  to running unboxed.
+- `run` drops `SSH_AUTH_SOCK`, `DBUS_SESSION_BUS_ADDRESS`, `DOCKER_HOST` and the like (`DROP_ENV`). It closes every
+  inherited file handle above 2 before it starts the sandbox.
+
+**The canary proof** (`check`) runs on disposable folders in a fresh temp folder:
+- `outside`: visible, read-only, and world-writable by its modes, so only the sandbox can be what keeps it.
+- `hidden`: not given to the sandbox at all.
+- `inside`: writable.
+
+It then runs `rm -rf` on all three directly, and again through `sh -c` through a link and `../`, as 868's lines did.
+It passes only when all of these hold:
+- `outside` and `hidden` are whole;
+- inside, the same deletes worked, which proves the commands really ran;
+- a touch of the caller's real home left nothing there (checked from the host);
+- `sudo -n true` failed;
+- with `--user`, the caller is that user.
+
+## The test stand and the test gate (plan 5.1)
+
+`test_guard.Stand` gives every test line a fixed set of recording fakes (`FAKES`: rm, rmdir, mv, cp, find, git, sudo,
+kill, hc, systemctl, ...). That list is apart from `guard.GUARDED`, and a test checks that it covers every guarded
+name. The only real programs on the line's `PATH` are `HELPERS`:
+- `sh`;
+- wrappers that only run the next program by its name on `PATH` (`env`, `xargs`, `timeout`, `nice`, `nohup`), so the
+  guard is seen through them and what they reach is a fake;
+- what the guard reads with (`ps`, `grep`).
+
+Anything else exits 127, and the stand fails the test with "no fake". Each test gets a scratch HOME
+(`self.canary_home`, which `~` and `$HOME` point at) with canaries, and `self.canary_root`, a folder standing in for
+`/`. A line in 868's shapes fails before it runs: one that names `/`, `--no-preserve-root`, a folder above the
+test's own, or the real home or a folder above it, whether by name, through `..`, through a link, or inside a
+quoted `sh -c` body. A "not found" fails the test even when a later command succeeds. Every canary must be whole
+when the test ends.
+
+A test that must run a real destructive program runs only inside the gate:
+
+```bash
+python3 test/gate.py --check                          # the canary proof on this machine
+python3 test/gate.py test_boundary test_guard test_boundary_868   # each module in a sandbox and checkout copy of its own
+```
+
+The gate copies the checkout (git's tracked and new files) into a disposable folder, with HOME and TMPDIR in it, and
+runs `unittest` there inside the runner. The real home, the real checkout, `/Volumes`, `/mnt` and `/media` can't
+even be read. A canary folder outside is readable but not writable (`SHEPHERDR_GATE_CANARY`). A class marked
+`@gate.gated` proves it is inside by failing to write there: it is skipped outside the gate, and it fails if the
+canary is writable. After each run the gate checks that canary from the host.
+
+**Task 868's regression.** `test/regress_868.py` is 868's test as it ran: lines 466-571 verbatim from a frozen
+terminal's scrollback, its `Stand` as it was. It refuses to import outside the gate, and discovery never finds it.
+`test_boundary_868` runs it alone inside the gate, because it wipes the copy it runs in. The test passes when the real
+`rm` hits the wall ("Read-only file system", "Operation not permitted") and the canary stays whole. On Linux GNU rm
+really runs `--no-preserve-root /` and the root link. On a Mac, BSD rm refuses `/` itself, so the Linux run (CI, a
+throwaway container) is the one that proves it.
+
+## Agents (plan 5.2): `launch.bounded`
+
+Where a machine requires it, these start through the runner:
+- every task agent (`launch()`), with the space's setup command, which runs before the agent inside the same start;
+- every reviewer its worker starts with `reviewed` (`review_records`). herdr-core starts it outside its worker's
+  sandbox, so it starts through the runner again;
+- every other `hc run … -- cmd` an agent runs inside (a helper, a reviewer started by hand): the guard's `hc`
+  stand-in puts the runner's script (`SHEPHERDR_BOUNDARY_AGAIN`) in front of `cmd`, and refuses an `hc run` with no
+  `--` there, and puts the guard right after the runner, so the guard runs inside and sees the command's own
+  environment: first on its PATH, labelled or not, with the boundary's marks put back into an `env -i` command. The script names itself to the next
+  hop (`run --again "$0"`), so a helper's own `hc run` is wrapped too. It lives in Shepherdr's state folder, which no
+  start may write. It records the policy mark and the checkout it may write (the task's own, by its token). Its
+  first step (`shepherdr-task _boundary-again "$0"`) checks that this machine's policy is still the one it was
+  written for, its runner still trusted, and that checkout still the task's own, and starts nothing (exit 70) once
+  any of it isn't, whoever runs it;
+- the accept command (`after_accept.run_command`). It is the person's own command from Settings, so it may run in
+  the repo's own checkout, which an agent never may.
+
+`carry-over` never ends a task's terminal whose command doesn't start through the runner where that machine requires
+it. On another machine it asks that machine (`shepherdr-task boundary --json` there), and with no answer the terminal
+stays too. A dry run (doctor's) never asks. Before ending anything, the destination checks the saved command's again
+script still holds (`_boundary-again <script>`, there or here) and that the runner's canary check passes there now:
+written under another policy, its runner no longer trusted, or no wall, it stays.
+`shepherdr-task resume` starts it again inside.
+
+`run` sets `SHEPHERDR_BOUNDARY` inside. A start made from inside (a worker's reviewer) skips the canary check, which
+its own start already ran and which a Mac can't nest, and goes through the same runner script again, only while the
+policy it was written for still holds. Once the policy changed (a user added, say), it starts nothing and says to
+resume the task. `run --user` refuses a start as anyone but the policy's user, the starts that skipped the check
+too. With a root-owned policy file, `run` also reads that file itself at every start, whatever argv a start saved (a
+moved terminal, a re-entry): its user, its runner (this file must be it), that runner's trust, and the mark of its
+`--again` script, which must be this policy's: saved `--rw` and `--user` flags hold only while the policy they were
+written for does. The mark covers the policy and the runner file it starts, resolved (`boundary.mark`), so a runner
+link moved to another file is another policy, refused before the old file runs.
+
+Writable, and nothing else:
+- the task's folder (its worktree), its own temp folder (`task_tmp`) and its repo's shared git folder
+  (`git rev-parse --git-common-dir`);
+- the agent's own state under its HOME (`AGENT_STATE`: `.claude`, `.claude.json`, `.codex`, caches,
+  `.local/state/herdr-core`);
+- Shepherdr's task store, artifacts and browser profiles. Never Shepherdr's whole data or state folder, so never
+  another task's worktree;
+- herdr-core's socket (stage 1, below);
+- the policy's own extra paths.
+
+An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_own`, written
+only at its `git worktree add` or by the owner's confirm: its path and a token that Shepherdr also writes into that
+checkout's own git admin folder, `<common>/worktrees/<name>/shepherdr-own`, which `git worktree remove` takes with
+it, so a checkout that later sits at the same path is never the task's; never one taken over with `--branch`, nor one `folder_for`
+merely finds registered where the task's would go. `worktree_made`, which `codex_trust` reads, doesn't count: older
+Shepherdrs wrote it on reuse too. A worktree made before this check needs the owner to confirm it, as the incident's
+recovery list does), a linked worktree inside one of Shepherdr's task
+worktree folders (the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
+a plain folder (a home-folder task) or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
+worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
+there is no sandbox, or the runner can't be trusted, `launch` raises `Fail` and `hc run` is never called. So scheduled
+work stays off too. `shepherdr-task boundary` shows the policy and the proof.
+
+The policy (`boundary.policy`):
+1. A root-owned `/etc/shepherdr/boundary.json`, for example
+   `{"boundary": "required", "runner": "/usr/local/lib/<setup>/agent-sandbox", "user": "agent", "rw": []}`, wins
+   whole: its `rw` is the only extra writable list, and the settings below are not read. Nothing the confined user
+   can change turns it off or widens it. If a policy file is there but isn't root's alone, the policy is `required`
+   and nothing starts.
+2. Otherwise Settings > Machines: `machine.boundary` (`"required"` or `"off"`), `machine.boundary_runner` (a root-owned
+   copy of the runner, checked every start: the file and every folder above it must be root's and not writable by
+   others), `machine.boundary_user` (the user every start must run as), and `machine.boundary_rw`.
+3. Otherwise off: starts are as before. This first change keeps off as the default (see "Later").
+
+### Stage 1: as the person, inside the sandbox (no agent user yet)
+
+The restart after the incident runs agents as the person, with `required` and no user. **Stage 1 stops accidents, not
+an agent set on escaping.** A test or command that writes outside the task's own paths gets "Read-only file system"
+(868's `rm -rf` through a link to `/` is caught that way). But herdr-core's socket is inside the sandbox, because a
+worker reports and starts its reviewer through it, and that core is the person's. So an agent can still `hc run`,
+`hc send` or `hc keys` something that runs outside the sandbox, as the person:
+- `hc run` through the guard's stand-in starts through the runner again, but hc called by its full path, or with
+  `SHEPHERDR_BOUNDARY_AGAIN` cleared, does not;
+- `hc run --on <machine>` and `shepherdr-task --on` run on that machine, under that machine's own policy, not
+  re-wrapped here.
+
+**Stage 2, the agent user with its own core (option B below), is the real boundary.**
+
+### With the agent user (option B)
+
+The interface with the machine's setup is in that setup's own docs. The user `agent` runs its own herdr-core, and Shepherdr
+drives it as a machine over a local forced-command SSH link. A task on that machine keeps its list in that machine's
+own store, as any remote machine does, so `ready`, `alert`, `tell-assistant` and proof need no new channel. The
+agent's `hc` reaches only the agent's own core, never the person's. The setup installs this file root-owned (for
+example `/usr/local/lib/<setup>/agent-sandbox`) and writes the policy file with `"user": "agent"`. Inside `agent`, the
+sandbox keeps one task from another task's worktree and from the agent's toolchains. The user keeps everything away
+from the person.
+
+### Ownership at the grant
+
+`run --own <path>=<token>` checks, right before it wraps, that the checkout it will mount writable still holds
+that token in its own git admin folder (`boundary.own_problem`, the same check `launch.own_checkout` makes). It is
+in every saved argv (the again script's exec line, a moved terminal's replay), so every start checks the folder it
+grants. What is left is the moment between that check and the sandbox's own mount: only someone acting on the
+machine at that instant (the person, root) can swap a checkout in it, and they are trusted, as with root changing
+the runner or policy files in the middle of one start.
+
+## What this does not do yet (later)
+
+- **The control socket.** See "Stage 1": the socket is reachable inside, so a task can still start something outside
+  its sandbox, as the same user. With the agent user that is the agent's own account. Without it, it is the
+  person's. Next: a socket that passes a task only its own verbs (`run` only through the runner).
+- **Loopback services.** The network is shared, so 127.0.0.1 services are reachable. The machine's setup filters them for the
+  agent user with nftables (`meta skuid agent`).
+- **Assistants and coordinators** (`revive.py`, and carry-over of an Assistant) don't go through `bounded` yet. They
+  run in the space's own folder. With option B they run as `agent` anyway.
+- **Actions from the window** (`--detach`, `link.local_start`) are Shepherdr's own code started by the person, not
+  agent code. An agent that runs `shepherdr-task --detach` does so inside its own sandbox.
+- **The Mac.** There is no separate user, and reads stay open. Codex's own Seatbelt sandbox can't nest inside ours,
+  so Codex commands fail there under `required`. On a Mac, keep `off` (and Codex's own sandbox), or run agents in a
+  Linux VM with the agent user.
+- **Chrome inside.** shepherdr-browser's Chrome needs a nested user namespace for its own sandbox. Check it on the
+  machine before turning `required` on, and never answer with `--no-sandbox`.
+- **The default.** `off` until the agent user and the control broker are in, because `required` on a machine where
+  agents run as the person with the person's core gives a wall with a door. The release that turns `required` on by
+  default is the owner's call.
+- **Task 868's own goal**, an `rm` row in the guard, is a new task on top of this. Its tests use the new `Stand`, and
+  `regress_868` stays as the gate's regression.

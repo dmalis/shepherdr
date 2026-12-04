@@ -1530,6 +1530,8 @@ class CodexTrustsTaskFolders(unittest.TestCase):
             got = self.trusts(self.worker_argv(t, s=self.S(tasks=[t])))
         self.assertTrue(os.path.realpath(t["worktree"]).startswith(os.path.realpath(root) + os.sep))
         self.assertEqual(t["worktree_made"], t["worktree"])
+        self.assertEqual(t["worktree_own"]["path"], t["worktree"])   # #1029: made here, so the boundary's own too
+        self.assertTrue(self.launch.own_checkout(t["worktree_own"], t["worktree"]))
         self.assertEqual(got, ["projects={" + json.dumps(os.path.realpath(t["worktree"])) + '={trust_level="trusted"}}'])
 
     def test_any_folder_name_is_valid_toml_for_codex(self):
@@ -1602,9 +1604,10 @@ class CodexTrustsTaskFolders(unittest.TestCase):
         self.assertLess(src.index('argv = expand(rv["command"])'), src.index('codex_trust.trusted(s, t, argv, wt, t.get("space"))'))
         self.assertIn("wt", inspect.signature(self.records.start).parameters)
         self.assertEqual(list(inspect.signature(self.launch.folder_for).parameters), ["s", "task"])
-        # folder_for records each worktree it makes (both its own ones); adopt_branch, which takes one, never does
+        # folder_for records each worktree it makes; one it finds registered keeps the mark only if the task had it
+        # (#1029, Codex 5: test_task_delivery's reuse test); adopt_branch, which takes one, never does
         src = inspect.getsource(self.launch.folder_for)
-        self.assertEqual(src.count("worktree_made=path"), 2)
+        self.assertEqual(src.count("worktree_made=path"), 1)
         self.assertNotIn("worktree_made", inspect.getsource(self.launch.adopt_branch))
 
 

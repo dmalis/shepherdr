@@ -352,6 +352,66 @@ def agents_pass(dry=False):
     return [rows[k["address"]] for k in ours]
 
 
+def local_unbounded(k, argv, dry=False):
+    """Why a task's worker or reviewer can't move here (it stays, its terminal not ended), or "": this machine
+    requires the execution boundary (docs/boundary.md) and its command doesn't start through the runner."""
+    if not (k.get("labels") or {}).get("shepherdr.task"):
+        return ""   # an Assistant is not bounded yet (docs/boundary.md, "Later")
+    m = machine_of(k)
+    if m and dry:
+        return ""   # read only: the real run asks that machine (its ask may install shepherdr-task there)
+    if m:
+        # that machine's own policy, asked there: no answer holds it (nothing is ended that may not start bounded)
+        from .cli import remote_run
+        try:
+            r = remote_run(m, ["boundary", "--json"])
+            got = json.loads(r.stdout or "")
+            required, runner = got["policy"]["boundary"] == "required", list(got.get("runner") or [])
+            if required and (r.returncode != 0 or not got.get("ok")):
+                return (f"{m} requires the execution boundary and its check fails there now, so it stays in the "
+                        "default session; `shepherdr-task boundary --on " + m + "` says why")
+        except Exception:   # an older shepherdr-task there, a dropped link: unknown
+            return (f"Shepherdr couldn't ask {m} whether it requires the execution boundary, so it stays in the "
+                    "default session; `shepherdr-task resume` starts it again there")
+    else:
+        from . import boundary
+        from .launch import boundary_runner
+        from .settings import machine_option
+        from .base import Fail
+        pol = boundary.policy(machine_option)
+        required = pol["boundary"] == "required"
+        try:
+            runner = boundary_runner(pol, write=not dry) if required else []   # a dry run writes nothing
+            if required and not dry:
+                from .launch import boundary_proof
+                boundary_proof(pol, runner)   # the canaries, now: what starts it again here must hold (a dry run
+                # writes none: doctor's is read only)
+        except Fail as e:   # no trusted runner, or no wall: it can't start bounded, so it stays
+            return f"{e} So it stays in the default session."
+    if not required:
+        return ""
+    want = [*runner, "run"]
+    if runner and any(argv[i:i + len(want)] == want for i in range(len(argv))):   # low_priority's wrappers first
+        # its saved command was written for a policy: the destination checks it still holds (its user, its grants,
+        # its runner's trust) before anything is ended
+        script = argv[argv.index("--again") + 1] if "--again" in argv[:-1] else ""
+        if script and m:
+            from .cli import remote_run
+            try:
+                if remote_run(m, ["_boundary-again", script]).returncode == 0:
+                    return ""
+            except Exception:
+                pass
+        elif script:
+            from .launch import again_holds
+            if again_holds(script, write=not dry):
+                return ""
+        return ("this machine's execution boundary changed since it started, so it stays in the default session; "
+                "`shepherdr-task resume` starts it again under the new one")
+    return (f"{m or 'this machine'} requires the execution boundary and it was started outside it, so it stays in the "
+            "default session; `shepherdr-task resume` starts it again inside the boundary")
+
+
 def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, record_of):
     lb = k.get("labels") or {}
     addr = k["address"]
@@ -380,6 +440,9 @@ def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, re
     if held:
         return {**base, "state": "waiting", "why": f"{held}: it stays in the default session; start it yourself in "
                                                    "Shepherdr once you want it again"}
+    unbounded = local_unbounded(k, argv, dry)
+    if unbounded:
+        return {**base, "state": "waiting", "why": unbounded}
     if dry:
         return {**base, "state": "would-move"}
     code, _, err = hc_in(OLD_SESSION, "kill", addr)

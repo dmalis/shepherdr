@@ -738,6 +738,290 @@ def low_priority(argv, name):
     return out
 
 
+# ---- the execution boundary (incident 2026-12-04, docs/boundary.md) ---------------------------------------------
+# Where the machine requires it (boundary.policy: a root-owned /etc/shepherdr/boundary.json, else Settings > Machines'
+# "boundary": "required"), every task agent, reviewer and after-accept command runs inside boundary.py's sandbox:
+# only its own folder, its repo's git folder and the agent's own state are writable. Before each start the runner
+# proves itself on canaries; when it can't, nothing starts (Fail), so scheduled work stays off too. "off" (the
+# default for now) starts as before.
+
+# The agent's own state it must write, beside its folder (under its HOME). With an agent user, HOME is that user's.
+AGENT_STATE = (".claude", ".claude.json", ".codex", ".cache", ".npm", ".bun/install/cache", ".local/state/herdr-core")
+
+
+def boundary_runner(pol, write=True):
+    """[python, the runner] or Fail: the machine's root-owned copy when it names one, else this bundle's own."""
+    from . import boundary
+    if pol.get("error"):
+        raise Fail(f"Shepherdr won't start agents here: {pol['from']} can't be trusted ({pol['error']}).")
+    if pol["runner"]:
+        real = os.path.realpath(pol["runner"])   # once: the file trusted is the file marked and run
+        why = boundary.trusted(real)
+        if why:
+            raise Fail(f"Shepherdr won't start agents here: the boundary's runner {pol['runner']} can't be trusted ({why}).")
+        return [sys.executable, real]
+    src = boundary.__file__
+    if not os.path.isfile(src):   # inside the zipapp: write the one file out where the bundle keeps its own
+        from .base import WHERE
+        dest = os.path.join(WHERE.roots["state"], "boundary.py")
+        # read from the zipapp itself (its entry's loader keeps only code, and the bundle has no folder entries)
+        import zipfile
+        archive, _, rel = src.rpartition(os.sep + "shepherdr_task" + os.sep)
+        with zipfile.ZipFile(archive) as z:
+            text = z.read("shepherdr_task/" + rel).decode()
+        try:
+            with open(dest) as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if not same and write:
+            from . import durable
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            durable.write(dest, text)
+        src = dest
+    return [sys.executable, src]
+
+
+def boundary_paths(folder, more=(), extra=()):
+    """(rw, tmp) for a start in folder. Writable: the folder, its repo's shared git folder, the agent's own state,
+    Shepherdr's task store, artifacts and browser profiles, herdr-core's socket (stage 1: docs/boundary.md) and the
+    policy's own extra paths; never Shepherdr's whole data or state folder, so never another task's worktree. tmp: a
+    folder of its own (the Mac's TMPDIR inside; Linux has a private /tmp)."""
+    from .base import STORE, WHERE, core_socket
+    rw = [folder, *more]
+    ok, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if ok and common:
+        rw.append(common)
+    rw += [os.path.join(HOME, rel) for rel in AGENT_STATE]
+    rw += [STORE, WHERE.path("artifacts"), WHERE.path("browser"), core_socket(), *extra]
+    tmp = os.path.join(WHERE.roots["cache"], "boundary-tmp", secrets.token_hex(4))
+    os.makedirs(tmp, exist_ok=True)
+    return [p for p in rw if p and os.path.exists(p)], tmp
+
+
+def workspace_problem(folder):
+    """Why folder is no workspace of an agent's own, or "": it must be a git worktree of its own (a linked worktree:
+    its git folder isn't the repo's shared one), and neither the home folder nor a folder above it. A repo's own
+    checkout, a plain folder or the home would all be writable whole."""
+    f = os.path.realpath(folder)
+    home = os.path.realpath(HOME)
+    if f == home or home.startswith(f.rstrip(os.sep) + os.sep):
+        return "it is the home folder or holds it"
+    ok, gd, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-dir")
+    ok2, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not (ok and ok2 and gd and common):
+        return "it isn't a git worktree"
+    if os.path.realpath(gd) == os.path.realpath(common):
+        return "it is the repo's own checkout, not a worktree of it"
+    roots = [os.path.realpath(r) for r in task_worktree_roots()]
+    if not any(f.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
+        return "it isn't one of Shepherdr's task worktrees (" + ", ".join(roots) + ")"
+    return ""
+
+
+def task_worktree_roots():
+    """Every folder Shepherdr makes task worktrees in: the layout's own, and each Worktree folder the settings name
+    (Everywhere's or a space's)."""
+    from .base import WHERE
+    from .settings import read_settings
+    named = []
+
+    def walk(d):
+        if isinstance(d, dict):
+            for k, v in d.items():
+                if k == "worktree_root" and isinstance(v, str) and v.strip():
+                    named.append(os.path.expanduser(v.strip()))
+                else:
+                    walk(v)
+    walk(read_settings())
+    return list(dict.fromkeys([*WHERE.worktree_roots(), *named]))
+
+
+def proof_verdict(pol, runner):
+    """The runner's canary check, here and now: its answer, ok only when it exited 0 and said ok."""
+    no = {"ok": False, "checks": [], "kind": None, "user": "", "refused": True}
+    try:
+        r = subprocess.run(
+            [*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+            timeout=90)
+    except (OSError, subprocess.SubprocessError) as e:
+        return {**no, "error": f"the boundary's check didn't answer ({e})"}
+    try:
+        got = json.loads(r.stdout) if (r.stdout or "").strip() else None
+    except ValueError:
+        got = None
+    if not isinstance(got, dict):   # no answer of its own: its exit status and the end of what it printed
+        said = (r.stderr or r.stdout or "").strip()[-300:]
+        return {**no, "refused": False, "error": f"the boundary's check exited {r.returncode} without an answer"
+                                                 + (f": {said}" if said else "")}
+    return {"checks": [], "kind": None, "user": "", **got, "ok": r.returncode == 0 and got.get("ok") is True}
+
+
+def own_mark(path):
+    """The task's own checkout, as the execution boundary knows it: {path, token}, the token also written into that
+    checkout's own git admin folder (<common>/worktrees/<name>), which `git worktree remove` takes with it. So a
+    checkout that later sits at the same path (a person's own) is never this one. None when it can't be written."""
+    import secrets
+    ok, gd, _ = git(path, "rev-parse", "--path-format=absolute", "--git-dir")
+    token = secrets.token_hex(16)
+    try:
+        if not ok:
+            raise OSError(gd)
+        from . import durable
+        from .boundary import OWN_FILE
+        durable.write(os.path.join(gd, OWN_FILE), token + "\n")
+    except OSError:
+        return None
+    return {"path": path, "token": token}
+
+
+def own_checkout(own, folder):
+    """Whether folder is the checkout own_mark recorded: the same path, and its git admin folder still holds the
+    token (an older string record, or a checkout made since at that path, never is)."""
+    if not isinstance(own, dict) or not own.get("token"):
+        return False
+    if os.path.realpath(own.get("path") or "") != os.path.realpath(folder):
+        return False
+    from .boundary import own_problem
+    return not own_problem(f"{folder}={own['token']}")
+
+
+def boundary_proof(pol, runner):
+    """proof_verdict, or Fail: before every start from outside, and before carry-over ends a terminal it would start
+    again here."""
+    from . import boundary
+    got = proof_verdict(pol, runner)
+    if got.get("error"):
+        raise Fail(f"Shepherdr won't start agents here: {got['error']}.")
+    if not got.get("ok"):
+        raise Fail("Shepherdr won't start agents here: this machine requires the execution boundary and it doesn't "
+                   "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
+
+
+def bounded(argv, folder, rw=(), checkout=False, made=None):
+    """argv inside the execution boundary when this machine requires it, else argv as it is. rw: more it may change
+    (the task's own temp folder). checkout: folder may be a repo's own checkout (the person's accept command; an
+    agent's start never). Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an
+    untrusted runner, an agent in a repo's own checkout)."""
+    from . import boundary
+    from .settings import machine_option
+    pol = boundary.policy(machine_option)
+    if pol["boundary"] != "required":
+        return argv
+    again = os.environ.get(boundary.AGAIN) or ""
+    if os.environ.get(boundary.INSIDE) and os.path.isfile(again):
+        # a worker's reviewer: the worker's own boundary, once more (the guard sees it is), while the policy it was
+        # written for still holds (a user added since, say, means the worker starts again first)
+        if not again_holds(again):
+            raise Fail("This machine's execution boundary changed since this worker started, so it starts nothing "
+                       "more: resume the task to start it under the new one (docs/boundary.md).")
+        return [again, *argv]
+    # the task's own: the worktree Shepherdr made for it (worktree_own: written only at its `git worktree add`, or
+    # by the owner's confirm; never by a reuse, an adopt or an older Shepherdr), and a linked worktree in Shepherdr's
+    # own folders
+    own = own_checkout(made, folder)
+    why = "" if checkout else (workspace_problem(folder) or ("" if own else "it isn't the worktree Shepherdr made for "
+                                                                           "this task (one taken over with --branch, or "
+                                                                           "made before this check and not yet confirmed "
+                                                                           "as its own by the owner)"))
+    if why:
+        raise Fail(f"Shepherdr won't start an agent in {folder} here: {why}, and this machine requires the execution "
+                   "boundary, so the agent could change all of it. Start the task in a worktree (docs/boundary.md).")
+    runner = boundary_runner(pol)
+    # A worker starting its reviewer is inside already: its start ran the check, and a Mac can't nest sandbox-exec.
+    # The wrap below still applies (herdr-core starts the reviewer outside), and `run` still refuses with no sandbox.
+    if not os.environ.get(boundary.INSIDE):
+        boundary_proof(pol, runner)
+    rw, tmp = boundary_paths(folder, [p for p in rw if p], pol.get("rw") or [])
+    flags = [*(w for p in rw for w in ("--rw", p)), "--ro", HOME, "--home", HOME, "--tmp", tmp,
+             *(["--user", pol["user"]] if pol["user"] else []),
+             # the runner checks it too, where it applies the grant: every hop and a moved terminal's replay
+             *(["--own", f"{made['path']}={made['token']}"] if own and isinstance(made, dict) else [])]
+    # What the guard's `hc run` inside starts its command with: herdr-core starts it outside this sandbox, as its
+    # owner, so through the same boundary again (its cwd is hc run's), and with itself as the next hop's script. In
+    # Shepherdr's state folder, which no start may write: nothing inside changes it.
+    from .base import WHERE
+    again = os.path.join(WHERE.roots["state"], "boundary", os.path.basename(tmp) + ".again")
+    real = os.path.join(os.path.realpath(os.path.dirname(again)), os.path.basename(again))
+    if any(real == p or real.startswith(p.rstrip(os.sep) + os.sep) for p in map(os.path.realpath, rw)):
+        raise Fail(f"Shepherdr won't start agents here: the boundary's own script would be writable inside ({again}).")
+    os.makedirs(os.path.dirname(again), exist_ok=True)
+    from . import durable
+    from .base import ENTRY
+    mark = boundary.mark(pol, runner[-1])
+    # its first step asks this machine's policy again: a helper, a reviewer or a moved terminal started after the
+    # policy changed (a user added, say) starts nothing
+    # and the checkout it may write (the task's own, by its token; "-" for the person's accept command, whose
+    # folder is the repo's own checkout): a checkout put at that path since is never written by a later hop
+    owned = "-" if checkout else json.dumps(made)
+    durable.write(again, f"#!/bin/sh\n# policy {mark}\n# own {owned}\n" +
+                  shlex.join([sys.executable, ENTRY, "_boundary-again"]) + ' "$0" || exit 70\nexec ' +
+                  shlex.join([*runner, "run", *flags]) + ' --again "$0" -- "$@"\n')
+    os.chmod(again, 0o755)
+    return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
+
+
+def again_holds(script, write=True):
+    """Whether an again script may start one more hop: this machine's policy is still the one it was written for
+    (required, sound, its runner trusted now and the same mark), and the checkout it may write is still the task's
+    own (own_checkout: its token in that checkout's git admin folder). The one check for every hop: the guard's,
+    a reviewer's, a moved terminal's. write: False for a dry run (the zipapp's runner isn't written out)."""
+    from . import boundary
+    from .settings import machine_option
+    mark = boundary.marked(script)
+    try:
+        with open(script) as f:
+            own = next((ln[len("# own "):].strip() for ln in f if ln.startswith("# own ")), "")
+    except OSError:
+        return False
+    pol = boundary.policy(machine_option)
+    if pol["boundary"] != "required" or not mark or not own:
+        return False
+    if own != "-":
+        try:
+            got = json.loads(own)
+        except ValueError:
+            return False
+        if not own_checkout(got, got.get("path") if isinstance(got, dict) else str(got)):   # never a plain path
+            return False
+    try:
+        runner = boundary_runner(pol, write=write)   # trusted now, resolved: the file the script will start
+    except Fail:
+        return False
+    return boundary.mark(pol, runner[-1]) == mark
+
+
+def cmd_boundary_again(args):
+    """`shepherdr-task _boundary-again <script>`: an again script's first step (bounded), and carry-over's ask
+    before it ends a terminal. 0 while this machine's policy is the one the script was written for, else 70 and why:
+    nothing starts under grants the policy no longer gives."""
+    from . import boundary
+    if again_holds(args.mark):
+        return 0
+    print("Refused: this machine's execution boundary changed since this agent started, so it starts nothing more: "
+          "resume the task to start it under the new one (docs/boundary.md). Nothing ran.", file=sys.stderr)
+    return boundary.REFUSED
+
+
+def cmd_boundary(args):
+    """`shepherdr-task boundary`: whether this machine requires the boundary, and the canary proof."""
+    from . import boundary
+    from .output import say
+    from .settings import machine_option
+    pol = boundary.policy(machine_option)
+    try:
+        runner = boundary_runner(pol)
+    except Fail as e:
+        say(args, {"ok": False, **pol, "error": str(e)}, str(e))
+        return 1
+    got = proof_verdict(pol, runner)
+    head = (f"This machine requires the execution boundary ({pol['from']})." if pol["boundary"] == "required" else
+            "The execution boundary is off on this machine: agents start as before (docs/boundary.md).")
+    say(args, {**got, "policy": pol, "runner": runner}, head + "\n" + boundary.words(got))
+    return 0 if got.get("ok") or pol["boundary"] != "required" else 1
+
+
 def caller_labels():
     me = os.environ.get("HC_TERMINAL_ID")
     k = hc_json("get", me) if me else None
@@ -1209,7 +1493,13 @@ def folder_for(s, task):
         br = have.get("branch") or branch
         base = task.get("base") or base
         start = task.get("start") or git(main, "merge-base", base, have.get("head") or br)[1] or have.get("head")
-        task.update(worktree=path, branch=br, base=base, start=start, worktree_made=path)  # #784
+        task.update(worktree=path, branch=br, base=base, start=start)
+        # #784: still the one Shepherdr made for this task only if it said so before: a checkout that merely sits
+        # where this task's would go (a person's own, on a branch of a like name) is never made its own here
+        if os.path.realpath(task.get("worktree_made") or "") != os.path.realpath(path):
+            task.pop("worktree_made", None)
+        if not own_checkout(task.get("worktree_own"), path):
+            task.pop("worktree_own", None)
         return path
     if not own and not task.get("base") and not (task.get("pr") or {}).get("taken") \
             and not git(main, "symbolic-ref", "--quiet", "HEAD")[0]:
@@ -1241,7 +1531,8 @@ def folder_for(s, task):
         # Its pull request's commits are its own work (ready, Accept): it starts where they leave its base.
         start = git(main, "merge-base", fresh_start(main, base), start)[1] or start
     task.update(worktree=path, branch=branch, base=task.get("base") or base, start=start,
-                worktree_made=path)  # dmalis/shepherdr#784: made here, not adopted (codex_trust.py)
+                worktree_made=path,   # dmalis/shepherdr#784: made here, not adopted (codex_trust.py)
+                worktree_own=own_mark(path))   # #1029: only here, at its `git worktree add`, or the owner's confirm
     return path
 
 
@@ -1454,9 +1745,12 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     env =[*browser_env(key, bare(space)), f"SHEPHERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
            *github_ssh.shell_env(folder_for(s, task)),  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
            *SHELL_QUIET]
+    # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all
+    inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
+                    rw=[tmp], made=task.get("worktree_own"))
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
-                               *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)],
+                               *low_priority(inner, name)],
                                by=by, pressed=pressed, run_with=run)
     try:
         out = json.loads(r.stdout)

@@ -29,7 +29,7 @@ from .queue_stall import START_FIELDS
 
 LABEL = "shepherdr.launch"
 # what a start recorded beyond START_FIELDS that a launch that started nothing keeps: the worktree it made
-WORKTREE = ("worktree", "branch", "base", "start", "worktree_made")
+WORKTREE = ("worktree", "branch", "base", "start", "worktree_made", "worktree_own")
 
 
 def _put(t, fields):

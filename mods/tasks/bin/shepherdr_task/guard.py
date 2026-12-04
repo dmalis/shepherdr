@@ -94,17 +94,24 @@ if [ "$me" = shepherdr-guard ]; then
   shift
   case "${1:-}" in
     env|*/env)
-      n=$# i=0 pre=1 skip=
+      n=$# i=0 pre=1 skip= clean= haspath=
       for a in "$@"; do
         i=$((i + 1))
         if [ "$i" -gt 1 ] && [ -n "$pre" ]; then
           if [ -n "$skip" ]; then skip=
           else
             case "$a" in
-              PATH=*) a="PATH=$here:${a#PATH=}" ;;
+              PATH=*) a="PATH=$here:${a#PATH=}" haspath=1 ;;
+              -i|--ignore-environment|-) clean=1 ;;
               -u|-C|-S|--unset|--chdir|--split-string) skip=1 ;;
               -*|*=*) ;;
-              *) pre=; set -- "$@" "SHEPHERDR_GUARD_SESSION=$s" ;;
+              *) pre=
+                 # an emptied environment with no PATH of its own: this guard's own (itself first, then the
+                 # install's own places, where the real hc is)
+                 [ -n "$clean" ] && [ -z "$haspath" ] && set -- "$@" "PATH=$PATH:$HOME/.local/bin:/usr/local/bin"
+                 set -- "$@" "SHEPHERDR_GUARD_SESSION=$s" \
+                   ${SHEPHERDR_BOUNDARY_AGAIN:+"SHEPHERDR_BOUNDARY_AGAIN=$SHEPHERDR_BOUNDARY_AGAIN"} \
+                   ${SHEPHERDR_BOUNDARY:+"SHEPHERDR_BOUNDARY=$SHEPHERDR_BOUNDARY"} ;;
             esac
           fi
         fi
@@ -234,6 +241,15 @@ hc_check() {
       # own shepherdr-task, and the session it runs in.
       if [ -n "$dash" ] && [ -n "$kid" ]; then
         if [ -n "$on" ]; then wrap=on; elif protected "$target"; then wrap=1; fi
+      fi
+      # Inside the execution boundary (docs/boundary.md, stage 1): herdr-core starts the command outside this
+      # sandbox, as its owner, so it starts through the boundary's runner again. It stops a slip, not an agent set on
+      # leaving: hc by its full path, or without this variable, gets past it (stage 2 closes that).
+      if [ -z "$on" ] && [ -n "${SHEPHERDR_BOUNDARY_AGAIN:-}" ]; then
+        [ -n "$dash" ] || refuse "inside the execution boundary, \`$me run\` needs \`--\` before its command, so that starts inside it too"
+        again=1
+        # and with this guard first on its PATH, labelled or not, so its own next hc run is seen here too
+        [ -n "$wrap" ] || wrap=1
       fi ;;
     serve|hold)
       protected "$target" && refuse "\`$me $cmd\` here would start a second core on the live session \"$target\"" ;;
@@ -466,7 +482,7 @@ if [ -f "$here/intent" ] && risky "$@" && task_cli; then
   [ "$?" = 77 ] && exit 77
 fi
 
-wrap=
+wrap= again=
 case "$me" in
   hc|herdr-core) hc_check "$@" ;;
   systemctl) systemctl_check "$@" ;;
@@ -478,20 +494,30 @@ case "$me" in
 esac
 
 [ -n "$real" ] || { echo "$me: command not found" >&2; exit 127; }
-if [ -n "$wrap" ]; then
+if [ -n "$wrap" ] || [ -n "$again" ]; then
   # `hc run … -- <command>`: <command> starts through shepherdr-guard (above), with this folder first on its PATH and the
   # session it protects, as a task's agent does (no yes word: a reviewer or helper never speaks for the person). On
   # another machine: that machine's shepherdr-task says where its own folder is; an older one, or none, runs it as asked.
-  n=$# seen=
+  # Inside the boundary its runner comes first (once: a command that already starts with it is left so).
+  n=$# seen= pend= drop=
   for a in "$@"; do
-    set -- "$@" "$a"
-    if [ -z "$seen" ] && [ "$a" = -- ]; then
-      seen=1
+    if [ -n "$pend" ]; then
+      pend=
+      if [ -n "$again" ]; then
+        # the runner first, so this guard runs inside it and sees the command's own environment
+        set -- "$@" "$SHEPHERDR_BOUNDARY_AGAIN"
+        [ "$a" = "$SHEPHERDR_BOUNDARY_AGAIN" ] && drop=1
+      fi
       if [ "$wrap" = on ]; then
         set -- "$@" sh -c 'g=$(shepherdr-task _guard-dir 2>/dev/null || "$HOME/.local/bin/shepherdr-task" _guard-dir 2>/dev/null) && [ -x "$g/shepherdr-guard" ] && exec "$g/shepherdr-guard" "${HC_SESSION:-default}" "$@"; exec "$@"' shepherdr-guard
-      else
+      elif [ -n "$wrap" ]; then
         set -- "$@" "$here/shepherdr-guard" "$own"
       fi
+    fi
+    if [ -n "$drop" ]; then drop=; continue; fi
+    set -- "$@" "$a"
+    if [ -z "$seen" ] && [ "$a" = -- ]; then
+      seen=1 pend=1
     fi
   done
   shift "$n"

@@ -433,13 +433,17 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
         except OSError:
             keep = None
     me = os.environ.get("HC_TERMINAL_ID")
+    from .launch import bounded
     # dmalis/shepherdr#544: it outlives its worker, so a restart (switch, resume) leaves its round running for the next
     # worker (start_again tells it); the task's end ends it (end_orphans)
     hc_argv = ["hc", "run", "--bg", "--json", "--name", name, "--cwd", wt, *(["--parent", me, "--outlive-parent"] if me else []),
                "--label", f"shepherdr.task={key}", "--label", "shepherdr.role=reviewer", "--label", f"shepherdr.agent={agent}",
                "--label", f"shepherdr.review={launch}",
                # final check: its design file, for the watchdog's retry words (reviewers.message)
-               *(["--label", f"shepherdr.review.design={design[3]}"] if design and len(design) > 3 else []), "--", *argv, prompt]
+               *(["--label", f"shepherdr.review.design={design[3]}"] if design and len(design) > 3 else []), "--",
+               # inside the execution boundary where the machine requires it (docs/boundary.md): herdr-core starts it,
+               # outside its worker's own sandbox
+               *bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"))]
     from .launch_gate import task_start  # dmalis/shepherdr#754: a provider's stop on its task or schedule, read now
     try:
         r = task_start(s, t, hc_argv[1:], run_with=run, timeout=HC_S)

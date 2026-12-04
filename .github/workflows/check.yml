@@ -127,6 +127,29 @@ jobs:
       - name: the protocol's AsyncAPI document, read by the official parser (docs/specs/layers/2-the-contract.md)
         run: bun test/asyncapi-check.ts
 
+  gate:
+    # The first gate (docs/boundary.md), before any test of destructive commands: the sandbox's canary proof (it fails
+    # closed: no bwrap, exit 70), then the gated tests, each module in a sandbox and checkout copy of its own, task
+    # 868's test among them. Ubuntu's AppArmor keeps unprivileged bwrap from its user namespace; this runner is thrown
+    # away, so the switch is turned off here. `check` needs it; gated tests skip anywhere else.
+    name: the test gate
+    runs-on: ubuntu-latest
+    # 868's walk over / alone can take minutes on a slow runner
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: the sandbox holds here, and the gated tests (task 868's regression) stay inside it
+        run: |
+          sudo apt-get install -y -qq bubblewrap >/dev/null
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          python3 test/gate.py --check
+          python3 test/gate.py -v test_boundary test_guard test_boundary_868
+          # the real two-hop start can't nest inside the gate's own sandbox: here, outside it (it removes nothing)
+          (cd test && python3 -m unittest -v test_boundary.Bounded.test_two_hops_both_go_through_the_runner)
+
   python:
     # shepherdr-task's tests (test_shepherdr_task and the test_task_<module> files, one per module) and test_install are the
     # two long groups: each has a job, and every other test file runs in the third, so a new file is never left out
@@ -345,7 +368,7 @@ jobs:
     # the one check a pull request needs: every part above passed, as its `needs.*.result` says. It still runs when a
     # part failed (a skipped required check would count as passed); when the run is cancelled (a newer push), GitHub
     # cancels it too (not always(): a replaced run would then read as a failed one)
-    needs: [build, web, python, flow, browser, supply-chain]
+    needs: [build, web, gate, python, flow, browser, supply-chain]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -355,14 +378,14 @@ jobs:
       - name: every part passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
-          PARTS: 6
+          PARTS: 7
           PYTHON_MARKS: ${{ join(needs.python.outputs.*, ' ') }}
           BROWSER_MARKS: ${{ join(needs.browser.outputs.*, ' ') }}
           SUPPLY_MARKS: ${{ needs.supply-chain.outputs.audit }} ${{ needs.supply-chain.outputs.osv }} ${{ needs.supply-chain.outputs.inventory }}
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
         run: |
-          echo "build, web, tests, flow, browser, supply chain checks: $RESULTS"
+          echo "build, web, the test gate, tests, flow, browser, supply chain checks: $RESULTS"
           echo "marks of the jobs that ran: tests $PYTHON_MARKS; browser $BROWSER_MARKS; supply chain $SUPPLY_MARKS"
           for r in $RESULTS; do
             [ "$r" = success ] || { echo "::error::a part of the check didn't pass ($r): see its job above"; exit 1; }

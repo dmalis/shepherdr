@@ -1742,6 +1742,7 @@ def remove_worktree(s, task):
         task.pop("worktree_left", None)
         if stopped:
             task["worktree_stopped"] = stopped[:5]
+    task.pop("worktree_own", None)   # #1029: the grant goes with the checkout
     if br:
         git(main, "branch", "-D", br)
     return True
