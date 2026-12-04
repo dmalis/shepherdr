@@ -62,7 +62,7 @@ def check(p, repo, owner=None, glance=merged.ci_glance, due=found_due):
         return pending(p, repo, "the last rollback failed (phase broken): only the person clears it", lease, phase)
     if lease.get("run"):
         seen = owner(lease.get("run"), lease.get("folder"))
-        if seen not in ("done", "missing"):
+        if seen not in state.GONE:
             return pending(p, repo, f"run {lease.get('run')} holds the install's lease: it installs this merge",
                            lease, phase)
         if resume:

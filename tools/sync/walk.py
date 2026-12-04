@@ -12,7 +12,9 @@ seen on a device yet: please check …". The words fit `shepherdr-task ready --t
 own: what doesn't fit is told by name only, then as a count.
 
 It ends in one of three ways, each one JSON line:
-- **done:** `before` and `command`, finish's own: the agent runs them exactly. A call after it gives the same line.
+- **done:** `before` and `command`, finish's own: the agent runs them exactly. A call after it gives the same line,
+  except after a held end, or a `nothing` end because another run held the install's lease (its `why` names that run
+  and why): a call without `--from` begins that run again (#848 phase 2, feedback 469506a1a0).
 - **again:** a step said wait, or the run must go on in a new call (each call stays well inside a shell call's ten
   minutes): `command` is the exact call to make next.
 - **agent:** something needs judgement: a hold, a rehearsal, a rollback's pipeline issue, an unlinked pull request's
@@ -205,11 +207,20 @@ class Walk:
         last = [s for s in steps if isinstance(s, list) and len(s) == 3 and s[0] == "finish"]
         return last[-1][2] if last else None
 
+    def waited(self):
+        """Whether the run ended `nothing` because another run held the lease: kept as `waited` (its holder and the
+        preflight's words); a record the old code saved has only its done line's preflight step, [preflight, False,
+        nothing], which only a lease held elsewhere gives."""
+        if self.progress.get("waited"):
+            return True
+        return ["preflight", False, "nothing"] in ((self.progress.get("done") or {}).get("steps") or [])
+
     def go(self, start=None):
         if self.progress.get("done"):
-            if start is None and self.ended() == "held":
+            if start is None and (self.ended() == "held" or self.waited()):
                 # a run that ended held, started again (the developer's yes given since): it begins again, so its
-                # settle takes the yes; `--from finish` still gives the same line (review, round 1)
+                # settle takes the yes; `--from finish` still gives the same line (review, round 1). So does one that
+                # ended nothing while another run held the lease: its preflight asks again (feedback 469506a1a0)
                 self.progress = {"run": self.run, "items": [], "device": [], "told_for": []}
             else:
                 return self.progress["done"]    # the run ended: its completion line again, never a second finish
@@ -232,6 +243,9 @@ class Walk:
         pre = self.sync("preflight", *([] if moving else ["--pending", self.pending_title()]))
         if not pre.get("ok"):
             if pre.get("outcome") in ("nothing", "broken"):
+                if pre.get("outcome") == "nothing":
+                    # another run holds the lease: which one and why, for the done line and a later call's restart
+                    self.progress["waited"] = {"run": pre.get("holder"), "why": pre.get("why")}
                 return self.finish()        # the merge waits for the lease's owner (or the person): ends --nothing
             return self.agent("1. Preflight", pre, f"{SKILL}'s Calling tools/pipeline table, for its outcome")
         resume, resuming = pre.get("resume"), pre.get("resuming") or {}
@@ -419,11 +433,21 @@ class Walk:
             return self.settle()
         if not out.get("ok"):
             return self.agent("7. Finish", out, f"{SKILL}'s Calling tools/pipeline table", **self.to_finish())
+        waited = self.progress.get("waited")
         line = self.line(outcome="done", before=out.get("before") or [], command=out.get("command"),
-                         **({"told": out["told"]} if out.get("told") else {}))
-        self.progress = {"run": self.run, "done": line, "ended": out.get("outcome")}
+                         **({"told": out["told"]} if out.get("told") else {}),
+                         **({"why": self.waited_words(waited)} if waited else {}))
+        self.progress = {"run": self.run, "done": line, "ended": out.get("outcome"),
+                         **({"waited": waited} if waited else {})}
         self.save()
         return line
+
+    def waited_words(self, waited):
+        """The done line's `why` for a run that found the lease another run's: which run, why it holds it, and that
+        this run did nothing and begins again on its next call once that run lets go."""
+        why = " ".join(str(waited.get("why") or f"run {waited.get('run') or 'another run'} owns the lease").split())
+        return (f"{why[:1].upper()}{why[1:]}: this run did nothing. Once that run ends, call {self.call_again()} "
+                "again and this run starts fresh; or run `command` to end it with nothing done.")
 
     # --- the told summary ---
     def pending_title(self):
