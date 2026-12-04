@@ -483,14 +483,14 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
             self.addCleanup(p.stop)
         return calls
 
-    def ready_now(self):
+    def ready_now(self, pr_open=None):
         import argparse
         from unittest import mock
         with mock.patch.object(self.commands, "review_refusal", lambda *a: None), \
                 mock.patch.object(self.commands, "find_proof", lambda *a: None), \
                 mock.patch.object(self.commands, "task_settings", lambda *a: []), \
                 mock.patch.object(self.commands, "ready_turns", lambda *a: {}), \
-                mock.patch.object(self.commands, "pr_open", lambda *a: (_ for _ in ()).throw(AssertionError("a pull request opened"))):
+                mock.patch.object(self.commands, "pr_open", pr_open or (lambda *a: (_ for _ in ()).throw(AssertionError("a pull request opened")))):
             self.commands.cmd_ready(argparse.Namespace(id="SHEP-1", json=True, folder=None, summary="Done.", details=None,
                                                        proof=None, agents_md=None))
         return self.task["state"], bool(self.task.get("merged"))
@@ -886,6 +886,94 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         self.live, self.task["gh_checked"] = [idle], 0
         self.assertEqual(self.tick_once(), ("done", True))
         self.assertEqual(self.task["pr"]["number"], 706)
+
+    def forge(self, tip):
+        """GitHub for o/r holding one open pull request, #769 from task/1 at tip, that a test can merge (pr["state"]);
+        opening another (gh pr create) is refused."""
+        from unittest import mock
+        pr = {"number": 769, "url": "https://github.com/o/r/pull/769", "state": "OPEN", "isCrossRepository": False,
+              "headRefName": "task/1", "headRefOid": tip, "baseRefName": "main", "mergeable": "MERGEABLE",
+              "mergeStateStatus": "CLEAN", "statusCheckRollup": []}
+
+        def gh(*a, **k):
+            if a[:2] == ("pr", "view"):
+                return True, json.dumps(pr), ""
+            if a[:2] == ("pr", "list"):
+                return True, json.dumps([pr] if a[a.index("--state") + 1] == pr["state"].lower() else []), ""
+            if a[:2] == ("pr", "create"):
+                return False, "", "GraphQL: Resource not accessible by integration (createPullRequest)"
+            return True, "", ""
+        self.github([])
+        import shepherdr_task.github as github
+        for mod, name, value in ((github, "gh", gh), (self.commands, "gh", gh)):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        return pr
+
+    def attached_then_merged(self):
+        """dmalis/shepherdr#1037 point 4, the real sequence: ready couldn't open its pull request, `edit --pr 769` took
+        the one opened on GitHub by hand, and that one merged on GitHub (squash, outside Shepherdr) while its agent
+        waits idle (it said "PR #769 open, not merged" and stopped)."""
+        import argparse
+        from unittest import mock
+        from shepherdr_task.base import Fail
+        from shepherdr_task.github import Unsaid
+        tip = self.change(self.task["worktree"], "reactions on the left")
+        pr = self.forge(tip)
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "foreground": {"name": "claude"}}]
+        with self.assertRaises(Fail):  # refused, never Ready: no pull request of its own opened
+            self.ready_now(lambda *a, **k: (_ for _ in ()).throw(Unsaid("Couldn't open a pull request.")))
+        self.assertEqual((self.task["state"], self.task.get("pr")), ("running", None))
+
+        class Args(argparse.Namespace):
+            def __getattr__(self, name):
+                return None
+        with mock.patch.object(self.commands, "set_opts", lambda *a, **k: None), \
+                mock.patch.object(self.commands, "view", lambda s, t, live=None, helpers=(): {**t, "status": "working"}):
+            self.commands.cmd_edit(Args(id="SHEP-1", json=True, pr="769"))
+        self.assertEqual((self.task["pr"]["number"], self.task["pr"]["taken"]), (769, True))
+        self.squash_into_main()
+        pr.update(state="MERGED", mergeCommit={"oid": self.git(self.main, "rev-parse", "HEAD")})
+        return pr
+
+    def test_an_attached_pull_request_merged_on_github_finishes_its_task(self):
+        """#1037 point 4: a pull request taken with `edit --pr` merged outside Shepherdr: the task is done (merged), its
+        Needs you gone, without anyone's edit. An agent at work again still keeps it open until it rests."""
+        self.attached_then_merged()
+        self.live = [{"address": "t1", "status": {"state": "working"}}]
+        self.assertEqual(self.tick_once(), ("running", False))  # never under an agent mid-turn
+        self.live, self.task["pr"]["checked"] = [{"address": "t1", "status": {"state": "idle"}, "foreground": {"name": "claude"}}], 0
+        self.assertEqual(self.tick_once(), ("done", True))
+        self.assertEqual(self.task["pr"]["number"], 769)
+        import shepherdr_task.agents as agents
+        self.assertEqual(agents.task_status(self.task, self.live)[:2], ("done", None))
+
+    def test_a_task_stuck_on_an_attached_merged_pull_request_finishes_on_the_next_pass(self):
+        """#1037 point 4, a task stuck this way before the fix (its record as it is today: Working, its agent idle,
+        its pull request read a moment ago): the watch's next pass makes it done, no hand edit."""
+        self.attached_then_merged()
+        self.task.update(progress={"text": "PR #769 open, not merged", "done": 100, "left": 0}, waits="PR #769 open, not merged")
+        self.task["pr"].update(checked=1, checks_at={"head": self.task["pr"].get("head_sha"), "red": []})
+        self.assertEqual(self.tick_once(), ("done", True))
+
+    def test_a_pull_request_shepherdr_opened_still_finishes_its_task_once_merged(self):
+        """The usual way, kept: ready opened the task's own pull request (Ready), and it merged on GitHub: done."""
+        tip = self.change(self.task["worktree"], "reactions on the left")
+        pr = self.forge(tip)
+        self.live = [{"address": "t1", "status": {"state": "idle"}, "foreground": {"name": "claude"}}]
+
+        def opened(s, t, *a, **k):
+            t["pr"] = {"number": 769, "url": pr["url"], "repo": "o/r"}
+            return t["pr"]
+        from unittest import mock
+        with mock.patch.object(self.commands, "merge_policy", lambda *a: "ask"):
+            self.ready_now(opened)
+        self.assertEqual(self.task["state"], "ready")
+        self.squash_into_main()
+        pr.update(state="MERGED")
+        self.task["pr"]["checked"] = 0
+        self.assertEqual(self.tick_once(), ("done", True))
 
     def test_a_pull_request_merged_into_another_branch_is_done_too(self):
         """#1157: its pull request merged into a parent pull request's branch, not its base: its work merged all the
