@@ -1,6 +1,6 @@
 // fork #596: while Shepherdr can't be reached, each status that shows reads as Last known, to the eye and to a screen
 // reader, and stands still: no turning ring, no time left, no red count, no answer buttons; the words stay readable.
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Question, Task } from '@shared/types.ts'
@@ -32,6 +32,7 @@ const AT = new Date(2026, 10, 28, 14, 2).getTime()
 const snap = snapshot('normal')
 const lose = () => setUI({ offline: AT })
 afterEach(() => {
+  setSystemTime()
   setUI({ offline: null })
   Object.assign(getState(), { snap: null, stale: {} })
   resetSaid()
@@ -39,6 +40,9 @@ afterEach(() => {
 const html = (n: React.ReactNode) => renderToStaticMarkup(<>{n}</>)
 
 test('the top line: since the first failure, plain, no button', () => {
+  // the clock stands an hour after AT (local time), so "since" reads 14:02 on any date and in any time zone: on the
+  // real clock it read "Nov 28" from six days on (2026-12-04 14:02 UTC), and failed every run
+  setSystemTime(new Date(2026, 10, 28, 15, 0))
   expect(html(<OfflineLine />)).toBe('')
   lose()
   const line = html(<OfflineLine />)
