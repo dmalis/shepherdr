@@ -843,7 +843,8 @@ def proof_verdict(pol, runner):
     try:
         r = subprocess.run(
             [*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+            timeout=90)
     except (OSError, subprocess.SubprocessError) as e:
         return {**no, "error": f"the boundary's check didn't answer ({e})"}
     try:
@@ -857,9 +858,6 @@ def proof_verdict(pol, runner):
     return {"checks": [], "kind": None, "user": "", **got, "ok": r.returncode == 0 and got.get("ok") is True}
 
 
-OWN_FILE = "shepherdr-own"
-
-
 def own_mark(path):
     """The task's own checkout, as the execution boundary knows it: {path, token}, the token also written into that
     checkout's own git admin folder (<common>/worktrees/<name>), which `git worktree remove` takes with it. So a
@@ -871,6 +869,7 @@ def own_mark(path):
         if not ok:
             raise OSError(gd)
         from . import durable
+        from .boundary import OWN_FILE
         durable.write(os.path.join(gd, OWN_FILE), token + "\n")
     except OSError:
         return None
@@ -884,12 +883,8 @@ def own_checkout(own, folder):
         return False
     if os.path.realpath(own.get("path") or "") != os.path.realpath(folder):
         return False
-    ok, gd, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-dir")
-    try:
-        with open(os.path.join(gd, OWN_FILE)) as f:
-            return ok and f.read().strip() == own["token"]
-    except OSError:
-        return False
+    from .boundary import own_problem
+    return not own_problem(f"{folder}={own['token']}")
 
 
 def boundary_proof(pol, runner):
@@ -940,7 +935,9 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
         boundary_proof(pol, runner)
     rw, tmp = boundary_paths(folder, [p for p in rw if p], pol.get("rw") or [])
     flags = [*(w for p in rw for w in ("--rw", p)), "--ro", HOME, "--home", HOME, "--tmp", tmp,
-             *(["--user", pol["user"]] if pol["user"] else [])]
+             *(["--user", pol["user"]] if pol["user"] else []),
+             # the runner checks it too, where it applies the grant: every hop and a moved terminal's replay
+             *(["--own", f"{made['path']}={made['token']}"] if own and isinstance(made, dict) else [])]
     # What the guard's `hc run` inside starts its command with: herdr-core starts it outside this sandbox, as its
     # owner, so through the same boundary again (its cwd is hc run's), and with itself as the next hop's script. In
     # Shepherdr's state folder, which no start may write: nothing inside changes it.

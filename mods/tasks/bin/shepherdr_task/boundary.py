@@ -338,6 +338,28 @@ def marked(script):
         return ""
 
 
+OWN_FILE = "shepherdr-own"
+
+
+def own_problem(spec):
+    """Why PATH=TOKEN's checkout is no longer the task's own, or "": its .git names its git admin folder, which
+    must hold the token Shepherdr wrote there when it made the checkout (launch.own_mark). A checkout put at that
+    path since has another admin folder, without it."""
+    path, _, token = spec.rpartition("=")
+    try:
+        with open(os.path.join(path, ".git")) as f:
+            line = f.read().strip()
+        gd = line[len("gitdir: "):] if line.startswith("gitdir: ") else ""
+        if not gd:
+            raise OSError("not a linked worktree")
+        with open(os.path.join(path, gd, OWN_FILE)) as f:   # join keeps an absolute gitdir as it is
+            if token and f.read().strip() == token:
+                return ""
+    except OSError:
+        pass
+    return f"the checkout it may write ({path}) is no longer the one Shepherdr made for its task"
+
+
 def root_policy_problem(me, again=None):
     """Why the root-owned policy file, as it is now, forbids this run, or "": whatever argv a start saved (a moved
     terminal, a helper's re-entry), the runner itself holds the policy's user, its runner and that runner's trust."""
@@ -372,9 +394,10 @@ def _paths(v):
 
 USAGE = """usage: boundary.py check [--json] [--user NAME]
        boundary.py run [--rw PATH]... [--ro PATH]... [--home DIR] [--cwd DIR] [--tmp DIR] [--user NAME]
-                       [--again SCRIPT] -- ARGV...
+                       [--again SCRIPT] [--own PATH=TOKEN] -- ARGV...
 Exit 70: no sandbox on this machine, or not run as --user (nothing ran). check: 0 when the boundary holds, else 1.
---again: the script inside may start a command through this boundary again (the guard's `hc run`)."""
+--again: the script inside may start a command through this boundary again (the guard's `hc run`).
+--own: the checkout it may write must still be the one Shepherdr made (that token in its own git admin folder)."""
 
 
 def main(argv):
@@ -388,7 +411,7 @@ def main(argv):
         print(json.dumps(r) if "--json" in rest else words(r))
         return REFUSED if r.get("refused") else (0 if r["ok"] else 1)
     if cmd == "run":
-        opts = {"rw": [], "ro": [], "home": None, "cwd": None, "tmp": None, "user": None, "again": None}
+        opts = {"rw": [], "ro": [], "home": None, "cwd": None, "tmp": None, "user": None, "again": None, "own": None}
         i = 0
         while i < len(rest) and rest[i] != "--":
             flag = rest[i].lstrip("-")
@@ -404,13 +427,17 @@ def main(argv):
         if not child:
             print(USAGE, file=sys.stderr)
             return 2
-        user, again = opts.pop("user"), opts.pop("again")
+        user, again, own = opts.pop("user"), opts.pop("again"), opts.pop("own")
         me = pwd.getpwuid(os.geteuid()).pw_name
         if user and me != user:
             print(f"Refused: this boundary runs only as {user}, not {me}. Nothing ran.", file=sys.stderr)
             return REFUSED
         why = root_policy_problem(me, again)
         if why:
+            print(f"Refused: {why}. Nothing ran.", file=sys.stderr)
+            return REFUSED
+        why = own_problem(own) if own else ""
+        if why:   # last, right before the wrap: the folder granted is the folder checked
             print(f"Refused: {why}. Nothing ran.", file=sys.stderr)
             return REFUSED
         try:

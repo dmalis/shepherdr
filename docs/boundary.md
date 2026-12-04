@@ -184,6 +184,15 @@ example `/usr/local/lib/<setup>/agent-sandbox`) and writes the policy file with 
 sandbox keeps one task from another task's worktree and from the agent's toolchains. The user keeps everything away
 from the person.
 
+### Ownership at the grant
+
+`run --own <path>=<token>` checks, right before it wraps, that the checkout it will mount writable still holds
+that token in its own git admin folder (`boundary.own_problem`, the same check `launch.own_checkout` makes). It is
+in every saved argv (the again script's exec line, a moved terminal's replay), so every start checks the folder it
+grants. What is left is the moment between that check and the sandbox's own mount: only someone acting on the
+machine at that instant (the person, root) can swap a checkout in it, and they are trusted, as with root changing
+the runner or policy files in the middle of one start.
+
 ## What this does not do yet (later)
 
 - **The control socket.** See "Stage 1": the socket is reachable inside, so a task can still start something outside

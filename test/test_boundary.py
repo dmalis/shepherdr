@@ -327,9 +327,18 @@ class Bounded(unittest.TestCase):
         self.assertTrue(self.own_checkout(own, wt))
         self.assertFalse(self.own_checkout(wt, wt))   # an older plain-path record
         self.assertFalse(self.own_checkout({**own, "token": "0" * 32}, wt))
+        spec = f"{wt}={own['token']}"
+        self.assertEqual(boundary.own_problem(spec), "")
         subprocess.run(g + ["worktree", "remove", wt], cwd=repo, check=True)
         subprocess.run(g + ["worktree", "add", "-q", "-b", "mine", wt], cwd=repo, check=True)   # the person's, there now
         self.assertFalse(self.own_checkout(own, wt))
+        # Codex 9: the runner itself checks it where it applies the grant, so a saved launch replayed after the swap
+        # (carry-over's) starts nothing either
+        self.assertIn("no longer the one Shepherdr made", boundary.own_problem(spec))
+        err = io.StringIO()
+        with mock.patch.object(os, "execve", side_effect=AssertionError("ran")), mock.patch.object(sys, "stderr", err):
+            self.assertEqual(boundary.main(["run", "--rw", wt, "--own", spec, "--", "true"]), boundary.REFUSED)
+        self.assertIn("no longer the one Shepherdr made", err.getvalue())
 
     def test_the_runner_is_resolved_once(self):
         """Codex 6: the file whose trust is checked is the file returned (and so marked and run): a link moved
@@ -488,13 +497,8 @@ class Bounded(unittest.TestCase):
         """Codex 2, Spec 3: the script hands itself to the next hop (run --again), so a helper's own hc run is
         wrapped as its parent's was. Run for real, through this bundle's own runner (no proof: nothing removed)."""
         self.opts["boundary"] = "required"
-        repo = os.path.join(self.t, "repo")
-        os.makedirs(repo)
         g = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
-        for c in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "x"]):
-            subprocess.run(g + c, cwd=repo, check=True)
-        task = os.path.join(self.t, "task")
-        subprocess.run(g + ["worktree", "add", "-q", "-b", "task/a", task], cwd=repo, check=True)
+        repo, task = self.worktree()
         own = self.launch.own_mark(task)   # the checkout Shepherdr made for it, for real
         with mock.patch.object(self.launch, "own_checkout", side_effect=self.own_checkout), \
                 mock.patch.object(self.launch, "boundary_proof", return_value=None):
