@@ -30,6 +30,9 @@
 //                              (12e: go() says how sure its failure is: notSentOf, nothing started: failed, and act
 //                              answers Not delivered with Send again; maybeGoneOf, it may have started (a link lost
 //                              mid-call): unknown, never started again under its id; else failed, its error as it was)
+//                              (12e's final check: held (starting) is in the store before go() runs, else nothing
+//                              starts and act answers Not delivered; a record still held (starting) when its id comes
+//                              again is a start whose end never reached the store: MAY_HAVE_STARTED, moved to unknown)
 //   notSentOf(e)               12e: a failure known to be before anything was typed or started, marked so act answers
 //                              it as a refusal
 //   maybeGoneOf(e)             12e: a failure that may have started its agent with the message: never a refusal
@@ -44,7 +47,7 @@ import { spawn } from "./spawn.ts";
 
 export type Move = "held" | "typed" | "taken" | "failed" | "unknown";
 /** a recipient's mark as the store gave it back */
-export type Kept = { state: string; since?: number };
+export type Kept = { state: string; since?: number; cause?: string };
 type Out = { code: number; stdout: string };
 type Run = (args: string[], stdin?: string) => Promise<Out>;
 
@@ -67,6 +70,8 @@ async function shepherdrTask(args: string[], stdin?: string): Promise<Out> {
 const NOT_KEPT = "Not sent: Shepherdr couldn't record it. Send it again in a moment.";
 /** layer 9d: what send-state and a Send again say of one the service stopped while typing (#921) */
 export const MAY_HAVE_GONE = "It may have gone in: Shepherdr stopped while typing it. Look in the chat before you send it again as a new message.";
+/** 12e's final check: what a Send again says of a start whose end never reached its record (a link lost, a restart) */
+export const MAY_HAVE_STARTED = "It may have gone in: its agent may have started with it. Look in the chat before you send it again as a new message.";
 
 /** 12d: the store is the lasting record of what went (sent.json keeps a send's answer an hour): one its agent took is
  *  never typed again under its id, and one the service stopped while typing may have gone in (#921), so neither is */
@@ -95,9 +100,12 @@ const machineAt = (addr: string | undefined) => (addr?.includes("/") ? addr.spli
 
 export class Sends {
   /** each message's moves, one after another, so the store sees them in the order the send made them */
-  private queue = new Map<string, Promise<void>>();
+  private queue = new Map<string, Promise<boolean>>();
   /** 12d: the machine whose store keeps each message this run recorded (null: this one) */
   private where = new Map<string, string | null>();
+  /** 12e's final check: the starts this run has under way, by id (starting, an ended Assistant's restart): their own
+   *  Waiting (starting) is no lost start */
+  readonly startingNow = new Set<string>();
   /** 12d: shepherdr-task on another machine (main.ts); null: another machine's chat isn't recorded */
   there: ((machine: string, argv: string[], stdin?: string) => Promise<Out>) | null = null;
   /** what a move changed: the page's read is asked to look now */
@@ -125,17 +133,25 @@ export class Sends {
     // nothing was typed: the page says Not delivered, with Send again (notSent), never Not yet confirmed
     if (r.code !== 0 || !out.ok) throw notSentOf(new Error(out.error || NOT_KEPT));
     this.moved();
-    return out.marks?.[to] ?? { state: "pending" };
+    const kept = out.marks?.[to] ?? { state: "pending" };
+    // (12e's final check: still Waiting (starting) with no start of this run's under way: a start whose end never
+    // reached the store (its link lost, a restart) may have run, so it is never started nor typed again, by any route)
+    if (kept.state === Mark.HELD && kept.cause === HeldCause.STARTING && !this.startingNow.has(cid)) {
+      void this.move(cid, "unknown", { why: MAY_HAVE_STARTED });
+      throw new Error(MAY_HAVE_STARTED);
+    }
+    return kept;
   }
 
-  move(cid: string | undefined, how: Move, o: { cause?: HeldCause; why?: string; started?: boolean; at?: string } = {}): Promise<void> {
-    if (!cid || !this.on()) return Promise.resolve();
+  move(cid: string | undefined, how: Move, o: { cause?: HeldCause; why?: string; started?: boolean; at?: string } = {}): Promise<boolean> {
+    if (!cid || !this.on()) return Promise.resolve(false);
     const machine = this.where.has(cid) ? this.where.get(cid)! : machineAt(o.at);
-    if (machine && !this.there) return Promise.resolve();
+    if (machine && !this.there) return Promise.resolve(false);
     const args = [how, cid, ...(o.cause ? ["--cause", o.cause] : []), ...(o.why ? ["--why", o.why.slice(0, 500)] : []), ...(o.started ? ["--started"] : [])];
-    const next = (this.queue.get(cid) ?? Promise.resolve()).then(async () => {
+    const next = (this.queue.get(cid) ?? Promise.resolve(true)).then(async () => {
       const r = await this.call(machine, args).catch(() => null);
       if (r?.code === 0) this.moved();
+      return r?.code === 0;
     });
     this.queue.set(cid, next);
     void next.finally(() => { if (this.queue.get(cid) === next) this.queue.delete(cid); });
@@ -147,15 +163,18 @@ export class Sends {
     const replay = replayOf(kept);
     if (replay) return replay;
     if (!kept) return go();
-    void this.move(cid, "held", { cause: HeldCause.STARTING });
+    // (12e's final check: Waiting (starting) is in the store before anything starts, or nothing does, so a later ask
+    // finds every start that may have run: record())
+    if (!(await this.move(cid, "held", { cause: HeldCause.STARTING }))) throw notSentOf(new Error(NOT_KEPT));
     let answer: T;
+    this.startingNow.add(cid!);
     try { answer = await go(); }
     catch (e) {
       const why = (e as Error)?.message || "Its agent didn't start.";
       // (12e: one that may have started is unknown: a Send again under its id is refused, never a second start)
       void this.move(cid, (e as { maybe?: boolean })?.maybe ? "unknown" : "failed", { why });
       throw e;
-    }
+    } finally { this.startingNow.delete(cid!); }
     if (went(answer)) void this.move(cid, "typed");
     return answer;
   }

@@ -190,8 +190,11 @@ export class BoxWatch {
           const v = judge(w, { box, state: word.state, dialog, replied: repliedIn(io.items(addr), w) }, now);
           // layer 12c: Delivered in the store only when the log holds these very words, never a longer message that
           // starts with them (lastSaid's match is by the first words)
-          if (v === Verdict.TAKEN && wholeIn(io.items(addr), w)) this.onTaken?.(w.cid, addr);
-          if (v === Verdict.TAKEN || v === Verdict.GONE) this.drop(w.cid);
+          // (12e's final check: its own receipt, wherever it is in the log, is taken; an answer to another message that
+          // holds its words, "Do not continue" for "continue", is not: its log alone is watched on, as its box is past it)
+          if (v !== Verdict.GONE && wholeIn(io.items(addr), w)) { this.onTaken?.(w.cid, addr); this.drop(w.cid); continue; }
+          if (v === Verdict.TAKEN) { Object.assign(w, { logOnly: true, seen: undefined, left: undefined }); continue; }
+          if (v === Verdict.GONE) this.drop(w.cid);
           else if (v === Verdict.CLEAR) { w.seen = undefined; w.left = undefined; }
           else if (v === Verdict.SEEN) { w.seen ??= now; this.next.set(addr, Math.min(this.next.get(addr) ?? Infinity, w.seen + STEADY)); }
           else if (v === Verdict.SUBMIT) {
@@ -215,7 +218,9 @@ export class BoxWatch {
    *  (the caller types it afresh, by the same id); refused when its words were changed there or the agent asks. */
   async again(cid: string): Promise<"entered" | "type"> {
     const w = this.get(cid);
-    if (!w || w.discarded) throw new Error(GONE_WORDS);
+    // (12e's final check: one watched in its log only is never Entered nor typed again here: its box may hold the
+    // developer's own new draft of the same words)
+    if (!w || w.discarded || w.logOnly) throw new Error(GONE_WORDS);
     const word = agentState(this.bound().terminal(w.addr) ?? null);
     if (word.state === AgentState.GONE) throw new Error("That agent isn't running.");
     const screen = await this.screen(w.addr);
@@ -245,6 +250,8 @@ export class BoxWatch {
    *  both CLIs read as "delete to the line's start" and Claude Code's Ctrl+Y brings back), never other words. */
   async discard(cid: string) {
     const w = this.get(cid);
+    // (12e's final check: nor cleared there)
+    if (w?.logOnly) throw new Error(GONE_WORDS);
     if (!w || w.discarded) return;
     const word = agentState(this.bound().terminal(w.addr) ?? null);
     if (word.state !== AgentState.GONE) {
@@ -321,6 +328,13 @@ const said = (v: string) => String(v ?? "").replace(/^\s*<hc\b[^>]*\/>\s*$/gm, "
 const REPLIES: ReadonlySet<string> = new Set(["agent", "tools", "ask", "artifact"]);
 /** how much earlier than the service's clock an agent's log may stamp a message (another machine's clock) */
 const CLOCKS = 60_000;
+/** 12e's final check: an agent on this machine stamps its log by the same clock, in milliseconds, after the send went
+ *  (`at` is read before it is typed), so a send watched in its log only (a restored one, a first message, one past its
+ *  box) counts only a message from then on: an older one of the same words its log showed late (a stale read) is
+ *  never its receipt. Another machine's keeps CLOCKS. */
+const SAME_CLOCK = 0;
+/** from when a log's message may be this send's */
+const fromOf = (w: { at: number; addr?: string; logOnly?: boolean }) => w.at - (w.logOnly && w.addr && !w.addr.includes("/") ? SAME_CLOCK : CLOCKS);
 const idOf = (x: any) => String(x?.id ?? `@${x?.at ?? ""}`);
 /** the log's last message of the developer's with these words (from `since` on): its place, or -1 */
 function lastSaid(items: any[] | undefined, text: string, since = -Infinity): number {
@@ -339,24 +353,30 @@ export function priorIn(items: any[] | undefined, text: string): string | undefi
   return i >= 0 ? idOf(items![i]) : undefined;
 }
 /** Its log has this message, newer than its receipt: it went in (taken, or queued in its CLI). */
-export function loggedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at" | "prior">): boolean {
-  const i = lastSaid(items, w.text, w.at - CLOCKS);
+export function loggedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at" | "prior"> & Partial<Pick<Watched, "addr" | "logOnly">>): boolean {
+  const i = lastSaid(items, w.text, fromOf(w));
   return i >= 0 && !(w.prior && idOf(items![i]) === w.prior);
 }
 /** Layer 12c: the log's message that counts for this send holds exactly its words (what was typed, or the developer's
  *  own words), not only its first ones: the receipt Delivery records as taken. (12e: a started agent's first message
  *  is watched with what its start typed, its template's words and the developer's, as its body: exactly that.) */
-export function wholeIn(items: any[] | undefined, w: Pick<Watched, "text" | "body" | "at" | "prior">): boolean {
-  const i = lastSaid(items, w.text, w.at - CLOCKS);
-  if (i < 0 || (w.prior && idOf(items![i]) === w.prior)) return false;
-  const got = said(items![i].text);
-  return got === said(w.body) || got === said(w.text);
+export function wholeIn(items: any[] | undefined, w: Pick<Watched, "text" | "body" | "at" | "prior"> & Partial<Pick<Watched, "addr" | "logOnly">>): boolean {
+  // (12e's final check: the newest message of exactly these words, answered after it, however many messages that only
+  // hold its words ("Do not continue") came after it)
+  if (!Array.isArray(items)) return false;
+  const want = [said(w.body), said(w.text)], since = fromOf(w);
+  for (let j = items.length - 1; j >= 0; j--) {
+    const x = items[j];
+    if (x?.kind !== "user" || x.from || (x.at ?? 0) < since || !want.includes(said(x.text))) continue;
+    return !(w.prior && idOf(x) === w.prior) && items.slice(j + 1).some((y) => y && REPLIES.has(y.kind));
+  }
+  return false;
 }
 /** Its agent answered after it: the log has this message (newer than its receipt) and anything of the agent's after
  *  it. Claude Code's log keeps a message it handed back to its box, with nothing after it: that is not taken. Nor is
  *  an earlier message of the same words that was answered ("Go ahead" twice). */
-export function repliedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at" | "prior">): boolean {
+export function repliedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at" | "prior"> & Partial<Pick<Watched, "addr" | "logOnly">>): boolean {
   if (!loggedIn(items, w)) return false;
-  const i = lastSaid(items, w.text, w.at - CLOCKS);
+  const i = lastSaid(items, w.text, fromOf(w));
   return items!.slice(i + 1).some((x) => x && REPLIES.has(x.kind));
 }

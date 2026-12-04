@@ -269,6 +269,22 @@ Behind the same switch, one review round (the developer's speed rule).
   message ("Do not continue", or one from before the try) could be its receipt. Its follow-ups: a first message whose
   Assistant took a turn first (`FIRST_TURN`, unknown) isn't watched; a receipt dropped from the watch before another
   machine's store confirmed the move.
+- **The final check** (Codex read that fix alone) found five more, and its one review round three gaps in those fixes, each now a repro through `sends.ts`, box-watch's
+  `act` route or `reply` (`sends.test.ts`, `box-watch.test.ts`, `test_page_send.AReplyThatWentIn`):
+  - a start's Waiting (starting) reaches its store before anything starts, or nothing starts (Not delivered); a record
+    still Waiting (starting) when its id comes again, by any route (`record()`), and no start of this run's under way
+    (`startingNow`) is a start whose end never got there (a lost link, a restart): refused with `MAY_HAVE_STARTED`
+    and moved to unknown, never started nor typed again; an ended Assistant's restart (`sendToEnded`) waits for its
+    Waiting (starting) the same way (the audit after the round);
+  - Send again and Discard refuse a send watched in its log only (`GONE_WORDS`): its box may hold a new draft;
+  - a first message is found in its log by all of what its start typed, never by the developer's words alone; a send
+    watched in its log only on this machine counts no message stamped before it went (`SAME_CLOCK`, one clock, in
+    ms), so an older one a stale read missed is never its receipt (another machine's keeps the 60 s);
+  - its receipt is the newest message of exactly its words, answered after it (`wholeIn`), wherever later messages
+    that only hold its words ("Do not continue") are; such an answer no longer ends the watch: it goes on in its log
+    only until its own receipt;
+  - a task's reply that reached its agent before its task list's save failed says `went`, so the page shows it Not
+    yet confirmed, never Not delivered with Send again.
 
 ## Follow-ups from the review round
 

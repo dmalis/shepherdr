@@ -192,8 +192,9 @@ class SaveError(BaseException):
 
     def details(self):
         """What a JSON refusal carries beside its "error"."""
+        # (went: the command's message reached its agent before this save, delivery.cmd_reply: never Not delivered)
         return {"saved": self.saved, **({"revision": self.revision, "operation_id": self.operation_id}
-                                         if self.operation_id else {})}
+                                         if self.operation_id else {}), **({"went": True} if getattr(self, "went", False) else {})}
 
 
 class NotSaved(SaveError):
