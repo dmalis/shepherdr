@@ -43,7 +43,6 @@ from .store import Store, TaskState, locate, read_list, store_files, store_path
 STATE = WHERE.roots["state"]
 HOLD = os.path.join(STATE, "recovery-hold")
 TOLD = "recovery-told.json"
-PERSON_ONLY = ("apply", "own", "leave", "done")   # the person's actions, never sent with --on or --detach (cli.main)
 WHY = ("Shepherdr is in recovery after the 2026-12-04 incident: nothing starts until the person presses Jobs on "
        "(`shepherdr-task reconcile done`). Nothing ran.")
 # Shepherdr's own bookkeeping on a task: a carve may differ from the backup in these alone and still be the base
@@ -77,9 +76,8 @@ def lay_hold(paths, reason):
 
 
 def lift_hold(paths):
-    for p in paths:
-        if os.path.lexists(p):
-            os.unlink(p)
+    for p in [p for p in paths if os.path.lexists(p)]:
+        os.unlink(p)
 
 
 # ---- what the outside says (stood in for by the tests) -----------------------------------------------------------
@@ -142,6 +140,7 @@ def _paths(spec):
     """The spec's paths as a person writes them (~ for the home)."""
     x = os.path.expanduser
     spec = {**spec, "folder": x(spec["folder"]), "holds": [x(h) for h in spec.get("holds") or [HOLD]],
+            "channels": [{**c, "task": x(c["task"])} for c in spec.get("channels") or []],
             "recreate": [{**r, **({"brief": x(r["brief"])} if r.get("brief") else {})} for r in spec.get("recreate") or []]}
     return {**spec, **({"carved": x(spec["carved"])} if spec.get("carved") else {})}
 
@@ -154,15 +153,15 @@ def _runnable(d):
 
 def _hold(s, pid):
     """The in-list hold on one open list, each change marked: what would start by itself paused or set back to todo;
-    and every task not done held on its row (`stop_hold`, a provider stop's record, which every version's launch gate
-    refuses for any start but the person's own Start, an Assistant's included)."""
+    and every task held on its row, a done one too (`stop_hold`, a provider stop's record, which every version's launch
+    gate refuses for any start but the person's own Start or Resume, an Assistant's included)."""
     autos, tasks = _runnable(s.data)
     for a in autos:
         a.update(paused=True, recovery_paused=pid)
     for t in tasks:
         t.update(state=TaskState.TODO.value, recovery_unqueued={"plan": pid, "state": t["state"]})
     for t in s.data.get("tasks") or []:
-        if t.get("state") != TaskState.DONE and not t.get("stop_hold"):
+        if not t.get("stop_hold"):
             t["stop_hold"] = {"words": "Held for the 2026-12-04 recovery until Jobs on", "recovery": pid}
     s.dirty = True
 
@@ -194,6 +193,10 @@ def _copy(taken, s):
     """A copy of open list s, on disk (synced) before it changes."""
     with open(s.path) as f:
         durable.write(os.path.join(taken, os.path.basename(s.path)), f.read(), sync=True)
+    for d in (taken, os.path.dirname(taken)):   # strictly: durable.sync_dir lets a failure be, a rollback copy can't
+        fd = os.open(d, os.O_RDONLY)
+        os.fsync(fd)   # raises: apply stops before the list changes
+        os.close(fd)
 
 
 def plan(spec):
@@ -269,9 +272,7 @@ def plan(spec):
 
 
 def show(p):
-    rows = {}
-    for o in p["ops"]:
-        rows.setdefault(o["op"], []).append(o)
+    rows = {k: [o for o in p["ops"] if o["op"] == k] for k in {o["op"] for o in p["ops"]}}
     line = lambda label, items: f"{label:<13} {items}" if items else None
     out = [f"Recovery · plan {p['id']} · store base: {p['base']}" + (
         "" if p["base"] == "carved" else f" (the carve isn't: {'; '.join(p['base_why'][:3])})")]
@@ -338,7 +339,8 @@ def apply(p):
                 if not (git(wt, "rev-parse", "HEAD")[1].startswith(o["sha"])
                         and git(wt, "symbolic-ref", "--short", "HEAD")[1] == o["branch"]):
                     raise Fail(f"{wt} isn't {o['branch']} at {o['sha']}: nothing was written.")
-                n["worktree_own"] = n.get("worktree_own") or launch.own_mark(wt)   # an earlier try's, checked above
+                if not n.get("worktree_own"):   # a checkout already there (an earlier try's, or anyone's): the person's
+                    n["recovery_stopped"] = mark   # `own` confirms it, as for a stopped task (launch.own_mark)
 
         how = {"bookkeeping": lambda o, t: t and t.update(o["set"]),
                "merged": merged,
@@ -367,11 +369,11 @@ def _person(what):
 
 def decide(p, task_id, how):
     _person("A recovered task's decision")
-    if task_id not in [o["id"] for o in p["ops"] if o["op"] == "stopped"]:
-        raise Fail(f"Task {task_id} isn't one of this plan's stopped tasks.")
     from . import launch
     with Store(locate(p["folder"])) as s:
         t = s.find(str(task_id))
+        if not t.get("recovery_stopped"):
+            raise Fail(f"Task {task_id} isn't one the recovery left for you to decide.")
         if how == "own":
             wt = t.get("worktree") or ""
             why = launch.workspace_problem(wt) if wt and os.path.isdir(wt) else "it has no worktree here"
@@ -388,13 +390,13 @@ def decide(p, task_id, how):
 
 
 def message(p, rows, everything):
-    lines = [f"Shepherdr was restored after the 2026-12-04 incident (plan {p['id']}, store base: {p['base']})."]
-    lines.append("Before anything else, " + ("the whole recovery list:" if everything else "what changed in your space:"))
-    lines += [f"- {r}" for r in rows] or ["- none of your tasks changed"]
-    lines.append("Nothing starts until the person presses Jobs on (`shepherdr-task reconcile done`). Until then, go "
+    lines = [f"Shepherdr was restored after the 2026-12-04 incident (plan {p['id']}, store base: {p['base']}).",
+             "Before anything else, " + ("the whole recovery list:" if everything else "what changed in your space:"),
+             *([f"- {r}" for r in rows] or ["- none of your tasks changed"]),
+             "Nothing starts until the person presses Jobs on (`shepherdr-task reconcile done`). Until then, go "
                  "through these rows with the person: confirm each recreated task's brief, and ask about each stopped "
                  "task (own its worktree, or leave it). Change no files outside your space. Once Jobs on is pressed, "
-                 "carry on with your tasks as before.")
+                 "carry on with your tasks as before."]
     return "\n".join(lines)
 
 
@@ -444,6 +446,18 @@ def service_http(port, token):
     return http
 
 
+def _holds(task):
+    """Whether a channel's own shepherdr-task requires the execution boundary and its proof holds there (code from
+    before #1029 has no `boundary` command: no)."""
+    try:
+        r = subprocess.run([task, "boundary", "--json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                           errors="replace", timeout=180)
+        got = json.loads(r.stdout or "{}") if r.returncode == 0 else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return got.get("ok") is True and (got.get("policy") or {}).get("boundary") == "required"
+
+
 def done(p):
     _person("Jobs on")
     from . import launch
@@ -462,9 +476,13 @@ def done(p):
         if pol["boundary"] != "required":
             raise Fail("it isn't required here")
         launch.boundary_proof(pol, launch.boundary_runner(pol))
+        bad = [c["name"] for c in _paths(p["spec"])["channels"] if not _holds(c["task"])]
+        if bad or not p["spec"].get("channels"):
+            raise Fail(f"the running code of {', '.join(bad) or 'no channel named'} doesn't (a release with #1029 and "
+                       "reconcile first: allow-stable for Stable)")
     except Fail as e:
-        raise Fail("Jobs stay off: this machine must require the execution boundary and its proof must hold "
-                   f"(`shepherdr-task boundary`): {e}")
+        raise Fail("Jobs stay off: this machine must require the execution boundary and every channel's running code "
+                   f"must hold it (`shepherdr-task boundary`): {e}")
     with Store(locate(p["folder"])) as s:
         _unhold(s)
     _others(p, _unhold)
@@ -495,8 +513,7 @@ def cmd_reconcile(args):
             token = f.read().strip()
         return {"told": tell(p, service_http(args.port, token), args.home)}, "Told."
     actions = {"show": lambda: (p, show(p)), "apply": applied, "tell": told,
-               "own": lambda: ({"ok": True}, decide(p, int(args.task), "own")),
-               "leave": lambda: ({"ok": True}, decide(p, int(args.task), "leave")),
+               **{k: (lambda k=k: ({"ok": True}, decide(p, int(args.task), k))) for k in ("own", "leave")},
                "done": lambda: ({"ok": True}, done(p))}
     say(args, *actions[args.action]())
     return 0

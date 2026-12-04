@@ -273,12 +273,11 @@ def main():
             print("shepherdr-task: a refused reviewer's go-ahead is the person's own command, in their own terminal: "
                   "nothing sent.", file=sys.stderr)
             return 1
-    if verb == "reconcile" and lead and next((a for a in rest if not a.startswith("-")), "") in __import__(
-            "shepherdr_task.recovery", fromlist=["PERSON_ONLY"]).PERSON_ONLY:
-        # the incident's recovery: the person's decisions, made on that machine itself (layer 5b: a call over --on, or
-        # a job, is never the developer's); there, recovery._person asks caller.caller
-        return _refused(argparse.Namespace(json="--json" in argv), "Recovery's decisions are the person's, in a "
-                        "terminal of their own on that machine, never an agent's or sent on. Nothing was sent.")
+    if verb == "reconcile" and lead:
+        # the incident's recovery runs on that machine itself, all of it (layer 5b: a call over --on, or a job, is never
+        # the developer's); there, recovery._person asks caller.caller
+        return _refused(argparse.Namespace(json="--json" in argv), "The recovery runs in a terminal of the person's "
+                        "own on that machine, never sent on. Nothing was sent.")
     if verb == "alert" and lead and in_agent_terminal():
         # layer 11b (review round 1): a held command's row (prompt:…) is the developer's alone (may_settle): there no
         # terminal can be read, so an agent's clear would count as theirs: refused here, before it goes anywhere

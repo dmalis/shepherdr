@@ -15,9 +15,9 @@ shepherdr-task reconcile done  plan.json                     the person's Jobs o
 ```
 
 `apply`, `own`, `leave` and `done` are the person's, run on the machine itself from a terminal of their own outside
-Shepherdr (ssh, a plain terminal): `caller.caller()` must say the developer. An agent's are refused, and so is any of
-them sent with `--on` or `--detach` (layer 5b: such a call is never the developer's). Paths in the spec may start with
-`~`.
+Shepherdr (ssh, a plain terminal): `caller.caller()` must say the developer. An agent's are refused. No `reconcile`
+command is ever sent with `--on` or `--detach` (layer 5b: such a call is never the developer's). Paths in the spec may
+start with `~`.
 
 ## The spec
 
@@ -34,8 +34,10 @@ instead of a change when a claim doesn't hold.
   "recreate": [{"from": 863, "branch": "recovery/863-pinned-bar", "sha": "dad37bf9", "note": "…"},
                {"from": 868, "title": "…", "note": "…", "brief": "…/5.3-task.md"}],
   "stopped": [812, 840],
-  "holds": ["~/.local/state/shepherdr/recovery-hold", "~/.local/state/shepherdr-insiders/recovery-hold",
-            "~/.local/state/shepherdr/sync-hold", "~/.local/state/shepherdr-insiders/sync-hold"]
+  "holds": ["~/.local/state/shepherdr/recovery-hold", "~/.local/share/shepherdr-insiders/state/recovery-hold",
+            "~/.local/state/shepherdr/sync-hold", "~/.local/share/shepherdr-insiders/state/sync-hold"],
+  "channels": [{"name": "Stable", "task": "~/.local/bin/shepherdr-task"},
+               {"name": "Insiders", "task": "~/.local/share/shepherdr-insiders/bin/shepherdr-task"}]
 }
 ```
 
@@ -46,11 +48,14 @@ instead of a change when a claim doesn't hold.
 | A recovered branch | `git ls-remote` has it at that commit | a problem; that task isn't recreated |
 
 `holds` are the files `plan` lays down if missing and `done` lifts: both channels' `recovery-hold` and `sync-hold`
-(nothing copies a helper to another machine meanwhile).
+(nothing copies a helper to another machine meanwhile). `channels` are the running channels' own `shepherdr-task`
+commands: `done` asks each of them (`boundary --json`), not this checkout.
 
 The installs aren't reconcile's. Before Jobs on, their files are the restore's: the backup tool's own verification of
-what it restored. Run `shepherdr doctor` for both channels only after `done`: the restored Stable's doctor lifts
-`sync-hold`, and its integrity lines are warnings, not a failed exit.
+what it restored. That check doesn't cover command links (Stable's `installed.json` `links`): before `tell`, check
+each one read-only (each link's path resolves to its recorded target) and stop on any missing. Run `shepherdr doctor`
+for both channels only after `done`: the restored Stable's doctor lifts `sync-hold`, and its integrity lines are
+warnings, not a failed exit.
 
 ## What apply changes
 
@@ -63,11 +68,13 @@ nothing, and a plan made again from the same evidence recreates no task twice. N
 - **Recreated:** a lost task, on a new number, `todo`, with its recovery note first in its brief. A recovered branch's
   commit is fetched and checked before a local branch is made from it, and a local branch already elsewhere is kept
   (the apply refuses). Its worktree is made then, from that branch, with the ownership mark the execution boundary
-  needs (`launch.folder_for`, as for any new task). Nothing is started.
+  needs (`launch.folder_for`, as for any new task). A checkout already at that path must be that branch at that
+  commit (else the apply refuses), and it isn't marked: it waits for the person's `own`, as a stopped task does.
+  Nothing is started.
 - **Stopped:** a task whose agent the wipe ended. It waits for the person's `own` or `leave`. `own` confirms its
   worktree for the execution boundary: a worktree made before #1029 has no ownership mark, so it wouldn't start.
 - **Held**, in every task list of the channel (each under its own lock, the others first, each copied first): every
-  automation paused, every queued or scheduled task out of the queue, and every task not done held on its row. The
+  automation paused, every queued or scheduled task out of the queue, and every task held on its row, a done one too. The
   old scheduler starts a queued task in any list, for one when the task it waits on merges.
 
 Nothing starts.
@@ -78,7 +85,7 @@ The restored channels run the code from before the incident, which knows nothing
 laid twice:
 
 - **In the lists** (`apply`, all of the channel's): automations paused, the queued and scheduled tasks set back to
-  `todo`, and every task not done given a `stop_hold`, the record a provider's stop leaves. Every version's launch gate
+  `todo`, and every task given a `stop_hold`, a done one too (its Resume starts an agent), the record a provider's stop leaves. Every version's launch gate
   refuses a task held so for any start but the person's own Start (an Assistant's `start`, a resume, a reviewer, a
   queued start); the person's own Start lets that one task go, as for a provider's stop. The old code
   honours that as it is. Each is marked, so `done` puts back exactly what the hold changed: a scheduled task to its
@@ -104,7 +111,9 @@ Only the person, and only when:
 
 - the plan is the one applied last to the list, and has no problems;
 - every stopped task in the list is decided, whichever plan marked it;
-- this machine requires the execution boundary and its canary proof holds (`shepherdr-task boundary`, #1029).
+- this machine requires the execution boundary and its canary proof holds (`shepherdr-task boundary`, #1029), and so
+  does each running channel's own code (`channels`). The restored code predates #1029, so Jobs on waits until each
+  channel runs a release with #1029 and reconcile (allow-stable for Stable, once Insiders proved them).
 
 Then, in every list, the automations it paused are unpaused, the tasks it took out of the queue or their schedule
 go back, and its `stop_hold`s go (a provider's own stays); and the hold files go. Then run `shepherdr doctor` for both
