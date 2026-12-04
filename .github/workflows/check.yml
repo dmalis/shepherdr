@@ -301,8 +301,9 @@ jobs:
 
   check:
     name: check
-    # the one check a pull request needs: every part above passed. It still runs when a part failed (a skipped
-    # required check would count as passed); when the run is cancelled (a newer push), GitHub cancels it too
+    # the one check a pull request needs: every part above passed, as its `needs.*.result` says. It still runs when a
+    # part failed (a skipped required check would count as passed); when the run is cancelled (a newer push), GitHub
+    # cancels it too (not always(): a replaced run would then read as a failed one)
     needs: [build, web, python, flow, browser, supply-chain]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
@@ -317,35 +318,59 @@ jobs:
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
         run: |
           echo "build, web, tests, flow, browser, supply chain checks: $RESULTS"
+          case "$RESULTS" in *[a-z]*) ;; *) echo "::error::no part of the check reported a result"; exit 1 ;; esac
           for r in $RESULTS; do
             [ "$r" = success ] || { echo "::error::a part of the check didn't pass ($r): see its job above"; exit 1; }
           done
-          # a matrix's result is one word for all of its jobs: each job of this run passed on its own too. GitHub's jobs
-          # listing can lag behind the `needs` results (it did on #915 and #916, around an incident): a job it still lists
-          # as not completed is waited for and read again, for two minutes by the clock (a read and a sleep are cut short
-          # by what is left of it), and then fails as not finished (#917). Only a job that completed with something other
-          # than success fails at once.
+          # The results above are the verdict. A second look then reads each job of this run, as a matrix's result is one
+          # word for all of its jobs: a job listed as completed with something other than success fails at once. GitHub's
+          # jobs listing can lag behind the `needs` results (it did on #915 and #916, around an incident): a job it still
+          # lists as not completed is waited for and read again, for two minutes by the clock (a read and a sleep are cut
+          # short by what is left of it), and then fails as not finished (#917).
+          # A listing GitHub can't serve (a 5xx, a rate limit, no answer) never fails a run whose parts all passed: if
+          # that is still so at the end of the wait, the step passes with a warning (#832: three green pull requests
+          # failed on two minutes of 502s). A refusal that is this step's own fault (401, 403, 404, a bad filter) fails.
+          # gh names no status when a gateway answers with a page instead of JSON, so those words count too.
           start=$SECONDS
           limit=${WAIT_LIMIT:-120}
+          read_limit=${READ_LIMIT:-20}
+          errors=$(mktemp)
           waiting=
           listed=0
+          unserved=1   # the last read that had its time got nothing from GitHub's side
           for i in $(seq 1 24); do
             left=$((limit - (SECONDS - start)))
             [ "$left" -ge 1 ] || left=1
-            [ "$left" -le 20 ] || left=20
-            if listing=$(timeout "$left" gh api --paginate "$JOBS" --jq '.jobs[] | select(.name != "check") | if .status != "completed" then "waiting \(.name): \(.status)" elif .conclusion != "success" then "failed \(.name): \(.conclusion)" else empty end'); then
+            [ "$left" -le "$read_limit" ] || left=$read_limit
+            if listing=$(timeout "$left" gh api --paginate "$JOBS" --jq '.jobs[] | select(.name != "check") | if .status != "completed" then "waiting \(.name): \(.status)" elif .conclusion != "success" then "failed \(.name): \(.conclusion)" else empty end' 2>"$errors"); then
               listed=1
+              unserved=0
               bad=$(printf '%s\n' "$listing" | sed -n 's/^failed //p')
               waiting=$(printf '%s\n' "$listing" | sed -n 's/^waiting //p')
               [ -z "$bad" ] || { echo "::error::a part of the check didn't pass"; echo "$bad"; exit 1; }
               [ -n "$waiting" ] || exit 0
             else
+              code=$?
               listed=0   # the last job state read stays in $waiting
+              cat "$errors" >&2
+              if [ "$code" = 124 ]; then
+                # no answer in a read's whole time; one the end of the wait cut short says nothing either way
+                [ "$left" -lt "$read_limit" ] || unserved=1
+              elif grep -qiE 'HTTP (5[0-9][0-9]|429)|rate limit|error connecting to|Get "http|stream error|unexpected EOF|looking for beginning of value|unexpected end of JSON' "$errors"; then
+                unserved=1
+              else
+                unserved=0
+              fi
             fi
             left=$((limit - (SECONDS - start)))
             if [ "$i" = 24 ] || [ "$left" -le 0 ]; then break; fi
             sleep $((left < 5 ? left : 5))
           done
+          if [ "$unserved" = 1 ]; then
+            echo "::warning::GitHub couldn't serve this run's jobs listing. Every part reported success, so the check passes; its jobs weren't read one by one."
+            [ -z "$waiting" ] || { echo "the listing last showed:"; echo "$waiting"; }
+            exit 0
+          fi
           [ -n "$waiting" ] || { echo "::error::GitHub didn't list this run's jobs"; exit 1; }
           echo "::error::a part of the check is not finished on GitHub's side after two minutes (not a failure: re-run the check)"
           echo "$waiting"

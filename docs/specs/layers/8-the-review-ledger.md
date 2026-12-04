@@ -199,6 +199,22 @@ gets:
   didn't start it. The refusal now asks `review_records.on`, the same rule that starts the reviewer, and says to leave
   out `--proof`.
 
+## The summary check survives GitHub's 502s (2026-12-04)
+
+The `check` job failed green pull requests when GitHub's jobs listing answered 502 for its whole two minutes (rows
+c276d6b827 and d77035d3e7; #832). `.github/workflows/check.yml`'s `check` keeps the usual shape of a required summary
+job, `needs` and `needs.*.result`, and those results are the verdict. The listing stays as a second look, since a
+matrix's result is one word for all of its jobs: a job listed as completed without success fails at once, and one
+still listed unfinished at the end of the wait fails as not finished (#917). Only when GitHub can't serve the listing
+at the end of the wait (a 5xx, a rate limit, no answer) does the step pass, with a warning that names what the
+listing last showed. A part that failed, was cancelled or skipped, or no result at all, fails before the listing is
+read.
+
+Turned down: dropping the listing (it would lose the second look); passing on any error (a lost permission or a wrong
+address would leave it unread on every run, unseen); re-running the check from Shepherdr (a second path to what the
+step can decide itself); `always()` in place of `!cancelled()` (a replaced run would read as a failed one). No switch:
+the runner's own step, nothing on screen. Tests: `test/tools/test_check_workflow.py` runs the step's real script.
+
 ## The guard
 
 `test/test_repo.py`'s `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns
