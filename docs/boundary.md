@@ -102,8 +102,10 @@ Where a machine requires it, these start through the runner:
   `--` there, and puts the guard right after the runner, so the guard runs inside and sees the command's own
   environment: first on its PATH, labelled or not, with the boundary's marks put back into an `env -i` command. The script names itself to the next
   hop (`run --again "$0"`), so a helper's own `hc run` is wrapped too. It lives in Shepherdr's state folder, which no
-  start may write. Its first step (`shepherdr-task _boundary-again <mark>`) checks that this machine's policy is
-  still the one it was written for, and starts nothing (exit 70) once it isn't, whoever runs it;
+  start may write. It records the policy mark and the checkout it may write (the task's own, by its token). Its
+  first step (`shepherdr-task _boundary-again "$0"`) checks that this machine's policy is still the one it was
+  written for, its runner still trusted, and that checkout still the task's own, and starts nothing (exit 70) once
+  any of it isn't, whoever runs it;
 - the accept command (`after_accept.run_command`). It is the person's own command from Settings, so it may run in
   the repo's own checkout, which an agent never may.
 

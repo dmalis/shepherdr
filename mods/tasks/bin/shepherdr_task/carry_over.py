@@ -404,7 +404,7 @@ def local_unbounded(k, argv, dry=False):
                 pass
         elif script:
             from .launch import again_holds
-            if again_holds(script):
+            if again_holds(script, write=not dry):
                 return ""
         return ("this machine's execution boundary changed since it started, so it stays in the default session; "
                 "`shepherdr-task resume` starts it again under the new one")

@@ -366,6 +366,11 @@ class Bounded(unittest.TestCase):
             with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], rc, out, "")):
                 said = boundary.words(self.launch.proof_verdict(pol, ["/py", "/r.py"]))
             self.assertNotIn("holds here", said)
+        # Codex 8: no answer of its own: its exit status and what it printed are the reason
+        with mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 3, "", "bwrap: no userns\n")):
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.boundary_proof(pol, ["/py", "/r.py"])
+        self.assertIn("exited 3 without an answer: bwrap: no userns", str(e.exception))
 
     def test_every_start_goes_through_it(self):
         with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "launch.py")) as f:
@@ -483,11 +488,17 @@ class Bounded(unittest.TestCase):
         """Codex 2, Spec 3: the script hands itself to the next hop (run --again), so a helper's own hc run is
         wrapped as its parent's was. Run for real, through this bundle's own runner (no proof: nothing removed)."""
         self.opts["boundary"] = "required"
+        repo = os.path.join(self.t, "repo")
+        os.makedirs(repo)
+        g = ["git", "-c", "user.email=t@t", "-c", "user.name=t"]
+        for c in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(g + c, cwd=repo, check=True)
         task = os.path.join(self.t, "task")
-        os.makedirs(task)
-        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
-        with mock.patch.object(subprocess, "run", return_value=ok):
-            argv = self.launch.bounded(["claude"], task, made=task)
+        subprocess.run(g + ["worktree", "add", "-q", "-b", "task/a", task], cwd=repo, check=True)
+        own = self.launch.own_mark(task)   # the checkout Shepherdr made for it, for real
+        with mock.patch.object(self.launch, "own_checkout", side_effect=self.own_checkout), \
+                mock.patch.object(self.launch, "boundary_proof", return_value=None):
+            argv = self.launch.bounded(["claude"], task, made=own)
         again = argv[argv.index("--again") + 1]
         conf = os.path.join(self.t, "settings.json")
         env = {**os.environ, "SHEPHERDR_TASK_SETTINGS": conf, "SHEPHERDR_TASK_STORE": os.path.join(self.t, "store")}
@@ -498,6 +509,18 @@ class Bounded(unittest.TestCase):
         got = subprocess.run([again, "sh", "-c", 'echo "$%s|$%s"' % (boundary.AGAIN, boundary.INSIDE)], env=env,
                              cwd=task, universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(got.stdout.strip(), f"{again}|{boundary.kind()}", got.stderr)   # inside, itself the next hop
+        # Codex 8: its checkout moved away and another (a person's own) put at that path: the next hop starts nothing
+        moved = os.path.join(self.t, "moved")
+        subprocess.run(g + ["worktree", "move", task, moved], cwd=repo, check=True)
+        subprocess.run(g + ["worktree", "add", "-q", "-b", "mine", task], cwd=repo, check=True)
+        r = subprocess.run([again, "echo", "hi"], universal_newlines=True, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+        self.assertEqual((r.returncode, r.stdout), (boundary.REFUSED, ""))
+        subprocess.run(g + ["worktree", "remove", task], cwd=repo, check=True)
+        subprocess.run(g + ["worktree", "move", moved, task], cwd=repo, check=True)   # its own back: it holds again
+        r = subprocess.run([again, "true"], universal_newlines=True, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+        self.assertEqual(r.returncode, 0, r.stderr)
         # Codex 3: the policy changed since (a user added): the script itself starts nothing, whoever calls it
         with open(conf, "w") as f:
             json.dump({"everywhere": {"machine": {"boundary": "required", "boundary_user": "agent"}}}, f)
@@ -581,14 +604,14 @@ class CarryOver(unittest.TestCase):
             script = os.path.join(t, "x.again")
             pol = boundary.policy()
             with open(script, "w") as f:
-                f.write(f"#!/bin/sh\n# policy {boundary.mark(pol, '/r.py')}\n")
+                f.write(f"#!/bin/sh\n# policy {boundary.mark(pol, '/r.py')}\n# own -\n")
             saved = ["sh", "-c", "low", "shepherdr-low", "/py", "/r.py", "run", "--again", script, "--", "claude"]
             self.assertEqual(carry_over.local_unbounded(k, saved), "")
             with open(script, "w") as f:
                 f.write("#!/bin/sh\n# policy 0000\n")   # written under another policy
             self.assertIn("changed since it started", carry_over.local_unbounded(k, saved))
             with open(script, "w") as f:
-                f.write(f"#!/bin/sh\n# policy {boundary.mark(pol, '/r.py')}\n")
+                f.write(f"#!/bin/sh\n# policy {boundary.mark(pol, '/r.py')}\n# own -\n")
             with mock.patch.object(launch, "boundary_runner", side_effect=launch.Fail("group-writable")):
                 # Codex 4: the same policy, its runner no longer trusted: it stays, nothing raised
                 self.assertIn("stays in the default session", carry_over.local_unbounded(k, saved))

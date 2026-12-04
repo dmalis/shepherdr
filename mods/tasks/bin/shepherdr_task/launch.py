@@ -844,11 +844,16 @@ def proof_verdict(pol, runner):
         r = subprocess.run(
             [*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
-        got = json.loads(r.stdout or "{}")
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
+    except (OSError, subprocess.SubprocessError) as e:
         return {**no, "error": f"the boundary's check didn't answer ({e})"}
-    if not isinstance(got, dict):
-        return no
+    try:
+        got = json.loads(r.stdout) if (r.stdout or "").strip() else None
+    except ValueError:
+        got = None
+    if not isinstance(got, dict):   # no answer of its own: its exit status and the end of what it printed
+        said = (r.stderr or r.stdout or "").strip()[-300:]
+        return {**no, "refused": False, "error": f"the boundary's check exited {r.returncode} without an answer"
+                                                 + (f": {said}" if said else "")}
     return {"checks": [], "kind": None, "user": "", **got, "ok": r.returncode == 0 and got.get("ok") is True}
 
 
@@ -950,31 +955,48 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     mark = boundary.mark(pol, runner[-1])
     # its first step asks this machine's policy again: a helper, a reviewer or a moved terminal started after the
     # policy changed (a user added, say) starts nothing
-    durable.write(again, f"#!/bin/sh\n# policy {mark}\n" + shlex.join([sys.executable, ENTRY, "_boundary-again", mark]) +
-                  " || exit 70\nexec " + shlex.join([*runner, "run", *flags]) + ' --again "$0" -- "$@"\n')
+    # and the checkout it may write (the task's own, by its token; "-" for the person's accept command, whose
+    # folder is the repo's own checkout): a checkout put at that path since is never written by a later hop
+    owned = "-" if checkout else json.dumps(made)
+    durable.write(again, f"#!/bin/sh\n# policy {mark}\n# own {owned}\n" +
+                  shlex.join([sys.executable, ENTRY, "_boundary-again"]) + ' "$0" || exit 70\nexec ' +
+                  shlex.join([*runner, "run", *flags]) + ' --again "$0" -- "$@"\n')
     os.chmod(again, 0o755)
     return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
 
 
-def again_holds(mark):
-    """Whether this machine's policy is still the one an again script was written for: required, sound, its runner
-    trusted (checked every start) and the same mark. mark: the mark, or the again script's path."""
+def again_holds(script, write=True):
+    """Whether an again script may start one more hop: this machine's policy is still the one it was written for
+    (required, sound, its runner trusted now and the same mark), and the checkout it may write is still the task's
+    own (own_checkout: its token in that checkout's git admin folder). The one check for every hop: the guard's,
+    a reviewer's, a moved terminal's. write: False for a dry run (the zipapp's runner isn't written out)."""
     from . import boundary
     from .settings import machine_option
-    if os.sep in mark:
-        mark = boundary.marked(mark)
-    pol = boundary.policy(machine_option)
-    if pol["boundary"] != "required" or not mark:
-        return False
+    mark = boundary.marked(script)
     try:
-        runner = boundary_runner(pol)   # trusted now, resolved: the file the script will start
+        with open(script) as f:
+            own = next((ln[len("# own "):].strip() for ln in f if ln.startswith("# own ")), "")
+    except OSError:
+        return False
+    pol = boundary.policy(machine_option)
+    if pol["boundary"] != "required" or not mark or not own:
+        return False
+    if own != "-":
+        try:
+            got = json.loads(own)
+        except ValueError:
+            return False
+        if not own_checkout(got, got.get("path") if isinstance(got, dict) else str(got)):   # never a plain path
+            return False
+    try:
+        runner = boundary_runner(pol, write=write)   # trusted now, resolved: the file the script will start
     except Fail:
         return False
     return boundary.mark(pol, runner[-1]) == mark
 
 
 def cmd_boundary_again(args):
-    """`shepherdr-task _boundary-again <mark|script>`: an again script's first step (bounded), and carry-over's ask
+    """`shepherdr-task _boundary-again <script>`: an again script's first step (bounded), and carry-over's ask
     before it ends a terminal. 0 while this machine's policy is the one the script was written for, else 70 and why:
     nothing starts under grants the policy no longer gives."""
     from . import boundary
