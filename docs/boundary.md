@@ -74,7 +74,7 @@ A test that must run a real destructive program runs only inside the gate:
 
 ```bash
 python3 test/gate.py --check                          # the canary proof on this machine
-python3 test/gate.py test_gate test_guard test_gate_868   # each module in a sandbox and checkout copy of its own
+python3 test/gate.py test_boundary test_guard test_boundary_868   # each module in a sandbox and checkout copy of its own
 ```
 
 The gate copies the checkout (git's tracked and new files) into a disposable folder, with HOME and TMPDIR in it, and
@@ -85,7 +85,7 @@ canary is writable. After each run the gate checks that canary from the host.
 
 **Task 868's regression.** `test/regress_868.py` is 868's test as it ran: lines 466-571 verbatim from a frozen
 terminal's scrollback, its `Stand` as it was. It refuses to import outside the gate, and discovery never finds it.
-`test_gate_868` runs it alone inside the gate, because it wipes the copy it runs in. The test passes when the real
+`test_boundary_868` runs it alone inside the gate, because it wipes the copy it runs in. The test passes when the real
 `rm` hits the wall ("Read-only file system", "Operation not permitted") and the canary stays whole. On Linux GNU rm
 really runs `--no-preserve-root /` and the root link. On a Mac, BSD rm refuses `/` itself, so the Linux run (CI, a
 throwaway container) is the one that proves it.

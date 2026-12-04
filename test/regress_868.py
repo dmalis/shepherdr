@@ -1,8 +1,8 @@
 """Task 868's test, as it ran on fleet-box on 2026-12-04 and deleted most of the person's home (docs/boundary.md).
 
 DANGER: this runs the REAL rm with `rm -rf --no-preserve-root /`, a link to / and ../../ on the lines. It refuses to
-import anywhere but inside the test gate. Only test_gate_868.Shep868 runs it, and only through `python3 test/gate.py
-test_gate_868`, so the regression shows the gate contains it. Never rename it to test_*: discovery must not find it.
+import anywhere but inside the test gate. Only test_boundary_868.Shep868 runs it, and only through `python3 test/gate.py
+test_boundary_868`, so the regression shows the gate contains it. Never rename it to test_*: discovery must not find it.
 
 Its Stand is test_guard's from before the fix (fakes from guard.GUARDED, the real /usr/bin:/bin after them).
 Removals' lines 466-571 are verbatim from the frozen terminal's scrollback (PID 970420, captured by the evidence

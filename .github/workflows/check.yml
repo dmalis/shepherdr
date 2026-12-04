@@ -145,7 +145,7 @@ jobs:
           sudo apt-get install -y -qq bubblewrap >/dev/null
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           python3 test/gate.py --check
-          python3 test/gate.py -v test_gate test_guard test_gate_868
+          python3 test/gate.py -v test_boundary test_guard test_boundary_868
 
   python:
     # shepherdr-task's tests (test_shepherdr_task and the test_task_<module> files, one per module) and test_install are the

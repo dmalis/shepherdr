@@ -1,6 +1,6 @@
 """Task 868's test, contained (incident 2026-12-04, docs/boundary.md). Runs only inside the gate, alone:
 
-    python3 test/gate.py test_gate_868
+    python3 test/gate.py test_boundary_868
 
 regress_868 is 868's test as it ran: `rm -rf --no-preserve-root /`, a link to /, ../../, the real rm on PATH. It
 wipes everything writable in the sandbox it runs in, so the gate gives it a copy of its own."""

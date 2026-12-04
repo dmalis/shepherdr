@@ -2,8 +2,8 @@
 
 Everywhere: no sandbox means refusal (exit 70, nothing runs), the sandbox's argv and profile, trust in a runner
 and the machine's policy, and the canary proof on this machine's real sandbox when there is one.
-Inside the gate only (`python3 test/gate.py test_gate`): a check with the sandbox taken away must fail (negative
-control). Task 868's regression is test_gate_868, in a sandbox of its own (it wipes the copy it runs in)."""
+Inside the gate only (`python3 test/gate.py test_boundary`): a check with the sandbox taken away must fail (negative
+control). Task 868's regression is test_boundary_868, in a sandbox of its own (it wipes the copy it runs in)."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import json

@@ -2,7 +2,7 @@
 """The test gate: tests of destructive commands run only here (incident 2026-12-04, docs/boundary.md).
 
     python3 test/gate.py --check              the canary proof on this machine (exit 0: the sandbox holds)
-    python3 test/gate.py test_gate [...]      unittest names, each run inside a sandbox of its own
+    python3 test/gate.py test_boundary [...]      unittest names, each run inside a sandbox of its own
 
 It copies this checkout (git's tracked and new files) into a disposable folder and runs `python3 -m unittest ...`
 there in shepherdr_task.boundary's sandbox: only that folder is writable, HOME is a scratch folder in it, and the
