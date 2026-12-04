@@ -139,6 +139,11 @@ landing record, its save and the merge call stay `pr_merge`'s, after `decide`.
   each answer was refused with "asked for another base" while its worker waited for it.
 - **#908:** main's "a base move asks again" stays: Shepherdr rebases nothing itself. A move the worker rebased over
   with its own change the same carries by the range-diff rule (`ADecisionSurvivesARebase`), and any other asks again.
+- **#1037, a targeted fix comes back:** after `--land fix` on a commit, the next commit is the fix, whatever it holds
+  (code, docs only, `[skip ci]`, or no change at all, only the checks' results in its message), and ready asks its
+  Assistant again on it, once. A fix decision speaks only for its own commit or its rebased copy (`landing.decision`),
+  never by the review ledger's carry-over rule, which read an empty fix commit (the same own changes) as the commit the
+  fix was asked on, so ready refused with the fix's words for good. Tests: `ATargetedFixComesBack`, through ready.
 
 ## The Feedback page's fixes, merges that never wait (2026-12-03)
 

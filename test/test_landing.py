@@ -3459,7 +3459,7 @@ class ADecisionSurvivesARebase(Base):
                                      (hand_in, "live_agents", lambda key: []), (hand_in, "already_merged", lambda s, t: None),
                                      (hand_in, "collision", lambda *a, **k: None), (hand_in, "unpublished", lambda s, t: None),
                                      (issue_link, "refusal", lambda *a: None), (pre_ready, "refusal", lambda *a: None),
-                                     (hand_in, "pr_open", lambda s, t, repo, summary=None: t["pr"]),
+                                     (hand_in, "pr_open", getattr(self, "pr_open", lambda s, t, repo, summary=None: t["pr"])),
                                      (github, "pr_push", lambda *a: None), (github, "gh", lambda *a, **k: (True, "", "")),
                                      (rebased_push, "RETRY_S", 0), (merge_guard, "edited", lambda t: None)):
                 stack.enter_context(mock.patch.object(obj, name, value))
@@ -3969,6 +3969,107 @@ class ARedMainAcceptIsItsOwnKind(Base):
             self.assertFalse(self.red_accept(old_card=True))
         self.refused("its On hold was never shown on the red-main card")
         self.assertIn("on_hold", self.task)
+
+
+class ATargetedFixComesBack(Base):
+    """dmalis/shepherdr#1037's must-keeps (a task in another space, 2026-12-04): after its Assistant's `--land fix` on
+    commit a, the next commit is the fix, whatever it holds (code, docs only, `[skip ci]`, or no change at all, only
+    the checks' results in its message). Ready asks its Assistant again on it, once, and never says the targeted-fix
+    words for it. Through `shepherdr-task ready` on a real scratch repo, the review ledger's own carry-over rule on
+    (ADecisionSurvivesARebase's helpers, reused as class attributes so its tests don't run twice)."""
+
+    _r = ADecisionSurvivesARebase
+    LINES, write, work, ready_cmd, merged = _r.LINES, _r.write, _r.work, _r.ready_cmd, _r.merged
+    del _r
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch.object(commands, "carried_over", CARRIED_OVER)
+        p.start()
+        self.addCleanup(p.stop)
+        main = self.store.loc["folder"]
+        self.write(main, self.LINES)
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "the app")
+        self.git(self.wt, "rebase", "-q", "main")
+        self.task["start"] = self.git(self.wt, "rev-parse", "HEAD")
+
+    def fix_asked(self, words="Run the checks on the final commit and put their results in the PR body"):
+        """Its work, its one round used with a must-fix left, ready, and its Assistant's one targeted fix. -> a."""
+        a = self.work()
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertIn("one targeted fix", self.decide("fix", words))
+        self.task["ask"]["outcome"] = {"how": "answered", "at": 1}   # as the answer command closes it
+        self.assertIn("asked for one targeted fix on", self.ready_cmd(), "nothing committed yet: its fix first")
+        return a
+
+    def comes_back(self, a, b):
+        """ready on the fix b: its Assistant asked again, once, for b; then its Merge hands it in and it merges."""
+        self.assertNotEqual(a, b)
+        for _ in range(2):
+            why = self.ready_cmd()
+            self.assertNotIn("targeted fix on", why, "the fix is made: never its words again")
+            self.assertIn("so Shepherdr decides before ready takes it", why)
+        ask = self.task["ask"]
+        self.assertEqual(ask["landing"], b)
+        self.assertIn("the one targeted fix asked for on", ask["q"])
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd(), "its Assistant's Merge: ready hands it in")
+        self.assertEqual(self.task["ask"]["id"], ask["id"], "asked once")
+        self.assertTrue(self.merged(b))
+
+    def side(self, path, words, *more):
+        full = os.path.join(self.wt, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "a") as f:
+            f.write(words + "\n")
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", words, *more)
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def test_a_fix_in_code_comes_back(self):
+        a = self.fix_asked()
+        self.comes_back(a, self.commit("the one fix"))
+
+    def test_a_docs_only_fix_with_skip_ci_comes_back(self):
+        a = self.fix_asked()
+        self.comes_back(a, self.side("docs/checks.md", "check-fast passed; gate green [skip ci]"))
+
+    def test_a_fix_that_changes_no_file_comes_back(self):
+        """The live case: the fix only ran the checks, and its commit records their results in its message (the same
+        tree as a). Its own changes against main are a's, which the review ledger's carry-over rule counts as a's."""
+        a = self.fix_asked()
+        self.git(self.wt, "commit", "-q", "--allow-empty", "-m", "record the checks on a [skip ci]")
+        self.comes_back(a, self.git(self.wt, "rev-parse", "HEAD"))
+
+    def test_a_fix_made_before_its_pull_request_opens_it(self):
+        """No pull request yet, and the fix's words name its body: ready opens it once its Assistant lands the fix."""
+        self.task.pop("pr")
+        opened = []
+
+        def pr_open(s, t, repo, summary=None):
+            opened.append(t["head"])
+            t["pr"] = {"number": 7, "repo": "o/r", "url": "u7", "base": "main"}
+            return t["pr"]
+        self.pr_open = pr_open   # ready_cmd's pull request: opened by ready here
+        a = self.fix_asked()
+        self.assertEqual(opened, [], "nothing opened while it waits")
+        self.git(self.wt, "commit", "-q", "--allow-empty", "-m", "results for the PR body")
+        b = self.git(self.wt, "rev-parse", "HEAD")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        self.assertNotEqual(a, b)
+        self.assertEqual(opened, [b], "opened for the fix")
+
+    def test_a_task_stuck_this_way_is_unstuck_by_its_next_ready(self):
+        """Its record as the live case kept it (the decision fix on a, its head the fix since): nothing edited by hand."""
+        a = self.fix_asked()
+        self.git(self.wt, "commit", "-q", "--allow-empty", "-m", "record the checks on a [skip ci]")
+        b = self.git(self.wt, "rev-parse", "HEAD")
+        self.task["head"] = b   # a ready on b already refused, before this fix
+        self.assertEqual((self.task["landing_decision"]["head"], self.task["landing_decision"]["answer"]), (a, "fix"))
+        self.comes_back(a, b)
 
 
 if __name__ == "__main__":
