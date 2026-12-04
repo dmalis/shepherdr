@@ -37,8 +37,30 @@ test("a working task carries its Reviewer notice into the snapshot; one that app
   expect("reviewerNotice" in by("Tidy footer")).toBe(false);
 });
 
+// dmalis/shepherdr#920: what Herdr does instead this run (a fallback, a limit's wait, not reviewed) wins over the brief's
+test("Herdr's own reviewer notice this run shows on the task; one from an earlier run doesn't", async () => {
+  const { Model } = await import("./model.ts");
+  const wait = "Reviewer: waits for its provider's limit (Out of allowance until 5:00 PM): Herdr starts the same reviewer again on its own at 17:00.";
+  const stored = [
+    { id: 1, title: "Fix checkout", state: "running", started: 100, review_notice: { text: wait, at: 200 },
+      brief_reviewer_fallback: { label: "Reviewer", text: "claude", notice: said } },
+    { id: 2, title: "Tidy footer", state: "running", started: 300, review_notice: { text: wait, at: 200 } },
+  ];
+  const m = new Model({ terminals: new Map(), on: () => () => {} } as any, { put: () => {} } as any) as any;
+  m.lists = new Map([[null, [{ slug: "shop", name: "shop", prefix: "SHOP", folder: "/srv/shop", machine: null, tasks: stored }]]]);
+  m.value = () => undefined;
+  let rows: any[] = [];
+  m.onBuild = (b: any) => { rows = b.rows; };
+  try { m.build(); } catch { /* the spaces half needs more of the service; the rows are made first */ }
+  rows = rows.length ? rows : m.rows;
+  if (m.settleTimer) clearTimeout(m.settleTimer);
+  expect(rows.map((r: any) => [r.title, r.reviewerNotice])).toEqual([["Fix checkout", wait], ["Tidy footer", null]]);
+});
+
 test("the seam: shepherdr-task keeps the brief's Reviewer line with its notice as brief_reviewer_fallback", () => {
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
   expect(py).toContain('t["brief_reviewer_fallback"] = reviewer');
   expect(py).toContain('lines[-1]["notice"] = notice');
+  const fb = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/review_fallback.py"), "utf8");
+  expect(fb).toContain('t.update(review_notice={"text": text, "at": now()})');
 });

@@ -1348,7 +1348,7 @@ if something like this happens. And of course I need a way to undo this."
 
 - **Files:** `commands.py` (`cmd_ready`, `cmd_reviewed`, `cmd_review_more`), `review_records.py` (1,427 lines, 47
   functions), `review_slots.py` (963, 58), `review_log.py`, `review_decide.py`, `review_since.py` (174),
-  `review_without.py`, `review_proof.py` (108), `review_rebase.py` (69), `reviewers.py`, `reviewer_start.py`.
+  `review_without.py`, `review_fallback.py` (#920), `review_proof.py` (108), `review_rebase.py` (69), `reviewers.py`, `reviewer_start.py`.
 - **Problem:** `ready` is one command that pushes, opens the pull request, checks the proof and the vision
   answers, decides the review, decides the landing and may merge. `reviewed` starts reviewers, waits, reads their
   verdicts and records them. Each knows every module's insides. #796 alone changed `review_records.py` by 206 lines

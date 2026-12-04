@@ -33,6 +33,14 @@ test("the one-reviewer path: its newest code launch ended in an error or never c
   expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", at: 2000, round_id: "r1" }] }))).toBeNull();
 });
 
+test("an error Herdr carries on from itself waits for no one (dmalis/shepherdr#920)", () => {
+  const row = { agent: "codex", state: "failed", why: "an error", at: 2000 };
+  expect(reviewerHeld(base({ review_launches: [{ ...row, passing: "Connection dropped" }] }))).toBeNull();
+  // a limit, even with its reset time, and a sign-in stay the person's (#754: only their word starts it again)
+  expect(reviewerHeld(base({ review_launches: [{ ...row, refused: true, limit: { reason: "Out of allowance until 5pm", until: 9e12 } }] }))?.[0].who).toBe("Codex");
+  expect(reviewerHeld(base({ review_launches: [{ ...row, refused: true, error: "Signed out" }] }))?.[0].who).toBe("Codex");
+});
+
 test("not at work, or the person said to go on without review: nothing held", () => {
   const slots = { review_round: { state: "open", slots: [{ agent: "codex", state: "refused" }] } };
   expect(reviewerHeld({ ...base(slots), state: "ready" })).toBeNull();

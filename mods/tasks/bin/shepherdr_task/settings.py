@@ -11,6 +11,7 @@ import subprocess
 import time
 
 from . import durable, layout
+from .review_fallback import notice as fell_back
 from .base import Fail, HOME, json_dict, now, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
@@ -1111,9 +1112,10 @@ def task_settings(s, t, space=None, argv=None, live=False):
         add("Reviewer", text, {"agent": who, "model": rv.get("model"), "effort": rv.get("effort"), "command": cmd,
                               **({"speed": speed} if speed else {}),
                               **({"compact": compact_of(rv.get("compact"))} if compact_of(rv.get("compact")) and who in ("claude", "codex") else {})}, rv_by)
+        notice = notice or fell_back(t) or ""   # dmalis/shepherdr#920: the other CLI, after errors
         if notice:
             lines[-1]["notice"] = notice
-            if who == want:
+            if who == want and not t.get("review_fallback"):
                 lines[-1]["cant_start"] = True   # #601: no other CLI took over: reviewer_ran drops it once this one ran
         if not live and t.get("brief_reviewer_fallback"):
             lines[-1] = t["brief_reviewer_fallback"]

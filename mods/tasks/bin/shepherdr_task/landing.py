@@ -291,8 +291,9 @@ def person_hold(s, t, head, carried=None):
     from .review_without import holds as without
     from .review_slots import cli, held, skipped
     rec = record_for(s, t, head, carried)
-    if without(t) and not (rec and rec.get("head") == head):
-        return WITHOUT + "."
+    if without(t, head) and not (rec and rec.get("head") == head):
+        from .review_without import UNREVIEWED_HOLD, by_herdr
+        return (UNREVIEWED_HOLD if by_herdr(without(t)) else WITHOUT) + "."   # #920: Herdr's own record
     refused = [a for a, h in held(t).items() if not h.get("waived")]
     if refused and review_on(s, t):
         return f"{THEIRS} ({' and '.join(cli(a) for a in refused)})."
@@ -1240,7 +1241,7 @@ def ready_first(s, t, wt, head):
     from .review_without import holds
     if not (review_records.on(t) and t.get("review_gate") and wt and os.path.isdir(wt) and head):
         return None
-    if holds(t) or waived_on(s, t, wt, head, review_ledger.carried_over) or review_records.running(t):
+    if holds(t, head) or waived_on(s, t, wt, head, review_ledger.carried_over) or review_records.running(t):
         return None
     on, rounds = review_limits(s, t)
     if not on or review_ledger.rounds_used(t) >= rounds:

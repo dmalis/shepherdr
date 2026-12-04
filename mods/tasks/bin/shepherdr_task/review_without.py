@@ -18,6 +18,11 @@ from .base import Fail, now
 
 MARK = "No review ran"
 RISK = "Waits for you to merge it: no review ran (its reviewer was refused), so no reviewer judged its risk"
+# dmalis/shepherdr#920: Herdr's own record, when no reviewer could run on it (review_fallback): said as that, never
+# as the person's word
+UNREVIEWED = "Not reviewed"
+HERDR = "shepherdr"   # review_without["by"] when it is Herdr's own record, never the person's word
+UNREVIEWED_HOLD = "Waits for you to merge it: not reviewed, since no reviewer could run on it"
 
 
 def refused(t):
@@ -26,14 +31,30 @@ def refused(t):
     last = next((x for x in reversed(launches(t)) if not x.get("design")), None)
     if last and last.get("round_id"):
         return None   # dmalis/shepherdr#730: one of several reviewers: its round keeps it (review_slots.py)
+    if last and last.get("passing"):
+        return None   # dmalis/shepherdr#920: an error known not to be a refusal: Herdr's own next step (review_fallback)
     # dmalis/shepherdr#741: a start hc never confirmed may have begun and been refused: the person's too
     return last if last and last.get("state") == "failed" and last.get("why") in ("an error", "unconfirmed") else None
 
 
-def holds(t):
-    """The person's hand-in without review for this run of the task, or None."""
+def unreviewed(s, t, row, why):
+    """dmalis/shepherdr#920: no reviewer is left to try on row's commit (review_fallback.ended): Herdr's own record of
+    handing it in unreviewed, with why. Nothing waits for a go-ahead; its merge stays the person's (risk_hold)."""
+    t["review_without"] = {"at": now(), "head": row.get("sha"), "by": HERDR, "why": why, "launch": row.get("id")}
+    s.dirty = True
+
+
+def holds(t, head=None):
+    """The person's hand-in without review for this run of the task, or None. head: the commit it would hand in; Herdr's
+    own "Not reviewed" record (dmalis/shepherdr#920) holds only for the commit no reviewer could run on."""
     w = t.get("review_without")
-    return w if isinstance(w, dict) and (w.get("at") or 0) >= (t.get("started") or 0) else None
+    mine = isinstance(w, dict) and (w.get("at") or 0) >= (t.get("started") or 0)
+    return w if mine and not (head and by_herdr(w) and w.get("head") != head) else None
+
+
+def by_herdr(w):
+    """Whether a hand-in without review is Herdr's own "Not reviewed" record (#920), not the person's word."""
+    return isinstance(w, dict) and w.get("by") == HERDR
 
 
 def hand_in(s, t, head, words, out):
@@ -61,6 +82,8 @@ def note(t):
     w = holds(t)
     if not w:
         return None
+    if by_herdr(w):
+        return f"{UNREVIEWED}: {w.get('why')} on commit {str(w.get('head') or '')[:7]}."
     if w.get("slots"):
         # dmalis/shepherdr#730: several reviewers, none of which gave its findings: each one's own outcome, the commit
         # they were started on, and a risk an earlier round of this run found
@@ -112,7 +135,7 @@ def stale_out(text, t):
     out = []
     for line in str(text).split("\n"):
         bare = line[2:] if line.startswith("- ") else line
-        if bare not in keep and (bare.startswith(MARK + ":") or bare.startswith("Reviewers (round ")):
+        if bare not in keep and (bare.startswith(MARK + ":") or bare.startswith(UNREVIEWED + ":") or bare.startswith("Reviewers (round ")):
             continue
         out.append(line)
     return "\n".join(out)

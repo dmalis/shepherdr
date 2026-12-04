@@ -483,7 +483,8 @@ export class Model {
         subagents: worker ? subagentsOf(terminals as any[], worker) : [],
         // what finds its artifacts (core/task-artifacts.js): its proof, its agents' terminals while they ran, their logs
         proof: task.proof?.id ?? null,
-        reviewerNotice: task.brief_reviewer_fallback?.notice ?? null,
+        // dmalis/shepherdr#920: what Herdr does instead this run (review_fallback.say), else its brief's switch notice
+        reviewerNotice: (task.review_notice?.at >= (task.started ?? 0) && task.review_notice.text) || task.brief_reviewer_fallback?.notice || null,
         // dmalis/shepherdr#741: its reviewers that wait for the person while it works or waits (info: its card)
         reviewerHeld: reviewerHeld(task),
         // its last recorded review round (shepherdr-task reviews: report and pass passed, changes asked for changes), for the

@@ -792,6 +792,8 @@ def cmd_reviewed(args):
     from .launch import own_path
     from .agents import STATUSES
     from .review_ledger import newer_words, rounds_this_run, rounds_used, work_tree, work_words
+    from . import review_fallback
+    from .review_without import by_herdr
     with open_store(args) as s:
         t = s.find(args.id)
         if not on(t):
@@ -860,8 +862,8 @@ def cmd_reviewed(args):
                 rec["round"] = used + 1
                 review_ledger.record(t, rec, s)
                 skipped = review_slots.skipped(t) if rnd else []
-                if rnd:
-                    t.pop("review_without", None)   # #730: a round recorded since: the hand-in says what it found now
+                if rnd or by_herdr(t.get("review_without")):
+                    t.pop("review_without", None)   # #730, #920: a round recorded since: the hand-in says what it found now
                 if not rnd:
                     from .settings import reviewer_ran   # dmalis/shepherdr#601: its reviewer did start
                     reviewer_ran(t, row.get("agent"))
@@ -940,16 +942,20 @@ def cmd_reviewed(args):
                             "then, Herdr marks it failed (no round used) and the next reviewed starts it once more.")
                 out.update(waiting=row.get("name"))
             elif why == "an error":
-                # an error may be its provider's refusal (a limit, a sign-in): never started again without the person
-                # (docs/agents-and-terms.md, "A reviewer its provider refused")
-                # dmalis/shepherdr#548: recorded as refused; the person may also hand it in without review
-                row["refused"] = True
+                # dmalis/shepherdr#920: an error known not to be a refusal starts once more, then the other CLI; a limit
+                # with its reset time starts again on its own then: Herdr's own step, no one's go-ahead
+                # else a refusal (a sign-in, a limit with no time, a content filter) or unsure, recorded as refused
+                # (ended): never started again without the person (docs/agents-and-terms.md, "A reviewer its provider
+                # refused"); dmalis/shepherdr#548: the person may also hand it in without review
+                text, more = review_fallback.ended(s, t, row, again) or (
+                    f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
+                    + ("its provider says it is signed out, and only the person can sign in" if row.get("signed_out") else
+                       f"{WHY[why]}, which can be its provider refusing it (a limit, a sign-in or a content filter)") + ". It "
+                    "is no review round. Don't start it again and don't review with the other CLI: ask the person with "
+                    f"your question tool, saying what failed. {REFUSED_CHOICES.format(again=again[:-1])}",
+                    {"failed": why, "refused": True})
+                out.update(more)
                 s.dirty = True
-                text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
-                        f"{WHY[why]}, which can be its provider refusing it (a limit, a sign-in or a content filter). It is no "
-                        "review round. Don't start it again and don't review with the other CLI: ask the person with your "
-                        f"question tool, saying what failed. {REFUSED_CHOICES.format(again=again[:-1])}")
-                out.update(failed=why, refused=True)
             else:
                 text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
                         f"{WHY.get(why, why)}. It is no review round. Run {again} to start it once more; if that one fails "
@@ -972,10 +978,13 @@ def cmd_reviewed(args):
                     not review_slots.several(t) and retryable(t)))):
                 raise Fail(f"--go-ahead is only for after a reviewer that ended in an error (maybe its provider refusing "
                            f"it), with the person's own words to try again: run {again}.")
+            if by_herdr(holds(t, head)) and not go_ahead:
+                raise Fail(f"{s.name(t)}: no reviewer is left to try on commit {head[:7]}, so Herdr recorded it as not "
+                           "reviewed: say ready (its card and pull request say so, and the person merges it).")
             # #578: only the person's --go-ahead starts it again, never a dispute's or an answer's words (--report, --answer)
             if refused(t) and not go_ahead:
                 # its last start ended in an error, maybe its provider's refusal: started again only on the person's word
-                if holds(t):
+                if holds(t, head):
                     raise Fail(f"{s.name(t)}: the person said to hand it in without review after your reviewer was refused "
                                "(recorded): say ready. To have it reviewed after all, only on their word, they run "
                                f"{again[:-1]} --go-ahead \"<their own words>\"`{THEMSELVES}.")
@@ -1050,9 +1059,12 @@ def cmd_reviewed(args):
                                **({"final": True} if final else {}))
                 else:
                     lid = "rv-" + secrets.token_hex(6)
+                    review_fallback.say(t, None)   # #920: a new start: what the task page said of the last one is over
                     try:
+                        # #920: the other CLI after errors that weren't refusals
                         row = start(s, t, wt, head, used + 1, rounds, context, report, final,
-                                    answer=getattr(args, "answer", None), launch_id=lid)
+                                    answer=getattr(args, "answer", None), launch_id=lid,
+                                    reviewer=review_fallback.reviewer(s, t, head))
                     except Unsure:
                         # dmalis/shepherdr#741: maybe it began: kept as the person's, as one of several is
                         # (review_slots.launch), never started a second time by the next reviewed
@@ -1064,6 +1076,7 @@ def cmd_reviewed(args):
                                 f"{REFUSED_CHOICES.format(again=again[:-1])}")
                         out.update(failed="unconfirmed", refused=True, head=head)
                     if row:
+                        review_fallback.started(s, t, row)   # #920: a fallback said on the task once it began
                         if go_ahead:
                             row["go_ahead"] = go_ahead   # the person's words it was started again on, kept with it whole (#598)
                         text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
@@ -1289,7 +1302,7 @@ def refusal(s, t, wt, base_refusal, carried):
                                f"to have it reviewed again with your reasons; else {DISPUTE_USED}."))
                 break
     from .review_without import holds
-    if holds(t):
+    if holds(t, head):
         return None   # dmalis/shepherdr#548: the person said to hand it in without review, after a refused reviewer
     from .review_slots import waived_on
     if waived_on(s, t, wt, head, carried):

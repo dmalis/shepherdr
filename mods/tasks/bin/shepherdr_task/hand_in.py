@@ -21,10 +21,10 @@ from .output import say, view
 from .proof import find_proof, keep_hand_in
 from .review_ledger import carried_over, review_refusal, unchanged_folder
 from .sessions import refresh_sessions
-from .settings import merge_policy, task_settings
+from .settings import merge_policy, review_limits, task_settings
 from .store import open_store
 from .waits import closed_words, closes_alone, left_files, waits_why
-from . import landing
+from . import landing, research_review, review_fallback
 
 
 def ready_words(args):
@@ -312,6 +312,12 @@ def cmd_ready(args):
             from .overrides import with_assistant_note   # 10b part 2 (#920): what its Assistant set, listed
             if with_assistant_note(t, t.get("details")) != t.get("details"):
                 t["details"] = with_assistant_note(t, t.get("details"))
+            # dmalis/shepherdr#920: what Herdr did instead of waiting for the developer, said where they read it
+            for line in (review_fallback.note(t), "No review: it hands in no commits, so there was nothing to review."
+                         if not merged_pr and not t.get("reviews") and review_limits(s, t)[0]
+                         and research_review.no_commit_of_its_own(s, t, wt) else None):
+                if line and line not in (t.get("details") or ""):
+                    t["details"] = f"{t['details'].rstrip()}\n- {line}" if t.get("details") else f"- {line}"
             banned = landing.with_ban_note(s, t, t.get("details"))
             if banned != t.get("details"):
                 t["details"] = banned

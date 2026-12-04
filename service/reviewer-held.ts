@@ -52,7 +52,9 @@ export function reviewerHeld(task: any): HeldReviewer[] | null {
   // (review_records.retryable, dmalis/shepherdr#775: the same rule its Try again is taken on)
   const rows = (Array.isArray(task.review_launches) ? task.review_launches : []).filter((x: any) => x && typeof x === "object" && !x.design);
   const last = rows[rows.length - 1];
-  if (last && !last.round_id && last.state === "failed" && (Number(last.at) || 0) >= since)
+  // dmalis/shepherdr#920: an error known not to be a refusal (`passing`) is Herdr's own next step (review_fallback.py):
+  // it starts that reviewer again, or the other CLI, waiting for no one. A limit stays the person's (#754)
+  if (last && !last.round_id && last.state === "failed" && !last.passing && (Number(last.at) || 0) >= since)
     add(last.agent ?? task.review_reviewer?.agent, WHY[last.why] ?? (said(last.why) || "it ended without a verdict"), last.exit);
   return out.length ? out : null;
 }
