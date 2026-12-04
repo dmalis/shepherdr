@@ -743,6 +743,14 @@ def ff_merge(s, t, tip=None):
     return git(main, "fetch", ".", f"{what}:refs/heads/{base}")[0]
 
 
+def _chat_yes(t, args):
+    """The developer's chat yes this Accept names (--chat-yes), checked -> {id, words, at}, or None when it names none."""
+    if getattr(args, "chat_yes", None) is None:
+        return None
+    from . import chat_yes
+    return chat_yes.check(t, args.chat_yes)
+
+
 def cmd_accept(args):
     """The person's Accept on a Ready task (the one thing they do in the Tasks panel): Done at
     once when there is nothing to merge, else merged first, as the merge settings say how: a pull
@@ -759,7 +767,9 @@ def cmd_accept(args):
         # before its card is checked (into any branch: its card names it), and kept when it is refused (Stale)
         found = (getattr(args, "card", False) or getattr(args, "commit", None)) and t.get("mode") == "worktree" \
             and t.get("worktree") and not t.get("pr") and own_open_pr(s, t, anywhere=True)
-        no = vision_hold.refused(s, t, args) or landing.refused(s, t, args)
+        # a chat yes: the developer's own message in its Assistant's chat, checked here (chat_yes.py), never the caller's word
+        chat = _chat_yes(t, args)
+        no = vision_hold.refused(s, t, args) or landing.refused(s, t, args, chat=bool(chat))
         if no:
             from .overrides import Stale
             raise (Stale if found else Fail)(f"{s.name(t)} isn't accepted. {no}")
@@ -789,12 +799,18 @@ def cmd_accept(args):
         if stale := landing.card_moved(t, args) or landing.red_main_moved(s, t, args) or landing.hold_moved(t, args):
             from .overrides import Stale
             raise Stale(f"{s.name(t)} isn't accepted. {stale}")
+        # its chat yes checked again under this lock: a new Ready since needs a new yes
+        chat = _chat_yes(t, args)
         t.pop("attention", None)
         t["accepted_at"] = now()
+        if chat:
+            t["accepted_chat"] = chat   # the developer's words, kept with the Accept they made
+        else:
+            t.pop("accepted_chat", None)
         s.dirty = True
         # dmalis/shepherdr#730: who accepted (its landing record says), and the commit the person accepted: kept, so a
         # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
-        t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
+        t["merge_by"] = "person" if chat or vision_hold.by_person(args) else "agent"
         # #882: the one approval record its card shows (landing.card: its commit, and the branch it merges into), the
         # one its Accept sent when it named one (landing.card_moved: never another)
         # (#923: a vision pair's --head is that commit too, never another)

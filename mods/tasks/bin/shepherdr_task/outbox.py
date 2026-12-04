@@ -280,7 +280,7 @@ def _space(parties, tasks):
 
 # ---- the record -----------------------------------------------------------------------------------------------------
 def _record(db, mid):
-    row = db.execute("select envelope, print, at, revision from messages where id = ?", (mid,)).fetchone()
+    row = db.execute("select envelope, print, at, revision, sender from messages where id = ?", (mid,)).fetchone()
     if row is None:
         return None
     marks = {}
@@ -288,7 +288,9 @@ def _record(db, mid):
             "select recipient, state, since, cause, evidence from marks where message = ? order by rowid", (mid,)):
         marks[to] = {"state": state, "since": since, **({"cause": cause} if cause else {}),
                      **({"evidence": json.loads(evidence)} if evidence else {})}
-    return {"id": mid, "envelope": json.loads(row[0]), "print": row[1], "at": row[2], "revision": row[3], "marks": marks}
+    # sender: the caller check's answer it was recorded under (a chat yes reads it: chat_yes.py)
+    return {"id": mid, "envelope": json.loads(row[0]), "print": row[1], "at": row[2], "revision": row[3],
+            "sender": row[4], "marks": marks}
 
 
 def _log(db, kind, subject, revision, at):

@@ -1528,14 +1528,15 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).", "the developer's, said so")
 
     def accept(self, v, commit=None, into=None, merge=(True, "", ""), now=None, card=False, opened=None, head=None,
-               red_main=None, base_hold=None, on_hold=None, on_hold_at=None):
+               red_main=None, base_hold=None, on_hold=None, on_hold_at=None, chat_yes=None, by_agent=False):
         """The developer's own Accept on the task's card (merge_gate.cmd_accept from their own shell), its pull request
         read as v; the seams that aren't landing's, the merge's or the checks' quiet. commit, into: the head and the
         branch the card showed (its Accept sends them); merge: GitHub's answer to the merge call; now: the pull request
         as GitHub shows it right before that call (else v); card: sent from the app's card (service/actions.ts);
         opened: called at each open of the task list; head: a vision hold's pair's head (--head); red_main: the commit a
         red base's Accept offered (--red-main); base_hold: main_breaks.hold as it answers (else nothing holds); on_hold:
-        the commit an On hold card showed held (--on-hold), on_hold_at: when that hold was placed (--on-hold-at). ->
+        the commit an On hold card showed held (--on-hold), on_hold_at: when that hold was placed (--on-hold-at);
+        chat_yes: the developer's chat message it names (--chat-yes), by_agent: run from an agent's terminal. ->
         whether GitHub was asked to merge it."""
         from shepherdr_task import (cutoff, feedback_page, issue_link, launch, merge_gate, merge_guard, queue_owed,
                                     triage_fix)
@@ -1543,7 +1544,8 @@ class LandingDecisionStaysAnswerable(Base):
 
         gh = github_as(lambda: now or v, calls, merge)
         args = argparse.Namespace(id="SHEP-1", folder=None, json=False, head=head, base=None, on_hold=on_hold,
-                                  on_hold_at=on_hold_at, by_agent=False, commit=commit, into=into, card=card, red_main=red_main)
+                                  on_hold_at=on_hold_at, by_agent=by_agent, commit=commit, into=into, card=card, red_main=red_main,
+                                  chat_yes=chat_yes)
         quiet = [(issue_link, "merge_hold", None), (queue_owed, "hold", None), (triage_fix, "queue_hold", None),
                  (triage_fix, "merge_hold", None), (vision_hold, "merge_hold", None), (vision_hold, "refused", None),
                  (vision_hold, "offer", None), (landing, "_put", lambda *x, **k: (None, False)),
@@ -2056,6 +2058,111 @@ class OneApprovalRecord(Base):
         self.assertEqual(err, landing.HELD)
         self.assertFalse([c for c in calls if c[:2] == ("pr", "merge")], "GitHub never asked to merge")
         self.assertEqual(landing.card(self.task)["into"], "release")
+
+
+class AChatYesIsTheAccept(Base):
+    """The developer's own message in their Assistant's chat that says yes to a Ready task is their Accept (#1063,
+    chat_yes.py): its Assistant runs accept --chat-yes <its id>, and Shepherdr checks the message, never the caller's
+    word. The messages are recorded as the service records them (page_send.record, an in-memory store);
+    LandingDecisionStaysAnswerable's Accept reused as a class attribute, never subclassed."""
+    _l = LandingDecisionStaysAnswerable
+    accept = _l.accept
+    del _l
+    ASSISTANT = "assistant:sp1"
+
+    def setUp(self):
+        # this machine's own execution boundary policy (a root file where one is installed) never reaches the test
+        from shepherdr_task import boundary
+        p = mock.patch.object(boundary, "POLICY", os.path.join(os.path.dirname(os.path.abspath(__file__)), "no-such-policy"))
+        p.start()
+        self.addCleanup(p.stop)
+        super().setUp()
+        from shepherdr_task import agents, caller, outbox
+        from memory_ports import MemoryConversations
+        self.conv = MemoryConversations()
+        self.who = self.ASSISTANT
+        for p in (mock.patch.object(agents, "live_agents", lambda key: []),
+                  mock.patch.object(outbox, "DbFile", lambda folder=None: self.conv),
+                  mock.patch.object(caller, "caller", lambda *a, **k: self.who)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.task["space"] = "sp1"
+        self.settings({"merge": "ask"})   # Merge: Ask me first: the developer's Accept lands it
+        self.round(NONE)
+        self.a = self.handed_in()
+
+    def handed_in(self):
+        self.assertIsNone(self.ready())
+        self.policy("ask")
+        self.task["state"], self.task["ready_at"] = "ready", landing_now()
+        return self.task["head"]
+
+    def wrote(self, cid, words, to=None, at=None):
+        """The developer's message from the page, as the service records it -> its id."""
+        from shepherdr_task import outbox, page_send
+        with mock.patch.object(outbox, "now", lambda: at if at is not None else landing_now() + 1000):
+            page_send.record(cid, to or self.ASSISTANT, words, storage=self.conv)
+        return f"chat:{cid}"
+
+    def view(self):
+        return {"state": "OPEN", "headRefOid": self.a, "baseRefName": "main", "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+
+    def refused(self, **k):
+        with self.assertRaises(Fail) as e:
+            self.accept(self.view(), by_agent=True, **k)
+        self.assertNotIn("accepted_at", self.task, "nothing accepted")
+        return str(e.exception)
+
+    def test_its_assistants_accept_without_a_yes_still_waits_for_the_developer(self):
+        self.assertIn(landing.MERGE_ASK, self.refused())
+
+    def test_the_developers_chat_yes_lands_it_with_their_words(self):
+        mid = self.wrote("c1", "Yes, merge the login fix")
+        self.assertTrue(self.accept(self.view(), by_agent=True, chat_yes=mid), "merged on GitHub")
+        self.assertEqual(self.task["merge_by"], "person", "the developer's Accept")
+        self.assertEqual((self.task["accepted_chat"]["id"], self.task["accepted_chat"]["words"]),
+                         ("chat:c1", "Yes, merge the login fix"))
+        self.assertEqual(bound(self.task), {"head": self.a, "base": "main"}, "the commit Ready showed")
+
+    def test_no_id_lists_the_developers_messages_since_the_ready(self):
+        self.wrote("old", "an older yes", at=1)
+        self.wrote("c1", "Yes, merge the login fix")
+        why = self.refused(chat_yes="")
+        self.assertIn("Pass --chat-yes <its id>", why)
+        self.assertIn('chat:c1 "Yes, merge the login fix"', why)
+        self.assertNotIn("an older yes", why, "only since it said Ready")
+
+    def test_a_yes_from_before_the_ready_answers_an_earlier_hand_in(self):
+        mid = self.wrote("old", "Yes", at=1)
+        self.assertIn("came before it said Ready", self.refused(chat_yes=mid))
+
+    def test_only_the_developers_own_message_in_that_assistants_chat(self):
+        from shepherdr_task import outbox
+        self.assertIn("isn't the developer's own message", self.refused(chat_yes="chat:none"))
+        other = self.wrote("c2", "Yes", to="assistant:other")
+        self.assertIn("isn't the developer's own message", self.refused(chat_yes=other))
+        # an agent's chat to the Assistant is never recorded at all: the store's contract takes a chat from the
+        # developer only, so no other sender's words can stand as one
+        with self.assertRaises(outbox.Refused):
+            outbox.deliver("chat:c3", "chat", [self.ASSISTANT], "Yes", sender="worker:SHEP-1", storage=self.conv)
+        self.assertIn("isn't the developer's own message", self.refused(chat_yes="chat:c3"))
+
+    def test_only_its_projects_assistant_names_one(self):
+        mid = self.wrote("c1", "Yes")
+        self.who = "worker:SHEP-1"
+        self.assertIn("Only its project's Assistant", self.refused(chat_yes=mid))
+
+    def test_a_chat_yes_never_lifts_its_assistants_own_on_hold(self):
+        mid = self.wrote("c1", "Yes")
+        self.task["on_hold"] = {"why": "x", "head": None}
+        self.assertIn(landing.CHAT_HOLD, self.refused(chat_yes=mid))
+
+
+def landing_now():
+    from shepherdr_task.base import now
+    return now()
 
 
 class OneHeadOneDestination(Base):
