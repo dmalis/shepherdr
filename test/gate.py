@@ -8,7 +8,8 @@ It copies this checkout (git's tracked and new files) into a disposable folder a
 there in shepherdr_task.boundary's sandbox: only that folder is writable, HOME is a scratch folder in it, and the
 person's real home can't even be read. A canary folder outside it is readable inside, and its path is in
 SHEPHERDR_GATE_CANARY: a test that must run only here (gated()) proves it by failing to write there. After the run the
-gate checks the canary itself. No sandbox here: exit 70 and nothing runs. Never a fallback to running unboxed.
+gate checks the canary itself. No sandbox here, or already inside one (a task's terminal: a sandbox can't nest): exit 70
+and nothing runs. Never a fallback to running unboxed.
 """
 import errno
 import os
@@ -91,13 +92,17 @@ def copy_checkout(dest):
 
 
 def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if argv else 2
+    if os.environ.get(boundary.INSIDE):   # a sandbox can't start inside another (bwrap, sandbox-exec): never a try
+        print(f"Refused: already inside the execution boundary ({os.environ[boundary.INSIDE]}), where no sandbox can "
+              "nest: run the gate outside it (a terminal of your own, or GitHub's Check). Nothing ran.", file=sys.stderr)
+        return boundary.REFUSED
     if argv[:1] == ["--check"]:
         r = boundary.check()
         print(boundary.words(r))
         return boundary.REFUSED if r.get("refused") else (0 if r["ok"] else 1)
-    if not argv or argv[0] in ("-h", "--help"):
-        print(__doc__)
-        return 0 if argv else 2
     if not boundary.kind():
         print(f"Refused: no sandbox on this machine ({sys.platform}), so no test runs here. Nothing ran.", file=sys.stderr)
         return boundary.REFUSED

@@ -747,14 +747,15 @@ def low_priority(argv, name):
 AGENT_STATE = (".claude", ".claude.json", ".codex", ".cache", ".npm", ".bun/install/cache", ".local/state/herdr-core")
 
 
-def boundary_runner(pol, write=True):
-    """[python, the runner] or Fail: the machine's root-owned copy when it names one, else this bundle's own."""
+def boundary_runner(pol, write=True, carried=False):
+    """[python, the runner] or Fail: the machine's root-owned copy when it names one, else this bundle's own.
+    carried: inside the wall, where its owner can't be seen (boundary.policy's carried): only its mark is compared."""
     from . import boundary
     if pol.get("error"):
         raise Fail(f"Shepherdr won't start agents here: {pol['from']} can't be trusted ({pol['error']}).")
     if pol["runner"]:
         real = os.path.realpath(pol["runner"])   # once: the file trusted is the file marked and run
-        why = boundary.trusted(real)
+        why = "" if carried else boundary.trusted(real)
         if why:
             raise Fail(f"Shepherdr won't start agents here: the boundary's runner {pol['runner']} can't be trusted ({why}).")
         return [sys.executable, real]
@@ -907,10 +908,11 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     again = os.environ.get(boundary.AGAIN) or ""
     if os.environ.get(boundary.INSIDE) and os.path.isfile(again):
         # a worker's reviewer: the worker's own boundary, once more (the guard sees it is), while the policy it was
-        # written for still holds (a user added since, say, means the worker starts again first)
-        if not again_holds(again):
-            raise Fail("This machine's execution boundary changed since this worker started, so it starts nothing "
-                       "more: resume the task to start it under the new one (docs/boundary.md).")
+        # written for still holds (a user added since, say, means the worker starts again first). Carried: its trust
+        # was checked outside when the script was written, and the script's first step checks it there again
+        why = again_problem(again, carried=True)
+        if why:
+            raise Fail(f"This worker starts nothing more: {why} (docs/boundary.md).")
         return [again, *argv]
     # the task's own: the worktree Shepherdr made for it (worktree_own: written only at its `git worktree add`, or
     # by the owner's confirm; never by a reuse, an adopt or an older Shepherdr), and a linked worktree in Shepherdr's
@@ -955,34 +957,32 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
 
 
-def again_holds(script, write=True):
-    """Whether an again script may start one more hop: this machine's policy is still the one it was written for
-    (required, sound, its runner trusted now and the same mark), and the checkout it may write is still the task's
-    own (own_checkout: its token in that checkout's git admin folder). The one check for every hop: the guard's,
-    a reviewer's, a moved terminal's. write: False for a dry run (the zipapp's runner isn't written out)."""
+def again_problem(script, write=True, carried=False):
+    """Why an again script may not start one more hop, or "": this machine's policy must still be the one it was
+    written for (required, sound, its runner trusted now and the same mark), and the checkout it may write still the
+    task's own (own_checkout: its token in that checkout's git admin folder). The one check for every hop: the
+    guard's, a reviewer's, a moved terminal's. write: False for a dry run (the zipapp's runner isn't written out).
+    carried: asked inside the wall (bounded), where root's files show as nobody's: the policy and runner as read must
+    give the very mark the script was written with outside, after their owner was checked there; the script's own
+    first step (_boundary-again, outside) checks their owner once more before anything starts."""
     from . import boundary
     from .settings import machine_option
-    mark = boundary.marked(script)
+    mark, own = boundary.marked(script), boundary.marked(script, "own")
+    pol = boundary.policy(machine_option, carried)
     try:
-        with open(script) as f:
-            own = next((ln[len("# own "):].strip() for ln in f if ln.startswith("# own ")), "")
-    except OSError:
-        return False
-    pol = boundary.policy(machine_option)
-    if pol["boundary"] != "required" or not mark or not own:
-        return False
-    if own != "-":
-        try:
-            got = json.loads(own)
-        except ValueError:
-            return False
-        if not own_checkout(got, got.get("path") if isinstance(got, dict) else str(got)):   # never a plain path
-            return False
+        runner = boundary_runner(pol, write=write, carried=carried)   # trusted now, resolved: the file it will start
+    except Fail as e:
+        return str(e).replace("Shepherdr won't start agents here: ", "").rstrip(".")
+    if pol["boundary"] != "required" or not mark or boundary.mark(pol, runner[-1]) != mark:
+        return (f"this machine's execution boundary ({pol['from']}) changed since this agent started: resume the "
+                "task to start it under the new one")
     try:
-        runner = boundary_runner(pol, write=write)   # trusted now, resolved: the file the script will start
-    except Fail:
-        return False
-    return boundary.mark(pol, runner[-1]) == mark
+        got = None if own == "-" else json.loads(own)
+    except ValueError:
+        got = {}
+    if got is not None and not own_checkout(got, got.get("path") if isinstance(got, dict) else str(got)):   # never a plain path
+        return "the checkout it may write is no longer the one Shepherdr made for its task"
+    return ""
 
 
 def cmd_boundary_again(args):
@@ -990,11 +990,10 @@ def cmd_boundary_again(args):
     before it ends a terminal. 0 while this machine's policy is the one the script was written for, else 70 and why:
     nothing starts under grants the policy no longer gives."""
     from . import boundary
-    if again_holds(args.mark):
-        return 0
-    print("Refused: this machine's execution boundary changed since this agent started, so it starts nothing more: "
-          "resume the task to start it under the new one (docs/boundary.md). Nothing ran.", file=sys.stderr)
-    return boundary.REFUSED
+    why = again_problem(args.mark)
+    if why:
+        print(f"Refused, so it starts nothing more: {why} (docs/boundary.md). Nothing ran.", file=sys.stderr)
+    return boundary.REFUSED if why else 0
 
 
 def cmd_boundary(args):
