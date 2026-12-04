@@ -68,6 +68,11 @@ name that class's new file (`test_task_delivery.TaskFlow`), never import the cla
   it never goes out with the author unnamed. A rebase merge keeps the authors of the branch's own commits, so those
   use the repo's no-reply email (`git config user.email`). `test/test_merge_author.py` tests the merge. Defence in depth, on GitHub: turn on **Keep my email addresses private** (Settings › Emails), and **Block
   command line pushes that expose my email**, so a personal address can't reach a public repo by another route.
+- `test/test_repo.py`'s `MergeAuthors` fails on a personal author on any commit of main dated after the cutoff,
+  **2026-12-05T12:00Z** (`AUTHORS_CUTOFF`), by when the Shepherdr doing the merges has the rule; older history stays.
+  It names the commit and never the address. When it fails, find what made that merge (an older Shepherdr, a merge by
+  hand without `--author-email`) and fix that. History isn't rewritten, so then move `AUTHORS_CUTOFF` to that commit's
+  committer date.
 
 ## Where data lives
 

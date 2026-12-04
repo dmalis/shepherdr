@@ -221,6 +221,16 @@ address would leave it unread on every run, unseen); re-running the check from S
 step can decide itself); `always()` in place of `!cancelled()` (a replaced run would read as a failed one). No switch:
 the runner's own step, nothing on screen. Tests: `test/tools/test_check_workflow.py` runs the step's real script.
 
+## Merges author with the no-reply email (#889)
+
+- The one merge path names the author (`merge_guard.author_email`, through `GhCli.merge`'s `--author-email`, which is
+  GitHub's GraphQL `authorEmail`; the REST merge endpoint has no author field). Already on main since #895.
+- **The history check** (`test_repo.py`'s `MergeAuthors`) has a fixed cutoff, 2026-12-05T12:00Z: a personal author on
+  a commit of main dated after it fails. The installed Shepherdr gets the rule before then. Turned down: failing from
+  a commit already on main, which would turn main red with every merge until that update; and arming at the first
+  no-reply merge, which stays silent forever if every merge keeps leaking (the Assistant, after the Codex audit,
+  2026-12-04).
+
 ## The guard
 
 `test/test_repo.py`'s `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns
