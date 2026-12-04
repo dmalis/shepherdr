@@ -409,7 +409,8 @@ GitHub runs these on every pull request to main and after each merge (`.github/w
 installs into a new throwaway home: dry run, install, doctor, uninstall. Its parts run side by side as separate jobs
 that share one build of the web app; the last job, `check`, passes when every part passed, and is the one check a
 pull request needs. Its verdict is its needs' results; it also reads the run's jobs one by one, and a listing GitHub
-can't serve doesn't fail a run whose parts all passed (it says so in a warning).
+can't serve doesn't fail a run whose parts all passed and whose matrix and supply-chain jobs each left their mark (it
+says so in a warning).
 
 ### The flow check
 

@@ -14,7 +14,8 @@
 # Each job's 15 minutes is only a backstop: none takes more than a few. `build` builds the web app once and hands
 # web/dist to the jobs that need it; `supply-chain` is a workflow of its own (supply-chain.yml, which also runs every
 # Monday); the last job, `check`, passes only when every part passed: it is the one check a pull request needs, so a new
-# part is added to its needs, and a new browser check is one more entry of `browser`.
+# part is added to its needs, and a new browser check is one more entry of `browser`. A matrix job, and each of
+# supply-chain's jobs, also leaves a mark as an output (test_check_workflow holds the marks to the jobs).
 name: Check
 
 on:
@@ -133,6 +134,11 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # one slot a matrix job (a job writes only its own; GitHub combines them): its matrix's size, once it passed
+    outputs:
+      mark_0: ${{ steps.mark.outputs.mark_0 }}
+      mark_1: ${{ steps.mark.outputs.mark_1 }}
+      mark_2: ${{ steps.mark.outputs.mark_2 }}
     strategy:
       fail-fast: false
       matrix:
@@ -170,6 +176,9 @@ jobs:
             *) set -- $(ls test_*.py | sed 's/\.py$//' | grep -vx -e test_shepherdr_task -e test_install -e test_flow $(ls test_task_*.py | sed 's/\.py$//' | grep -vx test_task_tmp | sed 's/^/-e /')) ;;
           esac
           python3 -m unittest -v "$@"
+      - name: this matrix job ran and passed (read by `check` when GitHub can't list the jobs)
+        id: mark
+        run: echo "mark_${{ strategy.job-index }}=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
 
   flow:
     # docs/specs/never-stalls.md, "The checks every PR runs": one task's whole path (add, start, status, one review
@@ -217,6 +226,32 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # as the python job's: one slot a matrix job, with room for new entries
+    outputs:
+      mark_0: ${{ steps.mark.outputs.mark_0 }}
+      mark_1: ${{ steps.mark.outputs.mark_1 }}
+      mark_2: ${{ steps.mark.outputs.mark_2 }}
+      mark_3: ${{ steps.mark.outputs.mark_3 }}
+      mark_4: ${{ steps.mark.outputs.mark_4 }}
+      mark_5: ${{ steps.mark.outputs.mark_5 }}
+      mark_6: ${{ steps.mark.outputs.mark_6 }}
+      mark_7: ${{ steps.mark.outputs.mark_7 }}
+      mark_8: ${{ steps.mark.outputs.mark_8 }}
+      mark_9: ${{ steps.mark.outputs.mark_9 }}
+      mark_10: ${{ steps.mark.outputs.mark_10 }}
+      mark_11: ${{ steps.mark.outputs.mark_11 }}
+      mark_12: ${{ steps.mark.outputs.mark_12 }}
+      mark_13: ${{ steps.mark.outputs.mark_13 }}
+      mark_14: ${{ steps.mark.outputs.mark_14 }}
+      mark_15: ${{ steps.mark.outputs.mark_15 }}
+      mark_16: ${{ steps.mark.outputs.mark_16 }}
+      mark_17: ${{ steps.mark.outputs.mark_17 }}
+      mark_18: ${{ steps.mark.outputs.mark_18 }}
+      mark_19: ${{ steps.mark.outputs.mark_19 }}
+      mark_20: ${{ steps.mark.outputs.mark_20 }}
+      mark_21: ${{ steps.mark.outputs.mark_21 }}
+      mark_22: ${{ steps.mark.outputs.mark_22 }}
+      mark_23: ${{ steps.mark.outputs.mark_23 }}
     strategy:
       fail-fast: false
       matrix:
@@ -293,6 +328,9 @@ jobs:
           path: web/dist
       - name: ${{ matrix.name }}
         run: ${{ matrix.run }}
+      - name: this matrix job ran and passed (read by `check` when GitHub can't list the jobs)
+        id: mark
+        run: echo "mark_${{ strategy.job-index }}=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
 
   supply-chain:
     # docs/develop.md, "The supply chain's checks": no known vulnerability in bun.lock (bun audit, OSV-Scanner), the SBOM and
@@ -314,14 +352,20 @@ jobs:
       - name: every part passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          PARTS: 6
+          PYTHON_MARKS: ${{ join(needs.python.outputs.*, ' ') }}
+          BROWSER_MARKS: ${{ join(needs.browser.outputs.*, ' ') }}
+          SUPPLY_MARKS: ${{ needs.supply-chain.outputs.audit }} ${{ needs.supply-chain.outputs.osv }} ${{ needs.supply-chain.outputs.inventory }}
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
         run: |
           echo "build, web, tests, flow, browser, supply chain checks: $RESULTS"
-          case "$RESULTS" in *[a-z]*) ;; *) echo "::error::no part of the check reported a result"; exit 1 ;; esac
+          echo "marks of the jobs that ran: tests $PYTHON_MARKS; browser $BROWSER_MARKS; supply chain $SUPPLY_MARKS"
           for r in $RESULTS; do
             [ "$r" = success ] || { echo "::error::a part of the check didn't pass ($r): see its job above"; exit 1; }
           done
+          set -- $RESULTS
+          [ "$#" = "$PARTS" ] || { echo "::error::a part of the check reported no result ($# of $PARTS did)"; exit 1; }
           # The results above are the verdict. A second look then reads each job of this run, as a matrix's result is one
           # word for all of its jobs: a job listed as completed with something other than success fails at once. GitHub's
           # jobs listing can lag behind the `needs` results (it did on #915 and #916, around an incident): a job it still
@@ -331,6 +375,9 @@ jobs:
           # that is still so at the end of the wait, the step passes with a warning (#832: three green pull requests
           # failed on two minutes of 502s). A refusal that is this step's own fault (401, 403, 404, a bad filter) fails.
           # gh names no status when a gateway answers with a page instead of JSON, so those words count too.
+          # Without the listing, a matrix's one word isn't taken alone (GitHub has called a matrix successful whose job
+          # no runner ever took): every matrix job, and each of supply-chain's, must have left its mark. A matrix job's mark
+          # is its matrix's size, so the marks must number that. A served listing needs none.
           start=$SECONDS
           limit=${WAIT_LIMIT:-120}
           read_limit=${READ_LIMIT:-20}
@@ -367,7 +414,15 @@ jobs:
             sleep $((left < 5 ? left : 5))
           done
           if [ "$unserved" = 1 ]; then
-            echo "::warning::GitHub couldn't serve this run's jobs listing. Every part reported success, so the check passes; its jobs weren't read one by one."
+            marked=1
+            for marks in "$PYTHON_MARKS" "$BROWSER_MARKS"; do
+              set -- $marks
+              [ "$#" -gt 0 ] && [ "$#" = "$1" ] || marked=0
+            done
+            set -- $SUPPLY_MARKS
+            [ "$#" = 3 ] || marked=0
+            [ "$marked" = 1 ] || { echo "::error::GitHub couldn't serve this run's jobs listing, and not every job left its mark, so a job may not have run: re-run all jobs"; exit 1; }
+            echo "::warning::GitHub couldn't serve this run's jobs listing. Every part reported success and every job left its mark, so the check passes."
             [ -z "$waiting" ] || { echo "the listing last showed:"; echo "$waiting"; }
             exit 0
           fi

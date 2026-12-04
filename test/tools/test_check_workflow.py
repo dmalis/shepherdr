@@ -92,6 +92,9 @@ jq -r "$filter" "$f"
 FAKE_SLEEP = '#!/bin/bash\necho "$1" >> "$(dirname "$0")/slept"\n'
 
 
+PASSED = " ".join(["success"] * 6)
+
+
 def job(name, status, conclusion):
     return {"name": name, "status": status, "conclusion": conclusion}
 
@@ -100,8 +103,9 @@ class FinalJob(unittest.TestCase):
     """The `check` job's step, its real script run against a jobs listing we feed it (a fake gh and sleep first on PATH):
     #917, a job GitHub still lists as running while every `needs` result is success."""
 
-    def run_step(self, *listings, results="success success success", **env):
-        """The listings in the order GitHub gives them (a list of jobs, "FAIL" for a 502, "ERR <gh's words>" for another
+    def run_step(self, *listings, results=PASSED, **env):
+        """Every job left its mark unless `env` says otherwise (a matrix job: its matrix's size; PYTHON_MARKS,
+        BROWSER_MARKS, SUPPLY_MARKS). The listings in the order GitHub gives them (a list of jobs, "FAIL" for a 502, "ERR <gh's words>" for another
         error, "HANG" for no answer): the step's
         (exit code, its output, how many seconds it slept in all, how many times it read the listing); `env` adds to the
         step's environment (FAKE_GH_DELAY: seconds each read takes, WAIT_LIMIT: the step's wait, READ_LIMIT: one read's, in seconds)."""
@@ -122,8 +126,9 @@ class FinalJob(unittest.TestCase):
         p.write(script)
         p.close()
         self.assertEqual(subprocess.run(["bash", "-n", p.name]).returncode, 0)
-        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], RESULTS=results, GH_TOKEN="x",
-                   JOBS="repos/o/r/actions/runs/1/attempts/1/jobs?per_page=100", **env)
+        marks = dict(PARTS="6", PYTHON_MARKS="3 3 3", BROWSER_MARKS="2 2", SUPPLY_MARKS="ok ok ok")
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], RESULTS=results, GH_TOKEN="x", TMPDIR=d,
+                   JOBS="repos/o/r/actions/runs/1/attempts/1/jobs?per_page=100", **{**marks, **env})
         began = time.monotonic()
         r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", p.name], env=env, capture_output=True, text=True, timeout=60)
         self.elapsed = time.monotonic() - began
@@ -256,9 +261,25 @@ class FinalJob(unittest.TestCase):
         self.assertIn("flow: failure", out)
 
     def test_a_part_that_did_not_succeed_fails_even_with_the_listing_down(self):
-        for results in ("success failure success", "success cancelled", "skipped success", "", "  "):
+        for results in ("success failure success", "success cancelled", "skipped success", "", "  ",
+                        " ".join(["success"] * 5)):
             code, out, _, calls = self.run_step("FAIL", results=results)
             self.assertEqual((code, calls), (1, 0), f"{results!r}: {out}")
+
+    def test_a_job_that_never_ran_fails_when_there_is_no_listing_to_show_it(self):
+        # GitHub has called a matrix successful whose job was cancelled before a runner took it: that job left no mark
+        for marks in (dict(BROWSER_MARKS="2"), dict(BROWSER_MARKS=""), dict(PYTHON_MARKS="3 3"),
+                      dict(PYTHON_MARKS=""), dict(SUPPLY_MARKS="ok  ok"), dict(SUPPLY_MARKS="  ")):
+            code, out, _, _ = self.run_step("FAIL", **marks)
+            self.assertEqual(code, 1, f"{marks}: {out}")
+            self.assertIn("not every job left its mark", out)
+            self.assertNotIn("::warning::", out)
+
+    def test_a_listing_that_is_served_needs_no_marks(self):
+        # a re-run of some jobs may not carry the others' marks: the listing reads each job itself
+        code, out, _, _ = self.run_step([job("build", "completed", "success")], BROWSER_MARKS="", PYTHON_MARKS="",
+                                        SUPPLY_MARKS="")
+        self.assertEqual(code, 0, out)
 
     def test_a_needs_result_that_is_not_success_fails_before_the_listing_is_read(self):
         code, out, slept, calls = self.run_step([job("build", "completed", "success")], results="success failure success")
@@ -284,6 +305,38 @@ class CheckWorkflow(unittest.TestCase):
         self.assertIn("actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs", c)
         self.assertIn("actions: read", c)
 
+    def test_every_matrix_job_leaves_a_mark_check_reads(self):
+        """What the check step counts when GitHub can't serve the listing: a matrix job's last step writes its matrix's
+        size to a slot of its own (it runs only after every step before it passed)."""
+        j = jobs(text())
+        sizes = {"python": len(re.search(r"part: \[([^\]]*)\]", j["python"]).group(1).split(", ")),
+                 "browser": len(re.findall(r"(?m)^          - name: ", j["browser"]))}
+        self.assertEqual(sorted(k for k, b in j.items() if "      matrix:\n" in b), sorted(sizes))
+        for name, size in sizes.items():
+            slots = re.findall(r"(?m)^      mark_(\d+): \$\{\{ steps\.mark\.outputs\.mark_(\d+) \}\}$", j[name])
+            self.assertEqual(slots, [(str(i), str(i)) for i in range(len(slots))], name)
+            self.assertGreaterEqual(len(slots), size, f"{name}: add a mark_<n> output for each new matrix entry")
+            self.assertRegex(j[name], r'\n      - name: [^\n]+\n        id: mark\n        run: echo "mark_\$\{\{ strategy\.job-index \}\}='
+                                      r'\$\{\{ strategy\.job-total \}\}" >> "\$GITHUB_OUTPUT"\n\s*(  #[^\n]*\n\s*)*\Z', name)
+            self.assertIn(f"{name.upper()}_MARKS: ${{{{ join(needs.{name}.outputs.*, ' ') }}}}\n", j["check"])
+
+    def test_every_supply_chain_job_leaves_a_mark_check_reads(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "supply-chain.yml"), encoding="utf-8") as f:
+            called = f.read()
+        names = list(jobs(called))
+        read = re.search(r"(?m)^          SUPPLY_MARKS: (.*)$", jobs(text())["check"]).group(1)
+        self.assertEqual(re.findall(r"needs\.supply-chain\.outputs\.([\w-]+)", read), names)
+        self.assertIn(f'[ "$#" = {len(names)} ]', jobs(text())["check"])
+        for name, block in jobs(called).items():
+            self.assertIn(f"      {name}:\n        value: ${{{{ jobs.{name}.outputs.ok }}}}\n", called.split("\njobs:\n")[0])
+            self.assertIn("    outputs:\n      ok: ${{ steps.mark.outputs.ok }}\n", block, name)
+            self.assertRegex(block, r'\n        id: mark\n        run: echo "ok=ok" >> "\$GITHUB_OUTPUT"\n\s*(  #[^\n]*\n\s*)*\Z', name)
+
+    def test_check_counts_as_many_results_as_it_needs(self):
+        c = jobs(text())["check"]
+        needs = re.search(r"(?m)^    needs: \[([^\]]*)\]$", c).group(1).split(",")
+        self.assertIn(f"          PARTS: {len(needs)}\n", c)
+
     def test_every_check_still_runs(self):
         j = jobs(text())
         browser = j["browser"]
@@ -299,8 +352,8 @@ class CheckWorkflow(unittest.TestCase):
         # the first screen's commands are the pre-ready list's (tools/pre-ready, which shepherdr-task ready runs too)
         self.assertIn("        run: tools/pre-ready --only first-screen --prepare-only\n", j["build"])
         self.assertIn("        run: tools/pre-ready --only first-screen --no-prepare\n", j["build"])
-        # the matrix's command is what the job's last step runs
-        self.assertRegex(browser, r"(?m)^      - name: \$\{\{ matrix\.name \}\}\n        run: \$\{\{ matrix\.run \}\}\n\s*\Z")
+        # the matrix's command is what the job runs, then only its mark
+        self.assertRegex(browser, r"(?m)^      - name: \$\{\{ matrix\.name \}\}\n        run: \$\{\{ matrix\.run \}\}\n      - name: ")
         for job, lines in (("web", ("python3 bin/sync-shared --check", 'node --input-type=module --check < "$f"',
                                     'python3 -m json.tool "$f"', 'bash -n "$f"', 'sh -n "$f"', "bunx tsc --noEmit -p .",
                                     "bun test --parallel=4 service core web")),

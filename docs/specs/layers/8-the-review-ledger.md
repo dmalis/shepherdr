@@ -207,8 +207,14 @@ job, `needs` and `needs.*.result`, and those results are the verdict. The listin
 matrix's result is one word for all of its jobs: a job listed as completed without success fails at once, and one
 still listed unfinished at the end of the wait fails as not finished (#917). Only when GitHub can't serve the listing
 at the end of the wait (a 5xx, a rate limit, no answer) does the step pass, with a warning that names what the
-listing last showed. A part that failed, was cancelled or skipped, or no result at all, fails before the listing is
+listing last showed. A part that failed, was cancelled or skipped, or reported no result, fails before the listing is
 read.
+
+Without the listing, a matrix's one word isn't taken alone: GitHub has reportedly called a matrix successful whose
+job no runner ever took (this part's review). So each matrix job's last step writes its matrix's size to an output
+slot of its own, each supply-chain job writes its own mark, and the pass needs every one of them. API-free, as the
+listing is what is down. Needed only then, since a re-run of some jobs might not carry the others' marks. Turned
+down: artifacts as marks (the same service that is down), a job count written into `check` (the matrix says it).
 
 Turned down: dropping the listing (it would lose the second look); passing on any error (a lost permission or a wrong
 address would leave it unread on every run, unseen); re-running the check from Shepherdr (a second path to what the

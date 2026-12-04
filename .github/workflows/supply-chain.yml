@@ -7,6 +7,14 @@ name: Supply chain
 
 on:
   workflow_call:
+    # one mark a job, for check.yml's `check`
+    outputs:
+      audit:
+        value: ${{ jobs.audit.outputs.ok }}
+      osv:
+        value: ${{ jobs.osv.outputs.ok }}
+      inventory:
+        value: ${{ jobs.inventory.outputs.ok }}
   schedule:
     - cron: '17 5 * * 1'
   workflow_dispatch:
@@ -18,6 +26,8 @@ permissions:
 jobs:
   audit:
     name: no known vulnerability in bun.lock (bun audit)
+    outputs:
+      ok: ${{ steps.mark.outputs.ok }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,9 +41,14 @@ jobs:
       - name: the ignore file holds only dated, reasoned entries; then bun audit
         # osv-scanner.toml is the one place an accepted vulnerability is written down; its entries are passed to bun audit
         run: tools/supply-chain audit
+      - name: this job ran and passed (read by check.yml's `check` when GitHub can't list the jobs)
+        id: mark
+        run: echo "ok=ok" >> "$GITHUB_OUTPUT"
 
   osv:
     name: no known vulnerability in bun.lock (OSV-Scanner)
+    outputs:
+      ok: ${{ steps.mark.outputs.ok }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -55,9 +70,14 @@ jobs:
           chmod +x "$RUNNER_TEMP/osv-scanner"
       - name: OSV-Scanner on bun.lock, with the ignore file
         run: tools/supply-chain osv --osv-scanner "$RUNNER_TEMP/osv-scanner"
+      - name: this job ran and passed (read by check.yml's `check` when GitHub can't list the jobs)
+        id: mark
+        run: echo "ok=ok" >> "$GITHUB_OUTPUT"
 
   inventory:
     name: the inventory is current (SBOM, notices), Bun's checksums and Renovate's config hold
+    outputs:
+      ok: ${{ steps.mark.outputs.ok }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -84,3 +104,6 @@ jobs:
         run: tools/supply-chain bun-pins
       - name: Renovate's config is valid (the app itself is not installed on the repo until the developer does)
         run: npx --yes --package "renovate@${RENOVATE_VERSION}" -- renovate-config-validator --strict
+      - name: this job ran and passed (read by check.yml's `check` when GitHub can't list the jobs)
+        id: mark
+        run: echo "ok=ok" >> "$GITHUB_OUTPUT"
