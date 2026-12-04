@@ -549,8 +549,7 @@ module that writes the channel line, the hold and the record (a `test/test_repo.
 checkout. Refused, nothing written: the other channel isn't installed here (no root with its marker); the project
 runs there already with no move under way; a move under way to the other channel ("finish it first: `--to <it>`");
 the target holds a list for the project that this move didn't write; the settings boundary (Settings › Plugins) is
-on in either channel; Messages kept as records is on in the source, or its conversation store keeps any conversation
-of the project's spaces, whatever the switch says now (carried in a later part); or the two channels' cores can't be
+on in either channel; the target keeps an artifact id of the project's already (part 3); or the two channels' cores can't be
 told apart (a socket pinned for every session in herdr-core's config.toml, a core not running, or one core id behind
 both sessions), checked before any write or ending.
 
@@ -578,11 +577,21 @@ both sessions), checked before any write or ending.
    machines' rows stay each channel's own.
 6. **needs:** the open Needs rows of the project's tasks are raised in the target's (same id, skipped when open there
    already) and closed in the source's as moved on (`need_rows`).
-7. **spaces:** the project's spaces (this machine's entries of the shared document's `spaces`, by folder, those made
+7. **conversations** (part 3): every conversation of the project's spaces that the source's conversation store keeps
+   (Messages kept as records, whatever its switch says now), each message with its marks and operations as recorded,
+   goes to the target's store in one transaction (`outbox.carry_in`: the same message again is the same message, never
+   a second copy), then leaves the source's in another (`outbox.carry_drop`), which refuses when a mark moved or a
+   message about them was recorded since: they are carried again first. Both are the outbox's, the store's one writer.
+8. **artifacts** (part 3): each artifact index of the project (shepherdr-artifact's, one per folder) goes to the
+   target's artifacts folder under the index's own lock, the one a publish takes, beside what the target keeps for the
+   folder already (by id, never twice); every version's files (`files/<id>`) move with it, a rename (a copy then a
+   rename on another disk), the ids named in the record before any moves. The source's index is set aside under
+   `.moved/`, kept. An id the target keeps already that this move didn't carry refuses the move.
+9. **spaces:** the project's spaces (this machine's entries of the shared document's `spaces`, by folder, those made
    while the move drained too) and their `chat.history` entries (the conversation log each space's chat reads) are
    added to the target core's document with the same id, then removed from the source's, each written at the
    version read. A space keeps its id, so its chat, settings and tasks still find it.
-8. **switch:** once the target reads every list this move wrote as a task list, the channel line names the target
+10. **switch:** once the target reads every list this move wrote as a task list, the channel line names the target
    (`insiders`, or removed for Stable), the hold goes, and the record becomes `shepherdr-move.last.json`.
 
 **What reads the line.** `channel.runs_here` (shepherdr-task, asked wherever work begins): with the hold, either
@@ -591,8 +600,7 @@ done"). Under a channel's root, a project whose line names that channel is its o
 `runs_here` and in `service/channel.ts` (the app's notice and New space). Phase 1's rule stays for everything else: an
 Insiders agent in `~` still can't reach Stable's projects.
 
-**What stays where it is:** task worktrees (each task keeps its recorded folder), artifacts (their index stays in the
-source's store: a moved task's proof opens there until a later part carries it), agents' own conversation logs
+**What stays where it is:** task worktrees (each task keeps its recorded folder), agents' own conversation logs
 (under the shared home, read by both), and each channel's machine-wide records (seen marks, reactions, schedules'
 last fired).
 
@@ -602,11 +610,30 @@ honoured, and the refusals; and the module's real core port (`HcCore`) on two th
 scratch project, moved and back. Not proven: the command against a whole throwaway install (`install.sh --root`,
 `harness.Service`), and any real project.
 
-**Given up in part 2a:** the agents' restart in the other channel (2b, above), the conversation store's rows, the
-artifacts, a Settings row, another machine's projects, and the hold in the service: while a move drains, the app
-still shows the project as before and can send to its Assistant or start one (shepherdr-task refuses new work; the
-drain waits for an Assistant at work, and spaces made meanwhile move too). A project moved back out of Insiders' test
+**Given up in part 2a:** the agents' restart in the other channel (2b, above), a Settings row and another machine's
+projects. The conversation store's rows, the artifacts and the hold in the service came in part 3 (below). A project moved back out of Insiders' test
 folder stays Insiders' to Insiders' own code, which takes everything in that folder (a follow-up).
+
+### Part 3: everything it has, and the hold in the service
+
+**The conversations and the artifacts move** (steps 7 and 8 above): what part 2 refused (a conversation store keeping
+the project's spaces' conversations, Messages kept as records on) or left behind (each artifact index) now goes with
+the project, and the move back brings it back the same way. Turned down: copying the whole conversation store (it
+holds every project's), and leaving artifact files where they are with only the index moved (the target's service
+serves files from its own folder, so a moved proof wouldn't open).
+
+**The hold in the service.** While a project's hold is on, the service neither starts nor messages its space's
+Assistant, in every channel: `service/channel.ts heldByMove` reads the hold (`--get`, its one reader in the service)
+and `act`'s first check refuses a send (Not delivered, with the hold's words, nothing typed or recorded), Send
+again, a restart (its menu's, a model change's, an update's); New space's start (`assistantRefused`) asks the same.
+The page shows the hold's words in the space's message box's place (`Place.moving`, read again every 5 s), ahead of
+"This project runs on …". A space on another machine is as before: a move is this machine's. Not held: the alert's
+Restart all, which restarts what a machine restart stopped (a follow-up).
+
+**Proven:** `test/test_project_move.py` (the conversations with their marks, a message and a mark changed while they
+are carried, the artifacts with every version, a crash between two artifacts, an id clash, the move back),
+`service/move-hold.test.ts` and `web/plugins/channel/channel.test.tsx`; and a move and back on two throwaway roots with
+two throwaway herdr-core sessions, real records of each kind, nothing lost or doubled (the pull request says how).
 
 ## Choices made for the developer
 

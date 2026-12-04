@@ -86,21 +86,59 @@ export function stableMoves(file: any): StableMoves {
 }
 
 const TTL = 60_000;
-const known = new Map<string, { label: string | undefined; at: number; reading?: boolean }>();
+type Kept = Map<string, { label: string | undefined; at: number; reading?: boolean }>;
+const known: Kept = new Map();
 
-/** elsewhereLabel as last read (for the snapshot, which can't wait): read again at most once a minute, and `changed`
- *  runs when a read gives a new answer */
-export function elsewhereNow(mine: string, folder: string, home: string, work: string, changed: () => void): string | undefined {
-  const k = known.get(folder);
-  if (!k || (!k.reading && Date.now() - k.at > TTL)) {
+/** read(), as last read (for the snapshot, which can't wait): read again once `ttl` ms passed, and `changed` runs
+ *  when a read gives a new answer */
+function lastRead(kept: Kept, key: string, ttl: number, read: () => Promise<string | undefined>, changed: () => void): string | undefined {
+  const k = kept.get(key);
+  if (!k || (!k.reading && Date.now() - k.at > ttl)) {
     const next = { label: k?.label, at: k?.at ?? 0, reading: true };
-    known.set(folder, next);
-    void elsewhereLabel(mine, folder, home, work).then((label) => {
-      known.set(folder, { label, at: Date.now() });
+    kept.set(key, next);
+    void read().then((label) => {
+      kept.set(key, { label, at: Date.now() });
       if (label !== next.label) changed();
     });
   }
-  return known.get(folder)?.label;
+  return kept.get(key)?.label;
+}
+
+/** elsewhereLabel as last read: read again at most once a minute */
+export function elsewhereNow(mine: string, folder: string, home: string, work: string, changed: () => void): string | undefined {
+  return lastRead(known, folder, TTL, () => elsewhereLabel(mine, folder, home, work), changed);
+}
+
+/** phase 2 part 3: the channel a project is moving to while its move's hold is on (a line in its repo's config,
+ *  shepherdr_task/project_move.py's HOLD: its one writer; read here only), else undefined */
+export async function movingTo(folder: string): Promise<string | undefined> {
+  try {
+    const p = spawn(["git", "-C", folder, "config", "--local", "--get", "shepherdr.moving"], { stdout: "pipe", stderr: "ignore" });
+    const out = (await new Response(p.stdout).text()).trim();
+    return (await p.exited) === 0 && out ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** the hold's words, shepherdr_task/channel.py runs_here's */
+export const movingWords = (to: string) => `This project is moving to Shepherdr ${LABELS[to] ?? to}: it takes work again once the move is done.`;
+
+/** Why a space's Assistant may be neither started nor sent to now, or undefined: its project (on this machine) is
+ *  moving to another channel. Any channel asks, Stable too: the move drains the project in both. */
+export async function heldByMove(sp: { folder?: string | null; machine?: string | null } | null | undefined): Promise<string | undefined> {
+  if (!sp || sp.machine || !sp.folder) return undefined;
+  const to = await movingTo(sp.folder);
+  return to ? movingWords(to) : undefined;
+}
+
+/** how often the page's words for a held project are read again (a move holds it for minutes at most) */
+export const MOVING_READ = { ms: 5_000 };
+const moving: Kept = new Map();
+
+/** heldByMove's words for a space's folder here, as last read (the snapshot's), read again every few seconds */
+export function movingNow(folder: string, changed: () => void): string | undefined {
+  return lastRead(moving, folder, MOVING_READ.ms, () => heldByMove({ folder, machine: null }), changed);
 }
 
 const readJson = (p: string): any => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };
@@ -132,9 +170,12 @@ export function legacySession(root: string | null, env: Record<string, string | 
   return root ? null : env.SHEPHERDR_FROM_SESSION || "default";
 }
 
-/** Why a space's Assistant can't start under this channel, or undefined: a channel works only in its home folder and
- *  on this machine (New space refuses the same; this holds for a space that came some other way). */
+/** Why a space's Assistant can't start under this channel, or undefined: its project is moving (heldByMove, in every
+ *  channel), or a channel works only in its home folder and on this machine (New space refuses the same; this holds
+ *  for a space that came some other way). */
 export async function assistantRefused(ch: { label: string; root: string | null }, sp: { folder?: string | null; machine?: string | null }, work: string, home: string): Promise<string | undefined> {
+  const held = await heldByMove(sp);
+  if (held) return held;
   if (!ch.root) return undefined;
   if (sp.machine) return `Shepherdr ${ch.label} has no other machines: its Assistants run on this one.`;
   return outsideWork(ch.label, sp.folder || work, work, home);

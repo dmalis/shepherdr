@@ -3064,9 +3064,10 @@ class CallerGuard(unittest.TestCase):
 class ProjectMoveGuard(unittest.TestCase):
     """#848 phase 2 part 2 (docs/specs/channels.md, "Part 2: a project moves"): a project's channel line, its hold and
     the move's record are written only by shepherdr_task/project_move.py, the one module that moves a project. Others
-    read the line (`--get`) or ask project_move."""
+    read the line (`--get`) or ask project_move; the service reads the hold (`--get`) in channel.ts alone (part 3)."""
 
     OWNER = "mods/tasks/bin/shepherdr_task/project_move.py"
+    HOLD_READER = "service/channel.ts"
 
     def test_only_the_move_writes_a_projects_channel_line_hold_or_record(self):
         found = []
@@ -3082,9 +3083,27 @@ class ProjectMoveGuard(unittest.TestCase):
             for n, ln in enumerate(lines, 1):
                 code = ln.split("#", 1)[0] if rel.endswith(".py") or rel.startswith("bin/") else ln.split("//", 1)[0]
                 writes_line = re.search(r"config\b.*(shepherdr\.channel|GIT_KEY)", code) and "--get" not in code
-                if writes_line or "shepherdr.moving" in code or re.search(r"shepherdr-move\.json", code):
+                reads_hold = rel == self.HOLD_READER and "--get" in code
+                if writes_line or ("shepherdr.moving" in code and not reads_hold) or re.search(r"shepherdr-move\.json", code):
                     found.append(f"{rel}:{n}")
         self.assertEqual(found, [])
+
+    def test_the_service_asks_the_hold_before_anything_starts_or_reaches_an_assistant(self):
+        """Part 3: act's first check refuses a held project's Assistant on every route that starts or messages it, and
+        New space's start (assistantRefused) asks the same heldByMove."""
+        with open(J("service", "actions.ts"), encoding="utf-8") as f:
+            actions = f.read()
+        body = actions[actions.index("export async function act("):]
+        check = body.index("await heldByMove(")
+        for later in ("startFresh(", "sendToEnded(", "sendNow(", "compat.agents.revive(", "compat.agents.restart(",
+                      "compat.updates.update(", "boxWatch.again("):
+            self.assertLess(check, body.index(later), later)
+        kinds = re.search(r"const HELD_TYPES = new Set\(\[([^\]]*)\]\)", actions).group(1)
+        self.assertEqual(sorted(re.findall(r'"([\w-]+)"', kinds)), ["agent-restart", "agent-update", "restart", "send"])
+        with open(J("service", "channel.ts"), encoding="utf-8") as f:
+            channel = f.read()
+        refused = channel[channel.index("export async function assistantRefused("):]
+        self.assertLess(refused.index("await heldByMove("), refused.index("if (!ch.root)"))
 
 
 class NeedsReadersGuard(unittest.TestCase):

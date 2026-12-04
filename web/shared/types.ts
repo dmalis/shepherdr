@@ -50,6 +50,9 @@ export interface Place {
   /** dmalis/shepherdr#848: its project runs on another channel, by that channel's label ("Stable"): the notice
    *  "This project runs on Stable" takes its message box's place (web/plugins/channel) */
   elsewhere?: string
+  /** phase 2 part 3: its project is moving to the other channel, in the hold's words ("This project is moving to
+   *  Shepherdr Insiders: …"): they take its message box's place, and the service refuses its Assistant meanwhile */
+  moving?: string
   /** its name, Slack-channel style ("my-project"), unique on its machine: the slug its links and commands use */
   name: string
   /** the machine it is on (its key: herdr's label for it) */

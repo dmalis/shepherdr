@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { appName } from '@shared/channel.ts'
-import { ChannelRow, Chip, Elsewhere, elsewhereOf, MovesRows } from './client.tsx'
+import { ChannelRow, Chip, Elsewhere, elsewhereOf, Moving, movingOf, MovesRows } from './client.tsx'
 
 const snap = (x: Partial<Snapshot>) => ({ places: [{ id: 'p1', name: 'shop', machine: 'm', elsewhere: 'Stable' }, { id: 'p2', name: 'notes', machine: 'm' }], ...x }) as unknown as Snapshot
 
@@ -43,6 +43,17 @@ test("another channel's project: its words take the message box's place; this ch
   const app = readFileSync(new URL('../../src/App.tsx', import.meta.url), 'utf8')
   expect(app).toContain('const Box = Instead ? undefined : registry.views.box')
   expect(app).toContain('{!down && !Body && Instead && <Instead thread={thread} />}')
+})
+
+test('phase 2 part 3: while its project moves, the hold\'s words take the message box\'s place, ahead of the channel\'s', () => {
+  const words = 'This project is moving to Shepherdr Insiders: it takes work again once the move is done.'
+  const s = snap({ places: [{ id: 'p1', name: 'shop', machine: 'm', moving: words }, { id: 'p2', name: 'notes', machine: 'm' }] } as any)
+  expect(movingOf(s, { place: 'p1', chat: 'c1' } as any)).toBe(words)
+  expect(movingOf(s, { place: 'p2', chat: 'c2' } as any)).toBeUndefined()
+  expect(renderToStaticMarkup(<Moving words={words} />)).toBe(`<p class="chn-else" role="status">${words}</p>`)
+  expect(renderToStaticMarkup(<Moving words={undefined} />)).toBe('')
+  const client = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
+  expect(client.indexOf('{ when: movingOf')).toBeLessThan(client.indexOf('{ when: elsewhereOf'))
 })
 
 test("phase 2: Settings › Channels on Stable says what Stable waits for before it moves up, with each value's source", () => {

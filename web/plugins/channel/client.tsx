@@ -85,6 +85,23 @@ function ElsewhereBox({ thread }: { thread: Thread }) {
   return <Elsewhere label={elsewhereOf(useSnap(), thread)} />
 }
 
+/** phase 2 part 3: the hold's words while the thread's space's project moves to the other channel */
+export const movingOf = (snap: Snapshot | null, thread: Thread) => (snap ? placeOf(snap, thread.place)?.moving : undefined)
+
+/** in the message box's place while the project moves: why nothing can be sent, in the service's words */
+export function Moving({ words }: { words: string | undefined }) {
+  if (!words) return null
+  return (
+    <p className="chn-else" role="status">
+      {words}
+    </p>
+  )
+}
+
+function MovingBox({ thread }: { thread: Thread }) {
+  return <Moving words={movingOf(useSnap(), thread)} />
+}
+
 export default definePlugin({
   name: 'channel',
   setup(reg) {
@@ -93,6 +110,8 @@ export default definePlugin({
     reg.aboutRows.push(AboutRow)
     // listed after Usage while Insiders runs beside Stable (settingsSections); its rows for Settings' search
     reg.settings.push({ name: 'Channels', icon: 'branch', order: 5, scope: 'all', View: ChannelsPage, rows: [{ label: 'Stable moves up after', words: 'insiders promote hours' }, { label: 'End-to-end run first', words: 'insiders e2e promote' }] })
+    // a project moving says so first: the box comes back once the move is done (on this channel or the other)
+    reg.boxInstead.push({ when: movingOf, View: MovingBox })
     reg.boxInstead.push({ when: elsewhereOf, View: ElsewhereBox })
   },
 })

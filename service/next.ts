@@ -737,6 +737,8 @@ export interface Facts {
   listWarnings?: NonNullable<Snapshot["warnings"]>;
   /** dmalis/shepherdr#848: the other channel's label when a space's project runs there (service/channel.ts) */
   elsewhere?: (p: Place) => string | undefined;
+  /** phase 2 part 3: the hold's words while a space's project moves to the other channel (service/channel.ts) */
+  moving?: (p: Place) => string | undefined;
   /** dmalis/shepherdr#848: this Shepherdr's channel, when it isn't Stable */
   channel?: { name: string; label: string };
   /** dmalis/shepherdr#848 phase 2: Moving Stable up's gates, on Stable with Insiders beside it (service/channel.ts) */
@@ -770,8 +772,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const places: Place[] = snap.places.map((p) => {
     const s = spaceOf.get(p.id);
     const blocked = ["blocked", "stopped"].includes(s?.assistantStatus) || !!f.asked(p.chat);
-    const elsewhere = f.elsewhere?.(p);
-    return { ...p, ...(homes.has(p.id) ? { home: true, ...(p.unnamed || p.id === everything ? { name: "home" } : {}) } : {}), ...(f.archived.includes(p.id) ? { archived: true } : {}), ...(blocked ? { needs: true } : {}), ...(elsewhere ? { elsewhere } : {}) };
+    const elsewhere = f.elsewhere?.(p), moving = f.moving?.(p);
+    return { ...p, ...(homes.has(p.id) ? { home: true, ...(p.unnamed || p.id === everything ? { name: "home" } : {}) } : {}), ...(f.archived.includes(p.id) ? { archived: true } : {}), ...(blocked ? { needs: true } : {}), ...(elsewhere ? { elsewhere } : {}), ...(moving ? { moving } : {}) };
   });
   const rowOf = new Map(f.rows.map((r) => [r.machine ? `${r.machine}:${r.ref}` : r.ref, r]));
   const rowIn = (r: any, id: unknown) => f.rows.find((x) => x.folder === r.folder && (x.machine ?? null) === (r.machine ?? null) && String(x.id) === String(id));

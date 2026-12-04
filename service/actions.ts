@@ -4,7 +4,7 @@
 import type { Hub } from "./hub.ts";
 import { join } from "node:path";
 import { DATA, HOME, WORK_HOME, appHome, writable, CHANNEL, ownCommand } from "./paths.ts";
-import { assistantRefused } from "./channel.ts";
+import { assistantRefused, heldByMove } from "./channel.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { save } from "./saves.ts";
 import { homedir } from "node:os";
@@ -829,12 +829,22 @@ function watchFirst(a: string, cid: string | undefined, body: string, text: stri
   if (!kind || kind === "claude" || kind === "codex") boxWatch.watch(a, kind, { cid, body, text, at, prior, logOnly: true });
 }
 
+/** what starts or reaches a space's Assistant: refused while its project moves (act's first check) */
+const HELD_TYPES = new Set(["agent-restart", "agent-update", "restart", "send"]);
 export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   bindBox(hub, compat);
   // what waited for an answer before a restart goes on waiting (dmalis/shepherdr#59), and a first message held
   restoreHeld(hub, compat);
   restoreFirsts(hub);
   if (b?.type === "send-state" && typeof b.cid === "string") return sendState(b.cid.slice(0, 80));
+  // channels phase 2 part 3: while its project moves to the other channel (the move's hold), a space's Assistant is
+  // neither started nor sent to, by any route (a send, Send again, a restart): Not delivered, with why, before
+  // anything reaches herdr-core or its send record
+  if (b && typeof b.chat === "string" && b.chat.startsWith("p:") && (HELD_TYPES.has(b.type) || (b.type === "unsent" && b.do === "again"))) {
+    const held = await heldByMove(compat.spaceOf(b.chat.slice(2).replace(":", "/")));
+    if (held && b.type === "send") return { ok: false, notSent: true, error: held };
+    if (held) throw new Error(held);
+  }
   // 2.1's screen names a chat by its key (compat.ts): its terminal here.
   const chat = (key: unknown) => {
     const a = typeof key === "string" ? compat.addrOf(key) : null;

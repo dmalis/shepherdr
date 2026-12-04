@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, WORK_HOME, ensureData, settingsFile, where, CHANNEL, command, ownCommand, channelHere } from "./paths.ts";
-import { elsewhereNow, stableMoves } from "./channel.ts";
+import { elsewhereNow, movingNow, stableMoves } from "./channel.ts";
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
 import { refusedWhy, trustedPeer } from "./peer.ts";
@@ -592,6 +592,8 @@ const withNext = (snap: Snapshot, b: Parameters<NonNullable<typeof model.onBuild
   return (shown = enrich(snap, { spaces: b.spaces.map((s: any) => watch.notes.has(s.assistant) ? { ...s, assistantStatus: "stopped" } : s), rows: b.rows, archived: Array.isArray(bar?.archived) ? bar.archived : [], asked, reportOf, config, screens: pluginOn("screens") ? screens.screensOf() : {}, waiting: pluginOn("screens") ? screens.waiting() : [], hostName: hostname().split(".")[0], schedules: pluginOn("schedules") ? b.automations : [], listWarnings: b.listWarnings,
     // dmalis/shepherdr#848: this channel, and each of this computer's spaces whose project runs on another
     elsewhere: (p) => (p.folder && p.machine === snap.host ? elsewhereNow(CHANNEL.name, p.folder, HOME, WORK_HOME, () => model.rebuild()) : undefined),
+    // phase 2 part 3: and each whose project is moving to the other channel (its hold's words, in the box's place)
+    moving: (p) => (p.folder && p.machine === snap.host ? movingNow(p.folder, () => model.rebuild()) : undefined),
     ...(CHANNEL.root ? { channel: { name: CHANNEL.name, label: CHANNEL.label } } : {}),
     // phase 2: on Stable with Insiders beside it, Moving Stable up's gates and their sources (Settings › About)
     ...(movesShown() ? { stableMoves: (() => { try { return stableMoves(readSettings()); } catch { return stableMoves(null); } })() } : {}) }));
