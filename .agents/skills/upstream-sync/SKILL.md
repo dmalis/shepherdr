@@ -49,7 +49,8 @@ commands it prints. Stable stays on its install tag and is never updated by a ru
   and passed doctor on it, and it isn't quarantined or in the broken record (Insiders can mark it before the pipeline
   saves its baseline). Otherwise `held`, saying what was found: "Insiders still runs <title>, which failed at <step>
   and is quarantined", or "Insiders runs <title>, which no recorded install run activated and passed doctor". Find
-  out where it came from before adopting it.
+  out where it came from before adopting it. The first, with no install of yours under way, is the person's to settle:
+  tell them `tools/pipeline settle-failed --channel insiders` (`--dry-run` first); never run it yourself.
 - Its scheduler runs through `current` and moves to a new release by itself; the activation's `scheduler --ensure`
   replaces one an older release started by its own path. Never restart it by hand.
 - Its tags are `insiders-<version>-<n>`, counted among Insiders' own: a run never takes a number from Stable's

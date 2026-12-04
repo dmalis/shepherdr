@@ -3079,6 +3079,194 @@ class ChannelInstall(unittest.TestCase):
         with open(os.path.join(self.croot, "installed.json")) as f:
             return json.load(f)
 
+    def failed_at_current(self):
+        """The 2026-12-04 incident's state: B, then C, installed and passed doctor; C's next candidate failed and so did
+        the rollback's update back to C, so C is quarantined and listed failed while current still names it, nothing
+        running; the person cleared broken. B is whole, marked healthy and listed passed: the way back."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok")
+        self.go(self.C)
+        with state.locked(self.p) as st:
+            state.quarantine(st, self.C, "the rollback's update")
+            st["phase"] = "broken"
+        channel.unmark(self.p, self.C)
+        with state.locked(self.p) as st:
+            state.clear_broken(st, env={})
+        self.assertEqual(self.current(), self.C[:12])
+        self.assertIn(self.C[:12], self.record()["failed"])
+        self.assertIn(self.B[:12], self.record()["passed"])
+        self.assertTrue(self.marked(self.B))
+
+    PERSON = [(4242, "bash", {}), (1, "systemd", {})]     # a terminal of the developer's own: no agent above it
+
+    def settle(self, dry_run=False, **kw):
+        """settle-failed as the developer, from a terminal of their own: its outcome, or its refusal."""
+        return self.attempt(channel.settle_failed, self.p, dry_run=dry_run, live=False,
+                            **{"env": {}, "procs": self.PERSON, **kw})
+
+    def unchanged(self, then):
+        self.assertEqual(self.current(), then["current"])
+        self.assertEqual(self.record(), then["record"])
+        self.assertEqual(state.load(self.p), then["state"])
+
+    def snapshot(self):
+        return {"current": self.current(), "record": self.record(), "state": state.load(self.p)}
+
+    def test_settle_failed_moves_current_back_to_the_last_release_that_passed_and_starts_nothing(self):
+        """The 2026-12-04 incident: current named a release the pipeline failed and quarantined (the rollback's update
+        failed too, nothing swapped), so every baseline step held, and no step settled it but by starting something:
+        the hold's own --status points current back and starts the way back. The developer's settle-failed moves
+        current, the link alone, onto the installer's way back (whole, healthy, passed), names it healthy in Insiders'
+        record and the pipeline's baseline; its dry run first says so and changes nothing. Then the baseline step
+        passes, never asking --status, and the next merge installs over it."""
+        self.failed_at_current()
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+        # the runner's --status kept out: with a stop it can see, it would point current back and START the way back
+        with mock.patch.object(channel, "stop_failed", return_value=(False, None, None)):
+            held = self.attempt(install.baseline, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((held["outcome"], held["gate"]), ("held", "baseline"), held)
+        self.assertIn("which failed at the rollback's update", held["refused"])
+        with state.locked(self.p) as st:
+            st["lease"] = None
+        calls, then = len(self.calls()), self.snapshot()
+        dry = self.settle(dry_run=True)
+        self.assertEqual((dry.get("dry_run"), dry["from"], dry["to"], dry["baseline"]["sha"]),
+                         (True, self.C[:12], self.B[:12], self.B), dry)
+        self.assertIn("would", dry["says"])
+        self.unchanged(then)
+        out = self.settle()
+        self.assertEqual((out.get("dry_run"), out["from"], out["to"]), (False, self.C[:12], self.B[:12]), out)
+        self.assertEqual(self.current(), self.B[:12])
+        rec = self.record()
+        self.assertEqual(rec["healthy"], self.B[:12])
+        self.assertIn(self.C[:12], rec["failed"], "C stays failed, never started again")
+        self.assertTrue(os.path.exists(os.path.join(self.croot, "releases", self.C[:12], ".failed")))
+        st = state.load(self.p)
+        self.assertEqual((st["phase"], st["lease"], st["baseline"]["sha"], st.get("settling")), (None, None, self.B,
+                                                                                                None), st)
+        self.assertEqual(st["quarantine"], then["state"]["quarantine"], "the quarantine is never lifted")
+        self.assertEqual(len(self.calls()), calls, "nothing asked of the runner: nothing started")
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+        with mock.patch.object(channel, "stop_failed", side_effect=AssertionError("--status is never asked")):
+            ok = self.pipeline("baseline")
+        self.assertEqual((ok["ok"], ok["baseline"]["sha"]), (True, self.B), ok)
+
+    def test_settle_failed_on_the_real_home_disables_the_unit_before_the_link_moves_and_starts_nothing(self):
+        """Codex's review: the unit's boot condition only reads current's own .failed mark, so once current names the
+        way back a restart of the user manager would start it before the next install. Its unit is disabled first
+        (the next install's activation enables it again); then point moves the link, after its own confirmed stop.
+        Never a start, restart or enable."""
+        from shepherdr_task import channel_install, channel_run
+        self.failed_at_current()
+        r = channel.root(self.p)
+        r.real = True
+        then = self.snapshot()
+
+        def run(still):
+            did = []
+            with mock.patch.object(channel, "root", lambda p: r), \
+                    mock.patch.object(channel_run, "stop_both", lambda root, **kw: did.append(("stop",)) or still), \
+                    mock.patch.object(channel_install, "systemctl", lambda *a: did.append(a) or types.SimpleNamespace(
+                        returncode=0)), \
+                    mock.patch.object(channel_install, "point", lambda r, rid, **kw: did.append(("point", rid))), \
+                    mock.patch.object(channel_install, "service", side_effect=AssertionError("nothing is started")):
+                return self.settle(), did
+        # the confirm check: a stop that can't be seen writes nothing, not even the unit's disable
+        out, did = run("its scheduler still runs")
+        self.assertIn("its scheduler still runs", out["refused"])
+        self.assertEqual(did, [("stop",)])
+        self.unchanged(then)
+        out, did = run(None)
+        self.assertEqual(out["to"], self.B[:12], out)
+        self.assertEqual(did, [("stop",), ("disable", r.ch["unit"]), ("point", self.B[:12])])
+
+    def test_settle_failed_refuses_and_changes_nothing_unless_it_is_that_state(self):
+        """Only the developer's (allow-stable's caller rule), only with no run holding the lease, the phase none, no
+        installer run under way, current naming a release the record lists failed and the pipeline quarantined, and a
+        way back; and current moves only once both are seen stopped (point's own check): a refusal writes nothing."""
+        from shepherdr_task import channel_install
+        self.failed_at_current()
+        then = self.snapshot()
+        for kw in ({"env": {"CLAUDECODE": "1"}}, {"env": {"SHEPHERDR_GUARD_LIVE": "1"}},
+                   {"procs": [(4242, "bash", {}), (4000, "claude", {}), (1, "systemd", {})]}):
+            with self.subTest(kw=kw):
+                self.assertIn("only the developer", self.settle(**kw)["refused"])
+        cli = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "pipeline"), "settle-failed", "--root",
+                              self.home, "--channel", "insiders"], capture_output=True, text=True, cwd=self.wt,
+                             timeout=120, env=dict(os.environ, SHEPHERDR_GUARD_SESSION="shepherdr"))
+        self.assertEqual((cli.returncode, cli.stderr), (1, ""), cli)
+        self.assertIn("only the developer", json.loads(cli.stdout.strip().splitlines()[-1])["why"])
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+        self.assertIn("holds the lease", self.settle()["refused"])
+        with state.locked(self.p) as st:
+            st.update(lease=None, phase="held")
+        self.assertIn("the phase is held", self.settle()["refused"])
+        with state.locked(self.p) as st:
+            st["phase"] = None
+        outcome = os.path.join(self.croot, "state", "install-outcome.json")
+        os.makedirs(os.path.dirname(outcome), exist_ok=True)
+        with open(outcome, "w") as f:
+            json.dump({"state": "running", "run": "SYNC-9"}, f)
+        self.assertIn("installer run may still be under way", self.settle()["refused"])
+        with open(outcome, "w") as f:
+            f.write("{")        # the confirm check: an outcome that can't be read is never taken as no run
+        self.assertIn("installer run may still be under way", self.settle()["refused"])
+        os.remove(outcome)
+        with state.locked(self.p) as st:
+            kept, st["quarantine"] = st["quarantine"], []
+        self.assertIn("isn't a release that failed and is quarantined", self.settle()["refused"])
+        with state.locked(self.p) as st:
+            st["quarantine"] = kept
+        then["state"] = state.load(self.p)
+        self.unchanged(then)
+        with mock.patch.object(channel_install, "point", side_effect=channel_install.Refused(
+                "current stays on it: its scheduler still runs: nothing was installed")), \
+                mock.patch.object(channel_install, "service", side_effect=AssertionError("nothing is started")):
+            self.assertIn("its scheduler still runs", self.settle()["refused"])
+        self.unchanged(then)
+        rec = self.record()
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump(dict(rec, passed=[]), f)
+        self.assertIn("no release that passed doctor", self.settle()["refused"])
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump(rec, f)
+        self.unchanged(then)
+        other = os.path.join(self.tmp, "other-home")
+        from shepherdr_task import layout
+        layout.write_marker(layout.channel_root("insiders", other), "insiders")
+        fresh = state.Paths(other, channel="insiders")
+        self.assertIn("has none yet", self.attempt(channel.settle_failed, fresh, live=False, env={},
+                                                   procs=self.PERSON)["refused"])
+        self.assertFalse(os.path.exists(fresh.dir), "a refusal creates no pipeline folder or lock")
+        os.rename(self.p.lock, self.p.lock + ".away")       # the confirm check: state there, its lock not
+        self.assertIn("has none yet", self.settle(dry_run=True)["refused"])
+        self.assertFalse(os.path.exists(self.p.lock), "a refusal creates no lock")
+        os.rename(self.p.lock + ".away", self.p.lock)
+        done = self.settle()
+        self.assertEqual(done["to"], self.B[:12], done)
+        self.assertIn("isn't a release that failed", self.settle()["refused"])
+
+    def test_settle_failed_cut_short_after_the_link_moved_is_finished_by_the_next_call(self):
+        """Codex's review: the record's save failing (a full disk) after the link moved left current on the way back,
+        unnamed healthy and not the baseline: every retry refused and the baseline held. The plan is saved before
+        anything moves, so the next call finishes it."""
+        from shepherdr_task import channel_install
+        self.failed_at_current()
+        with mock.patch.object(channel_install.Root, "save", side_effect=OSError(28, "No space left on device")), \
+                self.assertRaises(OSError):
+            channel.settle_failed(self.p, live=False, env={}, procs=self.PERSON)
+        self.assertEqual(self.current(), self.B[:12], "the link moved")
+        self.assertEqual(state.load(self.p)["settling"], {"from": self.C[:12], "to": self.B[:12]})
+        out = self.settle()
+        self.assertEqual((out["from"], out["to"]), (self.C[:12], self.B[:12]), out)
+        self.assertEqual(self.record()["healthy"], self.B[:12])
+        st = state.load(self.p)
+        self.assertEqual((st["baseline"]["sha"], st.get("settling")), (self.B, None))
+
     def test_a_release_that_failed_doctor_loses_its_mark_at_once_and_is_never_fallen_back_to(self):
         """dmalis/shepherdr#848, Codex's check of the activation fix: C passed its activation, the pipeline's doctor
         failed on it and the rollback to B went well, yet C kept its healthy mark, so D's failed activation fell back
