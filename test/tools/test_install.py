@@ -20,6 +20,7 @@ import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
+import types  # noqa: E402
 import unittest  # noqa: E402
 import zipfile  # noqa: E402
 from unittest import mock  # noqa: E402
@@ -2244,6 +2245,25 @@ class Pins(unittest.TestCase):
         for f in install.HOOK_FILES:
             self.assertIn(f'("{f}", ', text)
         self.assertIn('rec["hooks"] = set_hooks(r, rec, None if a.no_hooks else True)', text)
+
+    def test_doctor_keeps_the_sync_hold_while_the_recovery_holds(self):
+        """docs/recovery.md: an update's doctor, or a rollback's on the restored release, never lets go of the sync
+        hold before the recovery's Jobs on: the hold variable goes with it while recovery-hold is there."""
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        s = types.SimpleNamespace(share=tmp, live=True, home=tmp)
+        envs = []
+        run = lambda argv, env=None, timeout=None: (envs.append(env) or (0, "", ""))
+        paths = [os.path.join(tmp, ".herdr", "sync-hold"), os.path.join(tmp, "state", "sync-hold")]
+        os.makedirs(os.path.join(tmp, "state"))
+        with mock.patch.object(install, "run", run), mock.patch.object(install, "hold_paths", return_value=paths):
+            install.doctor(s)
+            open(os.path.join(tmp, "state", "recovery-hold"), "w").close()
+            install.doctor(s)
+        with mock.patch.object(install, "run", run), \
+                mock.patch.object(install, "hold_paths", side_effect=install.Refused("can't say")):
+            install.doctor(s)
+        self.assertEqual([e.get(install.HOLD_VAR) for e in envs], [None, "1", "1"])
 
     def test_doctor_and_the_runner(self):
         su = self.read("mods/tasks/bin/shepherdr_task/self_update.py")

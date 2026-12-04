@@ -49,8 +49,10 @@ instead of a change when a claim doesn't hold.
 
 `holds` are the files `plan` lays down if missing and `done` lifts: both channels' `recovery-hold` and `sync-hold`
 (nothing copies a helper to another machine meanwhile). In a release with reconcile, nothing takes `sync-hold`
-away while `recovery-hold` is there (not an install's end, not `shepherdr doctor`, not `base.sync_held`'s cleanup), so
-every helper's copy (task, artifact, secret) stays held through allow-stable until `done`. `channels` are the running channels' own `shepherdr-task`
+away while `recovery-hold` is there (not an install's end, not `shepherdr doctor`, not `base.sync_held`'s cleanup), and
+the pipeline's own doctor runs with the hold variable then, so a rollback's restored release keeps it too: every
+helper's copy (task, artifact, secret) stays held through allow-stable until `done`. Only an explicit `shepherdr
+uninstall` takes it away. `channels` are the running channels' own `shepherdr-task`
 commands: `done` asks each of them (`boundary --json`), not this checkout.
 
 The installs aren't reconcile's. Before Jobs on, their files are the restore's: the backup tool's own verification of
