@@ -406,7 +406,7 @@ jobs:
           # Without the listing, a matrix's one word isn't taken alone (GitHub has called a matrix successful whose job
           # no runner ever took): every matrix job, and each of supply-chain's, must have left its mark. A matrix job's mark
           # is its matrix's size, so the marks must number that. A served listing needs none.
-          start=$SECONDS
+          start=${EPOCHREALTIME/./}   # microseconds: $SECONDS ticks on the wall clock's whole seconds, so a wait read from it lost up to one
           limit=${WAIT_LIMIT:-120}
           read_limit=${READ_LIMIT:-20}
           errors=$(mktemp)
@@ -414,7 +414,7 @@ jobs:
           listed=0
           unserved=1   # the last read that had its time got nothing from GitHub's side
           for i in $(seq 1 24); do
-            left=$((limit - (SECONDS - start)))
+            left=$((limit - (${EPOCHREALTIME/./} - start) / 1000000))
             [ "$left" -ge 1 ] || left=1
             [ "$left" -le "$read_limit" ] || left=$read_limit
             if listing=$(timeout "$left" gh api --paginate "$JOBS" --jq '.jobs[] | select(.name != "check") | if .status != "completed" then "waiting \(.name): \(.status)" elif .conclusion != "success" then "failed \(.name): \(.conclusion)" else empty end' 2>"$errors"); then
@@ -437,7 +437,7 @@ jobs:
                 unserved=0
               fi
             fi
-            left=$((limit - (SECONDS - start)))
+            left=$((limit - (${EPOCHREALTIME/./} - start) / 1000000))
             if [ "$i" = 24 ] || [ "$left" -le 0 ]; then break; fi
             sleep $((left < 5 ? left : 5))
           done
