@@ -986,7 +986,9 @@ def not_started(c):
 CUT_OFF = " (cut off at its time limit)"
 
 
-BEHIND ="It is behind its base branch, which must be up to date to merge."
+# An older task's attention from before dmalis/shepherdr#1062 (tick clears it): a branch behind is the Merge gate's to bring
+# up to date now (land_line.bring_up), never a problem for its agent
+BEHIND = "It is behind its base branch, which must be up to date to merge."
 
 
 # #1106: closed on GitHub (often on purpose): the person's Accept then closes the task, nothing merged.
@@ -1004,9 +1006,7 @@ def pr_problem(v):
            if (c.get("conclusion") or c.get("state") or "").upper() in BAD]
     if bad:
         return "Checks failing: " + ", ".join(bad[:3]) + (" and more." if len(bad) > 3 else ".")
-    # #743: the base requires it up to date with itself (GitHub says BEHIND only under that rule).
-    if v.get("mergeStateStatus") == "BEHIND":
-        return BEHIND
+    # #743's BEHIND (the base requires it up to date) is no problem: the Merge gate brings it up to date (#1062)
     return None
 
 
@@ -1371,10 +1371,12 @@ def checks_since(s, task, v):
 
 
 def none_coming_merges(t):
-    """checks_missing()'s now_ for a task's merge: Merge on its own, or a merge the person asked for (shepherdr-task merge,
-    Accept: merge_asked), whatever Merge says (dmalis/shepherdr#357: the Assistant's merge said "Checks are still
-    running" for minutes on a pull request with none coming). Only the no-checks rule: merge_checks() keeps its own."""
-    return t.get("auto_merge") == "auto" or bool(t.get("merge_asked"))
+    """checks_missing()'s now_ for a task's merge: Merge on its own or when checks pass, or a merge the person asked for
+    (shepherdr-task merge, Accept: merge_asked), whatever Merge says (dmalis/shepherdr#357: the Assistant's merge said
+    "Checks are still running" for minutes on a pull request with none coming; #1062: a pull request with no checks at
+    all, none on their way, counts as passed for "when checks pass" too). Only the no-checks rule: merge_checks() keeps
+    its own."""
+    return t.get("auto_merge") in ("auto", "checks") or bool(t.get("merge_asked"))
 
 
 def checks_missing(v, since, expect=None, now_=False):

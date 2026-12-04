@@ -1163,13 +1163,14 @@ class BackToWork(unittest.TestCase):
         self.commands.cmd_accept(self.args())
         self.assertEqual((t["state"], t["auto_merge"], calls, done), ("ready", "checks", [], []))
 
-    def test_a_branch_behind_under_an_up_to_date_rule_says_so(self):
+    def test_a_branch_behind_under_an_up_to_date_rule_is_no_problem_for_anyone(self):
+        """#1062: the Merge gate brings it up to date itself (test_land_up_to_date): never its agent's, nor the
+        person's; an older task's attention from before is cleared."""
         import shepherdr_task.github as github
-        self.assertEqual(github.pr_problem(dict(self.FINE, mergeStateStatus="BEHIND")), github.BEHIND)
+        self.assertIsNone(github.pr_problem(dict(self.FINE, mergeStateStatus="BEHIND")))
         t = self.pr_task()
+        t["attention"] = github.BEHIND
         self.queue_tick(dict(self.FINE, mergeStateStatus="BEHIND"))
-        self.assertEqual(t["attention"], github.BEHIND)
-        self.queue_tick(dict(self.FINE, mergeStateStatus="CLEAN"), clock=20_000_000)
         self.assertNotIn("attention", t)
 
     # #781: a run that a newer run of the same check superseded (cancel-in-progress) never counts.
@@ -4941,8 +4942,9 @@ class NeedsOnlyYours(unittest.TestCase):
         _, report = self.queue_tick(merged)
         self.assertEqual((t["state"], t.get("merged"), report["done"]), ("done", True, [7]))
 
-    # a6cd92d2d7, d67983f73d: no checks at all, GitHub saying it can merge: Merge on its own merges
-    def test_no_checks_at_all_merges_on_its_own_and_after_checks_still_waits(self):
+    # a6cd92d2d7, d67983f73d: no checks at all, GitHub saying it can merge: Merge on its own merges; #1062: so does
+    # Merge when checks pass (no checks at all, none on their way, counts as passed)
+    def test_no_checks_at_all_merges_on_its_own_and_when_checks_pass(self):
         import shepherdr_task.github as github
         t = self.pr_task(auto_merge="auto", ready_at=1_000_000)
         for mod in (self.tick, github):
@@ -4956,10 +4958,10 @@ class NeedsOnlyYours(unittest.TestCase):
         # a required check GitHub doesn't list yet still holds it
         fresh, merged = self.early_tick(dict(none, mergeStateStatus="BLOCKED"), 1_050_000, "yes")
         self.assertEqual((fresh, merged), (False, []))
-        # When all checks pass waits for them, as before
-        t["auto_merge"] = "checks"
+        # When checks pass: none at all and none on their way counts as passed (#1062)
+        t.update(auto_merge="checks", state="ready")
         fresh, merged = self.early_tick(none, 1_060_000, "yes")
-        self.assertEqual((fresh, merged), (False, []))
+        self.assertEqual((fresh, merged), (True, [7]))
         with self.mock.patch.object(github, "now", lambda: 1_040_000):
             self.assertIsNone(github.checks_missing(none, 1_000_000, "yes", now_=True))
             # an Actions run on its way at its head is still waited for

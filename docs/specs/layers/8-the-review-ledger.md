@@ -253,25 +253,37 @@ merges old. Codex audits 17 to 20 flagged the same.
   own tree, and so is the squash. A base GitHub can't show holds it (`UNREAD`, a wait).
 - **One task per repo at a time** (`land_line.py`, the hold `up-to-date` in `HOLDS`, after the queue entry and before
   the pre-ready checks): a task that every hold before it passes joins its list's line for that repo and base
-  (`land_line = {since, turn?}`). The first behind its base gets its turn: its worker's words (rebase, check, hand
-  in again), through the usual failed-merge path, so no one is asked. It keeps the turn while its worker works and
-  while a check fails after the rebase; the rest wait, their place on their row ("Waits its turn to land: 2nd in
-  line, after Add search", `pr.wait`). A task a hold before this one holds leaves the line. Strict order: an up-to-date
-  task waits behind the one whose turn it is, so that one is never made stale again.
+  (`land_line = {since, turn?}`). The first behind its base gets its turn and keeps it until it lands, also while a
+  check fails after the rebase; the rest wait, their place on their row ("Waits its turn to land: 2nd in line, after
+  Add search", `pr.wait`). A task a hold before this one holds leaves the line. Strict order: an up-to-date task waits
+  behind the one whose turn it is, so that one is never made stale again.
+- **Herdr brings it up to date itself** (#1062, `land_line.bring_up`): at its turn its branch is rebased onto the
+  base's newest in its own worktree, no agent (`stack.rebase_branch`, the restack's own rebase), and pushed; its row
+  says "Brought up to date with main (…): its checks run again on …, then it lands as its Merge setting says", a wait.
+  The rebased commit is the same own changes on a new base: its review rounds carry over (`moved_heads`,
+  `review_ledger.moved_reviewed`) and so does the person's Accept of the commit it rebased (`landing_accepted`).
+  Only what a rebase there can't do goes to its worker, through the usual failed-merge path: a real conflict (its
+  files named), or its folder at another commit than the one that lands (commits made after its hand-in are never
+  pushed unseen). Its agent mid-turn in that folder waits for the turn to end (`AT_WORK`); a push that didn't go out
+  is tried again (`PUSH_WAIT`). The same when GitHub's own rule asks for it (`mergeStateStatus` BEHIND, "Require
+  branches to be up to date before merging"), with the setting off too: a branch behind is no longer a problem for
+  its agent (`pr_problem`, its GitHub news).
 - **The pre-ready checks, on or off,** count only on that same newest commit (`pre_ready.hold(t, head, tip)`).
 - **Off** lands as before: on its own checks, whatever its base did since.
 - **The cost:** each task behind main rebases and runs its checks once more before it lands, one at a time per repo:
   about one Check run (some ten minutes here) per task that lands after another.
 - **Turned down:** asking every task behind to rebase at once (each merge would wake them all, and all but one go stale
-  again); Shepherdr updating the branch on GitHub itself (a new head its review and the person's Accept never saw); a
-  line across task lists (one list per folder today: two lists on one repo each keep their own line, and the refs read
+  again); GitHub's update-branch (a merge commit Herdr never pushed: the merge is pinned to the commit Herdr pushed,
+  and its worker's next push would be refused; #1062 rebases in the worktree instead); its worker rebasing (#832's
+  first version: a worker that can't start, the safety wall or a stopped task, left the developer merging on GitHub
+  by hand); a line across task lists (one list per folder today: two lists on one repo each keep their own line, and the refs read
   still catches the other's merge).
 - **At the merge call** (review round 1): `merge_guard.pr_merge` asks the hold again (`land_line.at_the_call`) with the
   base read afresh right before GitHub's merge, so a task that landed while this one wrote its landing record holds
   it. GitHub's merge pins no base: a merge in the moment after that read is refused only by the repo's own "Require
   branches to be up to date before merging", which the developer turns on (off on main today).
-- **Follow-ups:** `landing.view_hold`'s base-moved check still reads `baseRefOid`; a turn whose worker never hands in
-  holds its line, shown on the waiting rows but with no time limit; a turn lost while its pre-ready run is owed; a
+- **Follow-ups:** `landing.view_hold`'s base-moved check still reads `baseRefOid`; a turn whose worker never resolves
+  its conflict holds its line, shown on the waiting rows but with no time limit; a turn lost while its pre-ready run is owed; a
   hand-in whose pre-ready checks never ran (`UNRUN`, no earlier run) merges without them (from before); `has_queue()`
   doesn't check the queue's own required checks.
 

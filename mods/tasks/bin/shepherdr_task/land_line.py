@@ -6,16 +6,29 @@ over its code budget: the second's checks ran on a main without the first. With 
 SETTING, Everywhere or a repo, default on) a task lands only while its head has its base's newest commit in its history,
 read from the branch itself (GhCli.tip, never baseRefOid): its green checks at head then ran on exactly what lands. One
 task of a list per repo and base is brought up to date at a time: tasks that reach this hold join the line (KEY); the
-first behind its base gets its turn (its worker's words: rebase, check, hand in again) and keeps it while its worker
-works; the rest wait, their place on their row. A base with GitHub's merge queue lands through it as before (its
-entries are checked on the newest commit there). Turned down: needing a queue (GitHub has one only for organisations'
-repos), and asking every task behind to rebase at once (each base move would wake them all)."""
+first behind its base gets its turn and keeps it until it lands; the rest wait, their place on their row. A base with
+GitHub's merge queue lands through it as before (its entries are checked on the newest commit there). Turned down:
+needing a queue (GitHub has one only for organisations' repos), and asking every task behind to rebase at once (each
+base move would wake them all).
+
+dmalis/shepherdr#1062: at its turn Herdr brings it up to date itself (bring_up): its branch rebased onto the base's
+newest in its own worktree, no agent, and pushed; its checks run again there and it lands as its Merge setting says.
+Only a real conflict (or what a rebase there can't do) goes to its worker. The same when GitHub's own rule asks for it
+(mergeStateStatus BEHIND: "Require branches to be up to date before merging"), whatever this setting says. Turned
+down: GitHub's update-branch (a merge commit Herdr never pushed: the merge is pinned to the commit Herdr pushed, and
+its worker's next push would be refused), and handing every behind branch to its worker (one that can't start, the
+safety wall or a stopped task, left the developer merging on GitHub by hand)."""
+import os
+
 from .base import now
 
 KEY = "land_line"   # {since: when it joined, turn?: the base commit its worker was asked to bring it up to date with}
 SETTING = "tasks.land_up_to_date"
 UNREAD = "Waits: its base's newest commit couldn't be read on GitHub"
 IN_LINE = "Waits its turn to land: "
+UPDATED = "Brought up to date with "   # bring_up's wait: its checks run on the rebased commit, then it lands
+PUSH_WAIT = "Couldn't reach GitHub to push"   # bring_up's push didn't go out: tried again (merge_gate.merge_waits)
+AT_WORK = "Waits: its agent is at work in its folder; Herdr brings it up to date once that turn ends"
 
 
 def on(s, t):
@@ -28,7 +41,7 @@ def on(s, t):
 
 
 def waits(err):
-    return str(err or "").startswith(IN_LINE) or err == UNREAD
+    return str(err or "").startswith((IN_LINE, UPDATED, PUSH_WAIT)) or err in (UNREAD, AT_WORK)
 
 
 def leave(t, turn=False):
@@ -71,8 +84,8 @@ def _nth(n):
 
 def hold(s, t, head, v, forge):
     """The Merge gate's hold: None when task t may land at head (its head has its base's newest commit, or the setting
-    is off); else a wait with its place in line, UNREAD, or at its turn its worker's words to bring it up to date."""
-    if s is None or not on(s, t):
+    is off and GitHub doesn't ask for it); else a wait with its place in line, UNREAD, or at its turn bring_up's."""
+    if s is None or not (on(s, t) or (v or {}).get("mergeStateStatus") == "BEHIND"):
         leave(t, turn=True)
         return _said(t, None)
     repo, base, into = t["pr"]["repo"], t.get("base") or "main", (v or {}).get("baseRefName") or t.get("base") or "main"
@@ -88,9 +101,42 @@ def hold(s, t, head, v, forge):
         leave(t, turn=True)
         return _said(t, None)
     t[KEY]["turn"], s.dirty = tip, True
-    _said(t, None)
-    return (f"It is behind {into}'s newest commit ({tip[:7]}), and Land only up to date merges only a branch that has "
-            f"it, so its checks ran on what lands. Its turn to land came: rebase onto {into}.")
+    words = bring_up(s, t, head, into, tip)
+    _said(t, words if waits(words) else None)
+    return words
+
+
+def bring_up(s, t, head, into, tip):
+    """Its turn came and it is behind into's newest commit tip: Herdr rebases its branch onto it in its own worktree
+    and pushes (stack.rebase_branch: its review rounds and the person's Accept of head carry over, the same own changes
+    on a new base). -> UPDATED's wait (its checks run again, then it lands), AT_WORK while its agent is mid-turn there,
+    PUSH_WAIT's when the push didn't go out; a conflict, or what a rebase there can't do, its worker's words."""
+    from . import stack
+    from .base import git
+    from .github import base_tip_ref, mid_turn
+    if t.get("worktree") and mid_turn(s, t):
+        return AT_WORK
+    ref, wt = base_tip_ref(s, t, fetch=True), t.get("worktree")
+    at = git(wt, "rev-parse", "HEAD")[1] if wt and os.path.isdir(wt) else ""
+    res = ({"todo": f"{into} isn't in its folder to rebase onto"} if not ref else
+           {"todo": f"its folder is at {at[:7] or 'no commit'}, not at {head[:7]}, the commit that lands"} if at and at != head else
+           stack.rebase_branch(s, t, ref))
+    new = res.get("rebased")
+    if new and res.get("pr_error"):
+        return f"{PUSH_WAIT} its branch, rebased onto {into}: {res['pr_error']}"
+    if new and new != head and (t.get("pushed") or {}).get("sha") == new:
+        a = t.get("landing_accepted")
+        if isinstance(a, dict) and a.get("head") == head:
+            a["head"] = new   # the person's Accept of head: the same work on its new base (as review_ledger.moved_reviewed)
+            a.pop("seen", None)
+        return f"{UPDATED}{into} ({tip[:7]}): its checks run again on {new[:7]}, then it lands as its Merge setting says."
+    if res.get("conflict"):
+        why = f"it conflicts with {into}'s newest commit ({tip[:7]}) in {', '.join(res['conflict'][:5])}"
+    else:
+        why = (f"Herdr couldn't bring it up to date with {into}'s newest commit ({tip[:7]}) itself: "
+               f"{res.get('todo') or 'its pushed branch is not the one rebased'}")
+    return (f"It is behind {into}, and {why}. Rebase onto {into}, resolve what conflicts, run the checks, commit, and "
+            "hand it in again.")
 
 
 def at_the_call(s, t, head, v, forge):
