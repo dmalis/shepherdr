@@ -15,7 +15,7 @@ from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "test", "tools"))
 import syncworld  # noqa: E402
-from sync import precheck, state, walk  # noqa: E402
+from sync import merged, precheck, promote, state, walk  # noqa: E402
 from test_promote import InProcessWalk  # noqa: E402
 
 git = syncworld.git
@@ -116,6 +116,33 @@ class LeaseWait(syncworld.World):
     def test_a_run_stopped_and_archived_gives_the_lease_up(self):
         """Feedback 0a215ad457's run: the person stopped it, then archived it; it stayed open (Needs you)."""
         self.gives_up(dict(STOPPED, archived=True))
+
+    def test_a_stopped_runs_healthy_install_is_still_reported_by_the_run_that_takes_over(self):
+        """Review round 1: the person stopped the run after its install's health passed, before its issues and
+        Feedback steps (its finish never ran). The run that takes the lease over reports that install, never drops
+        it: it adopts the run's record and its walk goes on at the issues step with that candidate."""
+        self.edit(phase="healthy", candidate=self.main0,
+                  run={"key": self.RUN, "folder": self.space, "path": "install-merged", "at": state.stamp()},
+                  installs=[{"sha": self.v21, "at": state.stamp()}, {"sha": self.main0, "at": state.stamp()}])
+        self.holder(**dict(STOPPED, archived=True))
+        out = self.other()
+        steps = [s[0] for s in out["steps"]]
+        self.assertEqual(steps[:2], ["preflight", "issues"], out)
+        self.assertNotIn("settle", steps, "the healthy install is told before anything new settles")
+        run = self.st()["run"]
+        self.assertEqual((run["key"], run["took_from"]), (OTHER, self.RUN))
+
+    def test_the_adopted_paths_are_the_walks_own(self):
+        self.assertEqual(set(state.UNTOLD_PATHS), {merged.PATH, promote.PATH})
+
+    def test_a_finished_runs_healthy_install_is_not_told_again(self):
+        self.edit(phase="healthy", candidate=self.main0, lease={"run": self.RUN, "folder": self.space,
+                                                               "at": state.stamp()},
+                  run={"key": self.RUN, "folder": self.space, "path": "install-merged", "finished": "installed"})
+        self.holder(**STOPPED)
+        out = self.other()
+        self.assertNotIn("issues", [s[0] for s in out["steps"]], out)
+        self.assertEqual(self.st()["run"].get("took_from"), None, "nothing of that run is adopted")
 
     def test_an_archived_run_whose_agent_is_still_at_work_keeps_the_lease(self):
         self.holder(**dict(OPEN, archived=True))

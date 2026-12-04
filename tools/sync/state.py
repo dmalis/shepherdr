@@ -385,12 +385,19 @@ def take_lease(st, run, folder, owner=task_state, now=None):
     return took
 
 
+# the paths whose healthy install the walk reports itself (merged.PATH, promote.PATH; walk.healthy_untold)
+UNTOLD_PATHS = ("install-merged", "promote")
+
+
 def adopt_run(st, run, folder, start=None):
     """A run that took the lease over resumes the selection it found there (Serialised runs): from now on the run
     record is this run's, with this run's own worktree start. What the earlier run recorded stays (its path, merge,
-    sync branch and the run whose review rounds cover the head). A finished phase has nothing to resume."""
+    sync branch and the run whose review rounds cover the head). A finished phase has nothing to resume, except a
+    healthy install whose run never finished (stopped after health, before its issues and Feedback steps: review of
+    #848 phase 2): that install's report is still owed, and this run's walk tells it (walk.healthy_untold)."""
     r = st.get("run")
-    if not r or r.get("key") == run or not resume_point(st):
+    untold = st.get("phase") == "healthy" and not r.get("finished") and r.get("path") in UNTOLD_PATHS if r else False
+    if not r or r.get("key") == run or not (resume_point(st) or untold):
         return None
     st["run"] = {**{k: v for k, v in r.items() if k != "finished"}, "key": run, "folder": folder, "start": start,
                  "took_from": r.get("key")}
