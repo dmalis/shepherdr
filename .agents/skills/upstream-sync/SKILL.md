@@ -286,8 +286,9 @@ such run needs the developer's yes for that one run. The run is Stable's install
 - **Back:** `tools/install-merged --run <key> --folder <space> --back` takes Stable to the install before its last
   promote, its task records kept by the fenced down steps.
 - **Main** (only the one-time "Move Stable up to main", which hasn't happened yet): the same run without either
-  flag. Once Insiders is installed, its settle needs the developer's yes for main naming this run and the exact commit
-  (`allow-stable main --run <key> --sha <commit>`, as its hold says), and installs only that commit.
+  flag, with `--sha <the commit its brief pins>` when the brief names one. Once Insiders is installed, its settle needs
+  the developer's yes for main naming this run and that exact commit (`allow-stable main --run <key> --sha <commit>`,
+  as its hold says), and installs only that commit. After the hold, `--from finish` ends the run held.
 - **The developer's yes:** a `held` with gate `developer-yes` names it: `tools/pipeline allow-stable
   <insiders-tag|main|back>` (main with its `--run` and `--sha`), run by the developer from a checkout of main in a terminal of their own outside Herdr. It
   refuses an agent's terminal: never run it, and never ask the person to paste its output. Hold the run

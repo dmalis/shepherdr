@@ -111,10 +111,27 @@ def held_at(st, sha):
 
 # --- settle ---
 
-def settle(p, run, folder, repo, now=time.time):
+def settle(p, run, folder, repo, now=time.time, pin=None):
     """origin/main's tip, pinned, and this run's path: "nothing" (main is installed, or its tip is quarantined or held
     already), "skip" (it changed only paths that install nothing) or "install-merged" (phase settled: install it). A
-    run that went before settles again here, and keeps what it did as a round for finish's words."""
+    run that went before settles again here, and keeps what it did as a round for finish's words.
+
+    `pin`: the exact commit on main this run installs in place of the tip (the one-time "Move Stable up to main",
+    whose brief names it). A settle held in words takes the merges pending before its pin with it, as a settle that
+    pins does: the hold is their answer, so finish ends the run instead of sending it round again (feedback
+    903fe7bdef). Nothing else is written."""
+    pinned = now_ms(now())
+    try:
+        return _settle(p, run, folder, repo, pinned, pin)
+    except Refused as e:
+        if e.fields.get("outcome") == "held":
+            with state.locked(p) as st:
+                if (st.get("lease") or {}).get("run") == run:
+                    e.fields["pending_cleared"] = clear_pending(st, pinned)
+        raise
+
+
+def _settle(p, run, folder, repo, pinned, pin):
     with state.locked(p) as st:
         state.owns_lease(st, run, folder)
         phase = st.get("phase")
@@ -128,13 +145,17 @@ def settle(p, run, folder, repo, now=time.time):
         first = bool(p.channel and st.get("baseline") and not baseline)
         if not first and not (baseline and state.SHA.match(baseline)):
             raise Refused("there is no baseline yet: run baseline first", outcome="stop")
-    pinned = now_ms(now())
     tip = release.fetch_main(repo)
+    if pin:
+        full = rev(repo, f"{pin}^{{commit}}") if re.fullmatch(r"[0-9a-f]{7,40}", pin) else None
+        if not full or not is_ancestor(repo, full, tip):
+            raise Refused(f"the commit this run is pinned to ({pin[:12]}) isn't on main", outcome="stop")
+        tip = full
     from . import promote
     with state.locked(p) as st:
         # once Insiders is installed here, Stable takes main only with the developer's yes naming it, for this one
         # run: the commit their yes names is what installs, never a newer tip (docs/specs/channels.md, Phase 2)
-        said = promote.main_yes(p, st, run, tip, repo)
+        said = promote.main_yes(p, st, run, tip, repo, pin=tip if pin else None)
     tip = said or tip
     in_main = release.release_in(repo, tip)     # the last sync's record at the tip: no read of upstream
     if not in_main:
@@ -179,7 +200,7 @@ def settle(p, run, folder, repo, now=time.time):
         came = (r or {}).get("settled_from") if phase == "settled" else phase
         if path == PATH:
             if said and not promote.take_yes(st, "main", said, run):
-                raise promote.no_yes("main", "Installing main on Stable")
+                raise promote.no_yes("main", "Installing main on Stable", run, said)
             state.set_phase(st, "settled")
             st["run"]["settled_from"] = came
             st["release"], st["candidate"], st["sync"] = dict(in_main), tip, None

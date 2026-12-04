@@ -7,7 +7,8 @@ when its step passed.
                                            and what (resuming: the path, release, candidate and sync branch);
                                            --pending "<title>": Install merged's merge, kept for the lease's owner
   select --run <key> --folder <space>      the newest stable release, and the run's path: nothing, install-main, take
-  settle --run <key> --folder <space>      Install merged: main's tip pinned, and the path: nothing, skip, install-merged
+  settle --run <key> --folder <space> [--sha <commit>]   Install merged: main's tip pinned (or the run's own commit
+                                           on main), and the path: nothing, skip, install-merged
   review-inputs --run <key> --folder <space>   the reviewer's three diffs for the pushed sync branch, as files
   merge <pr> --run <key> --folder <space>  the one merge route for a sync PR: its gates, the merge, main's checks
   baseline --run <key> --folder <space> [--capture]   what is installed, proven to match the install folder
@@ -390,9 +391,15 @@ def finish(a, p):
 
 
 def settle(a, p):
-    out = merged.settle(p, a.run, a.folder, os.path.abspath(a.repo))
+    out = merged.settle(p, a.run, a.folder, os.path.abspath(a.repo), pin=a.sha)
     merged.ci_glance(p, os.path.abspath(a.repo))  # #230: the last installs' CI, read once (no run waits for it)
     return out
+
+
+def settle_args(c):
+    run_args(c)
+    c.add_argument("--sha", help="the exact commit on main this run installs in place of the tip (the one-time "
+                                 "\"Move Stable up to main\", whose brief names it)")
 
 
 def promote_step(a, p):
@@ -554,7 +561,7 @@ COMMANDS = [
     ("preflight", "checks the repo, takes the run's lease, reads state, says where to resume", preflight_only_args,
      preflight),
     ("select", "the newest stable release and the run's path", run_args, select),
-    ("settle", "Install merged: main's tip pinned, and the run's path", run_args, settle),
+    ("settle", "Install merged: main's tip pinned, and the run's path", settle_args, settle),
     ("review-inputs", "the reviewer's three diffs for the sync branch, as files", run_args, review_inputs),
     ("merge", "the one merge route for a sync PR", merge_args, merge),
     ("baseline", "reads what is installed and proves it matches the install folder", baseline_args, baseline),

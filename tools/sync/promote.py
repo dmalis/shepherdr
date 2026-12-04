@@ -347,15 +347,20 @@ def promoted(st, sha, outcome, **more):
             return
 
 
-def main_yes(p, st, run, tip, repo):
+def main_yes(p, st, run, tip, repo, pin=None):
     """Stable's settle of main once Insiders is installed here: the commit the developer's yes names, taken for this
-    run (an ancestor of main's tip), or Refused held for their yes. None when Insiders isn't installed here."""
+    run (an ancestor of main's tip), or Refused held for their yes. None when Insiders isn't installed here. A run
+    pinned to a commit (`--sha`, its brief's) takes only a yes that names that commit.
+
+    The hold names the commit this run would install: its pin, else main's tip as this settle read it. Never the
+    state's `candidate`, which is the last run's and outlives it (feedback 903fe7bdef)."""
     if p.channel or not insiders_here(p):
         return None
+    want = pin or tip
     y = st.get(YES) if isinstance(st.get(YES), dict) else {}
-    if y.get("what") != "main" or y.get("run") != run or (y.get("used") and y["used"].get("run") != run):
-        said = st.get("candidate") if (st.get("run") or {}).get("key") == run else None
-        raise no_yes("main", "Installing main on Stable", run, said)
+    if (y.get("what") != "main" or y.get("run") != run or (y.get("used") and y["used"].get("run") != run)
+            or (pin and y.get("sha") != pin)):
+        raise no_yes("main", "Installing main on Stable", run, want)
     if not state.SHA.match(y.get("sha") or "") or not is_ancestor(repo, y["sha"], tip):
         raise Refused("the developer's yes names a commit that isn't on main", outcome="held", kind="permission",
                       gate="developer-yes", allow="main")
