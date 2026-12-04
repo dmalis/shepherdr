@@ -279,9 +279,9 @@ places themselves stay in `layout.py`.
   at <step> and is quarantined"; "… which no recorded install run activated and passed doctor"), never guessed to be
   a hand install. A release that failed or is quarantined is never the baseline, recorded or not: the run holds and
   says what it found. When `current` still names it with no run under way (a rollback whose update failed too:
-  the 2026-12-04 incident), the person settles it with `tools/pipeline settle-failed --channel insiders`: the link
-  alone moves onto the installer's way back once both are seen stopped, named healthy and the baseline, and
-  nothing starts until the next merge's install.
+  the 2026-12-04 incident), the developer settles it with `tools/pipeline settle-failed --channel insiders`: the
+  unit is disabled, the link alone moves onto the installer's way back once both are seen stopped, named healthy
+  and the baseline, and nothing starts until the next merge's install, which enables it again.
 - **A failed release is never run, adopted or fallen back to:** its update, health or doctor failing, or its
   quarantine (a refused or broken rollback included), takes it out of Insiders' record as healthy at once, whatever
   happens next: the release's mark goes, `healthy` stops naming it and `failed` lists it (`channel.unmark`). A

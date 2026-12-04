@@ -69,7 +69,7 @@ exactly how far, and what stays forbidden.
 | `public-check <file>` | Refuses text with paths, hosts, emails or raw output before it goes to GitHub. |
 | `finish` | Prints the exact completion command for the run's outcome ([Completion commands](#completion-commands)). |
 | `clear-broken` | The person's only: clears a `broken` phase. Refused in a task's terminal. |
-| `settle-failed` | The person's only, Insiders': with no run under way, `current` moved off a release the record lists failed onto the installer's way back (whole, healthy, passed) once both are seen stopped, named healthy and the baseline; nothing started. `--dry-run` says what it would change. Refused in a task's terminal. |
+| `settle-failed` | The developer's only (allow-stable's caller rule), Insiders': with no run or installer run under way, `current` moved off a release the record lists failed and the pipeline quarantined onto the installer's way back (whole, healthy, passed): the unit disabled first, then the link alone once both are seen stopped; named healthy and the baseline; nothing started (the next install enables and starts it). A call cut short is finished by the next. `--dry-run` says what it would change. |
 | `settle` | For "Install merged": origin/main's tip pinned now, and the run's path: nothing, skip or install-merged ([Installing our own merges](#installing-our-own-merges)). |
 | `ci` | After `finish` says `next: ci`: CI's verdict on installs of our merges with none yet (waiting on the run's own), read with the lease let go, then the completion command. |
 
