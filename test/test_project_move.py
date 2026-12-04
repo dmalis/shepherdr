@@ -489,6 +489,9 @@ class Move(unittest.TestCase):
                 cut.append(path)
                 os.remove(os.path.join(path, "v1", "index.html"))   # part of the removal, then the crash
                 raise Crash("removing the source")
+            # the real removal only for a path strictly inside this test's own temp folder
+            if not os.path.realpath(path).startswith(os.path.realpath(self.home) + os.sep):
+                raise AssertionError(f"rmtree outside the test's folder: {path}")
             return real_rmtree(path, *a, **kw)
         with mock.patch.object(pm.os, "rename", rename), mock.patch.object(pm.shutil, "rmtree", rmtree):
             with self.assertRaises(Crash):
