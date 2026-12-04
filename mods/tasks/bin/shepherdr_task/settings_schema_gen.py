@@ -647,6 +647,17 @@ DATA = json.loads(r'''{
    ]
   },
   {
+   "key": "tasks.land_up_to_date",
+   "label": "Land only up to date",
+   "group": "landing",
+   "type": "bool",
+   "default": true,
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
+  {
    "key": "tasks.ask_first_for",
    "label": "Ask me first for",
    "group": "landing",

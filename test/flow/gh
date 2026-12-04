@@ -176,6 +176,13 @@ def main(a):
         return print("1+flow@users.noreply.github.com")   # dmalis/shepherdr#889: the account's no-reply address (its --jq), the merge's author
     if a[:1] == ["api"]:
         path = next((x for x in a[1:] if not x.startswith("-") and (x.startswith("repos/") or x == "graphql")), "")
+        if m := re.fullmatch(rf"repos/{REPO}/git/ref/heads/(.+)", path):
+            # layer 8 (#832): a base's newest commit, read from the branch (GhCli.tip, its --jq .object.sha)
+            return print(base_oid(m[1])) if base_oid(m[1]) else 1
+        if m := re.fullmatch(rf"repos/{REPO}/compare/(\w+)\.\.\.(\w+)", path):
+            # layer 8 (#832): whether a head has that commit in its history (GhCli.contains, its --jq .status)
+            ff = subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "merge-base", "--is-ancestor", m[1], m[2]])
+            return print("identical" if m[1] == m[2] else "ahead" if not ff.returncode else "diverged")
         rows, required = checks()
         if path == "graphql" and any("isInMergeQueue" in x for x in a) and os.path.exists(os.path.join(D, "limited")):
             # A4 round 5: the same request limit refuses the merge queue lookup (GraphQL)

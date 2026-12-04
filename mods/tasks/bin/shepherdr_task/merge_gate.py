@@ -5,7 +5,7 @@ import os
 import shlex
 import sys
 
-from . import cutoff, ghbudget, issue_link, main_breaks, merge_guard, pre_ready, stack, triage_fix
+from . import cutoff, ghbudget, issue_link, land_line, main_breaks, merge_guard, pre_ready, stack, triage_fix
 from .agent_state import back_to_work, workers
 from .agents import busy_again, detail, live_agents
 from .base import Fail, git, now
@@ -207,46 +207,53 @@ def take_pr(s, t, number, *, ready=False, check=False):
 READ = "read"
 
 
-def _triage(s, t, head, v, accept, call):
+def _triage(s, t, head, v, accept, call, forge):
     return triage_fix.queue_hold(t, head)
 
 
-def _landing(s, t, head, v, accept, call):
+def _landing(s, t, head, v, accept, call, forge):
     from . import landing
     return landing.merge_hold(s, t, head, accept)
 
 
-def _vision(s, t, head, v, accept, call):
+def _vision(s, t, head, v, accept, call, forge):
     from .vision_hold import merge_hold
     return merge_hold(s, t, head, accept, call)
 
 
-def _checks(s, t, head, v, accept, call):
+def _checks(s, t, head, v, accept, call, forge):
     from . import landing
     # #923 (layer 8): the person's Accept is bound to this read before the checks' own wait (a read of another head)
     return landing.accept_hold(s, t, v, accept) or merge_guard.hold(t, head, v) or landing.view_hold(t, v, accept, s)
 
 
-def _main_red(s, t, head, v, accept, call):
+def _main_red(s, t, head, v, accept, call, forge):
     # #934: every hold before it let it through, and its own checks at head are done (none red: the checks hold above):
     # the record names the person's Accept, which passes this hold
     return main_breaks.hold(s, t, (v or {}).get("baseRefName"), (v or {}).get("headRefOid") or head,
                             own_green=bool(v) and v.get("headRefOid") == head and not pr_pending(v))
 
 
-def _issue(s, t, head, v, accept, call):
+def _issue(s, t, head, v, accept, call, forge):
     from . import github as g
     return issue_link.merge_hold(t, call or g.gh, s is not None and issue_link.required(s, t))
 
 
-def _queue_owed(s, t, head, v, accept, call):
+def _queue_owed(s, t, head, v, accept, call, forge):
     from .queue_owed import hold
     return hold(t, s)
 
 
-def _pre_ready(s, t, head, v, accept, call):
-    from .pre_ready import hold
-    return hold(t, head, v) if s is not None else None
+def _up_to_date(s, t, head, v, accept, call, forge):
+    from .land_line import hold
+    return hold(s, t, head, v, forge)
+
+
+def _pre_ready(s, t, head, v, accept, call, forge):
+    if s is None or not isinstance(t.get(pre_ready.KEY), dict):
+        return None
+    # layer 8: on the base's newest commit read from the branch, never the view's baseRefOid (it lags: #1005)
+    return pre_ready.hold(t, head, forge.tip(t["pr"]["repo"], (v or {}).get("baseRefName") or t.get("base") or "main"))
 
 
 HOLDS = (
@@ -258,27 +265,50 @@ HOLDS = (
     ("main-red", "github", "its base's newest commit is green, or the person's own Accept", _main_red),  # #730, #934
     ("issue", "worker", "its description names its issue on GitHub", _issue),                     # #298
     ("queue-owed", "shepherdr", "an earlier merge queue entry is out", _queue_owed),             # #576
+    ("up-to-date", "shepherdr", "its head has its base's newest commit, its turn in line", _up_to_date),  # #832
     ("pre-ready", "shepherdr", "the repo's pre-ready checks pass on its base's newest commit", _pre_ready),  # #934
 )
 
 Hold = __import__("collections").namedtuple("Hold", "reason owner words until")
 
 
-def decide(s, t, head, v=None, accept=False, call=None):
+def decide(s, t, head, v=None, accept=False, call=None, forge=None):
     """May task t merge at commit head now? -> (None, v): go, on the view v it read (or was given); (Hold, v): the first
     hold of HOLDS that holds, its owner the worker's when its words aren't a wait (a failure goes back to its worker).
     v None: read here, at READ, as a merge reads it (edits and cut-off runs seen). The holds still keep their own words
-    on the task (base_wait, waits_why) as they did; the record and the merge itself are merge_guard.pr_merge's."""
+    on the task (base_wait, waits_why) as they did; the record and the merge itself are merge_guard.pr_merge's.
+    forge: the GitHub port (GhCli(call) when None)."""
+    from .github_port import GhCli
+    from .land_line import leave
+    forge, before = _Once(forge or GhCli(call)), True
     for entry in HOLDS:
         if entry == READ:
             if v is None:
                 v = _view(s, t)
             continue
         reason, owner, until, held = entry
-        words = held(s, t, head, v, accept, call)
+        before = before and reason != "up-to-date"
+        words = held(s, t, head, v, accept, call, forge)
         if words:
+            if before:
+                leave(t)   # out of the line to land while a hold before it holds it (#832)
             return Hold(reason, owner if merge_waits(words) else "worker", words, until), v
     return None, v
+
+
+class _Once:
+    """The GitHub port, each base's newest commit read once per decision (land_line's hold and the pre-ready one)."""
+
+    def __init__(self, forge):
+        self.forge, self.tips = forge, {}
+
+    def tip(self, repo, branch):
+        if (repo, branch) not in self.tips:
+            self.tips[(repo, branch)] = self.forge.tip(repo, branch)
+        return self.tips[(repo, branch)]
+
+    def __getattr__(self, name):
+        return getattr(self.forge, name)
 
 
 def _view(s, t):
@@ -304,6 +334,7 @@ def merge_waits(err):
         or ghbudget.limited(err) or ghbudget.transient(err) \
         or issue_link.waits(err) \
         or pre_ready.waits(err) \
+        or land_line.waits(err) \
         or main_breaks.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once
 
 
@@ -791,7 +822,8 @@ def cmd_accept(args):
                 # dmalis/shepherdr#298: accepted; it merges once GitHub shows its issue lines (its agent's ready adds them);
                 # #576: or once a failed ready's old queue entry is out
                 t["auto_merge"], how, held, error = "checks", "link", error, None
-            elif main_breaks.waits(error) or pre_ready.waits(error) or str(error).startswith(merge_guard.AUTHOR_WAIT):
+            elif main_breaks.waits(error) or pre_ready.waits(error) or land_line.waits(error) \
+                    or str(error).startswith(merge_guard.AUTHOR_WAIT):
                 # dmalis/shepherdr#730: accepted while its base is red or unchecked: it merges by itself once that is green
                 # (#889: or while no no-reply address can be found to name as the merge's author: once one can)
                 t["auto_merge"], how, held, error = "checks", "base", error, None

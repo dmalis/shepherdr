@@ -231,9 +231,49 @@ the runner's own step, nothing on screen. Tests: `test/tools/test_check_workflow
   no-reply merge, which stays silent forever if every merge keeps leaking (the Assistant, after the Codex audit,
   2026-12-04).
 
+## What lands is what was checked (2026-12-04)
+
+Main went over its code budget: two pull requests that each passed alone merged one after the other. GitHub's merge
+pins only the head, and the pre-ready hold (#934) compared its run with the view's `baseRefOid`, which GitHub
+refreshes only when it next works out a pull request's mergeability: #1005 merged while it still named a main three
+merges old. Codex audits 17 to 20 flagged the same.
+
+- **No merge queue here.** GitHub offers one only on organisation-owned repos (docs.github.com, "Managing a merge
+  queue"); dmalis/shepherdr is a person's. A repo that has one already lands through it (#742, #802); its workflows
+  must also run on `merge_group`, the repo's own setting. So this builds the gate without a queue.
+- **Land only up to date** (`tasks.land_up_to_date`, Merge and landing, Everywhere or a repo; default on, the
+  Assistant's answer: how work goes is a switch). A task lands only while its head has its base's newest commit in its
+  history, read from the branch itself (the GitHub port's `tip()`, the refs API; `contains()`, the compare API).
+  Its checks at head then ran on exactly the tree that lands: up to date, the run's merge with any older base is head's
+  own tree, and so is the squash. A base GitHub can't show holds it (`UNREAD`, a wait).
+- **One task per repo at a time** (`land_line.py`, the hold `up-to-date` in `HOLDS`, after the queue entry and before
+  the pre-ready checks): a task that every hold before it passes joins its list's line for that repo and base
+  (`land_line = {since, turn?}`). The first behind its base gets its turn: its worker's words (rebase, check, hand
+  in again), through the usual failed-merge path, so no one is asked. It keeps the turn while its worker works and
+  while a check fails after the rebase; the rest wait, their place on their row ("Waits its turn to land: 2nd in
+  line, after Add search", `pr.wait`). A task a hold before this one holds leaves the line. Strict order: an up-to-date
+  task waits behind the one whose turn it is, so that one is never made stale again.
+- **The pre-ready checks, on or off,** count only on that same newest commit (`pre_ready.hold(t, head, tip)`).
+- **Off** lands as before: on its own checks, whatever its base did since.
+- **The cost:** each task behind main rebases and runs its checks once more before it lands, one at a time per repo:
+  about one Check run (some ten minutes here) per task that lands after another.
+- **Turned down:** asking every task behind to rebase at once (each merge would wake them all, and all but one go stale
+  again); Shepherdr updating the branch on GitHub itself (a new head its review and the person's Accept never saw); a
+  line across task lists (one list per folder today: two lists on one repo each keep their own line, and the refs read
+  still catches the other's merge).
+- **At the merge call** (review round 1): `merge_guard.pr_merge` asks the hold again (`land_line.at_the_call`) with the
+  base read afresh right before GitHub's merge, so a task that landed while this one wrote its landing record holds
+  it. GitHub's merge pins no base: a merge in the moment after that read is refused only by the repo's own "Require
+  branches to be up to date before merging", which the developer turns on (off on main today).
+- **Follow-ups:** `landing.view_hold`'s base-moved check still reads `baseRefOid`; a turn whose worker never hands in
+  holds its line, shown on the waiting rows but with no time limit; a turn lost while its pre-ready run is owed; a
+  hand-in whose pre-ready checks never ran (`UNRUN`, no earlier run) merges without them (from before); `has_queue()`
+  doesn't check the queue's own required checks.
+
 ## The guard
 
-`test/test_repo.py`'s `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns
+`test/test_repo.py`'s `LandLineGuard`: no hold of the gate reads `"baseRefOid"`, and only `land_line.py` writes the
+line. `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns
 `t["reviews"]`. Readers are the next part's (slice 5 of deep-modules.md's candidate 3); the guard grows then.
 
 ## Turned down

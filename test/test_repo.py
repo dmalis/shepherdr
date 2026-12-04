@@ -2613,7 +2613,7 @@ class MergeGateGuard(unittest.TestCase):
     checks at the merge), so their order has one home. A hold's own file may call itself."""
 
     FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
-    ASK = re.compile(r"""\b(main_breaks\.hold|issue_link\.merge_hold|pre_ready\.hold|queue_owed\.hold)\(|from \.(?:main_breaks|issue_link|pre_ready|queue_owed) import [^\n]*\b(?:hold|merge_hold)\b""")
+    ASK = re.compile(r"""\b(main_breaks\.hold|issue_link\.merge_hold|pre_ready\.hold|queue_owed\.hold|land_line\.hold)\(|from \.(?:main_breaks|issue_link|pre_ready|queue_owed|land_line) import [^\n]*\b(?:hold|merge_hold)\b""")
 
     def test_only_the_gate_asks_the_holds(self):
         found = []
@@ -2623,7 +2623,7 @@ class MergeGateGuard(unittest.TestCase):
                     found += [f"{f}: {m.group(0)}" for m in self.ASK.finditer(fh.read())]
         self.assertEqual(found, [], "a merge's holds are merge_gate.HOLDS, asked through decide")
         with open(os.path.join(self.FOLDER, "merge_guard.py"), encoding="utf-8") as fh:
-            self.assertIn("decide(s, t, head, v, accept, call)", fh.read(), "the one merge call asks decide")
+            self.assertIn("decide(s, t, head, v, accept, call, forge)", fh.read(), "the one merge call asks decide")
 
     def test_the_guard_sees_each_way_of_asking(self):
         for line in ("main_breaks.hold(s, t)", "issue_link.merge_hold(t, gh, True)", "from .queue_owed import hold as h",
@@ -2658,6 +2658,27 @@ class ReviewLedgerGuard(unittest.TestCase):
             self.assertTrue(self.WRITE.search(line), line)
         for line in ('t.get("reviews") or []', 'len(t["reviews"])', 'if t["reviews"] == []:'):
             self.assertFalse(self.WRITE.search(line), line)
+
+
+class LandLineGuard(unittest.TestCase):
+    """Layer 8, what lands is what was checked (#832): the Merge gate learns its base's newest commit only from the
+    GitHub port's tip(), the branch itself. A pull request's baseRefOid lags (#1005 merged on one three merges old), so
+    no hold of the gate reads it, and the line's own record (land_line.KEY) is written only by land_line.py."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+
+    def test_the_gate_never_reads_a_views_base_commit(self):
+        for f in ("merge_gate.py", "merge_guard.py", "pre_ready.py", "land_line.py"):
+            with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                self.assertNotRegex(fh.read(), r"""["']baseRefOid["']""", f)
+
+    def test_only_land_line_writes_the_line(self):
+        found = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f != "land_line.py":
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    found += [f] if re.search(r"""["']land_line["']""", fh.read()) else []
+        self.assertEqual(found, [], "the line to land is land_line.py's record")
 
 
 class PageGuard(unittest.TestCase):
