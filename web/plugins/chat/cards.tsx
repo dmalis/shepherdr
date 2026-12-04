@@ -116,9 +116,9 @@ function TerminalCard({ q, chat, who, since, flat, readOnly }: { q: Question; ch
 
 /** A question, a permission or a plan from an agent, as a decision card. `place`: the space its task is in (for "On vm,
  *  in garden-app"). `past`: its chat is last known (fork #596): an open one shows as history, to read, with no buttons.
- *  `since`: when it was asked (its message's time). `flat`: inside its folded row in the chat's tray, which says the
+ *  `since`: when it was asked (its message's time). `flat`: inside its folded row on the chat's pinned bar, which says the
  *  question and who asks. */
-/** down: its machine can't be read now (the tray's stale row says which): readable, nothing to press */
+/** down: its machine can't be read now (the pinned bar's stale row says which): readable, nothing to press */
 export function QuestionCard({ q, chat, place, past = false, since, flat, down }: { q: Question; chat: string; place?: string; past?: boolean; since?: number; flat?: { labelledBy: string }; down?: string }) {
   const snap = useSnap()
   // its buttons answer at once and wait together (pending.ts), until the answer shows on the card
@@ -212,7 +212,7 @@ export function QuestionCard({ q, chat, place, past = false, since, flat, down }
     const last = part + 1 === q.parts.length
     const toggle = (i: number) => setPicked(picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i])
     return (
-      // under the tray's row (the first step's question) a later step shows its own; the step after an answer takes
+      // under the pinned bar's row (the first step's question) a later step shows its own; the step after an answer takes
       // the focus its pick had
       <DecisionCard {...base} flat={flat && { ...flat, showTitle: part > 0 }} focusFirst={part > 0} kind="question" step={`${part + 1} of ${q.parts.length}`} title={cur.title} why={part === 0 ? questionWhy(q, who) : undefined}
         several={cur.multi}
@@ -251,7 +251,7 @@ type Step = { choice?: number; choices?: number[]; other?: string }
 
 /** "Other…" opened: a one-line box for your own answer, Cancel, and Send (Next on a step that isn't the last); Enter
  *  does the same, Escape cancels */
-/** label: what to type (Your answer); own: its Escape stops here (an Escape that reaches a tray row folds it) */
+/** label: what to type (Your answer); own: its Escape stops here (an Escape that reaches the pinned bar's panel closes it) */
 export function OtherBox({ value, set, busy, last, go, button, label = 'Your answer', own }: { value: string; set: (v: string | null) => void; busy: boolean; last: boolean; go: (v: string) => void; button: React.ReactNode; label?: string; own?: true }) {
   return (
     <div className="oth">
@@ -261,6 +261,9 @@ export function OtherBox({ value, set, busy, last, go, button, label = 'Your ans
         aria-label={label}
         placeholder={label}
         autoComplete="off"
+        // in a layer (the pinned bar's panel), its Escape goes back to the choices before the layer closes (overlay.tsx);
+        // `own` stops it in the page too, where an Escape that bubbles up does something else
+        data-own-escape=""
         enterKeyHint={last ? 'send' : 'next'}
         // eslint-disable-next-line jsx-a11y/no-autofocus
         autoFocus

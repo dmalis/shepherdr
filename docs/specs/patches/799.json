@@ -9,7 +9,7 @@
     "web/plugins/chat/news.test.ts",
     "web/plugins/chat/landing-answer.tsx",
     "web/plugins/chat/landing-answer.test.tsx",
-    "web/plugins/chat/tray.tsx",
+    "web/plugins/chat/bar.tsx",
     "service/landing-ask.ts",
     "service/typed-ask.ts",
     "web/shared/types.ts",

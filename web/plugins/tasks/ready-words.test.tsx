@@ -17,7 +17,7 @@ const { ReviewCard, TaskLine } = await import('./client.tsx')
 const { taskLines } = await import('@shared/chat-lines.ts')
 
 const ready = { id: 'SHOP-9', name: 'Check the coupon bug', place: snap.places[0]!.id, status: 'ready', state: 'ready', created: '', age: '' } as Task
-// pinned, as the chat's tray opens it: flat under its row, which says the question
+// pinned, as the chat's pinned bar opens it: flat under its row, which says the question
 const text = (t: Partial<Task>, ctx: 'pin' | 'thread' = 'thread') => renderToStaticMarkup(<ReviewCard t={{ ...ready, ...t }} ctx={ctx} {...(ctx === 'pin' ? { flat: { labelledBy: 'r' } } : {})} />).replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ')
 
 test('nothing to merge: the decision is to close it, and the button says nothing changes', () => {

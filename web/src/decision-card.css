@@ -43,7 +43,7 @@ button.dc-opt:disabled>.dc-mk,li.dc-opt>.dc-mk{opacity:.5}
 @container dc (max-width:420px){
   .card.dc>.acts>.btn{flex:1 1 0;min-width:fit-content;white-space:normal;overflow-wrap:anywhere;text-align:center;height:auto;min-height:var(--btn);padding-block:6px}
 }
-/* inside its folded row (the chat's tray): the row is its header, no second frame */
+/* inside its folded row (the chat's pinned bar): the row is its header, no second frame */
 .card.dc.flat{width:auto;max-width:none;padding:0;box-shadow:none;background:none}
 /* to read only: what it asked and what each choice does, nothing to press */
 .dc-ro{display:flex;align-items:flex-start;gap:6px;color:var(--sub);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}

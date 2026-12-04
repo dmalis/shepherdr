@@ -20,7 +20,7 @@ export interface NeedItem {
 }
 
 /** an action as a tap opens it: its task's pane (or its chat) at its card */
-function itemOf(snap: Snapshot, a: Action): NeedItem {
+export function itemOf(snap: Snapshot, a: Action): NeedItem {
   const t = a.task ? snap.tasks.find((x) => x.id === a.task) : undefined
   return { ...(a.task ? { task: a.task } : {}), place: t?.place ?? a.place, card: a.card, ...(!a.task && a.kind === 'question' ? { title: a.what } : {}),
     // fork #235: a Triage card's row says its question, then what it is about

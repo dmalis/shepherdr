@@ -14,7 +14,7 @@ const html = (n: React.ReactNode) => renderToStaticMarkup(<>{n}</>)
 const words = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/\s+/g, ' ').trim()
 const flat = { labelledBy: 'row' }
 
-test('under its tray row a later step of several shows its own question and step; the first leaves the question to the row', () => {
+test('under its pinned bar row a later step of several shows its own question and step; the first leaves the question to the row', () => {
   const second = html(<DecisionCard id="q" kind="question" flat={{ ...flat, showTitle: true }} step="2 of 2" title="Which sizes?" options={[{ id: 's', label: 'S' }, { id: 'm', label: 'M' }]} />)
   expect(words(second)).toContain('2 of 2 Which sizes? S M')
   // named by its own question now, not the row's (the first step's)
@@ -26,7 +26,7 @@ test('under its tray row a later step of several shows its own question and step
   expect(first).toContain('aria-labelledby="row"')
 })
 
-test('a question of several opened in the tray starts at its first step, its step said', () => {
+test('a question of several opened on the pinned bar starts at its first step, its step said', () => {
   const q = { id: 'q-parts', title: '', kind: 'Question', choices: [], parts: [
     { title: 'Which color?', choices: [{ label: 'Red' }, { label: 'Blue' }] },
     { title: 'Which sizes?', choices: [{ label: 'S' }, { label: 'M' }], multi: true },

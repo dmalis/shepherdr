@@ -27,8 +27,8 @@ import { withDelivery, type PageConversation } from '@shared/marks.ts'
 import { isEverything, placeOf, spaceLabel, statusWord, taskChat, taskOf } from '@shared/view.ts'
 import { StatusIcon } from '@plugins/tasks/icon.tsx'
 import { DoneRow, QuestionCard, SecretCard } from './cards.tsx'
-import { laterView } from '@client/later.tsx'
 import { handUpOf, HandUpCard } from '@plugins/alerts/hand-up.tsx'
+import { PinnedBar } from './bar.tsx'
 import { briefFrom, deliveryWord, looksLong, startWords } from './brief.ts'
 import { relayLabel, relayState, relayWhy } from './relay.ts'
 import { quickFit, type QuickFit } from './press.ts'
@@ -68,7 +68,7 @@ import { rowTheirs } from './wait-owner.ts'
 import { cardsAfter, cardsFrom, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
 import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, movedUp, rowEdges } from './stick.ts'
-import { OFF_PX, asksBelow, isOffEnd, jumpBy, keepPlaced, newSince, onAsk, onEnd, pillOf, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
+import { OFF_PX, isOffEnd, jumpBy, keepPlaced, newSince, onEnd, setOffEnd, toEnd, useOffEnd } from './newest.ts'
 import { editedDraft, heldOf, isHeld, queuedWords } from './queued.ts'
 import { AskLine, boxLine, heldLine, startLine } from './asking-box.tsx'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
@@ -785,7 +785,7 @@ function Messages({ thread }: { thread: Thread }) {
         setOffEnd(thread.chat, null)
       } else {
         left.current ??= seen.current.at(-1)?.id ?? ''
-        if (off > OFF_PX) setOffEnd(thread.chat, { count: newSince(seen.current, left.current), asks: asksBelow(sc).length })
+        if (off > OFF_PX) setOffEnd(thread.chat, { count: newSince(seen.current, left.current) })
       }
 
       const key = thread.chat
@@ -813,15 +813,11 @@ function Messages({ thread }: { thread: Thread }) {
     }, () => away(sc))
     const stopReturning = onPageReturn(reopen)
     const off = onEnd(thread.chat, reopen)
-    const offAsk = onAsk(thread.chat, () => {
-      asksBelow(sc)[0]?.scrollIntoView({ block: 'center', behavior: calm() ? 'instant' : 'smooth' })
-    })
     return () => {
       sc.removeEventListener('scroll', on)
       for (const e of HAND) sc.removeEventListener(e, touched)
       stopKeeping()
       stopReturning()
-      offAsk()
       off()
       clearTimeout(highlight.current)
       placed.current()
@@ -899,7 +895,7 @@ function Messages({ thread }: { thread: Thread }) {
     }
     if (stuck.current) sc.scrollTo({ top: sc.scrollHeight, behavior: 'instant' })
     else if (left.current != null && edge.current - sc.scrollTop > OFF_PX) {
-      setOffEnd(thread.chat, { count: newSince(seen.current, left.current), asks: asksBelow(sc).length })
+      setOffEnd(thread.chat, { count: newSince(seen.current, left.current) })
     }
     seenTop.current = sc.scrollTop
   })
@@ -1087,23 +1083,8 @@ function Held({ thread }: { thread: Thread }) {
  *  goes back to the newest (#1504) */
 function ToEnd({ thread }: { thread: Thread }) {
   const off = useOffEnd(thread.chat)
-  // fork #596: a question shown from before the link went is history, so nothing says one waits below
-  const past = useChatLastKnown(thread.chat)
-  // a jumped-to card is highlighted: the pill would sit over its buttons (Feedback 41a72cfa85)
-  const jumping = useUI((u) => !!u.jump)
-  const pill = pillOf(off, !!past, jumping)
-  if (!off || !pill) return null
+  if (!off) return null
   const n = off.count
-  // questions wait below: the pill says so and goes to the first of them
-  if (pill === 'asks' && off.asks)
-    return (
-      <button type="button" className="toend asks" onClick={() => {
-        if (!toAsk(thread.chat)) toEnd(thread.chat)
-      }}>
-        <span className="dot" aria-hidden="true" />
-        {questionsBelow(off.asks)}
-      </button>
-    )
   return (
     <button type="button" className="toend" aria-label={n ? `${n} new ${n === 1 ? 'message' : 'messages'}, go to the newest` : 'Go to the newest message'} onClick={() => toEnd(thread.chat)}>
       <I n="toend" />
@@ -1632,10 +1613,9 @@ function SharedChip({ chat, thread }: { chat: string; thread: Thread }) {
   )
 }
 
-/** dmalis/shepherdr#592: the question tray, its own part after the first screen (web/first-screen.ts) */
-const LaterTray = laterView(() => import('./tray.tsx').then((m) => m.QuestionTray), undefined, 'chat')
-const TRAY_PARTS = { QuestionCard, HandUpCard, handUpOf }
-const QuestionTray = ({ thread }: { thread: Thread }) => <LaterTray thread={thread} parts={TRAY_PARTS} />
+/** ui-rebuild.md slice 2: the chat's pinned bar (bar.tsx), its panel a part after the first screen (bar-panel.tsx) */
+const BAR_PARTS = { QuestionCard, HandUpCard, handUpOf }
+const Pinned = ({ thread }: { thread: Thread }) => <PinnedBar thread={thread} parts={BAR_PARTS} />
 
 export default definePlugin({
   name: 'chat',
@@ -1654,8 +1634,8 @@ export default definePlugin({
     reg.views.box = Box
     reg.chatTail.push({ order: 15, View: StoppedChat }, { order: 16, View: HeldChat }, { order: 95, View: WorkingSign }, { order: 96, View: BackgroundNote })
     reg.aboveBox.push({ order: 5, inPane: true, View: ToEnd })
-    // dmalis/shepherdr#592: the open questions, pinned over the box until answered (tray.tsx, fetched after the first screen)
-    reg.aboveBox.push({ order: 12, inPane: true, whenDown: true, View: QuestionTray })
+    // dmalis/shepherdr#592, ui-rebuild.md slice 2: what waits on you, pinned under the chat's header until answered
+    reg.underHead.push({ order: 10, View: Pinned })
     // Update <agent> (update.tsx): a row in the space's header menu and in a task's ⋯, while a newer version is out
     reg.spaceMenu.push({ order: 7, rows: (p, head) => (head ? updateRows(p.chat) : []) })
     reg.taskMenu.push({ order: 7, rows: (t, where) => (where === 'thread' ? updateRows(taskChat(t)) : []) })

@@ -92,9 +92,12 @@ and critiqued with the rest ([below](#the-codex-sketch-critiqued)).
 and frees the room by the box, the audit's worst crowding, for the box and its suggested replies alone. Every kind of
 open item joins the one bar: a question, a hand-up, a landing decision, a command the guard held, and a prompt only
 the developer may answer (the banner goes; its row says "only you can answer it" and opens its terminal). Answering
-is near the thumb, in a sheet. The bar is the chat's one red. It holds exactly today's tray's items and answers each
-the way the tray does now ([section 3](#3-what-each-reads-from-the-foundations-records)): a new look over the same
-model and routes, never a second list.
+is near the thumb, in a sheet. The bar is the chat's one red. It holds every Needs you item of its scope (`barItems`: the
+entries Needs you counts, each carrying the tray's question when it has one), so the bar, the Tasks badge and Needs
+you never disagree (VISION promise 6; decided in slice 2, where the tray's items alone left a held task's prompt,
+hands step or Shepherdr's own ask off the bar while its count had them). Each answers the way the tray did
+([section 3](#3-what-each-reads-from-the-foundations-records)): a new look over the same model and routes, never a
+second list.
 
 **One count.** The bar's number, the Tasks badge and Needs you's count are one number: open items in that scope, from
 one read. A task with two open items counts two everywhere, and its row says "2 for you" with the first item's title;
@@ -185,9 +188,9 @@ interface; nothing here adds a second reader.
 
 | Part | Reads | Interface (layer) |
 |---|---|---|
-| The pinned bar, its sheet | The chat's open items, each with its kind, one line, since, the tasks it holds, and the question, hand-up, typed ask, task or held command behind it; "Assistant not running" when it is down (promise 6) | `openQuestions(snap, scope)` and `assistantDown` (`web/shared/open-questions.ts`): today's tray's one model, read as it is. Needs' `needsOf` gives the counts and owners (3a, 10) |
-| An answer from the card, kind by kind | **card** (an agent's question): its choices and answer go to the chat it names, as the tray's card sends them today, straight to the asking agent when the Assistant is down. **handup** and **typed**: as the tray answers them today (`shepherdr-task` reply through the Assistant, or to the worker when none runs). **decision**: the hand-in's own actions (Merge into main, Not now). **command**: Leave it (`need-clear`, the developer's alone) and Copy command only where its folder and session were kept (`heldCopy`). **prompt**: Open its terminal | The routes `tray.tsx` and its cards use now. Each kind moves to `settle(id, how, words)` (9, 10) only when its typed form is in the conversation store: hook questions aren't yet (12d, "Question-card answers through deliver … next part") |
-| An answered item | Stays on the bar, "Answered: <pick> · waiting for <asker>", until its delivery is confirmed (two checks) or its source closes it; Not delivered puts Send again on its row | `lineOf` and `ticksOf` (12a); the tray's answered state today |
+| The pinned bar, its sheet | The chat's open items, each with its kind, one line, since, the tasks it holds, and the question, hand-up, typed ask, task or held command behind it; "Assistant not running" when it is down (promise 6) | `barItems(snap, scope)` and `assistantDown` (`web/shared/open-questions.ts`): Needs you's own entries (`yours`) of the scope, each with the tray's `openQuestions` question behind it when there is one, blockers first. Needs' `needsOf` gives the counts and owners (3a, 10) |
+| An answer from the card, kind by kind | **card** (an agent's question): its choices and answer go to the chat it names, as the tray's card sends them today, straight to the asking agent when the Assistant is down. **handup** and **typed**: as the tray answers them today (`shepherdr-task` reply through the Assistant, or to the worker when none runs). **decision**: the hand-in's own actions (Merge into main, Not now). **command**: Leave it (`need-clear`, the developer's alone) and Copy command only where its folder and session were kept (`heldCopy`). **prompt**: Open its terminal | The routes the tray and its cards used, now `web/plugins/chat/bar-panel.tsx`'s `Answer`. Each kind moves to `settle(id, how, words)` (9, 10) only when its typed form is in the conversation store: hook questions aren't yet (12d, "Question-card answers through deliver … next part") |
+| An answered item | Stays on the bar, "Answered: <pick> · waiting for <asker>", until its delivery is confirmed (two checks) or its source closes it; Not delivered puts Send again on its row | `lineOf` and `ticksOf` (12a), through the registry's `pinned` place (the conversations plugin's answered rows, behind its switch) |
 | A message's marks | One check, two, a clock, Not delivered with its cause; why it waits | `ticksOf`, `whyWaits`, `lateOf` (`web/shared/marks.ts`, 12a to 12d) |
 | A conversation's quiet line | Who asked whom what, the answer, its marks | `lineOf` (12a) |
 | A task's quiet line in a chat | Only a change that matters to the developer | `web/shared/chat-lines.ts` (#898) |
@@ -219,7 +222,7 @@ passing (or replaces each with one that checks the same). Behind the layers' swi
    they do; choice chips go. Its folded form, the row, is part of it. After: layer 12's remaining parts that touch
    the same files (the one-at-a-time rule in rebuild.md).
 2. **The pinned bar.** In a space's chat and a task's: one line under the header, a sheet on a phone, a panel on a
-   desktop; `openQuestions`' items of the chat's scope, ordered blockers first, one count with the Tasks badge and
+   desktop; every Needs you item of the chat's scope (`barItems`, the tray's questions inside), ordered blockers first, one count with the Tasks badge and
    Needs you. Deletes the tray's place over the box (its model stays), the prompt banners (`Stuck`), and the "1
    question below" pill. "Assistant not running" said on the bar when it is, and a card's answer then goes straight
    to the asking agent, as today. An answered item stays until its delivery is confirmed. After: 1.

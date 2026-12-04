@@ -1,0 +1,50 @@
+/* The chat's pinned bar (bar.tsx; docs/specs/ui-rebuild.md, slice 2). One button under the header, the column's width,
+   on the page's surface with the hairline a header has once its content scrolls under it: its first line "For you",
+   the red count (the chat's one red) and the first thing that waits, cut with …; its second who asks and since when,
+   quiet, or that Shepherdr isn't running. Ticks at its start say how many, as Telegram's pinned bar does; a chevron at
+   its end says it opens. A finger's height on touch. Nothing moves: it comes, changes and goes at once. */
+.pinbar{flex:none;border-bottom:1px solid var(--line);background:var(--canvas)}
+.pinbar-b{display:flex;align-items:center;gap:10px;width:100%;min-height:var(--row2);padding:6px var(--gut);text-align:start;color:var(--fg);font-size:var(--ui);line-height:var(--uil);touch-action:manipulation}
+.app.phone .pinbar-b{padding-inline:calc(var(--gut) + env(safe-area-inset-left)) calc(var(--gut) + env(safe-area-inset-right))}
+@media(hover:hover){.pinbar-b:hover{background:var(--control)}}
+.pinbar-ticks{display:grid;grid-auto-rows:1fr;gap:2px;align-self:stretch;flex:none;width:2px;padding-block:2px}
+.pinbar-ticks>i{display:block;width:2px;border-radius:1px;background:var(--line2)}
+.pinbar-ticks>i.on{background:var(--needs-fill)}
+.pinbar-t{flex:1;display:grid;min-width:0}
+.pinbar-1{display:flex;align-items:center;gap:6px;min-width:0}
+.pinbar-1>.i{flex:none}
+.pinbar-k{flex:none;font-weight:600}
+.pinbar-1>.cnt{flex:none}
+.pinbar-q{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pinbar-b.quiet .pinbar-q{color:var(--sub)}
+.pinbar-2{display:flex;align-items:center;min-width:0;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.pinbar-2>span{flex:none;white-space:nowrap}
+.pinbar-2>.pinbar-who{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pinbar-2>span+span::before{content:"·" / "";margin-inline:6px}
+.pinbar-down{display:flex;align-items:center;gap:4px}
+.pinbar-down>.i{width:var(--ic-sm);height:var(--ic-sm);color:var(--amber)}
+.pinbar-chev{flex:none;color:var(--muted)}
+
+/* opened (bar-panel.tsx; its panel's size is ds.css's, beside the other pops sized by what they hold): a panel under the bar on a desktop, its list beside the open card when there is room; a
+   sheet on a phone, the open card first. The panel holds its own scroll; the card is the decision card without its
+   frame (the panel is its frame), its text on the rows' text edge. */
+.pinp{display:grid;align-content:start;gap:8px;min-height:0;padding:4px 8px 12px;overflow-y:auto;overscroll-behavior:contain;font-size:var(--ui);line-height:var(--uil)}
+.sheet>.pinp{padding:0 0 4px;overflow:visible}
+.pinp-h{display:flex;align-items:center;gap:8px;min-height:var(--ib);padding-inline-start:8px}
+.pinp-h>h2{flex:1;display:flex;align-items:center;gap:6px;min-width:0;margin:0;font-size:16px;line-height:24px;font-weight:600}
+.pinp-h>h2:focus{outline:none}
+.pinp-down{display:flex;align-items:flex-start;gap:8px;margin:0;padding:0 8px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);text-wrap:pretty}
+.pinp-down>.i{flex:none;width:var(--ic-sm);height:var(--ic-sm);margin-top:2px;color:var(--amber)}
+.pinp-g{display:grid;gap:12px;min-width:0}
+.pinp.wide .pinp-g{grid-template-columns:272px minmax(0,1fr);align-items:start;gap:16px}
+.pinp-side{display:grid;gap:4px;min-width:0}
+.pinp-side>.lab{margin:4px 0 0;padding:0 8px}
+.pinp-list{display:grid;margin:0;padding:0;list-style:none}
+.pinp-list>li{display:grid;min-width:0}
+.pinp-list .dc-row[aria-current="true"]{background:var(--control)}
+.pinp.wide .pinp-list .dc-rt{flex-direction:column;align-items:stretch;gap:0}
+.pinp.wide .pinp-list .dc-rw{max-width:none}
+.pinp-card{display:grid;min-width:0;padding-inline:8px}
+.pinp-card:focus{outline:none}
+.pinp-card>.card{width:auto;max-width:none;padding:0;box-shadow:none;background:none}
+.pinp-card>.dc-done{padding:6px 0}

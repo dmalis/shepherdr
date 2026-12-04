@@ -109,8 +109,10 @@ export function openMenu(anchor: Element | null, rows: MenuRow[] | ((close: () =
   emit()
 }
 
-/** Open a dialog: 400 px on a desktop (560 px `wide`), a sheet on a phone. Returns its close. */
-export function openDialog(render: (close: () => void) => ReactNode, opts: { wide?: boolean; bare?: boolean; view?: boolean; label?: string; onClose?: () => void } = {}): () => void {
+/** Open a dialog: 400 px on a desktop (560 px `wide`), a sheet on a phone. Returns its close. `anchor`: on a desktop a
+ *  panel under that bar instead, kept inside `within` (a chat's pinned bar), still a sheet on a phone; a menu opened
+ *  from inside it leaves it open, as it does a dialog */
+export function openDialog(render: (close: () => void) => ReactNode, opts: { wide?: boolean; bare?: boolean; view?: boolean; label?: string; onClose?: () => void; anchor?: Element | null; within?: Element | null } = {}): () => void {
   const opener = openerNow()
   for (const l of layers.filter((x) => x.kind === 'menu')) close(l.id)
   const id = seq++
@@ -244,7 +246,7 @@ const ios = () => typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/.test(n
 /** the shape a layer takes: a sheet on a phone (a menu or a dialog), a popover at its button, a dialog in the middle,
  *  or a picture over everything */
 type Shape = 'sheet' | 'pop' | 'dlg' | 'view'
-const shapeOf = (l: Pick<Layer, 'kind' | 'float' | 'view'>, phone: boolean): Shape => (l.view ? 'view' : phone && !l.float ? 'sheet' : l.kind === 'menu' ? 'pop' : 'dlg')
+const shapeOf = (l: Pick<Layer, 'kind' | 'float' | 'view' | 'anchor'>, phone: boolean): Shape => (l.view ? 'view' : phone && !l.float ? 'sheet' : l.kind === 'menu' || l.anchor ? 'pop' : 'dlg')
 const MOTION: Record<Shape, Motion> = { sheet: 'sheet', pop: 'menu', dlg: 'dialog', view: 'fade' }
 
 /**
@@ -388,7 +390,9 @@ export function Overlay({ kind = 'dialog', wide, bare, label, className, onClose
 }
 
 /** Escape's first takers, before the top layer closes: a dictation recording in a box (SHEP-314: Escape cancels it,
- *  not the Feedback dialog it's in). Each returns true when it took the key. */
+ *  not the Feedback dialog it's in). Each returns true when it took the key. A focused control in a layer marked
+ *  data-own-escape takes it too, with its own handler (a card's answer box goes back to its choices, as a menu's
+ *  Escape returns to its button); the next Escape closes the layer. */
 export const escapeFirst = new Set<() => boolean>()
 
 /** the stack, drawn once by the shell */
@@ -409,6 +413,7 @@ export function Layers() {
         return
       }
       if (e.key !== 'Escape' || e.isComposing) return
+      if (document.activeElement?.closest('[data-layer] [data-own-escape]')) return
       if ([...escapeFirst].some((f) => f()) || closeTop()) {
         e.preventDefault()
         e.stopPropagation()

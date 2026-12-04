@@ -1220,10 +1220,6 @@
  "web/plugins/tasks/urgent.tsx": {
   "urgentRows: s === 'done'": 1
  },
- "web/plugins/terminal/client.tsx": {
-  "Stuck.stuck: t.blocked === 'prompt'": 1,
-  "Stuck.stuck: tstate(t) !== 'done'": 1
- },
  "web/plugins/triage/client.tsx": {
   "whyWords: switch (c.why) case 'machine'": 1
  },

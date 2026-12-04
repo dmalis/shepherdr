@@ -1,7 +1,7 @@
 // dmalis/shepherdr#592: the demo's ?case=pinstop day holds four questions in #shop at once, one of each source (#883: its
 // Shepherdr stopped, so SHOP-21's late typed ask is the person's; on ?case=pins it stays Shepherdr's), and
 // answers them as the service does: a card's answer drops its need, a typed ask goes once its task no longer keeps it
-// (answered, by its Assistant or in its chat), a hand-up taken back on each task it holds. Read through the tray's own list.
+// (answered, by its Assistant or in its chat), a hand-up taken back on each task it holds. Read through the open-questions model the pinned bar reads.
 // dmalis/shepherdr#898: SHOP-12's hand-in waits on the developer's own merge, so its decision is pinned beside them.
 import { expect, test } from 'bun:test'
 import { createServer } from 'node:net'
@@ -10,7 +10,7 @@ import { openQuestions } from '../shared/open-questions.ts'
 
 const SHOP = 'p:mac-mini:shop'
 
-test('?case=pinstop: four open in #shop, each leaves every tray once its source says so', async () => {
+test('?case=pinstop: four open in #shop, each leaves every bar once its source says so', async () => {
   const listener = createServer()
   await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve))
   const port = (listener.address() as { port: number }).port
@@ -37,7 +37,7 @@ test('?case=pinstop: four open in #shop, each leaves every tray once its source 
     expect(rows({ task: 'SHOP-24' })).toEqual(['wait:w-shop25'])
     expect(rows({ task: 'SHOP-25' })).toEqual(['wait:w-shop25'])
 
-    // answered in SHOP-14's own chat: gone from #shop's tray too
+    // answered in SHOP-14's own chat: gone from #shop's bar too
     expect(await act({ type: 'answer', chat: 'SHOP-14/worker', question: 'q-pay', choice: 0 })).toMatchObject({ ok: true })
     await until(() => !rows({ place: SHOP }).includes('need:SHOP-14/worker:q-pay'))
     expect(rows({ task: 'SHOP-14' })).toEqual([])

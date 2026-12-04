@@ -1,6 +1,6 @@
-// Layer 11c (#600): a command the guard held for the developer, as its pinned question opens it in the chat's tray
-// (tray.tsx; web/shared/open-questions.ts, kind command), a decision card of the command kind (web/src/decision-card.tsx).
-// Which agent asks is the tray row's; this card says why and recommends (its row's own words), shows the command
+// Layer 11c (#600): a command the guard held for the developer, as its pinned question opens it on the chat's pinned bar
+// (bar-panel.tsx; web/shared/open-questions.ts, kind command), a decision card of the command kind (web/src/decision-card.tsx).
+// Which agent asks is the bar row's; this card says why and recommends (its row's own words), shows the command
 // whole, folded while long, and where it runs. Copy command copies it pinned to its folder and session
 // (web/shared/held-command.ts heldCopy), so it never runs in whatever session the developer's own terminal names; a
 // command kept cut, or one whose session wasn't kept, is never offered, and the card says why. Leave it clears its need
@@ -18,7 +18,7 @@ export function HeldCommandCard({ a, flat }: { a: Alert; flat?: { labelledBy: st
   const copy = heldCopy(a)
   const command = a.command ?? ''
   return (
-    // the tray's row above it is its question (alertWhat): the card starts with why and the recommendation
+    // the bar's row above it is its question (alertWhat): the card starts with why and the recommendation
     <DecisionCard id={`alert:${a.id}`} kind="command" title={alertWhat(a)} why={a.body} flat={flat} acts={acts} data={{ 'data-held': '' }}
       actions={<>
         <ActBtn acts={acts} id="leave" busy="Leaving it…" run={() => attempt({ type: 'need-clear', id: a.id })}>Leave it</ActBtn>

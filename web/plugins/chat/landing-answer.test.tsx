@@ -85,15 +85,15 @@ test("with its Assistant running (a kept row of the person's) a pick drafts the 
   expect(landingWords({ id: 'AGEN-11', name: 'Doc links' }, 'One targeted fix')).toBe('AGEN-11 Doc links, landing: One targeted fix. ')
 })
 
-test("the tray's typed answer gives a landing its card, with its wait (tray.tsx)", () => {
-  const src = readFileSync(new URL('./tray.tsx', import.meta.url), 'utf8')
+test("the pinned bar's typed answer gives a landing its card, with its wait (bar-panel.tsx)", () => {
+  const src = readFileSync(new URL('./bar-panel.tsx', import.meta.url), 'utf8')
   expect(src).toContain("import { LandingAnswer, landingPlace } from './landing-answer.tsx'")
-  expect(src).toContain('if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} card={{ id: q.id, flat }} />')
+  expect(src).toContain('if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} card={{ id: q.id, title: q.what, who: t?.name, since: q.since }} />')
 })
 
-// review round 3: the tray's own routing (tray.tsx Answer, with the real cards it is given), so a question that reaches
+// review round 3: the pinned bar's own routing (bar-panel.tsx Answer, with the real cards it is given), so a question that reaches
 // the person some other way (a hand-up made before its Assistant stopped) can't route around the direct answer
-const { Answer } = await import('./tray.tsx')
+const { Answer } = await import('./bar-panel.tsx')
 const { QuestionCard } = await import('./cards.tsx')
 const { HandUpCard, handUpOf } = await import('@plugins/alerts/hand-up.tsx')
 const opened = (s: Snapshot) => {
@@ -103,7 +103,7 @@ const opened = (s: Snapshot) => {
 }
 const direct = (html: string) => [...html.matchAll(/data-land="bd11aa ([^"]*)"/g)].map((m) => m[1])
 
-test("#883 round 3: the tray opens a stopped Assistant's landing decision on its direct answer, typed or handed up", () => {
+test("#883 round 3: the pinned bar opens a stopped Assistant's landing decision on its direct answer, typed or handed up", () => {
   // its typed ask, the person's because no Shepherdr runs
   const typed = opened(snap(task(), 'stopped'))
   expect(direct(typed)).toEqual(CHOICES)

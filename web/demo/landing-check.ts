@@ -1,5 +1,5 @@
 // Landing check (#883, VISION promise 6), in a real browser on the built demo, the way the developer answers: with
-// #shop's Shepherdr stopped, SHOP-21's landing decision opened from #shop's question tray and answered there.
+// #shop's Shepherdr stopped, SHOP-21's landing decision opened from #shop's pinned bar and answered there.
 //   - ?case=landing (its typed ask) and ?case=landingup (handed up before Shepherdr stopped): a click on Merge sends
 //     one request, task-land on SHOP-21's wait with --land merge, never a list of the tasks its hand-up holds (the
 //     service takes it back by that question's own records: a list read off Needs you can leave a task out), and
@@ -56,7 +56,7 @@ const BUSY = 'Answered, but its question is still up: Not saved: busy, try again
 const STALE = 'That wait on “Thumbnails on the product list” is answered already with “Put it on hold”, so “Merge” wasn’t saved. Nothing was sent again.'
 
 type Reply = (body: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>
-/** a page of #shop on `kase`, phone or desktop, its tray's SHOP-21 row open; every answer it sends kept in `sent` and
+/** a page of #shop on `kase`, phone or desktop, its pinned bar open on SHOP-21's card; every answer it sends kept in `sent` and
  *  answered by `reply` (the service's yes unless set) */
 async function opened(browser: Browser, url: string, kase: (typeof CASES)[number], phone: boolean) {
   const ctx = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } : { viewport: { width: 1280, height: 800 } })
@@ -70,9 +70,13 @@ async function opened(browser: Browser, url: string, kase: (typeof CASES)[number
     return r.fulfill({ contentType: 'application/json', body: JSON.stringify(await at.reply(body)) })
   })
   await page.goto(`${url}?case=${kase.kase}&place=p%3Amac-mini%3Ashop`)
-  const tray = page.locator('.qtray')
-  await tray.getByText(kase.row).first().click()
-  const row = tray.locator('li.on')
+  await page.locator('.pinbar-b').click()
+  const panel = page.locator('.pinp')
+  await panel.waitFor()
+  // its row in the list, unless it opened first as the card
+  const listed = panel.locator('.pinp-list').getByText(kase.row)
+  if (await listed.count()) await listed.first().click()
+  const row = panel.locator('.pinp-card')
   await row.getByText('Your pick goes straight to Thumbnails on the product list.').waitFor({ timeout: 5000 })
   return { ctx, page, row, sent, at }
 }
@@ -85,10 +89,11 @@ const reread = (url: string, set: Record<string, unknown>, task = 'SHOP-21') => 
 const held = (id: string, settled: boolean, paused = false) => ({ id, gen: 1, kind: 'reply', first: Date.now() - 600_000, deadline: Date.now() - 60_000,
   ...(paused ? { outcome: { how: 'person', at: Date.now() - 60_000 } } : {}),
   up: { at: Date.now() - 240_000, what: 'Thumbnails on the product list: land it as is, with a follow-up, or after one fix?', lead: WAIT, ...(settled ? { settled: Date.now() } : {}) } })
-/** the row is gone from the tray */
+/** the row is gone from the pinned bar: its card and its row in the list (a quiet line may say it went) */
 const gone = async (page: Page, kase: (typeof CASES)[number]) => {
-  for (let i = 0; i < 60 && (await page.locator('.qtray').getByText(kase.row).count()); i++) await page.waitForTimeout(50)
-  return !(await page.locator('.qtray').getByText(kase.row).count())
+  const left = page.locator('.pinp-list li, .pinp-card .card').filter({ hasText: kase.row })
+  for (let i = 0; i < 60 && (await left.count()); i++) await page.waitForTimeout(50)
+  return !(await left.count())
 }
 
 async function check(browser: Browser, url: string, kase: (typeof CASES)[number], phone: boolean): Promise<string[]> {
@@ -102,11 +107,11 @@ async function check(browser: Browser, url: string, kase: (typeof CASES)[number]
   await box.press('Escape')
   await page.waitForTimeout(100)
   if (await box.count()) bad.push('Escape left the box open')
-  if (!(await row.count())) bad.push('Escape folded the tray row')
+  if (!(await row.count())) bad.push('Escape closed the card')
   const focused = await page.evaluate(() => {
     const a = document.activeElement as HTMLElement | null
     // its name, as a screen reader says it (a choice's row also holds what it changes, under its words)
-    return { text: a?.getAttribute('aria-label') ?? a?.textContent ?? '', inRow: !!a?.closest('.qtray li.on') }
+    return { text: a?.getAttribute('aria-label') ?? a?.textContent ?? '', inRow: !!a?.closest('.pinp-card') }
   })
   if (focused.text !== 'One targeted fix' || !focused.inRow) bad.push(`after Escape, focus is on "${focused.text}"${focused.inRow ? '' : ' outside the row'}`)
 
@@ -198,7 +203,8 @@ async function group(browser: Browser, url: string, kase: (typeof CASES)[number]
   const bad: string[] = [], lists = await realLists()
   try {
     const { ctx, page, row, sent, at } = await opened(browser, url, kase, phone)
-    const prompt = page.locator('.banner', { hasText: 'Bigger checkout button on phones' })
+    // SHOP-15's prompt: its own entry on the pinned bar (a row, or the open card)
+    const prompt = page.locator('.pinp-list li, .pinp-card .card', { hasText: 'Bigger checkout button on phones' })
     // the next read, from the lists as the take-back left them (the answer itself saved: its typed ask answered, Merge kept)
     const fromLists = async () => {
       const w = await lists.read()

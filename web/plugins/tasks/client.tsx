@@ -737,6 +737,7 @@ function TaskPane({ t }: { t: Task }) {
   return (
     <PaneFrame
       head={(sc) => <TaskHead task={t} where="pane" scrolled={sc} />}
+      under={registry.underHead.map((u, i) => <u.View key={i} thread={thread} />)}
       scrollKey={thread.chat}
       foot={!down && !Body && Box ? (
         <>
