@@ -99,6 +99,7 @@ STABLE = {"session": "shepherdr", "port": 7788, "unit": "shepherdr.service", "te
 # herdr-core's variables that name a terminal, a socket or a core of the caller's: never carried into a channel's own
 # processes (channel_env), so nothing started for Insiders can reach Stable's core by them.
 STABLE_SESSIONS = ("shepherdr", "default")   # Stable's live herdr-core sessions: never a channel's
+FORK_SYNC = (".local", "state", "shepherdr-fork", "sync")   # under home: Stable's install pipeline state (tools/sync)
 CALLER_VARS = ("HC_SOCKET", "HC_CORE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
 
 # herdr-core's config.toml pinning one socket for every session: the key bare or quoted (TOML's `"socket" = …` is the

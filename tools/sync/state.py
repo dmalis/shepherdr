@@ -107,7 +107,7 @@ class Paths:
         self.config = os.path.join(self.home, ".config", "shepherdr-fork", "sync.json")
         self.croot = channel_root(channel, self.home) if channel else None
         self.dir = (os.path.join(self.croot, "state", "fork-sync") if channel else
-                    os.path.join(self.home, ".local", "state", "shepherdr-fork", "sync"))
+                    os.path.join(self.home, *layout().FORK_SYNC))
         self.state = os.path.join(self.dir, "state.json")
         self.lock = os.path.join(self.dir, "lock")
 

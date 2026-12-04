@@ -22,9 +22,8 @@ import subprocess
 import sys
 import time
 
-from . import durable, layout
+from . import channel_core, durable, layout
 from .base import Fail
-from . import channel_core
 from .self_update import finish, TIMEOUT_S
 
 ALLOW = "install-allow.json"
@@ -115,6 +114,17 @@ def allow(name, schedule, folder, env=None, home=None):
 def allowed(root, main, schedule_id):
     return any(r.get("folder") == main and r.get("schedule") == schedule_id
                for r in (_json(allow_path(root)) or {}).get("schedules") or [])
+
+
+def install_grant(s, t):
+    """What the execution boundary lets this task's own start write beyond its task, only for a run, on Stable, of a
+    schedule the person let install a channel (the install step): each channel's root whole, and Stable's pipeline
+    state (layout.FORK_SYNC). Never Stable's data root, which holds every task's worktree and the store; [] for any
+    other task (docs/boundary.md, "The install run")."""
+    a = t.get("automation")
+    if a is None or layout.is_root() or not any(allowed(layout.channel_root(n), s.loc.get("folder"), a) for n in layout.CHANNELS):
+        return []
+    return [layout.channel_root(n) for n in layout.CHANNELS] + [os.path.join(os.path.expanduser("~"), *layout.FORK_SYNC)]
 
 
 # ---- the runner ----------------------------------------------------------------------------------
