@@ -222,12 +222,11 @@ has the exceptions (a header while the phone's keyboard is up, a sheet's rows).
   is measured to its words, never less than its own padding on both sides, so a run of rows sits as far from what is
   around it as its rows sit from each other, and a row never overlaps its neighbour. A day's line has `--c-air` above
   it and belongs to what follows; at the top of a chat it starts the same air under the header as anything else.
-- **A question and its choices are one group:** the chips sit right under what asks (in a bubble's run, or the row's
-  own air, never into it, since a chip's touch area reaches past its edge), and what comes next starts a row's padding
-  further than the usual air, so an answer never reads as the next message's. A question that takes several answers
-  keeps its chips and Send in a card: that card is the same group. A new speaker's gap gives way to a day's line.
-  Target (ui-rebuild.md, slice 1): a question's choices are the decision card's rows, each with what it changes;
-  chips are only suggested replies.
+- **A question and its choices are one group:** a question's choices are the decision card's rows (Cards, below),
+  each with what it changes, in the card that asks; what comes next starts the usual air under the card. Chips are
+  only suggested replies, which sit right under the message they follow (in a bubble's run, never into it, since a
+  chip's touch area reaches past its edge), and what comes next starts a row's padding further than the usual air, so
+  a reply never reads as the next message's. A new speaker's gap gives way to a day's line.
 - **A task in a chat is one line** (dmalis/shepherdr#898, `web/shared/chat-lines.ts`): only when something changed that
   matters to the developer, its mark, then what changed and what to do, wrapping as words do, as Slack's app messages
   and GitHub's and Linear's notifications link to the item that holds the detail. In the space's chat the line opens
@@ -323,17 +322,29 @@ Use these before making anything new; each has its states in `ds.css`.
 - **Cards** (`.card`): the question or title, at most two quiet lines, the content, then its buttons (`.acts`, a row
   at the end that wraps). A quiet line that says why a card waits is a sentence naming what waits on you ("Waits for
   you to merge it: in this repo, tasks merge only when you say so"), never a setting's name and value. On a phone, and
-  in a narrow card (a task's pane), the review card's two buttons share its width, the primary last, as a sheet's do:
-  side by side when both fit, else each the card's whole width (`web/plugins/tasks/review-card.css`). Target: every
-  card's buttons do. Target (ui-rebuild.md, slices 1 and 6): one decision card for whatever is the person's (a
-  question, a hand-up, a landing, a proposal, a held command, a prompt only they may answer; each keeps its own
-  actions and answer route), drawn from its open item: who and
-  since when, the question, one sentence why it waits and for whom, each choice as a row with what it changes
-  (the contract's `changes`) and the recommendation marked, then room for their own words; its folded form is a row.
-  The Start card is one too.
+  in a narrow card (a task's pane), a decision card's buttons (a hand-in's Not now and Accept among them) share its
+  width, the primary last, as a sheet's do: side by side when both fit, else each the card's whole width
+  (`web/src/decision-card.css`). Target: every card's buttons do.
+- **The decision card** (`DecisionCard`, `web/src/decision-card.tsx`; ui-rebuild.md, slice 1): one card for whatever
+  is the person's to decide: a question, a hand-up, a landing, a proposal (a space's Assistant asking, a setting
+  request), a prompt only they may answer, a held command and a hand-in's decision. Each kind keeps its own actions
+  and answer route; the card only draws them. Top to bottom: a quiet kicker (the kind's mark, who asks, since when:
+  "4m", read out as "asked 4 minutes ago"), the question (16/24, 600), one sentence why it waits and for whom, the
+  content its kind needs (a command, a plan, a hold's evidence), each choice as a row the card's width (a ring, or a
+  box when several may be picked; its words, then what it changes under them in the quiet colour; the recommended one
+  first and marked Recommended in a quiet pill, said with its words to a screen reader), then "Or answer in your own
+  words…", a field-like row that opens its kind's own place for them, then the kind's own buttons. As Slack's
+  interactive messages, iOS's action sheets and GitHub's blocked-merge box: the choice is the action, one tap, no
+  Send. A row being sent shows its spinner and "Sending…" on itself, the others wait dimmed; a press that fails says
+  so in red under the choices (an action's, under its button). Answered or withdrawn, it settles to one quiet line
+  (`DecisionDone`): the question, what was said, never a bubble of yours. Out of reach (its machine, or Shepherdr),
+  it stays readable with a clock line saying why, its choices listed and nothing to press. Arrow keys move between
+  its rows, Home and End to the ends. Its folded form is a row (`DecisionRow`, the chat's tray): mark, question,
+  who and since when, a chevron; opened, the card hangs under its row without a frame, named by it. On a phone the
+  rows are a finger's height and its buttons share the card's width. Its kicker is quiet: the chat's one red is
+  for slice 2's pinned bar. Target (ui-rebuild.md, slice 6): the Start card is one too.
 - **Marks:** Target (ui-rebuild.md, slice 3): a message's marks sit inside its bubble at its end, in a fixed box (a
   clock, one check, two), and words come under a bubble only when it needs a look, under the last one it concerns.
-- **Chips** (`.chip`): suggested replies and choices.
 - **Counts** (`.cnt`): quiet; `.needs` is red.
 - **Banners** (`.banner`): its words first, one button. On a phone the words wrap to two lines and the button goes
   under them, at the end, before the words are cut; words short enough keep it beside them. Why it is there comes
@@ -436,8 +447,8 @@ Motion shows where something came from or went. It is short, it stops, and it ne
 - **A press shows at once** on every control, by finger, mouse or keyboard, with no transition: one press style
   (`ds.css`, after the touch reset). A control drawn as a surface (a row, an icon button, a tab, a tile) lays `--press`
   over its own fill, whatever that fill is (`--control2`, or a dark bar's own), as a state layer does (a sheet's rows
-  and its Cancel too); a filled round button, a chip or a picture dims to .6; a word that rests quiet (`--muted`,
-  `--sub`) lifts to `--fg`, as its hover does, so it keeps 4.5:1 while held. `.btn` and `.chip` darken and shrink a
+  and its Cancel too); a filled round button or a picture dims to .6; a word that rests quiet (`--muted`,
+  `--sub`) lifts to `--fg`, as its hover does, so it keeps 4.5:1 while held. `.btn` darkens and shrinks a
   touch (to .97), by `--press-scale`, which is 1 (no shrink) under either reduced-motion switch. A new control joins one of the three lists,
   never a press of its own.
 - **Easings** come from `web/src/motion.ts` (`OUT`, `AWAY`, `IOS`, `SPRING`), not new curves.

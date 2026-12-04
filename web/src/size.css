@@ -32,7 +32,7 @@ html{touch-action:manipulation}
 .wstep{padding-top:calc((var(--chatl) * 1.5 - 20px) / 2)}
 .wrow>.wstop{margin-top:calc((var(--chatl) * 1.5 - var(--ib)) / 2)}
 /* the chat's smaller lines and its code */
-.ref,.quote,button.quote,.quote.qtask,.chip,.donerow{font-size:var(--chat2);line-height:var(--chat2l)}
+.ref,.quote,button.quote,.quote.qtask,.donerow{font-size:var(--chat2);line-height:var(--chat2l)}
 .msgs .card{font-size:var(--chat);line-height:var(--chatl)}.msgs .card .s{font-size:var(--chat2);line-height:var(--chat2l)}
 .files,.msgs .code{font-size:var(--chatm);line-height:var(--chatml)}
 /* an agent-to-agent message opened, and the line under an artifact's tile, in a chat */

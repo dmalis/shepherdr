@@ -5,7 +5,7 @@
     "mods/tasks/bin/shepherdr_task/waits.py",
     "mods/tasks/bin/shepherdr_task/tick.py",
     "web/plugins/tasks/client.tsx",
-    "web/plugins/tasks/review-card.css",
+    "web/src/decision-card.css",
     "web/demo/data.ts",
     "docs/design.md"
   ],

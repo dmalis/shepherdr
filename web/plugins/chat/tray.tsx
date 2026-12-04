@@ -1,5 +1,7 @@
 // Open questions stay pinned until answered (dmalis/shepherdr#592): above the message box, outside the chat's scroll,
 // one compact row per question that waits on the person, until its source says it is answered, withdrawn or over.
+// A row is the decision card folded, and opens that card flat under it (web/src/decision-card.tsx, ui-rebuild.md
+// slice 1: the place over the box stays until slice 2's pinned bar).
 // The space's Assistant chat holds every one in its space (one over several tasks once), a task's chat (its page and
 // its pane) those that hold it. A row opens the question in place, as Linear's Inbox opens an item to act on it and
 // Cursor keeps its clarifying questions over the input while the work goes on, and answers it the way its own place
@@ -13,6 +15,8 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { openTask, registry, useSnap, useUI, type Thread } from '@client/kernel.ts'
 import { focusBox } from '@client/commands.ts'
 import { I } from '@client/ui.tsx'
+import { DecisionCard, DecisionRow, type DecisionKind } from '@client/decision-card.tsx'
+import { terminalQuestion } from '@shared/alerts.ts'
 import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from '@shared/open-questions.ts'
 import type { Snapshot } from '@shared/types.ts'
 import { LandingAnswer, landingPlace } from './landing-answer.tsx'
@@ -90,7 +94,7 @@ export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayPar
   useLayoutEffect(() => {
     const was = shown.current, now = ids ? ids.split('\n') : []
     shown.current = now
-    const rows = list.current?.querySelectorAll<HTMLElement>('.qtray-row')
+    const rows = list.current?.querySelectorAll<HTMLElement>('.dc-row')
     const lost = (a = document.activeElement) => !a || a === document.body || !a.isConnected
     if (togFocused.current && !many) {
       togFocused.current = false
@@ -139,7 +143,7 @@ export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayPar
               if (e.key !== 'Escape' || open !== q.id) return
               e.stopPropagation()
               setOpen(null)
-              e.currentTarget.querySelector<HTMLElement>('.qtray-row')?.focus()
+              e.currentTarget.querySelector<HTMLElement>('.dc-row')?.focus()
             }}
           >
             <Row snap={snap} q={q} named={!!scope.place} open={open === q.id} toggle={() => setOpen(open === q.id ? null : q.id)} />
@@ -151,25 +155,41 @@ export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayPar
   )
 }
 
-function Row({ snap, q, named, open, toggle }: { snap: Snapshot; q: OpenQuestion; named: boolean; open: boolean; toggle: () => void }) {
-  const who = named ? whoOf(snap, q) : ''
+/** each open item's kind as the decision card draws it (web/src/decision-card.tsx) */
+export function kindOf(q: Pick<OpenQuestion, 'kind' | 'question' | 'typed'>): DecisionKind {
+  if (q.kind === 'handup') return 'hand-up'
+  if (q.kind === 'decision') return 'hand-in'
+  if (q.kind === 'command') return 'command'
+  if (q.typed) return q.typed.landing ? 'landing' : 'question'
+  return q.question && terminalQuestion(q.question) ? 'prompt' : 'question'
+}
+
+/** a row's id, for the card it opens to be named by it */
+export const rowId = (q: Pick<OpenQuestion, 'id'>) => `qrow-${q.id.replace(/[^\w-]/g, '-')}`
+
+/** a question whose machine can't be read now, not an agent's card: what it asked, why and its choices as last
+ *  read, nothing to press until the link is back */
+function StaleCard({ q, flat }: { q: OpenQuestion; flat: { labelledBy: string } }) {
+  const choices = q.handUp?.choices ?? q.typed?.choices ?? []
   return (
-    <button type="button" className="qtray-row" aria-expanded={open} aria-controls={open ? `qtray-${q.id}` : undefined} onClick={toggle}>
-      <I n="ask" c="c-ask" />
-      {/* one line (cut with …), the whole question once opened; on a phone the task under it */}
-      <span className="qtray-t">
-        <span className="qtray-what">{q.what}</span>
-        {(who || q.stale) && <span className="qtray-who">{q.stale ? `Can’t reach ${q.stale}` : who}</span>}
-      </span>
-      <I n="down" c={open ? 'qtray-chev up' : 'qtray-chev'} />
-    </button>
+    <DecisionCard id={q.id} kind={kindOf(q)} flat={flat} readOnly={`Can’t reach ${q.stale} now. Answer here once it’s back.`}
+      why={q.handUp?.why} options={choices.map((c, i) => ({ id: `s${i}`, label: c }))} />
   )
 }
 
-/** the opened question's way to answer it, under its whole words (the row's): which card answers it (exported for its routing test) */
+/** the decision card folded: its mark, the question cut with … (whole once opened), the task that asked in the
+ *  Assistant's chat and since when; on a phone under it */
+function Row({ snap, q, named, open, toggle }: { snap: Snapshot; q: OpenQuestion; named: boolean; open: boolean; toggle: () => void }) {
+  const who = named ? whoOf(snap, q) : ''
+  return <DecisionRow id={rowId(q)} kind={kindOf(q)} title={q.what} who={who || undefined} since={q.since} note={q.stale ? `Can’t reach ${q.stale}` : undefined} open={open} toggle={toggle} controls={`qtray-${q.id}`} />
+}
+
+/** the opened question's way to answer it, under its whole words (the row's): which card answers it, flat, the row its
+ *  header (exported for its routing test) */
 export function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQuestion; thread: Thread; parts: TrayParts }) {
   const { QuestionCard } = parts
   const c = q.question
+  const flat = { labelledBy: rowId(q) }
   // scrolled into the tray's view when it opens (its row kept in view), so its answers are in reach in a short tray;
   // only the tray's own list scrolls, never the chat or the page
   const ref = useRef<HTMLDivElement>(null)
@@ -182,65 +202,63 @@ export function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQues
   return (
     <div className="qtray-p" id={`qtray-${q.id}`} ref={ref}>
       {/* its machine out of reach: the question stays, its answers wait for the link (nothing would get there) */}
-      {q.stale ? <p className="qtray-s">{`Can’t reach ${q.stale} now. Answer here once it’s back.`}</p>
-        : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} />
-        : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} />
-        : q.kind === 'decision' ? <DecisionAnswer snap={snap} q={q} thread={thread} />
-        : q.kind === 'command' && q.alert ? <HeldCommandCard a={q.alert} />
-        : <TypedAnswer snap={snap} q={q} thread={thread} />}
+      {q.stale && q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} flat={flat} down={q.stale} />
+        : q.stale ? <StaleCard q={q} flat={flat} />
+        : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} flat={flat} />
+        : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} flat={flat} />
+        : q.kind === 'decision' ? <DecisionAnswer snap={snap} q={q} thread={thread} flat={flat} />
+        : q.kind === 'command' && q.alert ? <HeldCommandCard a={q.alert} flat={flat} />
+        : <TypedAnswer snap={snap} q={q} thread={thread} flat={flat} />}
     </div>
   )
 }
 
+type Flat = { labelledBy: string }
+
 /** dmalis/shepherdr#898: a hand-in's decision of the developer's own: its choices, as the task's record has them (the
  *  tasks plugin's decision view), and the way to its whole hand-in; with Tasks off, answered in its task */
-function DecisionAnswer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: Thread }) {
+function DecisionAnswer({ snap, q, thread, flat }: { snap: Snapshot; q: OpenQuestion; thread: Thread; flat: Flat }) {
   const t = snap.tasks.find((x) => x.id === q.tasks[0])
   const Decision = registry.views.decision
   if (!t) return null
-  return Decision ? <Decision task={t} here={thread.task?.id === t.id} /> : <InChat snap={snap} task={t.id} thread={thread} />
+  return Decision ? <Decision task={t} here={thread.task?.id === t.id} flat={flat} /> : <InChat snap={snap} q={q} task={t.id} thread={thread} flat={flat} />
 }
 
 /** a hand-up: its own card, the one in the task where it came up (web/plugins/alerts/hand-up.tsx), sent as it sends */
-function HandUpAnswer({ snap, q, parts: { HandUpCard, handUpOf } }: { snap: Snapshot; q: OpenQuestion; parts: TrayParts }) {
+function HandUpAnswer({ snap, q, parts: { HandUpCard, handUpOf }, flat }: { snap: Snapshot; q: OpenQuestion; parts: TrayParts; flat: Flat }) {
   const t = q.tasks.map((id) => snap.tasks.find((x) => x.id === id)).find((x) => x && handUpOf(snap, x)?.handUp.lead === q.handUp?.lead)
-  if (t) return <HandUpCard snap={snap} t={t} />
+  if (t) return <HandUpCard snap={snap} t={t} flat={flat} />
   // its card shows on none of its tasks now (something else of yours leads there): answered in its task
   const first = q.tasks[0]
-  return first ? <InChat snap={snap} task={first} thread={null} words="Answer it in its task." /> : null
+  return first ? <InChat snap={snap} q={q} task={first} thread={null} flat={flat} why="Answer it in its task." /> : null
 }
 
 /** a worker's typed ask: its choices, answered in its task's chat (a message of yours there answers it) */
-function TypedAnswer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: Thread }) {
+function TypedAnswer({ snap, q, thread, flat }: { snap: Snapshot; q: OpenQuestion; thread: Thread; flat: Flat }) {
   const picks = q.typed?.choices
   // dmalis/shepherdr#799: a landing decision is answered by --land, not in its task's chat: through its space's
   // Shepherdr, or straight on its wait while that isn't running (#883)
-  if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} />
-  return <InChat snap={snap} task={q.tasks[0]} thread={thread} words={picks?.length ? `Choices: ${picks.join(' / ')}` : undefined} />
+  if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} card={{ id: q.id, flat }} />
+  return <InChat snap={snap} q={q} task={q.tasks[0]} thread={thread} flat={flat} choices={picks} />
 }
 
-/** the task's own chat, its box ready to write in: this one when the tray is the task's, else opened */
-function InChat({ snap, task, thread, words }: { snap: Snapshot; task: string | undefined; thread: Thread | null; words?: string }) {
+/** answered in the task's own chat, its box ready to write in (this one when the tray is the task's, else opened): a
+ *  choice is written there for you to send, your own words go there as they are */
+function InChat({ snap, q, task, thread, flat, why, choices }: { snap: Snapshot; q: OpenQuestion; task: string | undefined; thread: Thread | null; flat: Flat; why?: string; choices?: string[] }) {
   const t = task ? snap.tasks.find((x) => x.id === task) : undefined
   if (!t) return null
   const chat = t.agent?.chat ?? `${t.id}/worker`
   const here = thread?.chat === chat
+  const write = (words?: string) => {
+    if (here) return void focusBox(chat, words)
+    openTask(t.id)
+    requestAnimationFrame(() => requestAnimationFrame(() => focusBox(chat, words)))
+  }
   return (
-    <>
-      {words && <p className="qtray-s">{words}</p>}
-      <div className="chips">
-        <button
-          type="button"
-          className="chip"
-          onClick={() => {
-            if (here) return void focusBox(chat)
-            openTask(t.id)
-            requestAnimationFrame(() => requestAnimationFrame(() => focusBox(chat)))
-          }}
-        >
-          {here ? 'Answer below' : `Answer in ${t.name}`}
-        </button>
-      </div>
-    </>
+    <DecisionCard id={q.id} kind={kindOf(q)} flat={flat}
+      why={why ?? `${t.name} waits for your answer: a message of yours in its chat answers it.`}
+      options={choices?.map((c, i) => ({ id: `c${i}`, label: c, pick: () => write(`${c} `) }))}
+      own={{ label: here ? 'Or answer in your own words below…' : `Or answer in ${t.name}…`, onOpen: () => write() }}
+    />
   )
 }

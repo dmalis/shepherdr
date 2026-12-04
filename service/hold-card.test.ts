@@ -105,7 +105,7 @@ test("review blocker 3: a hold's lines reach its facts whole; its row's line is 
 
 test("the card's choices go only through the service's own actions, never a terminal's keys", () => {
   const card = readFileSync(join(import.meta.dir, "../web/plugins/tasks/client.tsx"), "utf8");
-  const choices = card.slice(card.indexOf("export function HoldChoices"), card.indexOf("export function StoppedCard"));
+  const choices = card.slice(card.indexOf("export function holdOptions"), card.indexOf("export function StoppedCard"));
   expect(choices).toContain("type: 'task-review-more'");
   expect(choices).toContain("type: 'accept'");
   expect(choices).toContain("type: 'close'");

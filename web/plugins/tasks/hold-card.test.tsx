@@ -7,8 +7,9 @@ import { holdLines, holdRecommends, holdWords } from '@shared/ready-words.ts'
 import { mockModule } from '@client/mock-module.ts'
 
 // dmalis/shepherdr#730: a task its Assistant put On hold (--land hold "<why>") has a card that leads with the hold, as
-// a blocked merge does on GitHub and Linear: "On hold: <its first line>", the rest under it, then its choices, the one
-// its why recommends first and primary. Merge anyway is never primary. Its buttons are the person's own taps.
+// a blocked merge does on GitHub and Linear: "On hold: <its first line>", the rest under it, then its choices as the
+// decision card's rows (ui-rebuild.md slice 1), the one its why recommends first and marked Recommended. Merge anyway
+// is never recommended. Its rows are the person's own taps.
 
 await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const snap: Snapshot = snapshot('more')
@@ -24,7 +25,7 @@ await mockModule<typeof import('@client/ui.tsx')>(import.meta, '@client/ui.tsx',
   Btn: (p: any) => { given.push({ kind: 'btn', props: p }); return <real.Btn {...p} /> },
   ActBtn: (p: any) => { given.push({ kind: 'act', props: p }); return <real.ActBtn {...p} /> },
 }))
-const { ReviewCard, TaskLine } = await import('./client.tsx')
+const { holdOptions, ReviewCard, TaskLine } = await import('./client.tsx')
 const { taskLines } = await import('@shared/chat-lines.ts')
 
 const WHY = 'Its last fix changes the refund rules, and the review didn’t check it.\nThe fix rounds a partial refund down to the cent. I recommend one more review round.'
@@ -36,8 +37,9 @@ const held = (why: string, more: Partial<Task['settings']> = {}): Task => ({
 } as Task)
 const html = (t: Task, ctx: 'pin' | 'thread' = 'thread') => renderToStaticMarkup(<ReviewCard t={t} ctx={ctx} />).replace(/&#x27;/g, "'")
 const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-/** the card's buttons in order: their words, and whether each is the primary */
-const buttons = (h: string) => [...h.matchAll(/<button[^>]*class="(btn[^"]*)"[^>]*>(.*?)<\/button>/g)].map((m) => ({ label: text(m[2]!).trim(), pri: /\bpri\b/.test(m[1]!), off: /\sdisabled=""/.test(m[0]) }))
+/** the card's choices in order, its decision card's rows: their words, whether each is marked Recommended, and off */
+const buttons = (h: string) => [...h.matchAll(/<button[^>]*class="dc-opt[^"]*"[^>]*>(.*?)<\/button>/g)].map((m) => ({
+  label: text(/<span class="dc-l">(.*?)(?:<span class="vh">|<\/span>)/.exec(m[1]!)?.[1] ?? '').trim(), pri: m[1]!.includes('class="dc-rec"'), off: /\sdisabled=""/.test(m[0]) }))
 
 test('the on-hold card leads with the hold and offers the three choices, the recommended first', () => {
   for (const ctx of ['thread', 'pin'] as const) {
@@ -55,7 +57,7 @@ test('the on-hold card leads with the hold and offers the three choices, the rec
     const b = buttons(h).map((x) => x.label).filter((l) => ['One more review round', 'Merge anyway', 'Close it'].includes(l))
     expect(b).toEqual(['One more review round', 'Merge anyway', 'Close it'])
     expect(buttons(h).find((x) => x.label === 'One more review round')!.pri).toBe(true)
-    expect(s).toContain('Recommended.')
+    expect(s).toContain('One more review round , Recommended')
     // each says what it changes: Merge anyway with the hold's risk, Close it keeps the branch and pull request
     expect(s).toContain('Merges it into main as it is, though its last fix changes the refund rules, and the review didn’t check it.')
     expect(s).not.toContain('what holds it stays unsettled')
@@ -63,9 +65,13 @@ test('the on-hold card leads with the hold and offers the three choices, the rec
     // and the person's own words to Shepherdr
     expect(s).toContain('Or tell Shepherdr what to do, in your own words')
   }
+  // pinned in the tray, flat under its row: the row is its question
+  const flat = text(renderToStaticMarkup(<ReviewCard t={held(WHY)} ctx="pin" flat={{ labelledBy: 'r' }} />))
+  expect(flat).not.toContain('On hold: its last fix')
+  expect(flat).toContain('One more review round')
 })
 
-test('a why that recommends closing puts Close it first and primary', () => {
+test('a why that recommends closing puts Close it first and recommended', () => {
   const h = html(held('The checkout rework already shows gift cards, so this one isn’t needed.\nI recommend closing it.'))
   const b = buttons(h).filter((x) => ['One more review round', 'Merge anyway', 'Close it'].includes(x.label))
   expect(b.map((x) => x.label)).toEqual(['Close it', 'One more review round', 'Merge anyway'])
@@ -73,7 +79,7 @@ test('a why that recommends closing puts Close it first and primary', () => {
   expect(b.filter((x) => x.pri)).toHaveLength(1)
 })
 
-test('Merge anyway is never primary, whatever the why says', () => {
+test('Merge anyway is never recommended, whatever the why says', () => {
   for (const why of [WHY, 'CI is flaky on this branch', 'I recommend merging it: the risk is small', 'Merge it, the review missed nothing', '', 'I recommend closing it']) {
     const t = held(why || 'x')
     if (!why) t.settings = { ...t.settings!, onHoldWhy: undefined, onHold: 'On hold' }
@@ -122,14 +128,14 @@ test('the why splits into its first line and the rest; a run-on line leads with 
   expect(holdRecommends('CI is flaky')).toBe(null)
 })
 
-test('its choices sit beside their lines on a wide card, under them on a narrow one or a phone', () => {
-  const css = readFileSync(new URL('./review-card.css', import.meta.url), 'utf8')
-  expect(css).toContain('.holdch{list-style:none')
-  expect(css).toMatch(/@container rvcard \(max-width:420px\)\{[^@]*\.holdch\{grid-template-columns:minmax\(0,1fr\)/)
-  expect(css).toContain('.app.phone .holdch{grid-template-columns:minmax(0,1fr)')
-  expect(css).toContain('.card.holdcard>.holdr{white-space:pre-line}')
-  // on touch the reply link's row starts below the last choice's touch pad, so that button keeps a finger's 44 px
-  expect(css).toMatch(/\.app\.tap \.card\.holdcard>\.holdre\{[^}]*margin-block:calc\([^;]*\+ \(var\(--hit\) - var\(--btn\)\) \/ 2\)/)
+test('its choices are the decision card’s rows: each the card’s width, what it changes under its words', () => {
+  const h = html(held(WHY))
+  // a row a choice, its words then its line, its mark before them: one target from edge to edge
+  expect(h).toMatch(/<button[^>]*class="dc-opt"[^>]*><span class="dc-mk ring" aria-hidden="true"><\/span><span class="dc-l">One more review round/)
+  const css = readFileSync(new URL('../../src/decision-card.css', import.meta.url), 'utf8')
+  expect(css).toContain('.dc-opt{display:grid;grid-template-columns:var(--ic) minmax(0,1fr)')
+  expect(css).toContain('.dc-c{grid-column:2;')
+  expect(css).toMatch(/\.dc-why\{[^}]*white-space:pre-line/)
 })
 
 test('the demo’s ?case=more has two hold cards that recommend different things', () => {
@@ -160,10 +166,10 @@ test('review blocker 2: only its own recommendation counts, never a word it ment
 
 test('review blocker 2: Close it asks first, as its menu’s Mark as done does, and closes only on the yes', () => {
   given.length = sent.length = asked.length = 0
-  renderToStaticMarkup(<ReviewCard t={held(WHY)} ctx="thread" />)
-  const close = given.find((g) => g.kind === 'btn' && g.props.children === 'Close it')
-  expect(close).toBeDefined()
-  close!.props.onClick()
+  const close = holdOptions(held(WHY), holdWords(held(WHY))!, false, false).find((o) => o.id === 'close')
+  expect(close?.pick).toBeDefined()
+  expect(close?.run).toBeUndefined()
+  close!.pick!()
   expect(sent).toEqual([])   // nothing closed yet: it asks
   expect(asked).toHaveLength(1)
   expect(asked[0].title).toBe('Close “Partial refunds” without merging?')
@@ -177,10 +183,10 @@ test('review blocker 2: Close it asks first, as its menu’s Mark as done does, 
 test('review blocker 4: Merge anyway sends the commit its card showed held, so a newer hand-in is refused', async () => {
   const head = 'e4e59f4a1b2c3d4e5f60718293a4b5c6d7e8f901'
   given.length = sent.length = 0
-  renderToStaticMarkup(<ReviewCard t={held(WHY, { onHoldHead: head, onHoldAt: 1000 })} ctx="thread" />)
-  const merge = given.find((g) => g.kind === 'act' && g.props.id === 'accept')
-  expect(merge).toBeDefined()
-  await merge!.props.run()
+  const t = held(WHY, { onHoldHead: head, onHoldAt: 1000 })
+  const merge = holdOptions(t, holdWords(t)!, false, false).find((o) => o.id === 'accept')
+  expect(merge?.run).toBeDefined()
+  await merge!.run!()
   expect(sent).toHaveLength(1)
   // layer 8: and the hold it showed, so a hold replaced since at the same commit is refused
   expect(sent[0]!.a).toMatchObject({ type: 'accept', task: 'SHOP-26', onHold: head, onHoldAt: 1000 })
@@ -197,5 +203,5 @@ test('review blocker 5: Merge anyway names the hold’s own risk: its sentence a
 
 test('review blocker 3: a why’s own lines reach the card whole: the first its heading, each other on its own line', () => {
   const h = html(held('Its fix is unreviewed.\nIt rounds refunds down.\nI recommend one more review round.'))
-  expect(h).toMatch(/class="s holdr"[^>]*>It rounds refunds down\.\nI recommend one more review round\.</)
+  expect(h).toMatch(/class="dc-why"[^>]*>It rounds refunds down\.\nI recommend one more review round\.</)
 })

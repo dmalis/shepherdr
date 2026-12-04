@@ -4,7 +4,8 @@
 // one card per request: what it would change and who asked, never the agent's words (those stay in shepherdr-task show).
 // The pattern of GitHub's and Linear's approval requests: the change in one line, then Approve and Decline.
 import { attempt } from '@client/kernel.ts'
-import { ActBtn, ActError, useCardActs } from '@client/ui.tsx'
+import { DecisionCard } from '@client/decision-card.tsx'
+import { useCardActs } from '@client/ui.tsx'
 import { askWords } from '@shared/overrides.ts'
 import type { OverrideAsk, Task } from '@shared/types.ts'
 
@@ -14,15 +15,12 @@ export function OverrideAskCard({ t, r }: { t: Task; r: OverrideAsk }) {
   const acts = useCardActs(`override:${t.id}:${r.id}`, r.id)
   const answer = (yes: boolean) => () => attempt({ type: 'task-override', chat: `${t.id}/worker`, request: r.id, yes })
   return (
-    <div className="card" data-card={`override:${r.id}`} data-ask="">
-      <span className="t">{`Change ${askWords(r)}?`}</span>
-      <span>{`${whoAsked(r.by)} asked. Nothing changes until you say yes.`}</span>
-      <div className="chips">
-        <ActBtn acts={acts} id="yes" chip busy="Changing…" run={answer(true)}>Change it</ActBtn>
-        <ActBtn acts={acts} id="no" chip busy="Keeping it…" run={answer(false)}>Keep it</ActBtn>
-      </div>
-      <ActError acts={acts} />
-    </div>
+    <DecisionCard id={`override:${r.id}`} kind="proposal" who={whoAsked(r.by)} since={r.at || undefined} title={`Change ${askWords(r)}?`}
+      why="Nothing changes until you say yes." acts={acts} data={{ 'data-ask': '' }}
+      options={[
+        { id: 'yes', label: 'Change it', busy: 'Changing…', run: answer(true) },
+        { id: 'no', label: 'Keep it', changes: 'Nothing changes; the request is dropped.', busy: 'Keeping it…', run: answer(false) },
+      ]} />
   )
 }
 

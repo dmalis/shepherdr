@@ -9,6 +9,7 @@ import { definePlugin, getState, go, has, type Command, maximize, sideHidden, mi
 import { confirm, openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, PickSummary, reportedPick, useCatalog, type Pick } from '@client/picker.tsx'
 import { edge } from '@client/resize.ts'
+import { DecisionCard, type DecisionOption } from '@client/decision-card.tsx'
 import { ActBtn, ActError, Btn, type CardActs, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuGroup, Row, useCardActs } from '@client/ui.tsx'
 import { waiting } from '@client/pending.ts'
 import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
@@ -50,7 +51,6 @@ import { cantCheck, tierLabel } from '@shared/needs-words.ts'
 import { AskRow, listNeeds, needsAsks } from '@client/needs-count.tsx'
 import { chipsOf, choices, clean, filterCount, filterOn, filterTasks, GROUPS, groupNarrows, NO_FILTER, pickView, toggle, type GroupKey, type TaskFilter, type View } from '@shared/task-filter.ts'
 import { Views } from './views.tsx'
-import './review-card.css'
 import './chat-line.css'
 
 export { StatusIcon }
@@ -366,7 +366,7 @@ export function HandInFiles({ t, files }: { t: Task; files: { path: string; adde
   )
 }
 
-export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
+export function ReviewCard({ t, ctx, flat }: { t: Task; ctx: 'thread' | 'pin'; flat?: { labelledBy: string } }) {
   const snap = useSnap()
   const ev = useEvidence(t)
   const [fold, setFold] = useState(false)
@@ -385,8 +385,50 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
   const down = placeDown(snap, t.place)
   const branch = onBranch(t)
   const merging = t.status === 'merging' || !!t.accepting
-  const where = branch ? 'On its own branch' : t.repo === 'folder' ? 'Changed in the folder, no branch' : 'Not a repo'
   const rw = readyWords(t)
+  // dmalis/shepherdr#730: On hold: the hold leads, then its choices (holdOptions); what its agent said stays the evidence
+  const hw = holdWords(t)
+  const readOnly = down ? `Can't reach ${down.name}: this waits until the link is back` : undefined
+  // its decision, the same on its pin and in its record: the hold's choices as rows, else Not now and its Accept
+  const decision = (
+    <>
+      {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
+      {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
+      {/* VISION promise 7: on its pinned decision too, before the Accept */}
+      {!!t.unproven?.length && <span className="s">{t.unproven.join('. ')}.</span>}
+      {t.mergeFailed && <span className="s c-red">{t.mergeFailed}</span>}
+      {!hw && !ended && later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
+    </>
+  )
+  const holdOpts = hw ? holdOptions(t, hw, merging, !!past) : undefined
+  const ownHold = { label: 'Or tell Shepherdr what to do, in your own words…', onOpen: () => { go(t.place); replyToTask(t) } }
+  const accept = (
+    <>
+      <Btn disabled={waiting(acts.now) || merging} onClick={() => { later.add(t.id); bump((n) => n + 1) }}>{rw.later}</Btn>
+      {merging && past ? (
+        <Btn kind="pri" aria-disabled data-past="">{LAST_KNOWN} · Merging</Btn>
+      ) : merging ? (
+        <Btn kind="pri" className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
+      ) : (
+        <ActBtn acts={acts} id="accept" kind="pri" busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id, ...acceptCard(t) })}>
+          {rw.go}
+        </ActBtn>
+      )}
+    </>
+  )
+  // the decision card, the same on its pin and in its thread: the hold's first line is the question, the rest of its
+  // why under it, its own lines kept; once merged or closed, nothing to ask
+  const asks = ended ? {} : {
+    title: hw ? hw.heading : rw.ask, why: hw ? hw.rest || undefined : t.waitsWhy, since: t.needsAt, readOnly,
+    options: holdOpts, own: hw ? ownHold : null, actions: hw ? undefined : accept,
+  }
+  // pinned (the chat's tray: dmalis/shepherdr#898): only the decision card, its detail a link away, as Slack's and
+  // Linear's notifications link to the item that holds it
+  if (pin) {
+    if (ended) return null
+    return <DecisionCard id={`review:${t.id}`} kind="hand-in" who={t.name} flat={flat} acts={acts} {...asks}>{decision}</DecisionCard>
+  }
+  const where = branch ? 'On its own branch' : t.repo === 'folder' ? 'Changed in the folder, no branch' : 'Not a repo'
   const files = ev?.diff?.list ?? []
   // what its checks say, in their own words where they have some ("site builds")
   const checks = ev?.checks && ev.checks.state !== 'none' && ev.checks.state !== 'unknown' ? (ev.checks.state === 'passed' ? ev.checks.text || 'checks passed' : ev.checks.state === 'failed' ? 'checks failed' : 'checks running') : ''
@@ -395,128 +437,65 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
   // what its agent said with ready: the short summary up top, its details folded under it (an older, too long summary
   // keeps its first sentence and folds the rest)
   const said = saidWords({ summary: t.summary ?? ev?.summary, details: t.details ?? ev?.details }) as { summary: string; details: string }
-  // dmalis/shepherdr#730: On hold: the hold leads, then its choices (HoldChoices); what its agent said stays the evidence
-  const hw = holdWords(t)
   return (
-    <div className={cx('card rvcard', hw && 'holdcard')} data-card={`review:${t.id}`}>
-      {/* the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence */}
-      {hw ? (
-        <>
-          {/* the hold's first line is the question; the rest of its why under it, its own lines kept */}
-          {!pin && <span className="t holdh">{hw.heading}</span>}
-          {hw.rest && <span className="s holdr">{hw.rest}</span>}
-        </>
-      ) : (
-        <>
-          {!pin && !ended && <span className="t">{rw.ask}</span>}
-          {!ended && t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
-        </>
-      )}
-      {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
-      {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
-      {!pin && <span className="s">{where}</span>}
-      {!pin && (said.summary || !ended) && <span>{said.summary || 'Ready for you to look at.'}</span>}
-      {/* VISION promise 7: on its pinned decision too, before the Accept */}
-      {!!t.unproven?.length && <span className="s">{t.unproven.join('. ')}.</span>}
-      {!pin && t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
-      {!pin && said.details && (
+    // the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence
+    <DecisionCard id={`review:${t.id}`} kind="hand-in" acts={acts} {...asks}>
+      <span className="s">{where}</span>
+      {(said.summary || !ended) && <span>{said.summary || 'Ready for you to look at.'}</span>}
+      {t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
+      {said.details && (
         <button type="button" className="fold" aria-expanded={more} onClick={() => setMore(!more)}>
           <I n={more ? 'down' : 'right'} c="s16" />
           Details
         </button>
       )}
-      {!pin && more && said.details && <Markdown text={readable(said.details)} />}
-      {!pin && proof && Tile && <div className="atile"><Tile id={proof} /></div>}
-      {!pin && foldWords && (
+      {more && said.details && <Markdown text={readable(said.details)} />}
+      {proof && Tile && <div className="atile"><Tile id={proof} /></div>}
+      {foldWords && (
         <button type="button" className="fold" aria-expanded={fold} onClick={() => setFold(!fold)}>
           <I n={fold ? 'down' : 'right'} c="s16" />
           {foldWords}
         </button>
       )}
-      {!pin && fold && <HandInFiles t={t} files={files} />}
-      {t.mergeFailed && <span className="s c-red">{t.mergeFailed}</span>}
-      {!hw && !ended && later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
-      {ended ? null : down ? (
-        <span className="s">Can't reach {down.name}: this waits until the link is back</span>
-      ) : hw ? (
-        <HoldChoices t={t} hw={hw} acts={acts} merging={merging} past={!!past} />
-      ) : (
-        <>
-          <div className="acts">
-            <Btn disabled={waiting(acts.now) || merging} onClick={() => { later.add(t.id); bump((n) => n + 1) }}>{rw.later}</Btn>
-            {merging && past ? (
-              <Btn kind="pri" aria-disabled data-past="">{LAST_KNOWN} · Merging</Btn>
-            ) : merging ? (
-              <Btn kind="pri" className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
-            ) : (
-              <ActBtn acts={acts} id="accept" kind="pri" busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id, ...acceptCard(t) })}>
-                {rw.go}
-              </ActBtn>
-            )}
-          </div>
-          <ActError acts={acts} />
-        </>
-      )}
-    </div>
+      {fold && <HandInFiles t={t} files={files} />}
+      {decision}
+    </DecisionCard>
   )
 }
 
-/** dmalis/shepherdr#898: a hand-in's decision as its pin opens it (the chat's tray): its choices, then the way to the
- *  task's whole hand-in in Tasks. here: the pin is in the task's own chat, whose record holds it at the top */
-export function DecisionCard({ task: t, here }: { task: Task; here: boolean }) {
+/** dmalis/shepherdr#898: a hand-in's decision as its pin opens it (the chat's tray): its decision card, then the way to
+ *  the task's whole hand-in in Tasks. here: the pin is in the task's own chat, whose record holds it at the top */
+export function HandInDecision({ task: t, here, flat }: { task: Task; here: boolean; flat?: { labelledBy: string } }) {
   return (
     <>
       {/* #934: a fix for a red main asks on its red-main card, not as a hand-in */}
-      {redAccept(t) ? <BaseWaitCard t={t} pin /> : <ReviewCard t={t} ctx="pin" />}
+      {redAccept(t) ? <BaseWaitCard t={t} pin /> : <ReviewCard t={t} ctx="pin" flat={flat} />}
       {!here && <button type="button" className="lk chlink" onClick={() => open(t)}>See its hand-in in Tasks</button>}
     </>
   )
 }
 
-/** dmalis/shepherdr#730: an On hold card's choices, as a blocked merge offers them on GitHub and Linear: the safe one
- *  first and primary (the one its why recommends, else One more review round), Merge anyway secondary with its risk
- *  beside it, Close it, then the person's own words to Shepherdr. Each button says what it changes in a quiet line
- *  beside it (under it in a narrow card). Every one is the person's own tap through the service, which runs
- *  shepherdr-task as the person: from an agent's terminal review-more, accept and done are refused (overrides.kind). */
-export function HoldChoices({ t, hw, acts, merging, past }: { t: Task; hw: HoldWords; acts: CardActs; merging: boolean; past: boolean }) {
-  const run: Record<Exclude<HoldChoice, 'close'>, () => Promise<string | null>> = {
-    review: () => attempt({ type: 'task-review-more', chat: taskChat(t) }),
-    // only the commit this card showed held: a newer hand-in, or the hold taken off since, is refused (a new decision)
-    merge: () => attempt({ type: 'accept', task: t.id, ...acceptCard(t), ...(t.settings?.onHoldHead ? { onHold: t.settings.onHoldHead, onHoldAt: t.settings.onHoldAt } : {}) }),
-  }
+/** dmalis/shepherdr#730: an On hold card's choices as the decision card's rows, as a blocked merge offers them on
+ *  GitHub and Linear: the safe one first (the one its why recommends, else One more review round), marked
+ *  Recommended, Merge anyway with its risk under it, Close it, then the person's own words to Shepherdr. Each row
+ *  says what it changes. Every one is the person's own tap through the service, which runs shepherdr-task as the
+ *  person: from an agent's terminal review-more, accept and done are refused (overrides.kind). */
+export function holdOptions(t: Task, hw: HoldWords, merging: boolean, past: boolean): DecisionOption[] {
   const added = !!t.settings?.onHoldRound
-  const closeLine = hw.choices.find((c) => c.id === 'close')!.line
-  return (
-    <>
-      <ul className="holdch" aria-label="What to do with it">
-        {hw.choices.map((c) => {
-          const line = `hold-${t.id}-${c.id}`
-          return (
-            <li key={c.id}>
-              {c.id === 'merge' && merging ? (
-                past ? <Btn aria-disabled data-past="" aria-describedby={line}>{LAST_KNOWN} · Merging</Btn>
-                  : <Btn className="busy" aria-disabled aria-busy aria-describedby={line}><I n="working" c="s16" />Merging…</Btn>
-              ) : c.id === 'close' ? (
-                // closing without merging asks first, as its menu's Mark as done does: a slip has no one-tap undo
-                <Btn kind={c.primary ? 'pri' : undefined} disabled={merging} aria-describedby={line}
-                  onClick={() => confirm({ title: `Close “${t.name}” without merging?`, body: closeLine, ok: 'Close it',
-                    run: () => tryAct({ type: 'close', chat: taskChat(t) }, undefined, c.busy) })}>
-                  {c.label}
-                </Btn>
-              ) : (
-                <ActBtn acts={acts} id={c.id === 'merge' ? 'accept' : c.id} kind={c.primary ? 'pri' : undefined} busy={c.busy} disabled={merging || (c.id === 'review' && added)} run={run[c.id as Exclude<HoldChoice, 'close'>]} aria-describedby={line}>
-                  {c.label}
-                </ActBtn>
-              )}
-              <span className="s" id={line}>{c.recommended && <b>Recommended. </b>}{c.line}</span>
-            </li>
-          )
-        })}
-      </ul>
-      <ActError acts={acts} />
-      <button type="button" className="lk holdre" onClick={() => { go(t.place); replyToTask(t) }}>Or tell Shepherdr what to do, in your own words</button>
-    </>
-  )
+  type Base = DecisionOption & { busy: string }
+  // each choice's row, by its id: what pressing it does and when it can't be pressed
+  const row: Record<HoldChoice, (b: Base) => DecisionOption> = {
+    // a round already added is done: no longer recommended, nothing to press twice
+    review: (b) => ({ ...b, recommended: b.recommended && !added, disabled: merging || added, run: () => attempt({ type: 'task-review-more', chat: taskChat(t) }) }),
+    // a merge under way: said on its row, nothing to press (last known: said so, nothing turning). Only the commit this
+    // card showed held: a newer hand-in, or the hold taken off since, is refused (a new decision)
+    merge: (b) => merging
+      ? past ? { ...b, label: `${LAST_KNOWN} · Merging`, disabled: true } : { ...b, going: true, busy: 'Merging…' }
+      : { ...b, id: 'accept', run: () => attempt({ type: 'accept', task: t.id, ...acceptCard(t), ...(t.settings?.onHoldHead ? { onHold: t.settings.onHoldHead, onHoldAt: t.settings.onHoldAt } : {}) }) },
+    // closing without merging asks first, as its menu's Mark as done does: a slip has no one-tap undo
+    close: (b) => ({ ...b, disabled: merging, pick: () => confirm({ title: `Close “${t.name}” without merging?`, body: b.changes, ok: 'Close it', run: () => tryAct({ type: 'close', chat: taskChat(t) }, undefined, b.busy) }) }),
+  }
+  return hw.choices.map((c) => row[c.id]({ id: c.id, label: c.label, changes: c.line, recommended: c.recommended, busy: c.busy }))
 }
 
 /** An agent that crashed or was cut off is never started again by Shepherdr on its own: a card with the reason and
@@ -1121,7 +1100,7 @@ export default definePlugin({
     reg.views.taskTop = TaskTop
     // dmalis/shepherdr#898: a task is one line in a chat; a decision of the developer's own opens from its pin
     reg.chatCards.push({ order: 20, cards: taskCards })
-    reg.views.decision = DecisionCard
+    reg.views.decision = HandInDecision
     reg.commands.push(...taskCommands())
   },
 })
