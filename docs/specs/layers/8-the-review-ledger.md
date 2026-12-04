@@ -260,11 +260,15 @@ merges old. Codex audits 17 to 20 flagged the same.
 - **Turned down:** asking every task behind to rebase at once (each merge would wake them all, and all but one go stale
   again); Shepherdr updating the branch on GitHub itself (a new head its review and the person's Accept never saw); a
   line across task lists (one list per folder today: two lists on one repo each keep their own line, and the refs read
-  still catches the other's merge). GitHub's "Require branches to be up to date before merging" makes GitHub refuse
-  a stale merge too, against every merger, people included; it is the developer's repo setting, and the gate needs it
-  for nothing.
+  still catches the other's merge).
+- **At the merge call** (review round 1): `merge_guard.pr_merge` asks the hold again (`land_line.at_the_call`) with the
+  base read afresh right before GitHub's merge, so a task that landed while this one wrote its landing record holds
+  it. GitHub's merge pins no base: a merge in the moment after that read is refused only by the repo's own "Require
+  branches to be up to date before merging", which the developer turns on (off on main today).
 - **Follow-ups:** `landing.view_hold`'s base-moved check still reads `baseRefOid`; a turn whose worker never hands in
-  holds its line, shown on the waiting rows but with no time limit.
+  holds its line, shown on the waiting rows but with no time limit; a turn lost while its pre-ready run is owed; a
+  hand-in whose pre-ready checks never ran (`UNRUN`, no earlier run) merges without them (from before); `has_queue()`
+  doesn't check the queue's own required checks.
 
 ## The guard
 

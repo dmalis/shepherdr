@@ -189,6 +189,9 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     if why:
         return False, why, True   # a leak is worse than a wait: GitHub is never asked to merge without an author named
     from .github_port import GhCli, moved
+    from .land_line import at_the_call
+    if why := at_the_call(s, t, head, v, forge or GhCli(call)):
+        return False, why, True   # layer 8 review: its base moved since decide (another task landed while this one saved)
     # the GitHub port: the one door's one call. dmalis/shepherdr#882: pinned to head, and to the branch it was decided
     # for (v's, which view_hold just held to its approval record) read again right before the call
     ok, err = (forge or GhCli(call)).merge(t["pr"]["repo"], t["pr"]["number"], head, email, method,

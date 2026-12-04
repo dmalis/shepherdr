@@ -102,6 +102,20 @@ class LandOnlyUpToDate(Line):
         self.assertIsNone(self.land(self.b))
         self.assertEqual(self.landed(), [(1, "a1"), (2, "b2")], "it lands at the commit that has main's newest in it")
 
+    def test_a_base_that_moves_after_the_gate_said_go_holds_the_merge_call(self):
+        """Review round 1: A lands while B writes its landing record (between decide and GitHub's merge): the one
+        merge call reads the base again and holds B for its worker, never merging it on the old base's checks."""
+        from shepherdr_task import landing, merge_guard
+        a_lands = lambda *a, **k: self.land(self.a)   # noqa: E731
+        v = {"state": "OPEN", "headRefOid": "b1", "baseRefName": "main", "statusCheckRollup": GREEN}
+        with mock.patch.object(E, "read", self.settings), mock.patch.object(landing, "write", a_lands), \
+                mock.patch.object(landing, "saved_first", lambda s, t: None), \
+                mock.patch.object(merge_guard, "author_email", lambda t, s, call: ("a@users.noreply.github.com", None)):
+            ok, err, held = merge_guard.pr_merge(self.b, "b1", v=v, s=self.s, forge=self.forge)
+        self.assertEqual((ok, held), (False, True))
+        self.assertIn("main's newest commit (merge-1)", err)
+        self.assertEqual(self.landed(), [(1, "a1")])
+
     def test_one_task_per_repo_waits_in_line_with_its_place_on_its_row(self):
         self.land(self.a)
         self.assertEqual(self.land(self.b).owner, "worker")

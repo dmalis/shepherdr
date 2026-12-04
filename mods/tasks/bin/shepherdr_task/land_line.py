@@ -91,3 +91,10 @@ def hold(s, t, head, v, forge):
     _said(t, None)
     return (f"It is behind {into}'s newest commit ({tip[:7]}), and Land only up to date merges only a branch that has "
             f"it, so its checks ran on what lands. Its turn to land came: rebase onto {into}.")
+
+
+def at_the_call(s, t, head, v, forge):
+    """hold() asked again with the base read afresh, right before the merge call (merge_guard.pr_merge): another task
+    may have landed while this one wrote its landing record. GitHub's merge pins no base, so a merge in the moment after
+    this read is caught only by the repo's "Require branches to be up to date before merging"."""
+    return hold(s, t, head, v, forge)
