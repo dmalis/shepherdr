@@ -14,8 +14,10 @@ shepherdr-task reconcile tell  plan.json --token F [--port P] [--home SPACE]   e
 shepherdr-task reconcile done  plan.json                     the person's Jobs on: the holds come off
 ```
 
-`apply`, `own`, `leave` and `done` are refused from an agent's terminal, there and before `--on` or `--detach`
-sends them on (where the terminal that asked can't be read any more). Paths in the spec may start with `~`.
+`apply`, `own`, `leave` and `done` are the person's, run on the machine itself from a terminal of their own outside
+Shepherdr (ssh, a plain terminal): `caller.caller()` must say the developer. An agent's are refused, and so is any of
+them sent with `--on` or `--detach` (layer 5b: such a call is never the developer's). Paths in the spec may start with
+`~`.
 
 ## The spec
 
@@ -32,9 +34,7 @@ instead of a change when a claim doesn't hold.
   "recreate": [{"from": 863, "branch": "recovery/863-pinned-bar", "sha": "dad37bf9", "note": "…"},
                {"from": 868, "title": "…", "note": "…", "brief": "…/5.3-task.md"}],
   "stopped": [812, 840],
-  "holds": ["~/.local/state/shepherdr/recovery-hold"],
-  "installs": [{"name": "Stable", "home": "~", "root": "~/.local/share/shepherdr", "build": "d259f333"},
-               {"name": "Insiders", "home": "~", "root": "~/.local/share/shepherdr-insiders", "release": "f2b3f866639b"}]
+  "holds": ["~/.local/state/shepherdr/recovery-hold", "~/.local/state/shepherdr-insiders/recovery-hold"]
 }
 ```
 
@@ -43,10 +43,10 @@ instead of a change when a claim doesn't hold.
 | The carve is the newer list | the restored list: the same tasks with the same id, title, branch, created and space; other fields differ only in Shepherdr's bookkeeping or on a task the spec settles | the restored list stays the base; the carve is only the source of the lost tasks |
 | A task is done | `gh pr view <pr>` says MERGED (through `github_port`); without a PR, its evidence (`why`) | a problem; the task is left as it is |
 | A recovered branch | `git ls-remote` has it at that commit | a problem; that task isn't recreated |
-| An install is what it was | Stable: `installed.json`'s build, each file's sha256 (a layout: that it is there); Insiders: `current` names the release, and it is there | a problem; never repaired here |
 
-These checks catch the wrong install. They aren't the install's whole health: its links, hooks and service are the
-installed `shepherdr doctor`'s, once bun is back.
+The installs aren't reconcile's: each install's own `shepherdr doctor` checks its files, links and hooks against its
+`installed.json` (`install_checks`), and its service once bun is back. Run it for both channels before `tell`, and stop
+if it fails.
 
 ## What apply changes
 
@@ -58,11 +58,13 @@ nothing, and a plan made again from the same evidence recreates no task twice. N
 - **Carried:** a task found only in the carve, as it was there.
 - **Recreated:** a lost task, on a new number, `todo`, with its recovery note first in its brief. A recovered branch's
   commit is fetched and checked before a local branch is made from it, and a local branch already elsewhere is kept
-  (the apply refuses). The worktree is made at the task's first start, from that branch, with the ownership mark the
-  execution boundary needs, as for any new task.
+  (the apply refuses). Its worktree is made then, from that branch, with the ownership mark the execution boundary
+  needs (`launch.folder_for`, as for any new task). Nothing is started.
 - **Stopped:** a task whose agent the wipe ended. It waits for the person's `own` or `leave`. `own` confirms its
   worktree for the execution boundary: a worktree made before #1029 has no ownership mark, so it wouldn't start.
-- **Held**, in the list itself: every automation paused, and every queued or scheduled task out of the queue.
+- **Held**, in every task list of the channel (each under its own lock, the others first): every automation paused,
+  and every queued or scheduled task out of the queue. The old scheduler starts a queued task in any list, for one
+  when the task it waits on merges.
 
 Nothing starts.
 
@@ -71,7 +73,7 @@ Nothing starts.
 The restored channels run the code from before the incident, which knows nothing of a recovery hold. So the hold is
 laid twice:
 
-- **In the list** (`apply`): automations paused, the queued and scheduled tasks set back to `todo`. The old code
+- **In the lists** (`apply`, all of the channel's): automations paused, the queued and scheduled tasks set back to `todo`. The old code
   honours that as it is. Each is marked, so `done` puts back exactly what the hold changed: a scheduled task to its
   schedule, never one the person paused (pausing one during recovery makes it theirs).
 - **The file** `<state>/recovery-hold` (`plan` lays it, `done` lifts it): with this change, every task agent's start
@@ -94,8 +96,8 @@ Assistant gets the whole list. The rest hear that a recovery is on.
 Only the person, and only when:
 
 - the plan is the one applied last to the list, and has no problems;
-- every stopped task is decided;
+- every stopped task in the list is decided, whichever plan marked it;
 - this machine requires the execution boundary and its canary proof holds (`shepherdr-task boundary`, #1029).
 
-Then the automations it paused are unpaused, the tasks it took out of the queue or their schedule go back, and the
-hold file goes. Send the Assistants "Jobs on" yourself (it isn't `done`'s).
+Then, in every list, the automations it paused are unpaused and the tasks it took out of the queue or their schedule
+go back; and the hold files go. Send the Assistants "Jobs on" yourself (it isn't `done`'s).

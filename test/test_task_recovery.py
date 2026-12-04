@@ -46,6 +46,9 @@ class Recovery(unittest.TestCase):
                    mock.patch.object(recovery, "STATE", self.state),
                    mock.patch.object(recovery, "HOLD", os.path.join(self.state, "recovery-hold")),
                    mock.patch.object(settings, "SETTINGS", os.path.join(self.tmp, "settings.json")),
+                   mock.patch.object(launch, "WORKTREES", os.path.join(self.tmp, "worktrees")),
+                   mock.patch.object(launch.layout, "worktree_root_problem", lambda root: None),
+                   mock.patch("shepherdr_task.caller.caller", return_value="developer"),   # the person's own shell
                    mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"),
                                                 "HC_TERMINAL_ID": "", "HC_TERMINAL_SOCKET": ""})]
         for p in patches:
@@ -102,7 +105,7 @@ class Recovery(unittest.TestCase):
              "recreate": [{"from": 12, "branch": "recovery/863-pinned-bar", "sha": self.pinned[:8], "note": "Review it."},
                           {"from": 13, "note": "Redo from main.", "base": "main"},
                           {"from": 13, "title": "guard redo", "note": "New brief.", "brief": brief}],
-             "stopped": [3], "holds": [os.path.join(self.state, "recovery-hold")], "installs": []}
+             "stopped": [3], "holds": [os.path.join(self.state, "recovery-hold")]}
         d.update(kw)
         return d
 
@@ -122,9 +125,8 @@ class Recovery(unittest.TestCase):
         self.assertIn(("carry", 11), ops)
         self.assertEqual([o["from"] for o in p["ops"] if o["op"] == "recreate"], [12, 13, 13])
         self.assertIn(("stopped", 3), ops)
-        self.assertIn(("pause", 1), ops)                    # the old code's own hold: automation paused
-        self.assertNotIn(("pause", 2), ops)                 # already paused: left alone, and never unpaused
-        self.assertIn(("unqueue", 6), ops)
+        held = next(o for o in p["ops"] if o["op"] == "held")
+        self.assertEqual((held["lists"], held["runnable"]), (1, 2))   # automation 1 and queued task 6
         self.assertEqual(p["revision"], self.backup["revision"])
         said = recovery.show(p)
         for words in ("Done", "#1015", "Recreated", "recovery/863-pinned-bar", "Stopped", "Held"):
@@ -153,28 +155,6 @@ class Recovery(unittest.TestCase):
             recovery.apply(p)                               # problems first: nothing written
         self.assertEqual(self.list_now()["revision"], self.backup["revision"])
 
-    def test_installs_are_checked_against_their_own_records(self):
-        home = os.path.join(self.tmp, "home")
-        stable = os.path.join(home, ".local/share/shepherdr")
-        os.makedirs(os.path.join(stable, "bin"))
-        with open(os.path.join(stable, "bin", "x"), "wb") as f:
-            f.write(b"one")
-        rec = {"build": "d259f333b6b5", "files": {".local/share/shepherdr/bin/x": hashlib.sha256(b"one").hexdigest()}}
-        json.dump(rec, open(os.path.join(stable, "installed.json"), "w"))
-        ins = os.path.join(home, ".local/share/shepherdr-insiders")
-        os.makedirs(os.path.join(ins, "releases", "f2b3f866639b", "bin"))
-        os.symlink("releases/f2b3f866639b", os.path.join(ins, "current"))
-        installs = [{"name": "Stable", "home": home, "root": stable, "build": "d259f333"},
-                    {"name": "Insiders", "home": home, "root": ins, "release": "f2b3f866639b"}]
-        self.assertEqual(recovery.plan(self.spec(installs=installs))["problems"], [])
-        with open(os.path.join(stable, "bin", "x"), "wb") as f:
-            f.write(b"two")
-        os.unlink(os.path.join(ins, "current"))
-        os.symlink("releases/78c759671270", os.path.join(ins, "current"))
-        got = recovery.plan(self.spec(installs=installs))["problems"]
-        self.assertTrue(any("Stable" in w and "bin/x" in w for w in got), got)
-        self.assertTrue(any("Insiders" in w and "78c759671270" in w for w in got), got)
-
     def test_done_without_a_pr_needs_its_evidence(self):
         """Codex 1-8: SD-815, ended by its Assistant at 03:38, has no pull request."""
         p = recovery.plan(self.spec(done=[{"id": 5, "pr": 1015}, {"id": 4}]))
@@ -192,20 +172,6 @@ class Recovery(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.state, "recovery-hold")))
         self.assertIn(f"reconcile own <plan.json> 3", recovery.show(p))   # a command that runs as printed
 
-    def test_a_missing_layout_or_release_is_a_problem(self):
-        home = os.path.join(self.tmp, "home")
-        stable = os.path.join(home, ".local/share/shepherdr")
-        os.makedirs(stable)
-        json.dump({"build": "d259f333", "files": {".local/share/shepherdr/layouts/a.kdl": "x"}},
-                  open(os.path.join(stable, "installed.json"), "w"))
-        ins = os.path.join(home, ".local/share/shepherdr-insiders")
-        os.makedirs(ins)
-        os.symlink("releases/f2b3f866639b", os.path.join(ins, "current"))   # its name, but no release there
-        got = recovery.plan(self.spec(installs=[{"name": "Stable", "home": home, "root": stable, "build": "d259f333"},
-                                                {"name": "Insiders", "root": ins, "release": "f2b3f866639b"}]))["problems"]
-        self.assertTrue(any("Stable" in w and "layouts/a.kdl" in w for w in got), got)
-        self.assertTrue(any("Insiders" in w for w in got), got)
-
     # ---- apply ---------------------------------------------------------------------------------------------------
 
     def test_ids_are_never_given_twice(self):
@@ -214,9 +180,12 @@ class Recovery(unittest.TestCase):
         d["next"] = 11
         d["tasks"] = [t for t in d["tasks"] if t["id"] < 12]
         json.dump(d, open(self.carved, "w"))
-        recovery.apply(recovery.plan(self.spec(recreate=[{"from": 4, "note": "again"}])))
+        recovery.apply(recovery.plan(self.spec(carry=[11, 11], recreate=[{"from": 4, "note": "again"}])))
         ids = [t["id"] for t in self.list_now()["tasks"]]
         self.assertEqual(len(ids), len(set(ids)), ids)
+        with store.Store(store.locate(self.folder)) as s:   # Codex 2-3: the person retitles it meanwhile
+            next(t for t in s.data["tasks"] if t.get("recovery"))["title"] = "task 4, renamed"
+            s.dirty = True
         recovery.apply(recovery.plan(self.spec(recreate=[{"from": 4, "note": "again"}])))   # replanned, same evidence
         tasks = self.list_now()["tasks"]
         self.assertEqual(len([t for t in tasks if t.get("recovery")]), 1)
@@ -233,14 +202,11 @@ class Recovery(unittest.TestCase):
                                          "refs/heads/recovery/863-pinned-bar"], stdout=subprocess.PIPE).returncode, 1)
         self.assertEqual(self.list_now()["revision"], self.backup["revision"])
 
-    def test_a_recreated_task_starts_in_a_worktree_of_its_branch_marked_its_own(self):
+    def test_apply_makes_a_recovered_branchs_worktree_marked_its_own(self):
+        """Codex 2-5: made at apply, from the fetched branch; nothing started."""
         recovery.apply(recovery.plan(self.spec()))
-        roots = os.path.join(self.tmp, "worktrees")
-        with mock.patch.object(launch, "WORKTREES", roots), \
-                mock.patch.object(launch.layout, "worktree_root_problem", lambda root: None), \
-                store.Store(store.locate(self.folder)) as s:
-            t = next(x for x in s.data["tasks"] if (x.get("recovery") or {}).get("from") == 12)
-            wt = launch.folder_for(s, t)
+        t = next(x for x in self.list_now()["tasks"] if (x.get("recovery") or {}).get("from") == 12)
+        wt = t["worktree"]
         head = subprocess.run(["git", "-C", wt, "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True).stdout.strip()
         self.assertEqual(head, self.pinned)
         self.assertTrue(launch.own_checkout(t["worktree_own"], wt))
@@ -275,6 +241,42 @@ class Recovery(unittest.TestCase):
         rev = d["revision"]
         self.assertIn("already", recovery.apply(p))           # twice: writes nothing
         self.assertEqual(self.list_now()["revision"], rev)
+
+    def test_every_list_in_the_store_is_held_and_given_back(self):
+        """Codex 2-1: the restored scheduler starts a queued task in any list (byrokko-mcp-metakocka 20, after #179)."""
+        kin = os.path.join(self.tmp, "kin")
+        os.makedirs(kin)
+        with store.Store(store.locate(kin)) as s:
+            s.new("after 15", "x", "here").update(state="queued", after=15)
+            s.new("later", "x", "here").update(state="scheduled", scheduled_for=1)
+            s.data["automations"] = [{"id": 1, "title": "hourly", "paused": False}]
+            s.dirty = True
+        p = recovery.plan(self.spec())
+        self.assertEqual(next(o for o in p["ops"] if o["op"] == "held")["lists"], 2)
+        recovery.apply(p)
+        with store.Store(store.locate(kin), write=False) as s:
+            self.assertEqual([t["state"] for t in s.data["tasks"]], ["todo", "todo"])
+            self.assertTrue(s.data["automations"][0]["paused"])
+        recovery.decide(p, 3, "leave")
+        with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(launch, "proof_verdict", return_value={"ok": True}), \
+                mock.patch.object(recovery.boundary, "policy", return_value={"boundary": "required"}):
+            recovery.done(p)
+        with store.Store(store.locate(kin), write=False) as s:
+            self.assertEqual([t["state"] for t in s.data["tasks"]], ["queued", "scheduled"])
+            self.assertFalse(s.data["automations"][0]["paused"])
+
+    def test_a_later_plan_never_skips_an_undecided_stop(self):
+        """Codex 2-2."""
+        recovery.apply(recovery.plan(self.spec()))
+        later = recovery.plan(self.spec(stopped=[], recreate=[], carry=[]))
+        recovery.apply(later)
+        with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(launch, "proof_verdict", return_value={"ok": True}), \
+                mock.patch.object(recovery.boundary, "policy", return_value={"boundary": "required"}):
+            with self.assertRaises(Fail) as e:
+                recovery.done(later)
+        self.assertIn("3", str(e.exception))
 
     def test_a_list_moved_since_the_plan_is_refused(self):
         p = recovery.plan(self.spec())
@@ -320,10 +322,13 @@ class Recovery(unittest.TestCase):
             for verb in ("done", "apply", "own", "leave"):
                 with mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "box", "reconcile", verb, "plan.json"]):
                     self.assertEqual(cli.main(), 1)
+        with mock.patch.object(cli, "remote", side_effect=AssertionError("sent on")), \
+                mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "box", "reconcile", "done", "plan.json"]):
+            self.assertEqual(cli.main(), 1)   # Codex 2-S1: the person's own, sent on, is never theirs there
 
     def test_only_the_person_decides_a_stopped_task(self):
         p = self.applied()
-        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}):
+        with mock.patch("shepherdr_task.caller.caller", return_value="worker:SD-3"):
             with self.assertRaises(Fail) as e:
                 recovery.decide(p, 3, "leave")
             self.assertIn("the person's", str(e.exception))
@@ -365,9 +370,9 @@ class Recovery(unittest.TestCase):
         with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
                 mock.patch.object(launch, "proof_verdict", return_value=ok), \
                 mock.patch.object(recovery.boundary, "policy", return_value=required):
-            with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}):
+            with mock.patch("shepherdr_task.caller.caller", return_value="unplaced"):
                 with self.assertRaises(Fail):
-                    recovery.done(p)                        # an agent's: refused
+                    recovery.done(p)                        # sent over --on, or an agent's: refused
             with self.assertRaises(Fail):
                 recovery.done(recovery.plan(self.spec(stopped=[])))   # Codex 1-3: a plan never applied
             with self.assertRaises(Fail) as e:

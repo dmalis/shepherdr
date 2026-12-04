@@ -9,23 +9,25 @@ gives every space's Assistant its rows; `done` (the person's Jobs on) undoes the
   - the carved list against the backup's (validates: the same tasks with the same id, title, branch, created and
     space; any other difference only in Shepherdr's bookkeeping, or on a task the spec itself settles). Valid: its
     bookkeeping is taken. Else the backup stays the base, and the carve is only the source of the lost tasks;
-  - each "done" task's pull request is merged on GitHub (`gh pr view`);
-  - each recovered branch is on the remote at its commit (`git ls-remote`);
-  - each install against its own record (Stable: installed.json's build and file hashes; Insiders: `current`).
+  - each "done" task's pull request is merged on GitHub (github_port), or its evidence is given ("why");
+  - each recovered branch is on the remote at its commit (`git ls-remote`).
+  The installs are their own `shepherdr doctor`'s (install_checks), not this.
 - apply(plan): the operations, under the list's own lock, once (a second apply writes nothing); refused when the plan
   has problems or the list changed since it was made. A copy of the list goes to <state>/taken-in/ first. Starts
-  nothing: recreated tasks are `todo`, on new ids, with their recovery note and branch.
+  nothing: recreated tasks are `todo`, on new ids, with their recovery note; a recovered branch's worktree is made
+  (launch.folder_for, marked its own).
 - The hold, two ways, so the pre-wipe code honours it too (docs/recovery.md, "Why two holds"):
-  - the file <state>/recovery-hold: this code's starts (a worker, a reviewer, the scheduler's passes but the
-    Assistants' own, carry-over of a task's terminal) refuse while it is there;
-  - in the list: every automation paused and every queued task out of the queue, each marked with the plan's id so
-    `done` puts back exactly what this paused.
+  - the file <state>/recovery-hold: this code's task starts (launch_gate.task_start and its recheck), the background
+    scheduler's rounds, the tick's passes but the Assistants' own, and carry-over of a task's terminal refuse;
+  - in every list of the store: every automation paused and every queued or scheduled task back to todo, each
+    marked, so `done` puts back exactly what the hold changed.
 - decide(plan, id, "own"|"leave"): the person's, per stopped task. "own" confirms its worktree as the task's own for
   the execution boundary (launch.own_mark), only a linked worktree in Shepherdr's worktree folders.
 - tell(plan, http): one message to every space's Assistant through the service's own send (cid per plan and space:
   never typed twice), once per plan.
-- done(plan): the person's (never an agent's terminal); every stopped task decided; this machine requires the
-  execution boundary and its proof holds (#1029). Then the holds are undone."""
+- done(plan): the person's (caller.caller: the developer, never an agent or a call sent on); the plan applied last;
+  every stopped task in the list decided; this machine requires the execution boundary and its proof holds (#1029).
+  Then the holds are undone, in every list."""
 
 import hashlib
 import json
@@ -34,8 +36,8 @@ import subprocess
 import time
 
 from . import boundary, durable
-from .base import Fail, WHERE, git, now
-from .store import Store, TaskState, locate, read_list, store_path
+from .base import Fail, WHERE, now
+from .store import Store, TaskState, locate, read_list, store_files, store_path
 
 STATE = WHERE.roots["state"]
 HOLD = os.path.join(STATE, "recovery-hold")
@@ -134,48 +136,50 @@ def validate(backup, carved, settled):
     return why
 
 
-def check_install(i):
-    """Problems of one restored install against its own record (never repaired here)."""
-    name, root = i["name"], i["root"]
-    if i.get("release"):
-        try:
-            at = os.path.basename(os.readlink(os.path.join(root, "current")))
-        except OSError:
-            at = ""
-        rel = os.path.join(root, "releases", at)
-        if at != i["release"] or not (os.path.isdir(rel) and os.listdir(rel)):
-            return [f"{name}: current is {at or 'missing'}, not a whole {i['release']}"]
-        return []
-    try:
-        rec = _load(os.path.join(root, "installed.json"))
-    except (OSError, ValueError):
-        return [f"{name}: no readable installed.json"]
-    out = [] if str(rec.get("build") or "").startswith(i["build"]) else [
-        f"{name}: installed.json says build {rec.get('build')}, not {i['build']}"]
-    bad = []
-    for rel, want in sorted((rec.get("files") or {}).items()):
-        if "/layouts/" in rel:   # its hash leaves its live blocks out (bin/shepherdr fsha): there, at least
-            want, have = True, os.path.exists(os.path.join(i["home"], rel))
-        else:
-            try:
-                with open(os.path.join(i["home"], rel), "rb") as f:
-                    have = hashlib.sha256(f.read()).hexdigest()
-            except OSError:
-                have = None
-        if have != want:
-            bad.append(rel)
-    if bad:
-        out.append(f"{name}: {len(bad)} files differ from its record: " + ", ".join(bad[:8]))
-    return out
-
-
 def _paths(spec):
     """The spec's paths as a person writes them (~ for the home)."""
     x = os.path.expanduser
     spec = {**spec, "folder": x(spec["folder"]), "holds": [x(h) for h in spec.get("holds") or [HOLD]],
-            "installs": [{**i, "root": x(i["root"]), "home": x(i.get("home") or "~")} for i in spec.get("installs") or []],
             "recreate": [{**r, **({"brief": x(r["brief"])} if r.get("brief") else {})} for r in spec.get("recreate") or []]}
     return {**spec, **({"carved": x(spec["carved"])} if spec.get("carved") else {})}
+
+
+def _runnable(d):
+    """What the old code would start by itself in list d: its automations not paused, its queued or scheduled tasks."""
+    return len([a for a in d.get("automations") or [] if not a.get("paused")]) + len(
+        [t for t in d.get("tasks") or [] if t.get("state") in (TaskState.QUEUED, TaskState.SCHEDULED)])
+
+
+def _hold(s, pid):
+    """The in-list hold on one open list: what would start by itself paused or set back to todo, each marked."""
+    for a in s.data.get("automations") or []:
+        if not a.get("paused"):
+            a.update(paused=True, recovery_paused=pid)
+    for t in s.data.get("tasks") or []:
+        if t.get("state") in (TaskState.QUEUED, TaskState.SCHEDULED):
+            t.update(state=TaskState.TODO.value, recovery_unqueued={"plan": pid, "state": t["state"]})
+    s.dirty = True
+
+
+def _unhold(s):
+    """Jobs on for one open list: every mark of the hold put back (any plan's); the person's own pause stays."""
+    for a in s.data.get("automations") or []:
+        if a.pop("recovery_paused", None):
+            a["paused"] = False
+    for t in s.data.get("tasks") or []:
+        was = t.pop("recovery_unqueued", None)
+        if was and t.get("state") == TaskState.TODO:
+            t["state"] = was["state"]
+    s.dirty = True
+
+
+def _others(p, fn):
+    """fn(open list) on every other task list in the store, each under its own lock."""
+    for path in store_files():
+        d = read_list(path) or {}
+        if os.path.realpath(path) != os.path.realpath(p["list"]) and os.path.isdir(d.get("folder") or ""):
+            with Store(locate(d["folder"])) as o:
+                fn(o)
 
 
 def plan(spec):
@@ -209,7 +213,7 @@ def plan(spec):
             problems.append(f"task {d['id']}: #{d['pr']} isn't merged on GitHub ({state or 'no answer'})")
         elif d["id"] in by:
             ops.append({"op": "merged", "id": d["id"], "pr": d.get("pr"), "why": d.get("why")})
-    for n in [n for n in spec.get("carry") or [] if n not in by]:   # one the backup has is there already
+    for n in [n for n in dict.fromkeys(spec.get("carry") or []) if n not in by]:   # one the backup has is there already
         if n in cby:
             ops.append({"op": "carry", "id": n, "record": cby[n]})
         else:
@@ -226,6 +230,7 @@ def plan(spec):
             with open(r["brief"]) as f:
                 brief = f.read()
         op = {"op": "recreate", "from": r["from"], "title": r.get("title") or old.get("title"),
+              "key": f"{r['from']}:{r.get('title') or old.get('title')}",
               "prompt": f"Recovery note (incident 2026-12-04): {r['note']}\n\n{brief}", "space": old.get("space"),
               "base": r.get("base") or old.get("base") or "main", "sources": r.get("sources") or []}
         if r.get("branch"):
@@ -239,12 +244,9 @@ def plan(spec):
     for n in spec.get("stopped") or []:
         if n in by:
             ops.append({"op": "stopped", "id": n, "worktree": by[n].get("worktree")})
-    # the old code's own hold: nothing scheduled, nothing queued
-    ops += [{"op": "pause", "id": a["id"]} for a in backup.get("automations") or [] if not a.get("paused")]
-    ops += [{"op": "unqueue", "id": t["id"]} for t in backup.get("tasks") or []
-            if t.get("state") in (TaskState.QUEUED, TaskState.SCHEDULED)]
-    for i in spec.get("installs") or []:
-        problems += check_install(i)
+    # the old code's own hold, in every task list of this channel (its scheduler starts a queued task in any of them)
+    lists = [d for d in map(read_list, store_files()) if d and os.path.isdir(d.get("folder") or "")]   # as it skips
+    ops.append({"op": "held", "lists": len(lists), "runnable": sum(_runnable(d) for d in lists)})
     out = {"version": 1, "made": now(), "spec": spec, "folder": folder, "list": path,
            "revision": backup.get("revision"), "base": base, "base_why": base_why, "ops": ops, "problems": problems}
     out["id"] = hashlib.sha256(json.dumps([spec, backup.get("revision"), ops], sort_keys=True).encode()).hexdigest()[:12]
@@ -271,9 +273,9 @@ def show(p):
     for o in rows.get("stopped", []):
         out.append(f"{'Stopped':<13} {o['id']}   {o.get('worktree') or 'no worktree'}   "
                    f"`shepherdr-task reconcile own <plan.json> {o['id']}` or `… leave <plan.json> {o['id']}`")
-    held_ = [f"automation {o['id']} paused" for o in rows.get("pause", [])] + \
-            [f"task {o['id']} out of the queue or its schedule" for o in rows.get("unqueue", [])]
-    out.append(f"{'Held':<13} " + (", ".join(held_) or "nothing scheduled or queued") + "; the recovery hold is on")
+    for o in rows.get("held", []):
+        out.append(f"{'Held':<13} {o['runnable']} automations and queued or scheduled tasks, in {o['lists']} lists; "
+                   "the recovery hold is on")
     out += [f"{'Problem':<13} {w}" for w in p["problems"]]
     return "\n".join(out)
 
@@ -285,6 +287,7 @@ def _mark(s):
 
 
 def apply(p):
+    from . import launch
     if p["problems"]:
         raise Fail("The plan has problems, so nothing was written:\n  " + "\n  ".join(p["problems"]))
     spec = p["spec"]
@@ -297,10 +300,11 @@ def apply(p):
         for o in p["ops"]:   # first, so a branch that can't be had leaves the list as it was
             if o["op"] == "recreate" and o.get("branch"):
                 fetch_branch(p["folder"], spec.get("remote") or "origin", o["branch"], o["sha"])
+        _others(p, lambda o: _hold(o, p["id"]))   # first: a second apply after a crash holds them again
         taken = os.path.join(STATE, "taken-in", time.strftime("%Y%m%d-%H%M%S") + "-" + p["id"], "reconcile")
         os.makedirs(taken)   # its own: never over an earlier copy
         with open(s.path) as f:
-            durable.write(os.path.join(taken, os.path.basename(s.path)), f.read())
+            durable.write(os.path.join(taken, os.path.basename(s.path)), f.read(), sync=True)   # on disk first
         by = {t["id"]: t for t in s.data.get("tasks") or []}
         autos = {a.get("id"): a for a in s.data.get("automations") or []}
         mark = {"plan": p["id"], "at": now()}
@@ -310,30 +314,23 @@ def apply(p):
                          recovery_done={**mark, "pr": o["pr"], "why": o.get("why")})
 
         def recreate(o, t):
-            if any((x.get("recovery") or {}).get("from") == o["from"] and x.get("title") == o["title"]
-                   for x in s.data["tasks"]):
-                return   # an earlier plan recreated it already
+            if any((x.get("recovery") or {}).get("key") == o["key"] for x in s.data["tasks"]):
+                return   # an earlier plan recreated it already (its key, whatever its title is now)
             n = s.new(o["title"], o["prompt"], "worktree")
-            n.update(space=o["space"], base=o["base"], recovery={**mark, "from": o["from"], "sources": o["sources"]})
-            if o.get("branch"):
+            n.update(space=o["space"], base=o["base"], recovery={**mark, "from": o["from"], "key": o["key"],
+                                                                 "sources": o["sources"]})
+            if o.get("branch"):   # its worktree made now, from the fetched branch, marked its own (nothing started)
                 n.update(branch=o["branch"], branch_set=True)
+                launch.folder_for(s, n)
 
-        def pause(o, t):
-            a = autos.get(o["id"])
-            if a and not a.get("paused"):
-                a.update(paused=True, recovery_paused=p["id"])
-
-        def unqueue(o, t):
-            if t and t.get("state") in (TaskState.QUEUED, TaskState.SCHEDULED):
-                t.update(state=TaskState.TODO.value, recovery_unqueued={"plan": p["id"], "state": t["state"]})
         how = {"bookkeeping": lambda o, t: t and t.update(o["set"]),
                "merged": merged,
-               "carry": lambda o, t: t or s.data["tasks"].append(dict(o["record"])),
+               "carry": lambda o, t: t or s.data["tasks"].append(by.setdefault(o["id"], dict(o["record"]))),
                "next": lambda o, t: s.data.update(next=max(s.data.get("next") or 1, o["at_least"],
                                                            *(x["id"] + 1 for x in s.data["tasks"]))),
                "recreate": recreate,
                "stopped": lambda o, t: t and t.update(recovery_stopped=mark),
-               "pause": pause, "unqueue": unqueue}
+               "held": lambda o, t: _hold(s, p["id"])}
         for o in p["ops"]:
             how[o["op"]](o, by.get(o.get("id")))
         s.data["recovery_applied"] = [*_mark(s), p["id"]]
@@ -345,9 +342,10 @@ def apply(p):
 # ---- the person's decisions, tell, done ---------------------------------------------------------------------------
 
 def _person(what):
-    from .feedback_page import in_agent_terminal
-    if in_agent_terminal():
-        raise Fail(f"{what} is the person's, from their own terminal or the app, never an agent's. Nothing was done.")
+    from .caller import DEVELOPER, caller
+    if caller() != DEVELOPER:   # an agent's, a call sent over --on or as a job, or one whose ancestry can't be read
+        raise Fail(f"{what} is the person's, in a terminal of their own outside Shepherdr (ssh, a plain terminal) "
+                   "on the machine itself, never an agent's. Nothing was done.")
 
 
 def decide(p, task_id, how):
@@ -360,8 +358,7 @@ def decide(p, task_id, how):
         if how == "own":
             wt = t.get("worktree") or ""
             why = launch.workspace_problem(wt) if wt and os.path.isdir(wt) else "it has no worktree here"
-            common = lambda d: git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")[1]
-            why = why or (common(wt) != common(p["folder"]) and "it is a checkout of another repository")
+            why = why or (locate(wt)["common"] != locate(p["folder"])["common"] and "it is a checkout of another repository")
             if why:
                 raise Fail(f"Task {task_id}'s worktree can't be confirmed as its own: {why}. Nothing was done.")
             own = launch.own_mark(wt)
@@ -440,7 +437,7 @@ def done(p):
     if p["problems"] or last != p["id"]:
         raise Fail("Jobs stay off: Jobs on is for the plan applied last, without problems (" + (
             "; ".join(p["problems"]) or f"the list's last applied plan is {last}") + ").")
-    left = [o["id"] for o in p["ops"] if o["op"] == "stopped" and not by.get(o["id"], {}).get("recovery_decision")]
+    left = [n for n, t in by.items() if t.get("recovery_stopped") and not t.get("recovery_decision")]
     if left:
         raise Fail("Jobs stay off: still to decide (own or leave): " + ", ".join(map(str, left)) + ".")
     pol = boundary.policy(machine_option)
@@ -452,14 +449,8 @@ def done(p):
         raise Fail("Jobs stay off: this machine must require the execution boundary and its proof must hold "
                    f"(`shepherdr-task boundary`): {e}")
     with Store(locate(p["folder"])) as s:
-        for a in s.data.get("automations") or []:
-            if a.pop("recovery_paused", None):   # any plan's: never one the person paused (that drops it)
-                a["paused"] = False
-        for t in s.data.get("tasks") or []:
-            was = t.pop("recovery_unqueued", None)
-            if was and t.get("state") == TaskState.TODO:
-                t["state"] = was["state"]
-        s.dirty = True
+        _unhold(s)
+    _others(p, _unhold)
     lift_hold(_paths(p["spec"])["holds"])
     return "Jobs on: the hold is lifted, and what it paused or took out of the queue is back."
 
