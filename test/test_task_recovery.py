@@ -257,6 +257,8 @@ class Recovery(unittest.TestCase):
         with store.Store(store.locate(kin), write=False) as s:
             self.assertEqual([t["state"] for t in s.data["tasks"]], ["todo", "todo"])
             self.assertTrue(s.data["automations"][0]["paused"])
+        copies = [f for _, _, fs in os.walk(os.path.join(self.state, "taken-in")) for f in fs]
+        self.assertEqual(len(copies), 2)   # Codex 3-2: each changed list's copy, before it changed
         recovery.decide(p, 3, "leave")
         with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
                 mock.patch.object(launch, "proof_verdict", return_value={"ok": True}), \
@@ -265,6 +267,38 @@ class Recovery(unittest.TestCase):
         with store.Store(store.locate(kin), write=False) as s:
             self.assertEqual([t["state"] for t in s.data["tasks"]], ["queued", "scheduled"])
             self.assertFalse(s.data["automations"][0]["paused"])
+            self.assertFalse([t for t in s.data["tasks"] if t.get("stop_hold")])
+
+    def test_no_start_but_the_persons_own_while_held_even_in_the_old_code(self):
+        """Codex 3-1: the restored code has no hold file, but every version's launch gate refuses a task held on its
+        row (stop_hold) for any start but the person's own Start: an Assistant's `start` of a recreated task too."""
+        with store.Store(store.locate(self.folder)) as s:
+            s.find("7")["stop_hold"] = {"words": "Stopped by its provider"}   # a provider's own: kept
+            s.dirty = True
+        p = recovery.plan(self.spec())
+        recovery.apply(p)
+        with store.Store(store.locate(self.folder)) as s:
+            new = next(t for t in s.data["tasks"] if (t.get("recovery") or {}).get("from") == 13)
+            self.assertIn("recovery", launch_gate.task_stop(s, new))
+            self.assertIn("recovery", launch_gate.task_stop(s, s.find("3")))   # a stopped one's resume too
+            self.assertFalse(s.find("5").get("stop_hold"))                      # done: nothing to hold
+        recovery.decide(p, 3, "leave")
+        with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(launch, "proof_verdict", return_value={"ok": True}), \
+                mock.patch.object(recovery.boundary, "policy", return_value={"boundary": "required"}):
+            recovery.done(p)
+        by = {t["id"]: t for t in self.list_now()["tasks"]}
+        self.assertEqual([n for n, t in by.items() if t.get("stop_hold")], [7])
+
+    def test_a_checkout_already_at_the_recovered_path_on_another_branch_is_refused(self):
+        """Codex 3-3: never recorded as the recovered task's when it isn't its branch at its commit."""
+        at = os.path.join(self.tmp, "worktrees", "shepherdr-dev", "recovery-863-pinned-bar")
+        subprocess.run(GIT + ["-C", self.folder, "worktree", "add", "-q", "-b", "person-work", at], check=True)
+        p = recovery.plan(self.spec())
+        with self.assertRaises(Fail) as e:
+            recovery.apply(p)
+        self.assertIn("isn't recovery/863-pinned-bar at", str(e.exception))
+        self.assertEqual(self.list_now()["revision"], self.backup["revision"])
 
     def test_a_later_plan_never_skips_an_undecided_stop(self):
         """Codex 2-2."""
@@ -325,6 +359,10 @@ class Recovery(unittest.TestCase):
         with mock.patch.object(cli, "remote", side_effect=AssertionError("sent on")), \
                 mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "box", "reconcile", "done", "plan.json"]):
             self.assertEqual(cli.main(), 1)   # Codex 2-S1: the person's own, sent on, is never theirs there
+        with mock.patch.object(cli, "remote", return_value=0) as sent, \
+                mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "box", "reconcile", "show", "done.json"]):
+            self.assertEqual(cli.main(), 0)   # Codex 3-S2: the action is its first word: a show goes, whatever its file
+        sent.assert_called_once()
 
     def test_only_the_person_decides_a_stopped_task(self):
         p = self.applied()

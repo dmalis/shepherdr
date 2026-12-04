@@ -33,15 +33,17 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 import time
 
 from . import boundary, durable
-from .base import Fail, WHERE, now
+from .base import Fail, WHERE, git, now
 from .store import Store, TaskState, locate, read_list, store_files, store_path
 
 STATE = WHERE.roots["state"]
 HOLD = os.path.join(STATE, "recovery-hold")
 TOLD = "recovery-told.json"
+PERSON_ONLY = ("apply", "own", "leave", "done")   # the person's actions, never sent with --on or --detach (cli.main)
 WHY = ("Shepherdr is in recovery after the 2026-12-04 incident: nothing starts until the person presses Jobs on "
        "(`shepherdr-task reconcile done`). Nothing ran.")
 # Shepherdr's own bookkeeping on a task: a carve may differ from the backup in these alone and still be the base
@@ -145,19 +147,23 @@ def _paths(spec):
 
 
 def _runnable(d):
-    """What the old code would start by itself in list d: its automations not paused, its queued or scheduled tasks."""
-    return len([a for a in d.get("automations") or [] if not a.get("paused")]) + len(
-        [t for t in d.get("tasks") or [] if t.get("state") in (TaskState.QUEUED, TaskState.SCHEDULED)])
+    """What the old code would start by itself in list d: (automations not paused, queued or scheduled tasks)."""
+    return ([a for a in d.get("automations") or [] if not a.get("paused")],
+            [t for t in d.get("tasks") or [] if t.get("state") in (TaskState.QUEUED, TaskState.SCHEDULED)])
 
 
 def _hold(s, pid):
-    """The in-list hold on one open list: what would start by itself paused or set back to todo, each marked."""
-    for a in s.data.get("automations") or []:
-        if not a.get("paused"):
-            a.update(paused=True, recovery_paused=pid)
+    """The in-list hold on one open list, each change marked: what would start by itself paused or set back to todo;
+    and every task not done held on its row (`stop_hold`, a provider stop's record, which every version's launch gate
+    refuses for any start but the person's own Start, an Assistant's included)."""
+    autos, tasks = _runnable(s.data)
+    for a in autos:
+        a.update(paused=True, recovery_paused=pid)
+    for t in tasks:
+        t.update(state=TaskState.TODO.value, recovery_unqueued={"plan": pid, "state": t["state"]})
     for t in s.data.get("tasks") or []:
-        if t.get("state") in (TaskState.QUEUED, TaskState.SCHEDULED):
-            t.update(state=TaskState.TODO.value, recovery_unqueued={"plan": pid, "state": t["state"]})
+        if t.get("state") != TaskState.DONE and not t.get("stop_hold"):
+            t["stop_hold"] = {"words": "Held for the 2026-12-04 recovery until Jobs on", "recovery": pid}
     s.dirty = True
 
 
@@ -170,6 +176,8 @@ def _unhold(s):
         was = t.pop("recovery_unqueued", None)
         if was and t.get("state") == TaskState.TODO:
             t["state"] = was["state"]
+        if (t.get("stop_hold") or {}).get("recovery"):   # the hold's own; a provider's stays
+            t.pop("stop_hold")
     s.dirty = True
 
 
@@ -180,6 +188,12 @@ def _others(p, fn):
         if os.path.realpath(path) != os.path.realpath(p["list"]) and os.path.isdir(d.get("folder") or ""):
             with Store(locate(d["folder"])) as o:
                 fn(o)
+
+
+def _copy(taken, s):
+    """A copy of open list s, on disk (synced) before it changes."""
+    with open(s.path) as f:
+        durable.write(os.path.join(taken, os.path.basename(s.path)), f.read(), sync=True)
 
 
 def plan(spec):
@@ -246,7 +260,7 @@ def plan(spec):
             ops.append({"op": "stopped", "id": n, "worktree": by[n].get("worktree")})
     # the old code's own hold, in every task list of this channel (its scheduler starts a queued task in any of them)
     lists = [d for d in map(read_list, store_files()) if d and os.path.isdir(d.get("folder") or "")]   # as it skips
-    ops.append({"op": "held", "lists": len(lists), "runnable": sum(_runnable(d) for d in lists)})
+    ops.append({"op": "held", "lists": len(lists), "runnable": sum(len(x) for d in lists for x in _runnable(d))})
     out = {"version": 1, "made": now(), "spec": spec, "folder": folder, "list": path,
            "revision": backup.get("revision"), "base": base, "base_why": base_why, "ops": ops, "problems": problems}
     out["id"] = hashlib.sha256(json.dumps([spec, backup.get("revision"), ops], sort_keys=True).encode()).hexdigest()[:12]
@@ -300,11 +314,10 @@ def apply(p):
         for o in p["ops"]:   # first, so a branch that can't be had leaves the list as it was
             if o["op"] == "recreate" and o.get("branch"):
                 fetch_branch(p["folder"], spec.get("remote") or "origin", o["branch"], o["sha"])
-        _others(p, lambda o: _hold(o, p["id"]))   # first: a second apply after a crash holds them again
-        taken = os.path.join(STATE, "taken-in", time.strftime("%Y%m%d-%H%M%S") + "-" + p["id"], "reconcile")
-        os.makedirs(taken)   # its own: never over an earlier copy
-        with open(s.path) as f:
-            durable.write(os.path.join(taken, os.path.basename(s.path)), f.read(), sync=True)   # on disk first
+        os.makedirs(os.path.join(STATE, "taken-in"), exist_ok=True)   # each attempt a folder of its own
+        taken = tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-") + p["id"] + "-", dir=os.path.join(STATE, "taken-in"))
+        _others(p, lambda o: (_copy(taken, o), _hold(o, p["id"])))   # first: a second apply after a crash holds them again
+        _copy(taken, s)
         by = {t["id"]: t for t in s.data.get("tasks") or []}
         autos = {a.get("id"): a for a in s.data.get("automations") or []}
         mark = {"plan": p["id"], "at": now()}
@@ -321,7 +334,11 @@ def apply(p):
                                                                  "sources": o["sources"]})
             if o.get("branch"):   # its worktree made now, from the fetched branch, marked its own (nothing started)
                 n.update(branch=o["branch"], branch_set=True)
-                launch.folder_for(s, n)
+                wt = launch.folder_for(s, n)
+                if not (git(wt, "rev-parse", "HEAD")[1].startswith(o["sha"])
+                        and git(wt, "symbolic-ref", "--short", "HEAD")[1] == o["branch"]):
+                    raise Fail(f"{wt} isn't {o['branch']} at {o['sha']}: nothing was written.")
+                n["worktree_own"] = n.get("worktree_own") or launch.own_mark(wt)   # an earlier try's, checked above
 
         how = {"bookkeeping": lambda o, t: t and t.update(o["set"]),
                "merged": merged,

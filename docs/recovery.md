@@ -34,7 +34,8 @@ instead of a change when a claim doesn't hold.
   "recreate": [{"from": 863, "branch": "recovery/863-pinned-bar", "sha": "dad37bf9", "note": "…"},
                {"from": 868, "title": "…", "note": "…", "brief": "…/5.3-task.md"}],
   "stopped": [812, 840],
-  "holds": ["~/.local/state/shepherdr/recovery-hold", "~/.local/state/shepherdr-insiders/recovery-hold"]
+  "holds": ["~/.local/state/shepherdr/recovery-hold", "~/.local/state/shepherdr-insiders/recovery-hold",
+            "~/.local/state/shepherdr/sync-hold", "~/.local/state/shepherdr-insiders/sync-hold"]
 }
 ```
 
@@ -44,9 +45,12 @@ instead of a change when a claim doesn't hold.
 | A task is done | `gh pr view <pr>` says MERGED (through `github_port`); without a PR, its evidence (`why`) | a problem; the task is left as it is |
 | A recovered branch | `git ls-remote` has it at that commit | a problem; that task isn't recreated |
 
-The installs aren't reconcile's: each install's own `shepherdr doctor` checks its files, links and hooks against its
-`installed.json` (`install_checks`), and its service once bun is back. Run it for both channels before `tell`, and stop
-if it fails.
+`holds` are the files `plan` lays down if missing and `done` lifts: both channels' `recovery-hold` and `sync-hold`
+(nothing copies a helper to another machine meanwhile).
+
+The installs aren't reconcile's. Before Jobs on, their files are the restore's: the backup tool's own verification of
+what it restored. Run `shepherdr doctor` for both channels only after `done`: the restored Stable's doctor lifts
+`sync-hold`, and its integrity lines are warnings, not a failed exit.
 
 ## What apply changes
 
@@ -62,9 +66,9 @@ nothing, and a plan made again from the same evidence recreates no task twice. N
   needs (`launch.folder_for`, as for any new task). Nothing is started.
 - **Stopped:** a task whose agent the wipe ended. It waits for the person's `own` or `leave`. `own` confirms its
   worktree for the execution boundary: a worktree made before #1029 has no ownership mark, so it wouldn't start.
-- **Held**, in every task list of the channel (each under its own lock, the others first): every automation paused,
-  and every queued or scheduled task out of the queue. The old scheduler starts a queued task in any list, for one
-  when the task it waits on merges.
+- **Held**, in every task list of the channel (each under its own lock, the others first, each copied first): every
+  automation paused, every queued or scheduled task out of the queue, and every task not done held on its row. The
+  old scheduler starts a queued task in any list, for one when the task it waits on merges.
 
 Nothing starts.
 
@@ -73,7 +77,10 @@ Nothing starts.
 The restored channels run the code from before the incident, which knows nothing of a recovery hold. So the hold is
 laid twice:
 
-- **In the lists** (`apply`, all of the channel's): automations paused, the queued and scheduled tasks set back to `todo`. The old code
+- **In the lists** (`apply`, all of the channel's): automations paused, the queued and scheduled tasks set back to
+  `todo`, and every task not done given a `stop_hold`, the record a provider's stop leaves. Every version's launch gate
+  refuses a task held so for any start but the person's own Start (an Assistant's `start`, a resume, a reviewer, a
+  queued start); the person's own Start lets that one task go, as for a provider's stop. The old code
   honours that as it is. Each is marked, so `done` puts back exactly what the hold changed: a scheduled task to its
   schedule, never one the person paused (pausing one during recovery makes it theirs).
 - **The file** `<state>/recovery-hold` (`plan` lays it, `done` lifts it): with this change, every task agent's start
@@ -99,5 +106,6 @@ Only the person, and only when:
 - every stopped task in the list is decided, whichever plan marked it;
 - this machine requires the execution boundary and its canary proof holds (`shepherdr-task boundary`, #1029).
 
-Then, in every list, the automations it paused are unpaused and the tasks it took out of the queue or their schedule
-go back; and the hold files go. Send the Assistants "Jobs on" yourself (it isn't `done`'s).
+Then, in every list, the automations it paused are unpaused, the tasks it took out of the queue or their schedule
+go back, and its `stop_hold`s go (a provider's own stays); and the hold files go. Then run `shepherdr doctor` for both
+channels. Send the Assistants "Jobs on" yourself (it isn't `done`'s).

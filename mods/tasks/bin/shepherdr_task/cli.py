@@ -273,9 +273,10 @@ def main():
             print("shepherdr-task: a refused reviewer's go-ahead is the person's own command, in their own terminal: "
                   "nothing sent.", file=sys.stderr)
             return 1
-    if verb == "reconcile" and (lead or in_agent_terminal()) and set(rest) & {"apply", "own", "leave", "done"}:
+    if verb == "reconcile" and lead and next((a for a in rest if not a.startswith("-")), "") in __import__(
+            "shepherdr_task.recovery", fromlist=["PERSON_ONLY"]).PERSON_ONLY:
         # the incident's recovery: the person's decisions, made on that machine itself (layer 5b: a call over --on, or
-        # a job, is never the developer's); an agent's refused here too (recovery._person checks it there)
+        # a job, is never the developer's); there, recovery._person asks caller.caller
         return _refused(argparse.Namespace(json="--json" in argv), "Recovery's decisions are the person's, in a "
                         "terminal of their own on that machine, never an agent's or sent on. Nothing was sent.")
     if verb == "alert" and lead and in_agent_terminal():
