@@ -464,8 +464,8 @@ def decision(s, t, head, carried=None):
     if base_moved(s, t, d.get("base_at"), d.get("head")):
         return None   # SD-576: the base moved under it in what the decided change touches: asked again
     # #1037: a fix asked for speaks only for its own commit: any commit after it is the fix (pending_fix), an empty one too,
-    # never carried over as a review's same own changes
-    if d.get("head") == head if d.get("answer") == "fix" else review_ledger.speaks(s, t, t.get("worktree"), d.get("head"), head, carried):
+    # never carried over as a review's same own changes (CARRIES: every answer but a fix)
+    if d.get("head") == head if d.get("answer") not in CARRIES else review_ledger.speaks(s, t, t.get("worktree"), d.get("head"), head, carried):
         return d
     # dmalis/shepherdr#730, asked once: an answer binds to the findings it answered, so commits since that add or change
     # only tests or docs keep it; one that changes product code asks again. A fix asked for always gets its own decision.
