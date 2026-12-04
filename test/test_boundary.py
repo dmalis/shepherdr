@@ -151,6 +151,20 @@ class Argv(unittest.TestCase):
         self.assertIn('(subpath "/a\\"b")', boundary.mac_profile(['/a"b']))
 
 
+class GateInsideTheWall(unittest.TestCase):
+    def test_already_inside_it_refuses_with_70_and_says_where_it_runs(self):
+        """#1041: a sandbox can't nest, so from a task's terminal the gate tries nothing: 70 and one line."""
+        for argv in (["--check"], ["test_guard"]):
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap"}), mock.patch.object(boundary, "kind", return_value="bwrap"), \
+                    mock.patch.object(boundary, "check", side_effect=AssertionError("checked")), \
+                    mock.patch.object(subprocess, "call", side_effect=AssertionError("ran")), mock.patch.object(sys, "stderr", err):
+                self.assertEqual(gate.main(argv), boundary.REFUSED)
+            self.assertEqual(len(err.getvalue().strip().splitlines()), 1, err.getvalue())
+            self.assertIn("already inside the execution boundary", err.getvalue())
+            self.assertIn("run the gate outside it", err.getvalue())
+
+
 class Trust(unittest.TestCase):
     def test_a_runner_only_root_can_change(self):
         if not os.environ.get(gate.CANARY_ENV):   # in bwrap's user namespace root's files show as nobody's
@@ -584,7 +598,41 @@ class Bounded(unittest.TestCase):
             self.opts["boundary_user"] = "agent"   # the policy changed since the worker started
             with self.assertRaises(self.launch.Fail) as e:
                 self.launch.bounded(["codex", "p"], task, made=task)
-        self.assertIn("changed since this worker started", str(e.exception))
+        self.assertIn("changed since this agent started", str(e.exception))
+
+    def test_inside_the_wall_a_nobody_owned_policy_carries_its_mark(self):
+        """#1041: inside bwrap's user namespace root's /etc/shepherdr/boundary.json shows as nobody's, so its owner
+        can't be checked there. The worker still starts its reviewer while the policy reads as the one its again
+        script was written for outside (where the owner was checked), and refuses, naming why, once it changed.
+        Outside, the same file read as not root's is never trusted."""
+        p = os.path.join(self.t, "boundary.json")
+        with open(p, "w") as f:
+            json.dump({"boundary": "required"}, f)
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(boundary, "POLICY", p), mock.patch.object(boundary, "trusted", return_value=""), \
+                mock.patch.object(subprocess, "run", return_value=ok):   # outside: root's, checked
+            argv = self.launch.bounded(["claude"], task, made=task)
+        again = argv[argv.index("--again") + 1]
+        nobody = mock.patch.object(boundary, "trusted", side_effect=lambda path: f"{path} is not root's")
+        inside = mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap", boundary.AGAIN: again})
+        with mock.patch.object(boundary, "POLICY", p), nobody, inside, \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
+            self.assertEqual(self.launch.bounded(["codex", "p"], task, made=task), [again, "codex", "p"])
+            with open(p, "w") as f:
+                json.dump({"boundary": "required", "user": "agent"}, f)   # root changed it since
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["codex", "p"], task, made=task)
+        self.assertIn(f"execution boundary ({p}) changed since this agent started: resume the task", str(e.exception))
+        self.assertNotIn("can't be trusted", str(e.exception))
+        with open(p, "w") as f:
+            json.dump({"boundary": "required"}, f)   # back as it was: outside, a file not root's is still refused
+        with mock.patch.object(boundary, "POLICY", p), nobody:
+            self.assertIn("can't be trusted", self.launch.again_problem(again))
+            self.assertEqual(self.launch.again_problem(again, carried=True), "")
+        with mock.patch.object(boundary, "POLICY", p), mock.patch.object(boundary, "trusted", return_value=""):
+            self.assertEqual(self.launch.again_problem(again), "")
 
     @unittest.skipUnless(boundary.kind(), "no sandbox here")
     @unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: the sandbox can't nest (CI runs it outside)")
