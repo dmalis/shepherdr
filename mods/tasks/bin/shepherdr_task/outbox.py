@@ -1032,6 +1032,100 @@ def authority_write(fn, storage=None):
     return (storage or DbFile()).transaction(write)
 
 
+# ---- a project's conversations carried to another channel's store (channels phase 2 part 3, project_move.py) --------
+# Three calls, each one transaction: carry_out reads every message of the spaces' conversations with their marks and
+# operations, as recorded; carry_in writes them into another store (the same message again is the same message: its
+# row and marks take the carried ones, never a second copy; the same id with other words is refused); carry_drop
+# removes them from this store, once nothing about them changed since carry_out read them (else Changed: read again).
+_COLS = {"messages": ("id", "kind", "act", "sender", "space", "re", "made", "envelope", "print", "at", "revision"),
+         "marks": ("message", "recipient", "state", "since", "cause", "evidence"),
+         "operations": ("op", "message", "caller", "command", "n", "target", "label", "pass", "result", "at")}
+
+
+class Changed(Fail):
+    """A carried conversation changed (a mark moved, a message joined it) between its carry and its removal."""
+
+
+def _carry_rows(db, ids):
+    want = json.dumps(sorted(ids))
+    key = {"messages": "id", "marks": "message", "operations": "message"}
+    return {t: [list(r) for r in db.execute(f"select {', '.join(cols)} from {t} where {key[t]} in "
+                                            "(select value from json_each(?)) order by rowid", (want,))]
+            for t, cols in _COLS.items()} if db is not None else {t: [] for t in _COLS}
+
+
+def _beside(db, ids, spaces):
+    """The messages not carried that name the spaces or answer a carried one (none at carry_out's read: one since is
+    news the carry would leave behind)."""
+    return [r[0] for r in db.execute(
+        "select id from messages where id not in (select value from json_each(?)) and (space in "
+        "(select value from json_each(?)) or re in (select value from json_each(?))) order by id",
+        (json.dumps(sorted(ids)), json.dumps(sorted(spaces)), json.dumps(sorted(ids))))] if db is not None else []
+
+
+def carry_out(spaces, storage=None):
+    """Every message of these spaces' conversations (messages_of's, replies and hand-ups with them), with its marks and
+    operations as recorded -> {"ids": [...], "spaces": [...], "beside": [...], "messages", "marks", "operations"}."""
+    ids = set()
+    for s in spaces:
+        for c in messages_of(f"space:{s}", limit=1 << 30, storage=storage)["conversations"]:
+            ids |= {m["id"] for m in c["messages"]}
+    with (storage or DbFile()).reading() as db:
+        return {"ids": sorted(ids), "spaces": sorted(spaces), "beside": _beside(db, ids, spaces), **_carry_rows(db, ids)}
+
+
+def carry_in(rows, storage=None):
+    """carry_out's rows written into this store in one transaction -> how many messages were new here. A message here
+    already with the same print takes the carried row and marks (a carry run again); with another print it is refused,
+    nothing written. Each is logged as a change, so a page's cursor reads them."""
+    if not rows["ids"]:
+        return 0
+
+    def write(db):
+        at, new = now(), 0
+        for r in rows["messages"]:
+            m = dict(zip(_COLS["messages"], r))
+            had = db.execute("select print from messages where id = ?", (m["id"],)).fetchone()
+            if had and had[0] != m["print"]:
+                raise Refused(Refusal.SAME_ID_OTHER_PRINT, f"Not carried: a message {m['id']} with other words is "
+                              "recorded there already. Nothing was written.")
+            if had:
+                db.execute(f"update messages set {', '.join(c + ' = ?' for c in _COLS['messages'][1:])} where id = ?",
+                           (*r[1:], m["id"]))
+            else:
+                db.execute(f"insert into messages ({', '.join(_COLS['messages'])}) values "
+                           f"({', '.join('?' * len(r))})", r)
+                new += 1
+        for t in ("marks", "operations"):
+            for r in rows[t]:
+                db.execute(f"insert or replace into {t} ({', '.join(_COLS[t])}) values ({', '.join('?' * len(r))})", r)
+        for r in rows["messages"]:
+            _log(db, "message", r[0], r[_COLS["messages"].index("revision")], at)
+        return new
+    return (storage or DbFile()).transaction(write)
+
+
+def carry_drop(rows, storage=None):
+    """The carried messages removed from this store, with their marks and operations, in one transaction -> how many.
+    Refused (Changed), nothing removed, when any changed since carry_out read them or a message about them or their
+    spaces was recorded since: carry them again first."""
+    if not rows["ids"]:
+        return 0
+
+    def write(db):
+        now_rows = _carry_rows(db, rows["ids"])
+        if _beside(db, rows["ids"], rows["spaces"]) != rows["beside"] or any(now_rows[t] != rows[t] for t in _COLS):
+            raise Changed("the conversations changed while the move carried them")
+        want = json.dumps(rows["ids"])
+        for t, key in (("operations", "message"), ("marks", "message"), ("messages", "id")):
+            db.execute(f"delete from {t} where {key} in (select value from json_each(?))", (want,))
+        at = now()
+        for s in rows["spaces"]:
+            _log(db, "moved", s, 0, at)
+        return len(rows["ids"])
+    return (storage or DbFile()).transaction(write)
+
+
 def backup(dest, storage=None):
     """A copy of the store at dest, whole (SQLite's online backup), taken while writers carry on."""
     (storage or DbFile()).backup_to(dest)

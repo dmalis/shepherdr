@@ -2,7 +2,9 @@
 project moves").
 
 `shepherdr-task move-project [<folder>] --to <stable|insiders>` says what the move would do; with `--go` (the
-developer's yes, refused for an agent's terminal by caller.py) it moves: drain, then switch. Its record is
+developer's yes, refused for an agent's terminal by caller.py) it moves: drain, then switch. Part 3 carries the
+conversations kept as records (through outbox.carry_*, the store's one writer) and the artifacts (each index and every
+version's files) with the rest. Its record is
 `<repo>/.git/shepherdr-move.json`, written before each step, so a run after a crash at any step carries on from it;
 back is the same move the other way. Only this module writes a project's channel line (channel.GIT_KEY), its hold
 (HOLD) and the record: test/test_repo.py holds that.
@@ -10,36 +12,37 @@ back is the same move the other way. Only this module writes a project's channel
 Interface:
   plan(folder, to, sides=None) -> what the move carries and ends, and what refuses it (nothing written)
   move(folder, to, sides=None, wait=0, env=None, procs=None, live=None) -> {"state": "moved" | "draining", ...}
-  side(name, home=None, env=None) -> one channel's places (task store, settings file) and its core, read through
-                                     layout.py, so both channels' come from one command
-  Side(name, store, settings, core), and the core port: terminals(), working(k), kill(address), doc(name) ->
+  side(name, home=None, env=None) -> one channel's places (task store, settings file, artifacts) and its core, read
+                                     through layout.py, so both channels' come from one command
+  Side(name, store, settings, core, artifacts=None), and the core port: terminals(), working(k), kill(address), doc(name) ->
   (value, version), set_doc(name, value, version) -> True | False (a conflict: read again). HcCore is the real one.
 
 Each step is safe to run again: what it finds done it leaves as it is. A list moves whole under its own lock (the
 same flock Stable's older code takes), so a task that started meanwhile sends the move back to drain.
 """
 
+import errno
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import time
 
-from . import caller as caller_mod, durable, layout, need_rows, settings_safe
+from . import caller as caller_mod, durable, layout, need_rows, outbox, settings_safe
 from .base import Fail, now
 from .channel import GIT_KEY, label
-from .store import archive_file, is_task_list, locate, lock_path, read_list, TaskState
+from .store import archive_file, folder_store_path, is_task_list, locate, lock_path, read_list, TaskState, write_list
 
 RECORD = "shepherdr-move.json"        # in the repo's git dir: the move under way
 LAST = "shepherdr-move.last.json"     # the last move done: channel.runs_here reads which channel it moved to
 HOLD = "shepherdr.moving"             # git config --local: while set, neither channel starts work in the project
-STEPS = ("hold", "drain", "agents", "lists", "settings", "needs", "spaces", "switch")
+STEPS = ("hold", "drain", "agents", "lists", "settings", "needs", "conversations", "artifacts", "spaces", "switch")
 DOC = "shepherdr"                     # herdr-core's shared document; its "spaces" are the app's spaces
 HC_CONFLICT = "conflict"              # herdr-core's doc.set error kind: written since the version read
 MOVED = ".moved"                     # under a task store: the lists a move took out, kept, never deleted
 DRAIN_EVERY = 2                       # seconds between drain's looks while --wait lasts
-SWITCHES = {"settlement": "the settings boundary (Settings › Plugins)",
-            "outbox": "Messages kept as records (Settings › Plugins)"}
+SWITCHES = {"settlement": "the settings boundary (Settings › Plugins)"}
 
 
 class Refused(Fail):
@@ -53,10 +56,12 @@ def channels():
 # ---- the two channels' places -------------------------------------------------------------------------------------
 
 class Side:
-    """One channel's places: its name, task store folder, settings file and core port."""
+    """One channel's places: its name, task store folder, settings file, core port and artifacts folder (beside the
+    task store unless named, as layout.py keeps them)."""
 
-    def __init__(self, name, store, settings, core):
+    def __init__(self, name, store, settings, core, artifacts=None):
         self.name, self.store, self.settings, self.core = name, store, settings, core
+        self.artifacts = artifacts or os.path.join(os.path.dirname(store), "artifacts")
 
 
 class HcCore:
@@ -137,7 +142,7 @@ def side(name, home=None, env=None):
             raise Refused(f"Shepherdr {label(name)} isn't installed on this machine, so no project can move to or from it.")
         env[layout.ROOT_VAR] = r
     w = layout.Where(home, env)
-    return Side(name, w.path("tasks"), w.path("settings"), HcCore(layout.channel(env)["session"]))
+    return Side(name, w.path("tasks"), w.path("settings"), HcCore(layout.channel(env)["session"]), w.path("artifacts"))
 
 
 # ---- the project and its record -------------------------------------------------------------------------------------
@@ -234,16 +239,45 @@ def _ours(rec, name):
 
 
 def kept_conversations(s, ids):
-    """How many conversations of these spaces the channel's conversation store keeps (Messages kept as records):
-    whatever its switch says now, those already kept would be left behind."""
-    from . import outbox
+    """How many conversations of these spaces the channel's conversation store keeps (Messages kept as records),
+    whatever its switch says now: the move carries them."""
     n = 0
     for i in ids:
         try:
-            n += len(outbox.messages_of(f"space:{i}", limit=1, storage=outbox.DbFile(s.store))["conversations"])
+            got = outbox.messages_of(f"space:{i}", limit=1, storage=outbox.DbFile(s.store))
         except Exception as e:   # a store that can't be read refuses the move rather than leaving its rows behind
             raise Refused(f"Shepherdr {label(s.name)}'s kept messages can't be read ({e}); nothing was changed.") from None
+        n += len(got["conversations"]) + got["left_out"]
     return n
+
+
+def artifact_lists_of(s, repo):
+    """[(path, index)] of the project's artifact indexes in a channel's artifacts folder (shepherdr-artifact's, one per
+    folder: a repo's is its main folder's)."""
+    names = sorted(f for f in os.listdir(s.artifacts) if f.endswith(".json") and not f.startswith(".")) \
+        if os.path.isdir(s.artifacts) else []
+    out = []
+    for n in names:
+        p = os.path.join(s.artifacts, n)
+        d = read_list(p)
+        if isinstance(d, dict) and isinstance(d.get("artifacts"), list) and isinstance(d.get("folder"), str) \
+                and _inside(d["folder"], repo):
+            out.append((p, d))
+    return out
+
+
+def _art_ids(d):
+    return [a["id"] for a in d.get("artifacts") or [] if isinstance(a, dict) and isinstance(a.get("id"), str)
+            and a["id"] and "/" not in a["id"] and not a["id"].startswith(".")]
+
+
+def _art_clash(src, dst, repo, rec):
+    """The first artifact id the target keeps files for already that this move didn't carry, or None."""
+    for _, d in artifact_lists_of(src, repo):
+        for i in _art_ids(d):
+            if os.path.lexists(os.path.join(dst.artifacts, "files", i)) and i not in ((rec or {}).get("artifacts") or []):
+                return i
+    return None
 
 
 def _slug(path):
@@ -351,8 +385,6 @@ def plan(folder, to, sides=None):
         for s in (src, dst):
             if _switch_on(s.settings, "settlement"):
                 raise Refused(f"{SWITCHES['settlement']} is on in Shepherdr {label(s.name)}: a move across it comes in a later part.")
-        if _switch_on(src.settings, "outbox"):
-            raise Refused(f"{SWITCHES['outbox']} is on in Shepherdr {label(src.name)}: carrying kept messages comes in a later part.")
         a, b = src.core.identity(), dst.core.identity()
         if not a or not b or a == b:
             raise Refused(f"Shepherdr {label(src.name)}'s and Shepherdr {label(to)}'s cores can't be told apart "
@@ -367,10 +399,10 @@ def plan(folder, to, sides=None):
         slugs = (rec or {}).get("slugs") or [_slug(p) for p, _ in lists]
         spaces = spaces_of(src, repo)
         ids = sorted({*((rec or {}).get("spaces") or []), *(x["id"] for x in spaces)})
-        kept = kept_conversations(src, ids)
-        if kept:
-            raise Refused(f"Shepherdr {label(src.name)} keeps {kept}+ conversation(s) of this project's spaces as "
-                          "records (Messages kept as records): carrying them comes in a later part, so it doesn't move yet.")
+        clash = _art_clash(src, dst, repo, rec)
+        if clash:
+            raise Refused(f"Shepherdr {label(to)} already keeps an artifact {clash} that this move didn't carry: "
+                          "nothing was changed.")
         tasks = [t for _, d in lists for t in d.get("tasks") or [] if isinstance(t, dict)]
         agents = agents_of(src, slugs, ids)
         out.update(
@@ -381,6 +413,8 @@ def plan(folder, to, sides=None):
                      if isinstance(t, dict) and t.get("state") == str(TaskState.RUNNING)],
             settings=_entries(settings_rows(_read_settings(src.settings), repo, ids)),
             needs=len(needs_of(src.store, repo, slugs, ids)), spaces=[x.get("name") or x["id"] for x in spaces],
+            conversations=kept_conversations(src, ids),
+            artifacts=sum(len(_art_ids(d)) for _, d in artifact_lists_of(src, repo)),
             agents=[who(k) for k in agents], working=[who(k) for k in agents if src.core.working(k)])
     except Refused as e:
         out["refused"] = str(e)
@@ -394,7 +428,8 @@ def plan_words(p):
     lines = [f"Moving {p['project']} from Shepherdr {label(p['from'])} to Shepherdr {label(p['to'])}{ago} carries:",
              f"- {p['tasks']} task(s) and {p['schedules']} schedule(s) in {len(p['lists'])} task list(s), "
              f"{p['questions']} open question(s)",
-             f"- {len(p['settings'])} settings row(s), {p['needs']} open need(s), the space(s) {', '.join(p['spaces']) or 'none'}"]
+             f"- {len(p['settings'])} settings row(s), {p['needs']} open need(s), the space(s) {', '.join(p['spaces']) or 'none'}",
+             f"- {p['conversations']} conversation(s) kept as records, {p['artifacts']} artifact(s) with every kept version"]
     if p["agents"]:
         lines.append(f"These end in Shepherdr {label(p['from'])}: " + "; ".join(p["agents"]) + ". In Shepherdr "
                      f"{label(p['to'])} a message in the space's chat starts a new Assistant, and a task's agent starts "
@@ -585,6 +620,89 @@ def _needs(ctx):
                              storage=need_rows.NeedsFile(src.store))
 
 
+def _conversations(ctx, tries=5):
+    """The spaces' conversations kept as records go to the target's store, then leave the source's (outbox.carry_*,
+    one transaction each). A mark moved or a message recorded between the two is carried again first."""
+    src, dst = ctx["src"], ctx["dst"]
+    ids = _space_ids(ctx)
+    for _ in range(tries):
+        rows = outbox.carry_out(ids, storage=outbox.DbFile(src.store))
+        if not rows["ids"]:
+            return
+        outbox.carry_in(rows, storage=outbox.DbFile(dst.store))
+        try:
+            outbox.carry_drop(rows, storage=outbox.DbFile(src.store))
+            return
+        except outbox.Changed:
+            continue
+    raise Fail("the project's conversations kept changing while the move carried them: run the move again")
+
+
+def _art_files(src, dst):
+    """One artifact's kept versions (files/<id>) moved whole to the target's files: a rename, else (another disk) a
+    copy put in place by a rename, then the source's removed. What the target holds there is this move's own (checked
+    and recorded before), a copy cut short: replaced."""
+    if not os.path.isdir(src):
+        return   # moved already
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.lexists(dst):
+        shutil.rmtree(dst)
+    try:
+        os.rename(src, dst)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        tmp = f"{dst}.moving"
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp, symlinks=True)
+        os.rename(tmp, dst)
+        durable.sync_dir(os.path.dirname(dst))
+        shutil.rmtree(src)
+    durable.sync_dir(os.path.dirname(dst))
+    durable.sync_dir(os.path.dirname(src))
+
+
+def _artifacts(ctx):
+    """Each artifact index of the project goes to the target's artifacts folder, beside what the target keeps for the
+    folder already (by id: never twice), with every version's files; under the index's own lock, the one
+    shepherdr-artifact takes to publish. The source's index is then set aside under .moved/, kept."""
+    src, dst, rec, common, repo = ctx["src"], ctx["dst"], ctx["rec"], ctx["common"], ctx["repo"]
+    for p, _ in artifact_lists_of(src, repo):
+        with durable.Lock(lock_path(p)):
+            d = read_list(p)
+            if not (isinstance(d, dict) and isinstance(d.get("artifacts"), list) and isinstance(d.get("folder"), str)):
+                continue   # set aside meanwhile
+            folder, ids = d["folder"], _art_ids(d)
+            there = folder_store_path(folder, dst.artifacts)[1]
+            with durable.Lock(lock_path(there)):
+                mine = rec.get("artifacts") or []
+                for i in ids:
+                    if os.path.lexists(os.path.join(dst.artifacts, "files", i)) and i not in mine:
+                        raise Refused(f"Shepherdr {label(dst.name)} already keeps an artifact {i} that this move didn't "
+                                      "carry: the move stays at its artifacts step.")
+                rec["artifacts"] = sorted({*mine, *ids})   # before any file moves: a crash after finds its own
+                _save(common, rec)
+                for i in ids:
+                    _art_files(os.path.join(src.artifacts, "files", i), os.path.join(dst.artifacts, "files", i))
+                have = read_list(there)
+                have = have if isinstance(have, dict) and have.get("folder") == folder and isinstance(have.get("artifacts"), list) else {}
+                carried = set(ids)
+                arts = [*d["artifacts"], *(a for a in have.get("artifacts") or [] if not (isinstance(a, dict) and a.get("id") in carried))]
+                arts.sort(key=lambda a: -(a.get("at") or 0) if isinstance(a, dict) and isinstance(a.get("at"), (int, float)) else 0)
+                write_list(there, {**have, **{k: v for k, v in d.items() if k != "artifacts"},
+                                   "slug": os.path.basename(there)[:-5], "artifacts": arts})
+                durable.sync_dir(dst.artifacts)
+            _aside_index(src, p)
+
+
+def _aside_index(s, path):
+    """The source's artifact index moved to <artifacts>/.moved/<when>/: kept, never deleted (its files moved on)."""
+    to = os.path.join(s.artifacts, MOVED, str(now()))
+    os.makedirs(to, exist_ok=True)
+    durable.move(path, os.path.join(to, os.path.basename(path)))
+    durable.sync_dir(s.artifacts)
+
+
 def _edit_doc(core, fn, tries=5):
     """fn(the shared document's value) -> the new value, or None when nothing changes; written at the version read."""
     for _ in range(tries):
@@ -652,7 +770,8 @@ def _finish(ctx):
 
 
 STEP_FNS = {"hold": _hold, "drain": _drain, "agents": _agents, "lists": _lists, "settings": _settings,
-            "needs": _needs, "spaces": _spaces, "switch": _switch}
+            "needs": _needs, "conversations": _conversations, "artifacts": _artifacts, "spaces": _spaces,
+            "switch": _switch}
 
 
 # ---- the command --------------------------------------------------------------------------------------------------

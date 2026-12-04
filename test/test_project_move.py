@@ -18,7 +18,9 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import channel, layout, need_rows, project_move as pm, store  # noqa: E402
+from shepherdr_task import channel, layout, need_rows, outbox, project_move as pm, store  # noqa: E402
+from shepherdr_task.protocol_gen import Mark  # noqa: E402
+from memory_ports import MemoryLists  # noqa: E402
 
 PERSON = {"env": {}, "procs": [(100, "bash", {})], "live": False}   # the developer's own terminal
 
@@ -77,6 +79,7 @@ class Move(unittest.TestCase):
         git("init", "-q", cwd=self.other)
         self.stores = {n: os.path.join(self.home, n, "tasks") for n in ("stable", "insiders")}
         self.settings = {n: os.path.join(self.home, n, "settings.json") for n in ("stable", "insiders")}
+        self.arts = {n: os.path.join(self.home, n, "artifacts") for n in ("stable", "insiders")}
         for d in self.stores.values():
             os.makedirs(d)
         spaces = [{"id": "sp1", "name": "proj", "folder": self.repo, "machine": None},
@@ -108,6 +111,13 @@ class Move(unittest.TestCase):
                              storage=need_rows.NeedsFile(self.stores["stable"]))
         need_rows.raise_need({"id": "n2", "source": "alert", "why": "other#1 needs you", "task": "other#1"},
                              storage=need_rows.NeedsFile(self.stores["stable"]))
+        # part 3: a conversation kept as a record in each space (a worker's question, its mark moved since), and each
+        # project's artifacts: its folder's index and every kept version's files
+        self.say("PRJ-2", "sp1", self.repo)
+        self.say("OTH-1", "sp2", self.other)
+        outbox.mark("question:PRJ-2:1", "assistant:sp1", Mark.FAILED, storage=self.db("stable"))
+        self.publish("stable", self.repo, "report-ab12", versions=2)
+        self.publish("stable", self.other, "other-cd34", versions=1)
 
     # ---- helpers ----
     def write_list(self, ch, name, d):
@@ -126,7 +136,45 @@ class Move(unittest.TestCase):
             return json.load(f)
 
     def sides(self):
-        return {n: pm.Side(n, self.stores[n], self.settings[n], self.cores[n]) for n in ("stable", "insiders")}
+        return {n: pm.Side(n, self.stores[n], self.settings[n], self.cores[n], self.arts[n]) for n in ("stable", "insiders")}
+
+    def db(self, ch):
+        return outbox.DbFile(self.stores[ch])
+
+    def say(self, ref, space, folder):
+        prefix, n = ref.split("-")
+        tasks = MemoryLists([{"folder": folder, "prefix": prefix, "tasks": [{"id": int(n), "title": "a", "space": space}]}])
+        outbox.deliver(f"question:{ref}:1", "question", [f"assistant:{space}"], "Which?", re=f"task:{ref}",
+                       sender=f"worker:{ref}", payload={"need": "decision", "title": "Which?"},
+                       made="2026-12-01T09:12:00Z", tasks=tasks, storage=self.db("stable"))
+
+    def conversations(self, ch, space):
+        return outbox.messages_of(f"space:{space}", storage=self.db(ch))["conversations"]
+
+    def publish(self, ch, folder, aid, versions):
+        """An artifact as shepherdr-artifact keeps it: its folder's index, and each version's files by its id."""
+        folder = os.path.realpath(folder)
+        index = store.folder_store_path(folder, self.arts[ch])[1]
+        d = store.read_list(index) or {"version": 1, "folder": folder, "kind": "repo", "name": os.path.basename(folder),
+                                       "slug": os.path.basename(index)[:-5], "artifacts": []}
+        d["artifacts"].insert(0, {"id": aid, "title": aid, "version": versions, "folder": folder,
+                                  "versions": [{"v": v} for v in range(1, versions + 1)]})
+        for v in range(1, versions + 1):
+            vd = os.path.join(self.arts[ch], "files", aid, f"v{v}")
+            os.makedirs(vd, exist_ok=True)
+            with open(os.path.join(vd, "index.html"), "w") as f:
+                f.write(f"<p>{aid} v{v}</p>")
+        os.makedirs(self.arts[ch], exist_ok=True)
+        with open(index, "w") as f:
+            json.dump(d, f, indent=1)
+
+    def artifacts(self, ch, folder):
+        d = store.read_list(store.folder_store_path(os.path.realpath(folder), self.arts[ch])[1])
+        return [a["id"] for a in d["artifacts"]] if isinstance(d, dict) else []
+
+    def page(self, ch, aid, v):
+        with open(os.path.join(self.arts[ch], "files", aid, f"v{v}", "index.html")) as f:
+            return f.read()
 
     def move(self, to="insiders", folder=None, **kw):
         return pm.move(folder or self.repo, to, sides=self.sides(), **{**PERSON, **kw})
@@ -155,6 +203,21 @@ class Move(unittest.TestCase):
         self.assertEqual(self.cores["stable"].value["pins"], ["keep"])
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
         self.assertNotIn("shepherdr.moving", git("config", "--local", "--list", cwd=self.repo))
+        # part 3: the space's conversation, with its marks as they were, is Insiders' now, once; the other's stays
+        [conv] = self.conversations("insiders", "sp1")
+        self.assertEqual(conv["id"], "question:PRJ-2:1")
+        self.assertEqual(conv["messages"][0]["marks"]["assistant:sp1"]["state"], Mark.FAILED.value)
+        self.assertEqual(self.conversations("stable", "sp1"), [])
+        self.assertEqual([c["id"] for c in self.conversations("stable", "sp2")], ["question:OTH-1:1"])
+        self.assertEqual(self.conversations("insiders", "sp2"), [])
+        # and its artifacts: the index and every version's files, read where Insiders reads them; the other's stay
+        self.assertEqual(self.artifacts("insiders", self.repo), ["report-ab12"])
+        self.assertEqual([self.page("insiders", "report-ab12", v) for v in (1, 2)], ["<p>report-ab12 v1</p>", "<p>report-ab12 v2</p>"])
+        self.assertEqual(self.artifacts("stable", self.repo), [])
+        self.assertFalse(os.path.exists(os.path.join(self.arts["stable"], "files", "report-ab12")))
+        self.assertEqual(self.artifacts("stable", self.other), ["other-cd34"])
+        self.assertEqual(self.page("stable", "other-cd34", 1), "<p>other-cd34 v1</p>")
+        self.assertEqual(self.artifacts("insiders", self.other), [])
 
     # ---- the plan ----
     def test_the_plan_says_what_moves_and_which_agents_end_and_writes_nothing(self):
@@ -163,6 +226,7 @@ class Move(unittest.TestCase):
         self.assertIsNone(p["refused"])
         self.assertEqual((p["from"], p["to"], p["tasks"], p["schedules"], p["questions"], p["needs"]),
                          ("stable", "insiders", 2, 1, 1, 1))
+        self.assertEqual((p["conversations"], p["artifacts"]), (1, 1))
         self.assertEqual(sorted(p["settings"]), sorted([f"repos/{self.repo}", "spaces/sp1"]))
         self.assertEqual(p["agents"], ["the Assistant of space sp1", "the worker of task proj#2"])
         words = pm.plan_words(p)
@@ -170,7 +234,10 @@ class Move(unittest.TestCase):
         self.assertIn("neither goes on with its own conversation yet", words)
         self.assertIn("the worker of task proj#2", words)
         self.assertIn("Nothing moved yet", words)
+        self.assertIn("1 conversation(s) kept as records, 1 artifact(s)", words)
         self.assertEqual(self.read_list("stable", "proj.json"), before)
+        self.assertEqual(len(self.conversations("stable", "sp1")), 1)
+        self.assertEqual(self.artifacts("stable", self.repo), ["report-ab12"])
         self.assertEqual(self.cores["stable"].killed, [])
         self.assertNotIn("shepherdr.moving", git("config", "--local", "--list", cwd=self.repo))
 
@@ -202,6 +269,16 @@ class Move(unittest.TestCase):
         self.assertIn("sp1", [s["id"] for s in self.cores["stable"].value["spaces"] if not s.get("machine")])
         self.assertEqual(self.cores["insiders"].value["spaces"], [])
         self.assertIn("n1", [r["id"] for r in need_rows.open_needs(need_rows.NeedsFile(self.stores["stable"]))])
+        # part 3: the conversation and the artifacts come back, once each, and leave Insiders
+        [conv] = self.conversations("stable", "sp1")
+        self.assertEqual(conv["messages"][0]["marks"]["assistant:sp1"]["state"], Mark.FAILED.value)
+        self.assertEqual(self.conversations("insiders", "sp1"), [])
+        self.assertEqual(sorted(c["id"] for c in outbox.messages_of(storage=self.db("stable"))["conversations"]),
+                         ["question:OTH-1:1", "question:PRJ-2:1"])
+        self.assertEqual(self.artifacts("stable", self.repo), ["report-ab12"])
+        self.assertEqual(self.page("stable", "report-ab12", 2), "<p>report-ab12 v2</p>")
+        self.assertEqual(self.artifacts("insiders", self.repo), [])
+        self.assertFalse(os.path.exists(os.path.join(self.arts["insiders"], "files", "report-ab12")))
 
     def test_a_crash_after_any_step_resumes_to_the_same_end(self):
         for at in pm.STEPS:
@@ -327,18 +404,68 @@ class Move(unittest.TestCase):
         self.assertEqual(self.cores["insiders"].value["chat.history"], {"sp1": {"kind": "claude", "path": "/h/a.jsonl"}})
         self.assertEqual(self.cores["stable"].value["chat.history"], {"sp2": {"kind": "codex", "path": "/h/b.jsonl"}})
 
-    def test_kept_conversations_refuse_the_move_whatever_the_switch_says(self):
-        from shepherdr_task import outbox
-        from memory_ports import MemoryLists
-        tasks = MemoryLists([{"folder": self.repo, "prefix": "PRJ", "tasks": [{"id": 2, "title": "a", "space": "sp1"}]}])
-        outbox.deliver("question:PRJ-2:1", "question", ["assistant:sp1"], "Which?", re="task:PRJ-2", sender="worker:PRJ-2",
-                       payload={"need": "decision", "title": "Which?"}, made="2026-12-01T09:12:00Z", tasks=tasks,
-                       storage=outbox.DbFile(self.stores["stable"]))
-        self.assertEqual(len(outbox.messages_of("space:sp1", storage=outbox.DbFile(self.stores["stable"]))["conversations"]), 1)
-        with self.assertRaises(pm.Refused) as e:
+    def test_kept_conversations_move_whatever_the_switch_says(self):
+        """Part 3: what part 2 refused (a store keeping the spaces' conversations, the switch on) now moves."""
+        s = self.read_settings("stable")
+        s["everywhere"]["plugins_on"] = ["outbox"]
+        self.write_settings("stable", s)
+        self.assertIsNone(pm.plan(self.repo, "insiders", sides=self.sides())["refused"])
+        self.assertEqual(self.move()["state"], "moved")
+        self.assert_on_insiders()
+
+    def test_a_message_recorded_while_the_move_carries_them_moves_too(self):
+        real = outbox.carry_in
+        calls = []
+
+        def meanwhile(rows, storage=None):
+            calls.append(1)
+            if len(calls) == 1:   # between the copy into Insiders and the removal from Stable
+                outbox.mark("question:PRJ-2:1", "assistant:sp1", Mark.PENDING, storage=self.db("stable"))
+                self.say("PRJ-3", "sp1", self.repo)   # and a new one recorded for the space
+            return real(rows, storage=storage)
+        with mock.patch.object(outbox, "carry_in", meanwhile):
+            self.assertEqual(self.move()["state"], "moved")
+        convs = {c["id"]: c for c in self.conversations("insiders", "sp1")}
+        self.assertEqual(sorted(convs), ["question:PRJ-2:1", "question:PRJ-3:1"])
+        conv = convs["question:PRJ-2:1"]
+        self.assertEqual(conv["messages"][0]["marks"]["assistant:sp1"]["state"], Mark.PENDING.value)
+        self.assertEqual(self.conversations("stable", "sp1"), [])
+
+    def test_a_crash_inside_the_artifacts_step_resumes_with_nothing_lost_or_doubled(self):
+        self.publish("stable", self.repo, "plan-ef56", versions=1)
+        real = pm._art_files
+        calls = []
+
+        def once(*a):
+            calls.append(a)
+            out = real(*a)
+            if len(calls) == 1:
+                raise Crash("between two artifacts")
+            return out
+        with mock.patch.object(pm, "_art_files", once):
+            with self.assertRaises(Crash):
+                self.move()
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual(sorted(self.artifacts("insiders", self.repo)), ["plan-ef56", "report-ab12"])
+        self.assertEqual(self.page("insiders", "plan-ef56", 1), "<p>plan-ef56 v1</p>")
+        self.assertEqual(self.artifacts("stable", self.repo), [])
+        self.assertFalse(os.path.exists(os.path.join(self.arts["stable"], "files", "plan-ef56")))
+
+    def test_an_artifact_id_insiders_keeps_already_refuses_the_move(self):
+        os.makedirs(os.path.join(self.arts["insiders"], "files", "report-ab12"))
+        p = pm.plan(self.repo, "insiders", sides=self.sides())
+        self.assertIn("already keeps an artifact report-ab12", p["refused"])
+        with self.assertRaises(pm.Refused):
             self.move()
-        self.assertIn("conversation(s) of this project's spaces as records", str(e.exception))
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+        self.assertEqual(self.artifacts("stable", self.repo), ["report-ab12"])
+
+    def test_artifacts_insiders_keeps_for_the_folder_already_stay_beside_the_moved_ones(self):
+        """Back to Stable after an artifact was published there meanwhile (Stable's older code doesn't read the line)."""
+        self.move()
+        self.publish("stable", self.repo, "late-0a0b", versions=1)
+        self.move("stable")
+        self.assertEqual(sorted(self.artifacts("stable", self.repo)), ["late-0a0b", "report-ab12"])
 
     def test_a_crash_between_the_copy_and_its_record_resumes(self):
         real = pm._sha
@@ -425,11 +552,11 @@ class Move(unittest.TestCase):
         self.assertIn("already keeps a task list", str(e.exception))
         os.remove(os.path.join(self.stores["insiders"], "proj.json"))
         s = self.read_settings("stable")
-        s["everywhere"]["plugins_on"] = ["outbox"]
+        s["everywhere"]["plugins_on"] = ["settlement"]
         self.write_settings("stable", s)
         with self.assertRaises(pm.Refused) as e:
             self.move()
-        self.assertIn("Messages kept as records", str(e.exception))
+        self.assertIn("the settings boundary", str(e.exception))
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
         self.assertIsNotNone(self.read_list("stable", "proj.json"))
 
@@ -451,8 +578,9 @@ class Move(unittest.TestCase):
         root = layout.channel_root("insiders", self.home)
         layout.write_marker(root, "insiders")
         ins = pm.side("insiders", home=self.home, env={"HOME": self.home})
-        self.assertEqual((ins.store, ins.settings, ins.core.session),
-                         (os.path.join(root, "data", "tasks"), os.path.join(root, "config", "settings.json"), "shepherdr-insiders"))
+        self.assertEqual((ins.store, ins.settings, ins.core.session, ins.artifacts),
+                         (os.path.join(root, "data", "tasks"), os.path.join(root, "config", "settings.json"), "shepherdr-insiders",
+                          os.path.join(root, "data", "artifacts")))
         st = pm.side("stable", home=self.home, env={"HOME": self.home, "SHEPHERDR_ROOT": root, "SHEPHERDR_HOME": os.path.join(self.home, "sh")})
         self.assertEqual((st.store, st.core.session), (os.path.join(self.home, "sh", "data", "tasks"), "shepherdr"))
 
@@ -460,7 +588,7 @@ class Move(unittest.TestCase):
 class Command(unittest.TestCase):
     """`shepherdr-task move-project`: the plan without --go, exit 3 while draining, 1 on a refusal."""
     setUp, sides, read_list, write_list = Move.setUp, Move.sides, Move.read_list, Move.write_list
-    write_settings = Move.write_settings
+    write_settings, db, say, publish = Move.write_settings, Move.db, Move.say, Move.publish
 
     def run_cmd(self, *argv):
         import argparse
