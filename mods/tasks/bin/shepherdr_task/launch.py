@@ -812,7 +812,28 @@ def workspace_problem(folder):
         return "it isn't a git worktree"
     if os.path.realpath(gd) == os.path.realpath(common):
         return "it is the repo's own checkout, not a worktree of it"
+    roots = [os.path.realpath(r) for r in task_worktree_roots()]
+    if not any(f.startswith(r.rstrip(os.sep) + os.sep) for r in roots):
+        return "it isn't one of Shepherdr's task worktrees (" + ", ".join(roots) + ")"
     return ""
+
+
+def task_worktree_roots():
+    """Every folder Shepherdr makes task worktrees in: the layout's own, and each Worktree folder the settings name
+    (Everywhere's or a space's)."""
+    from .base import WHERE
+    from .settings import read_settings
+    named = []
+
+    def walk(d):
+        if isinstance(d, dict):
+            for k, v in d.items():
+                if k == "worktree_root" and isinstance(v, str) and v.strip():
+                    named.append(os.path.expanduser(v.strip()))
+                else:
+                    walk(v)
+    walk(read_settings())
+    return list(dict.fromkeys([*WHERE.worktree_roots(), *named]))
 
 
 def policy_mark(pol):
@@ -871,14 +892,32 @@ def bounded(argv, folder, rw=(), checkout=False):
     # Shepherdr's state folder, which no start may write: nothing inside changes it.
     from .base import WHERE
     again = os.path.join(WHERE.roots["state"], "boundary", os.path.basename(tmp) + ".again")
-    if any(again == p or again.startswith(p.rstrip(os.sep) + os.sep) for p in map(os.path.realpath, rw)):
+    real = os.path.join(os.path.realpath(os.path.dirname(again)), os.path.basename(again))
+    if any(real == p or real.startswith(p.rstrip(os.sep) + os.sep) for p in map(os.path.realpath, rw)):
         raise Fail(f"Shepherdr won't start agents here: the boundary's own script would be writable inside ({again}).")
     os.makedirs(os.path.dirname(again), exist_ok=True)
     from . import durable
-    durable.write(again, f"#!/bin/sh\n# policy {policy_mark(pol)}\nexec " + shlex.join([*runner, "run", *flags]) +
-                  ' --again "$0" -- "$@"\n')
+    from .base import ENTRY
+    mark = policy_mark(pol)
+    # its first step asks this machine's policy again: a helper, a reviewer or a moved terminal started after the
+    # policy changed (a user added, say) starts nothing
+    durable.write(again, f"#!/bin/sh\n# policy {mark}\n" + shlex.join([sys.executable, ENTRY, "_boundary-again", mark]) +
+                  " || exit 70\nexec " + shlex.join([*runner, "run", *flags]) + ' --again "$0" -- "$@"\n')
     os.chmod(again, 0o755)
     return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
+
+
+def cmd_boundary_again(args):
+    """`shepherdr-task _boundary-again <mark>`: an again script's first step (bounded). 0 while this machine's policy
+    is the one the script was written for, else 70 and why: nothing starts under grants the policy no longer gives."""
+    from . import boundary
+    from .settings import machine_option
+    pol = boundary.policy(machine_option)
+    if pol["boundary"] == "required" and policy_mark(pol) == args.mark:
+        return 0
+    print("Refused: this machine's execution boundary changed since this agent started, so it starts nothing more: "
+          "resume the task to start it under the new one (docs/boundary.md). Nothing ran.", file=sys.stderr)
+    return boundary.REFUSED
 
 
 def cmd_boundary(args):

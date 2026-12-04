@@ -216,14 +216,20 @@ class BoundaryAgain(Stand):
             f.write("#!/bin/sh\nexec \"$@\"\n")
         os.chmod(self.again, 0o755)
 
+    def after_dashes(self):
+        [line] = self.ran()
+        words = line.split(" -- ", 1)[1].split()
+        return [("GUARD" if w.endswith("/shepherdr-guard") else w) for w in words]
+
     def test_a_local_run_starts_through_the_runner(self):
+        """... and with the guard first on its PATH, labelled or not (Codex 3), so its own next hc run is seen too."""
         r = self.call("hc run --bg --name x -- echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.ran(), [f"hc HC_SESSION=throwaway run --bg --name x -- {self.again} echo hi"])
+        self.assertEqual(self.after_dashes(), [self.again, "GUARD", "throwaway", "echo", "hi"])
 
     def test_one_already_through_it_is_not_wrapped_twice(self):
         self.call(f"hc run --bg -- {self.again} codex review", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
-        self.assertEqual(self.ran(), [f"hc HC_SESSION=throwaway run --bg -- {self.again} codex review"])
+        self.assertEqual(self.after_dashes(), ["GUARD", "throwaway", self.again, "codex", "review"])
 
     def test_a_run_without_its_dashes_is_refused(self):
         r = self.call("hc run echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)

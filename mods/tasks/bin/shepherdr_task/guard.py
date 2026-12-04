@@ -241,6 +241,8 @@ hc_check() {
       if [ -z "$on" ] && [ -n "${SHEPHERDR_BOUNDARY_AGAIN:-}" ]; then
         [ -n "$dash" ] || refuse "inside the execution boundary, \`$me run\` needs \`--\` before its command, so that starts inside it too"
         again=1
+        # and with this guard first on its PATH, labelled or not, so its own next hc run is seen here too
+        [ -n "$wrap" ] || wrap=1
       fi ;;
     serve|hold)
       protected "$target" && refuse "\`$me $cmd\` here would start a second core on the live session \"$target\"" ;;

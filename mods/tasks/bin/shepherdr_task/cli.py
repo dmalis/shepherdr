@@ -1060,6 +1060,10 @@ def main():
     c.add_argument("--folder")
     c.add_argument("--root")
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.self_update", fromlist=["x"]).cmd_run(a), json=False)
+    c = sub.add_parser("_boundary-again")  # an again script's first step: the policy it was written for still holds
+    c.add_argument("mark")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.launch", fromlist=["cmd_boundary_again"]).cmd_boundary_again(a),
+                   json=False)
     c = sub.add_parser("_guard-dir")  # this machine's guard folder, written and printed, for an Assistant's start (guard.py GUARD_SH)
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.guard", fromlist=["cmd_guard_dir"]).cmd_guard_dir(a), json=False)
     c = sub.add_parser("_launch-check")  # the launch gate read again after a worktree's setup (launch.SETUP_SH, #754)

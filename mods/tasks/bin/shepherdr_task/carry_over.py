@@ -352,12 +352,14 @@ def agents_pass(dry=False):
     return [rows[k["address"]] for k in ours]
 
 
-def local_unbounded(k, argv):
+def local_unbounded(k, argv, dry=False):
     """Why a task's worker or reviewer can't move here (it stays, its terminal not ended), or "": this machine
     requires the execution boundary (docs/boundary.md) and its command doesn't start through the runner."""
     if not (k.get("labels") or {}).get("shepherdr.task"):
         return ""   # an Assistant is not bounded yet (docs/boundary.md, "Later")
     m = machine_of(k)
+    if m and dry:
+        return ""   # read only: the real run asks that machine (its ask may install shepherdr-task there)
     if m:
         # that machine's own policy, asked there: no answer holds it (nothing is ended that may not start bounded)
         from .cli import remote_run
@@ -379,7 +381,18 @@ def local_unbounded(k, argv):
         return ""
     want = [*runner, "run"]
     if runner and any(argv[i:i + len(want)] == want for i in range(len(argv))):   # low_priority's wrappers first
-        return ""
+        if m:
+            return ""   # its own again script asks that machine's policy as it starts (_boundary-again)
+        from .launch import policy_mark
+        script = argv[argv.index("--again") + 1] if "--again" in argv[:-1] else ""
+        try:
+            with open(script) as f:
+                if f"# policy {policy_mark(pol)}\n" in f.read():
+                    return ""
+        except OSError:
+            pass
+        return ("this machine's execution boundary changed since it started, so it stays in the default session; "
+                "`shepherdr-task resume` starts it again under the new one")
     return (f"{m or 'this machine'} requires the execution boundary and it was started outside it, so it stays in the "
             "default session; `shepherdr-task resume` starts it again inside the boundary")
 
@@ -412,7 +425,7 @@ def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, re
     if held:
         return {**base, "state": "waiting", "why": f"{held}: it stays in the default session; start it yourself in "
                                                    "Shepherdr once you want it again"}
-    unbounded = local_unbounded(k, argv)
+    unbounded = local_unbounded(k, argv, dry)
     if unbounded:
         return {**base, "state": "waiting", "why": unbounded}
     if dry:

@@ -218,6 +218,10 @@ class Bounded(unittest.TestCase):
         p = mock.patch.object(launch, "workspace_problem", return_value="")
         p.start()
         self.addCleanup(p.stop)
+        # this test's folder stands in for Shepherdr's task worktree folder
+        p = mock.patch.object(launch, "task_worktree_roots", return_value=[self.t])
+        p.start()
+        self.addCleanup(p.stop)
 
     def worktree(self):
         """A real linked worktree of a scratch repo."""
@@ -303,6 +307,9 @@ class Bounded(unittest.TestCase):
         plain = os.path.join(self.t, "plain")
         os.makedirs(plain)
         self.assertEqual(self.workspace_problem(wt), "")
+        with mock.patch.object(self.launch, "task_worktree_roots", return_value=[os.path.join(self.t, "elsewhere")]):
+            # Codex 3: a linked worktree of the person's own (not one Shepherdr made for a task) is no workspace either
+            self.assertIn("isn't one of Shepherdr's task worktrees", self.workspace_problem(wt))
         self.assertIn("own checkout", self.workspace_problem(repo))
         self.assertIn("isn't a git worktree", self.workspace_problem(plain))
         self.assertIn("home folder", self.workspace_problem(self.launch.HOME))
@@ -366,10 +373,21 @@ class Bounded(unittest.TestCase):
                 mock.patch.object(subprocess, "run", return_value=ok):
             argv = self.launch.bounded(["claude"], task)
         again = argv[argv.index("--again") + 1]
-        got = json.loads(subprocess.check_output([again, "echo", "hi"], universal_newlines=True))
+        conf = os.path.join(self.t, "settings.json")
+        env = {**os.environ, "SHEPHERDR_TASK_SETTINGS": conf, "SHEPHERDR_TASK_STORE": os.path.join(self.t, "store")}
+        with open(conf, "w") as f:
+            json.dump({"everywhere": {"machine": {"boundary": "required"}}}, f)
+        got = json.loads(subprocess.check_output([again, "echo", "hi"], universal_newlines=True, env=env))
         self.assertEqual(got[0], "run")
         self.assertEqual(got[got.index("--again") + 1], again)
         self.assertEqual(got[got.index("--") + 1:], ["echo", "hi"])
+        # Codex 3: the policy changed since (a user added): the script itself starts nothing, whoever calls it
+        with open(conf, "w") as f:
+            json.dump({"everywhere": {"machine": {"boundary": "required", "boundary_user": "agent"}}}, f)
+        r = subprocess.run([again, "echo", "hi"], universal_newlines=True, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE)
+        self.assertEqual((r.returncode, r.stdout), (boundary.REFUSED, ""))
+        self.assertIn("changed since this agent started", r.stderr)
 
     def test_the_zipapp_writes_its_runner_out(self):
         """Another machine runs shepherdr-task as one zipapp: its runner is written out of it, byte for byte."""
@@ -428,13 +446,22 @@ class CarryOver(unittest.TestCase):
         """Codex 1, Spec 3: under a required boundary, carry-over never ends a task's terminal it can't start bounded."""
         from shepherdr_task import carry_over, launch, settings
         k = {"labels": {"shepherdr.task": "sd-1"}, "address": "t1"}
-        with mock.patch.object(boundary, "policy", return_value={"boundary": "required", "runner": "", "user": "", "rw": []}), \
+        with mock.patch.object(boundary, "policy", return_value={"boundary": "required", "runner": "", "user": "", "rw": [], "from": None}), \
                 mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
                 mock.patch.object(settings, "machine_option", lambda *a, **kw: None), \
                 mock.patch.object(carry_over, "machine_of", return_value=""):
             self.assertIn("requires the execution boundary", carry_over.local_unbounded(k, ["claude", "--resume", "x"]))
-            self.assertEqual(carry_over.local_unbounded(k, ["sh", "-c", "low", "shepherdr-low", "/py", "/r.py", "run",
-                                                            "--", "claude"]), "")
+            t = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, t, True)
+            script = os.path.join(t, "x.again")
+            pol = boundary.policy()
+            with open(script, "w") as f:
+                f.write(f"#!/bin/sh\n# policy {launch.policy_mark(pol)}\n")
+            saved = ["sh", "-c", "low", "shepherdr-low", "/py", "/r.py", "run", "--again", script, "--", "claude"]
+            self.assertEqual(carry_over.local_unbounded(k, saved), "")
+            with open(script, "w") as f:
+                f.write("#!/bin/sh\n# policy 0000\n")   # written under another policy
+            self.assertIn("changed since it started", carry_over.local_unbounded(k, saved))
             self.assertEqual(carry_over.local_unbounded({"labels": {}}, ["claude"]), "")   # an Assistant: later
 
     def test_one_on_another_machine_asks_that_machines_policy(self):
@@ -454,6 +481,8 @@ class CarryOver(unittest.TestCase):
             self.assertEqual(carry_over.local_unbounded(k, ["/py", "/r.py", "run", "--", "claude"]), "")
         with mock.patch.object(cli, "remote_run", side_effect=OSError("link down")):
             self.assertIn("couldn't ask vm", carry_over.local_unbounded(k, ["claude"]))
+        with mock.patch.object(cli, "remote_run", side_effect=AssertionError("asked in a dry run")):
+            self.assertEqual(carry_over.local_unbounded(k, ["claude"], dry=True), "")   # doctor's dry run: read only
 
 
 @gate.gated

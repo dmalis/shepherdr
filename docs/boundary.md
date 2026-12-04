@@ -99,14 +99,17 @@ Where a machine requires it, these start through the runner:
   sandbox, so it starts through the runner again;
 - every other `hc run … -- cmd` an agent runs inside (a helper, a reviewer started by hand): the guard's `hc`
   stand-in puts the runner's script (`SHEPHERDR_BOUNDARY_AGAIN`) in front of `cmd`, and refuses an `hc run` with no
-  `--` there. The script names itself to the next hop (`run --again "$0"`), so a helper's own `hc run` is wrapped
-  too. It lives in Shepherdr's state folder, which no start may write, and carries the policy it was written for;
+  `--` there, and puts the guard first on that command's PATH, labelled or not. The script names itself to the next
+  hop (`run --again "$0"`), so a helper's own `hc run` is wrapped too. It lives in Shepherdr's state folder, which no
+  start may write. Its first step (`shepherdr-task _boundary-again <mark>`) checks that this machine's policy is
+  still the one it was written for, and starts nothing (exit 70) once it isn't, whoever runs it;
 - the accept command (`after_accept.run_command`). It is the person's own command from Settings, so it may run in
   the repo's own checkout, which an agent never may.
 
 `carry-over` never ends a task's terminal whose command doesn't start through the runner where that machine requires
 it. On another machine it asks that machine (`shepherdr-task boundary --json` there), and with no answer the terminal
-stays too. `shepherdr-task resume` starts it again inside.
+stays too. A dry run (doctor's) never asks. A local command written under another policy stays too.
+`shepherdr-task resume` starts it again inside.
 
 `run` sets `SHEPHERDR_BOUNDARY` inside. A start made from inside (a worker's reviewer) skips the canary check, which
 its own start already ran and which a Mac can't nest, and goes through the same runner script again, only while the
@@ -124,8 +127,9 @@ Writable, and nothing else:
 - herdr-core's socket (stage 1, below);
 - the policy's own extra paths.
 
-An agent starts only in a git worktree of its own: never a repo's own checkout, a plain folder (a home-folder task)
-or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
+An agent starts only in a git worktree of its own: a linked worktree inside one of Shepherdr's task worktree folders
+(the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
+a plain folder (a home-folder task) or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
 worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
 there is no sandbox, or the runner can't be trusted, `launch` raises `Fail` and `hc run` is never called. So scheduled
 work stays off too. `shepherdr-task boundary` shows the policy and the proof.
