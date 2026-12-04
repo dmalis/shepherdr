@@ -7,14 +7,11 @@
 // and the arrows.
 import { useMemo } from 'react'
 import { PaneFrame } from '@client/App.tsx'
-import { definePlugin, getState, openTask, setUI, useSnap, useUI, type Thread } from '@client/kernel.ts'
-import { Btn, Hd, I, IB } from '@client/ui.tsx'
-import { openMenu } from '@client/overlay.tsx'
+import { definePlugin, getState, setUI, useSnap, useUI, type Thread } from '@client/kernel.ts'
+import { Btn, Hd, IB } from '@client/ui.tsx'
 import { focusChat, focusTask } from '@client/commands.ts'
-import type { Chat, Task } from '@shared/types.ts'
-import { machineLabel, placeOf, taskChat, taskOf, tasksIn, tstate } from '@shared/view.ts'
+import { machineLabel, placeOf, taskChat, taskOf } from '@shared/view.ts'
 import { followFold, spaceTermRow, switchView, taskTermRow, toggleSpaceTerm, toggleTaskTerm, viewRow } from './menu.ts'
-import { promptLabels, stuckWords, type Prompt } from './stuck.ts'
 import { laterView } from '@client/later.tsx'
 
 /** a terminal's view (term.tsx): its code, xterm's own apart, comes when a terminal first opens, or a second after the
@@ -83,38 +80,6 @@ function AgentTerminal({ thread }: { thread: Thread }) {
   )
 }
 
-/** "Waiting at a prompt": an agent's session waits for input that is not one of the app's own cards. Never raised by
- *  reading the agent's screen: it is what a blocked report with no kind looks like. It opens the agent's terminal. */
-function Stuck({ chat: own, thread }: { chat: Chat | undefined; thread: Thread }) {
-  const snap = useSnap()
-  if (!snap) return null
-  const stuck = (t: Task) => t.blocked === 'prompt' && !t.archived && tstate(t) !== 'done'
-  // each session that waits, with what opens its terminal; several fold into one banner (stuck.ts)
-  const waits: (Prompt & { open: () => void })[] = []
-  const view = (chat: string, t?: Task) => () => { if (t) openTask(t.id); switchView(chat, true) }
-  if (thread.task) {
-    if (stuck(thread.task)) waits.push({ key: 't', open: view(thread.chat) })
-  } else {
-    const p = placeOf(snap, thread.place)
-    if (p?.needs && !!own?.blocked && !own.messages.some((m) => m.question && m.question.sent === undefined && !m.question.closed)) waits.push({ key: 'own', open: view(thread.chat) })
-    for (const t of tasksIn(snap, thread.place).filter(stuck)) waits.push({ key: t.id, id: t.id, task: t.name, open: view(taskChat(t), t) })
-  }
-  if (!waits.length) return null
-  return (
-    <div className="banner">
-      <I n="warn" c="c-ask" />
-      <span className="n">{stuckWords(waits)}</span>
-      {waits.length === 1 ? (
-        <Btn small onClick={waits[0]!.open}>View as terminal</Btn>
-      ) : (
-        <Btn small aria-haspopup="menu" onClick={(e) => openMenu(e.currentTarget, promptLabels(waits).map((label, i) => ({ icon: 'prompt' as const, label, run: waits[i]!.open })), { label: 'Waiting at a prompt' })}>
-          View as terminal<I n="down" c="s16" />
-        </Btn>
-      )}
-    </div>
-  )
-}
-
 export default definePlugin({
   name: 'terminal',
   setup(reg) {
@@ -123,7 +88,6 @@ export default definePlugin({
     followFold()
     reg.drawer.push({ when: (ui, thread) => !ui.phone && (thread.task ? ui.tterm : ui.term), View: Drawer })
     reg.chatBody.push({ when: (ui, thread) => !!ui.aterm[thread.chat], View: AgentTerminal })
-    reg.chatTail.push({ order: 25, View: Stuck })
     // Terminal opens your own shell beside the chat; below a line, View as terminal swaps this chat for its agent's live
     // terminal (View as chat swaps back)
     reg.spaceMenu.push({ order: 5, rows: (_p, head) => (head ? [spaceTermRow(getState().ui)] : []) })

@@ -102,7 +102,7 @@ export interface DecisionProps {
   after?: ReactNode
   /** it can't be answered here, and why (Last known, a machine out of reach): drawn to read, nothing to press */
   readOnly?: string
-  /** inside its folded row (the chat's tray): no frame, and the row above is its who and its question */
+  /** inside its folded row (the chat's pinned bar): no frame, and the row above is its who and its question */
   /** under its folded row, which names it; showTitle: the row's question isn't this one (a later step of several) */
   flat?: { labelledBy: string; showTitle?: boolean }
   /** the first choice takes the focus (a step that replaced the one just answered, which had it) */
@@ -257,9 +257,10 @@ function Rec() {
   return <><span className="vh">, </span><span className="dc-rec">Recommended</span></>
 }
 
-/** the card folded: one row, its mark, the question cut with …, who asks and since when, opening it in place (the
- *  chat's tray; Needs you's rows later). `controls`: the card it opens, while open */
-export function DecisionRow({ kind, title, who, since, note, open, toggle, controls, id }: {
+/** the card folded: one row, its mark, the question cut with …, who asks and since when, opening it in place, or
+ *  (`current` given) picking the one card shown beside the list (the pinned bar's list; Needs you's rows later).
+ *  `controls`: the card it opens, while open */
+export function DecisionRow({ kind, title, who, since, note, open, toggle, controls, id, current, data }: {
   kind: DecisionKind
   title: string
   who?: string
@@ -270,10 +271,14 @@ export function DecisionRow({ kind, title, who, since, note, open, toggle, contr
   toggle: () => void
   controls?: string
   id?: string
+  /** a list beside its card: this row's card is the one shown (aria-current), and no chevron */
+  current?: boolean
+  data?: Record<`data-${string}`, string>
 }) {
   const mark = KIND_MARK[kind]
+  const pick = current !== undefined
   return (
-    <button type="button" className="dc-row" id={id} aria-expanded={open} aria-controls={open ? controls : undefined} onClick={toggle}>
+    <button type="button" className="dc-row" id={id} {...data} aria-expanded={pick ? undefined : open} aria-current={pick ? current || undefined : undefined} aria-controls={open ? controls : undefined} onClick={toggle}>
       <I n={mark.n} c={mark.c} />
       <span className="dc-rt">
         <span className="dc-rq">{title}</span>
@@ -284,7 +289,7 @@ export function DecisionRow({ kind, title, who, since, note, open, toggle, contr
           </span>
         )}
       </span>
-      <I n="down" c={cx('dc-chev', open && 'up')} />
+      {!pick && <I n="down" c={cx('dc-chev', open && 'up')} />}
     </button>
   )
 }

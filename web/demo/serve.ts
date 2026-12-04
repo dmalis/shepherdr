@@ -29,9 +29,9 @@
 // that cap is yours, with Shepherdr's recommendation, and SHOP-25's agent asks to turn its Final check off.
 // `?case=pins` has three questions waiting on you in #shop at once, and SHOP-21's typed ask late with Shepherdr (#883);
 // `?case=pinstop` the same with #shop's Shepherdr stopped, so all four are yours, one of each kind (dmalis/shepherdr#592:
-// the question tray over the box). `?case=held` (layer 11c): two commands the guard held, pinned in the tray.
-// `?case=landing` (dmalis/shepherdr#799): SHOP-21's landing decision with #shop's Shepherdr stopped, the person's card in
-// #shop's tray, answered straight on its wait (#883); `?case=landingup` the same, handed up first; `?case=landinggroup` with SHOP-15 at its own prompt holding it too. `?case=late` (#883): SHOP-30's decision late with Shepherdr, a stall and not Needs you; `?case=waitingon` (#965): waits on Shepherdr, two stalled with their causes, #garden's chat held behind unsent words; `?case=latestop`
+// the chat's pinned bar). `?case=held` (layer 11c): two commands the guard held, on the pinned bar.
+// `?case=landing` (dmalis/shepherdr#799): SHOP-21's landing decision with #shop's Shepherdr stopped, the person's card on
+// #shop's pinned bar, answered straight on its wait (#883); `?case=landingup` the same, handed up first; `?case=landinggroup` with SHOP-15 at its own prompt holding it too. `?case=late` (#883): SHOP-30's decision late with Shepherdr, a stall and not Needs you; `?case=waitingon` (#965): waits on Shepherdr, two stalled with their causes, #garden's chat held behind unsent words; `?case=latestop`
 // the same with #shop's Shepherdr stopped, so it is yours.
 // `?case=saves` (dmalis/shepherdr#599): the warnings line names a save of the person's settings the service couldn't
 // make, and when they were last saved.

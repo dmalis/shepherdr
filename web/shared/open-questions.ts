@@ -1,8 +1,8 @@
 // Open questions stay pinned until answered (dmalis/shepherdr#592). The questions that wait on the person, for one
-// chat's question tray (web/plugins/chat/tray.tsx): the space's Assistant chat holds every one in its space, a task's
+// chat's pinned bar (web/plugins/chat/bar.tsx, barItems below): the space's Assistant chat holds every one in its space, a task's
 // chat those that hold the task. Read from the snapshot's own facts (the open actions of web/shared/attention.ts and the
 // tasks' typed asks), never from the chat's messages, so more messages, older pages, another chat opened or a reload
-// leave the rows as they are, and a question answered anywhere leaves every tray once its source says so.
+// leave the rows as they are, and a question answered anywhere leaves every bar once its source says so.
 //
 // Four kinds, each the person's by the rules that already say so (attention.ts):
 // - card: an agent's question card (a hook ask, a Codex question answered in its terminal, a queued question), the
@@ -15,8 +15,8 @@
 //   review, On hold for their Accept): the chat shows the task as one line (web/shared/chat-lines.ts), so its
 //   question and choices are pinned here. A hand-in the Assistant lands (#882) is Shepherdr's, never a row;
 // - command (layer 11c, #600): a command the guard held for the developer (Needs' source prompt, row 1): Copy command
-//   or Leave it, pinned in its task's tray and its space's (an Assistant's in its space's alone), never a chat row.
-import { alertWhat, attentionOf, holds, inScope, noShepherdr, staleOf, type Action, type Alert } from './attention.ts'
+//   or Leave it, pinned on its task's bar and its space's (an Assistant's in its space's alone), never a chat row.
+import { alertWhat, attentionOf, byAge, holds, inScope, noShepherdr, staleOf, yours, type Action, type ActionKind, type Alert } from './attention.ts'
 import type { HandUp, Need, Question, Snapshot, Task, TypedAsk } from './types.ts'
 import { holdWords, readyWords } from './ready-words.ts'
 import { redAccept } from './main-breaks.ts'
@@ -44,7 +44,7 @@ export interface OpenQuestion {
   stale?: string
 }
 
-/** a question card the tray takes: one the person answers with words or a pick (a plan to approve too). A permission
+/** a question card the bar takes: one the person answers with words or a pick (a plan to approve too). A permission
  *  or a merge is not a question; a CLI's own screen (trust, a menu, a start screen) and a sign-in stay as they are */
 export function pinnable(q: Question | undefined): q is Question {
   if (!q || q.sent !== undefined || q.closed) return false
@@ -61,7 +61,7 @@ export const decisionWhat = (t: Task) => (t.settings?.onHold && holdWords(t)?.he
 
 /** is a typed ask the person's to answer now, read live: its wait's action (web/shared/attention.ts) is the person's,
  *  never handed up (its hand-up row says it). An ask no wait holds has its own action there, the person's only with
- *  no Shepherdr running (#883: one projection, so the tray, the counts, push and Glance agree; its deadline passing
+ *  no Shepherdr running (#883: one projection, so the bar, the counts, push and Glance agree; its deadline passing
  *  is never one). The service keeps this for each ask at its machine's last read (service/typed-kept.ts) */
 export function typedOwn(snap: QuestionSnap, t: Task, a: TypedAsk, actions: Action[]): boolean {
   // its own wait record handed up (its hand-up row says it), or taken back (Shepherdr has the answer): not again here
@@ -106,8 +106,8 @@ function handUps(snap: QuestionSnap): OpenQuestion[] {
   return [...by.values()]
 }
 
-/** the open tasks one hand-up holds (its lead wait), as its tray rows read them: its card in a task takes them all back
- *  with the same answer, so the question leaves every tray at once */
+/** the open tasks one hand-up holds (its lead wait), as its bar's rows read them: its card in a task takes them all back
+ *  with the same answer, so the question leaves every bar at once */
 export const handUpTasks = (snap: QuestionSnap, lead: string): string[] => handUps(snap).find((q) => q.handUp?.lead === lead)?.tasks ?? []
 
 /** every open question in the snapshot, each once, oldest first */
@@ -140,10 +140,10 @@ export function allQuestions(snap: QuestionSnap, now = Date.now()): OpenQuestion
   return out.sort((x, y) => x.since - y.since || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
 }
 
-/** where a tray is: a space's Assistant chat, or a task's chat */
+/** where a bar is: a space's Assistant chat, or a task's chat */
 export type TrayScope = { place: string; task?: undefined } | { task: string; place?: undefined }
 
-/** the open questions one tray shows: a task's those that hold it; a space's every one in it (one over several tasks
+/** the open questions one bar shows: a task's those that hold it; a space's every one in it (one over several tasks
  *  once), the Assistant's own among them */
 export function openQuestions(snap: QuestionSnap, scope: TrayScope, now = Date.now()): OpenQuestion[] {
   return allQuestions(snap, now).filter((q) => {
@@ -153,6 +153,52 @@ export function openQuestions(snap: QuestionSnap, scope: TrayScope, now = Date.n
   })
 }
 
-/** the space's own Shepherdr isn't running, for sure (stopped, or none started): its tray says so. A machine that can't
+/** the space's own Shepherdr isn't running, for sure (stopped, or none started): its bar says so. A machine that can't
  *  be read says nothing of it (attention.ts noShepherdr) */
 export const assistantDown = (snap: QuestionSnap, place: string) => noShepherdr(snap, place)
+
+// ---- the pinned bar (docs/specs/ui-rebuild.md, slice 2) -----------------------------------------------------------
+// A chat's pinned bar lists what its red counts count: every action of the person's in its scope (attention.ts
+// `yours`, what needsCount counts), each once per task it holds, so the bar's number, the Tasks badge and Needs you
+// are one number from one read. Each entry carries the open question above when this model has one for it, so
+// it opens its own card and answers the way its card does; an entry with none (a step for your hands, a permission on
+// an agent's screen, Shepherdr's own ask, a Triage card, an alert) opens where it waits, as a Needs you row does.
+
+/** one entry of a chat's pinned bar */
+export interface BarItem {
+  /** stays while it is open, one per entry: its action's id, and the task it names when one question holds several */
+  key: string
+  action: Action
+  /** the open question behind it, when this model has one: its card opens in the bar */
+  q?: OpenQuestion
+}
+
+/** a typed ask's action is its wait's (wait:<id>), its open question typed:<id>: the one key both are found by */
+const actionKey = (q: Pick<OpenQuestion, 'id'>) => (q.id.startsWith('typed:') ? `wait:${q.id.slice('typed:'.length)}` : q.id)
+
+/** what holds an agent first (a prompt, a question, a wait, a held command, a step for your hands), then Shepherdr's
+ *  own asks, then a hand-in waiting for your decision, then the rest (Triage, alerts): docs/design.md, What needs the
+ *  person ("what blocks an agent comes before what waits for a review") */
+const BLOCKS: Record<ActionKind, number> = { prompt: 0, question: 0, wait: 0, ask: 1, chat: 1, review: 2, alert: 3, triage: 3 }
+export const blockerRank = (a: Pick<Action, 'kind' | 'alert'>): number => (a.alert?.prompt ? 0 : BLOCKS[a.kind])
+
+/** the entries of one chat's pinned bar: a space's every action of yours in it (Everything: everyone's), a task's
+ *  those that hold it; blockers first, then oldest first. Its length is the red count of that scope */
+export function barItems(snap: QuestionSnap, scope: TrayScope, now = Date.now()): BarItem[] {
+  const s = snap as unknown as Snapshot
+  const entries = scope.task !== undefined ? yours(s, undefined, now).filter((a) => a.task === scope.task) : yours(s, scope.place, now)
+  const all = allQuestions(snap, now)
+  const qs = new Map(all.map((q) => [actionKey(q), q]))
+  const items = entries.map((a): BarItem => {
+    const q = qs.get(a.id)
+    return { key: a.task && (a.tasks?.length ?? 0) > 1 ? `${a.id}|${a.task}` : a.id, action: a, ...(q ? { q } : {}) }
+  })
+  // a task's own bar also keeps a question over several tasks that Needs you counts under another of this task's
+  // needs (its prompt): never lost from the task's page (VISION promise 6), though its red count is the prompt's alone
+  if (scope.task !== undefined)
+    for (const q of all)
+      if (holds({ task: q.tasks[0], tasks: q.tasks }, scope.task) && !items.some((i) => i.q?.id === q.id))
+        items.push({ key: q.id, q, action: { id: actionKey(q), owner: 'you', kind: q.kind === 'decision' ? 'review' : q.kind === 'command' ? 'alert' : 'wait', what: q.what, since: q.since, place: q.place, task: scope.task, card: null, ...(q.alert ? { alert: q.alert } : {}) } })
+  return items
+    .sort((x, y) => blockerRank(x.action) - blockerRank(y.action) || byAge(x.action, y.action))
+}

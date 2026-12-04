@@ -101,9 +101,12 @@ and pressing it shows exactly those. What is in it, how its items are told apart
 Needs you work (`web/shared/needs-open.ts`, `web/src/needs-count.tsx`); a change elsewhere doesn't count them its own
 way. The Tasks list's **Needs you** view shows the same items as the group and its red count; the filter sheet has no
 Needs you of its own. Target: what blocks an agent (a question, a permission) comes before what waits for a review.
-Target (ui-rebuild.md, slice 2): in a chat, every open item of its scope is in one pinned bar under the header, the
-chat's one red ("For you · 3 · Which provider should I switch to?"), opening a sheet on a phone and a panel under the
-bar on a desktop; nothing that needs the person stacks over the box.
+In a chat, every Needs you item of its scope is on one **pinned bar** under the header (`web/plugins/chat/bar.tsx`,
+its list `barItems` in `web/shared/open-questions.ts`), blockers first: "For you", the chat's one red count, the first
+item and who asks and since when, or "Shepherdr isn't running here". Its count is the Tasks badge's and Needs you's,
+from the same read. It opens a sheet on a phone (the open card first, the rest under it) and a panel under the bar on
+a desktop (the rows beside the open card when the column is wide enough), each item its decision card. Nothing that
+needs the person stacks over the box. An answer sent but not yet with its asker stays on the bar, quiet, until it is.
 
 ### Views for the day
 
@@ -339,20 +342,19 @@ Use these before making anything new; each has its states in `ds.css`.
   so in red under the choices (an action's, under its button). Answered or withdrawn, it settles to one quiet line
   (`DecisionDone`): the question, what was said, never a bubble of yours. Out of reach (its machine, or Shepherdr),
   it stays readable with a clock line saying why, its choices listed and nothing to press. Arrow keys move between
-  its rows, Home and End to the ends. Its folded form is a row (`DecisionRow`, the chat's tray): mark, question,
+  its rows, Home and End to the ends. Its folded form is a row (`DecisionRow`, the pinned bar's list): mark, question,
   who and since when, a chevron; opened, the card hangs under its row without a frame, named by it. On a phone the
   rows are a finger's height and its buttons share the card's width. Its kicker is quiet: the chat's one red is
-  for slice 2's pinned bar. Target (ui-rebuild.md, slice 6): the Start card is one too.
+  the pinned bar's count. Target (ui-rebuild.md, slice 6): the Start card is one too.
 - **Marks:** Target (ui-rebuild.md, slice 3): a message's marks sit inside its bubble at its end, in a fixed box (a
   clock, one check, two), and words come under a bubble only when it needs a look, under the last one it concerns.
 - **Counts** (`.cnt`): quiet; `.needs` is red.
 - **Banners** (`.banner`): its words first, one button. On a phone the words wrap to two lines and the button goes
   under them, at the end, before the words are cut; words short enough keep it beside them. Why it is there comes
   before a name ("Waiting at a prompt · <task>"), so a long name is cut, never the why. Several of one kind fold
-  into one banner that counts them and whose button lists each (Everything's warnings, "2 things need a look"; a
-  chat's prompts, "2 tasks are waiting at a prompt", `web/plugins/terminal/stuck.ts`), so banners never stack over the
-  message box. Target (ui-rebuild.md, slice 2): a prompt's banner joins the chat's pinned bar as a row that opens its
-  terminal.
+  into one banner that counts them and whose button lists each (Everything's warnings, "2 things need a look"), so
+  banners never stack over the message box. A task waiting at a prompt has no banner: it is a row on the chat's
+  pinned bar whose card opens its terminal.
 - **Menus, sheets and dialogs:** one system (above, Making a change). Esc and a tap outside close them.
 - **Empty, loading, offline:** one layout for all of them, centred (`.empty`, `ui.tsx`): what it is (a title), one
   quiet line on why or what to do, and the one thing to do as a small button. `Empty` for an empty place ("No tasks

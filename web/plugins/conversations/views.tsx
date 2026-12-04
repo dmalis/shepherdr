@@ -7,8 +7,9 @@
 //   developer's direction on #837), with Slack's quiet inline status for the words.
 // - One quiet line per conversation between agents, in its space's chat where it last moved: no card, no buttons, as
 //   Linear's and GitHub's activity lines. Amber when it needs a look (not delivered, or one recipient not yet), never red.
-// - The developer's answered question stays pinned above the message box until its asker has it, "Answered: <pick> ·
-//   waiting for <asker>", then folds into its quiet line. An open question keeps its own card (open-asks, the tray).
+// - The developer's answered question stays on the chat's pinned bar until its asker has it, a quiet row under what is
+//   still open: its question, then "Answered: <pick> · waiting for <asker>" with its marks, then folds into its quiet
+//   line (docs/specs/ui-rebuild.md slice 2). An open question keeps its own card (open-asks, the pinned bar).
 import { useSnap, type Thread } from '@client/kernel.ts'
 import { openDialog } from '@client/overlay.tsx'
 import { Btn, cx, I } from '@client/ui.tsx'
@@ -109,7 +110,7 @@ export function ConversationLine({ c, snap }: { c: PageConversation; snap: Snaps
   )
 }
 
-/** the developer's answered questions whose askers don't have the answer yet: pinned where the card was */
+/** the developer's answered questions whose askers don't have the answer yet: rows in the pinned bar's list */
 export function AnsweredPins({ thread }: { thread: Thread }) {
   const snap = useSnap()
   const name = namer(snap)
@@ -119,20 +120,23 @@ export function AnsweredPins({ thread }: { thread: Thread }) {
   })
   if (!pins.length) return null
   return (
-    <div className="cv-pins">
+    <ul className="cv-pins" aria-label="Answered, on the way">
       {pins.map(({ c, l }) => {
         const title = String((l.ask.payload as { title?: unknown } | undefined)?.title ?? '')
         return (
-          <section key={c.id} className={cx('card cv-card', l.amber && 'cv-look')} data-conversation={c.id} aria-label={`Answered: ${title}`}>
-            <span className="t">{title}</span>
-            <span className="cv-s">
-              <span className="s">{l.text}</span>
-              <Marks ticks={l.ticks} name={name} />
+          <li key={c.id} className={cx('cv-pin', l.amber && 'cv-look')} data-conversation={c.id}>
+            <I n="check" c="cv-pm" />
+            <span className="cv-pt">
+              <span className="t">{title}</span>
+              <span className="cv-s">
+                <span className="s">{l.text}</span>
+                <Marks ticks={l.ticks} name={name} />
+              </span>
             </span>
-          </section>
+          </li>
         )
       })}
-    </div>
+    </ul>
   )
 }
 

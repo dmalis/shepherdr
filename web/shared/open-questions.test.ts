@@ -2,7 +2,7 @@
 // once, a space's and a task's view, an answer from the other view, withdrawn, cancelled, a hand-up over two tasks
 // once, a typed ask hidden under a later wait, and the rows rebuilt from what was kept. Made-up data.
 import { expect, test } from 'bun:test'
-import { allQuestions, assistantDown, handUpTasks, openQuestions, pinnable } from './open-questions.ts'
+import { allQuestions, assistantDown, barItems, blockerRank, handUpTasks, openQuestions, pinnable } from './open-questions.ts'
 import { typedAskOf } from '../../service/typed-ask.ts'
 
 const NOW = 1_800_000_000_000
@@ -244,4 +244,27 @@ test('every held command stays pinned until it is left, whatever else its task d
     held('prompt:t2:cc', NOW - 7 * min, { task: 'SHOP-2' })] })
   expect(ids(s, { task: 'SHOP-1' })).toEqual(['alert:prompt:t1:aa', 'alert:prompt:t1:bb'])
   expect(ids(s, { place: SHOP })).toEqual(['alert:prompt:t1:aa', 'alert:prompt:t1:bb', 'alert:prompt:t2:cc'])
+})
+
+// UI slice 2 (docs/specs/ui-rebuild.md): a chat's pinned bar lists what its red count counts, blockers first: what an
+// agent waits on (a question, a prompt, words) before Shepherdr's own ask, before a hand-in that waits for a review
+test('the pinned bar: a question an agent waits on comes before an older hand-in, each with its card', () => {
+  const ready = task('SHOP-1', { status: 'ready', state: 'ready', needsAt: NOW - 50 * min, repo: 'branch', worktree: true, branch: 'task/x', base: 'main' })
+  const s = snapOf([ready, task('SHOP-2')], [card('q1', 'SHOP-2/worker', NOW - 2 * min, question('q1', 'Stripe or Adyen?'), 'SHOP-2')])
+  const bar = barItems(s, { place: SHOP }, NOW)
+  expect(bar.map((i) => [i.action.kind, i.action.task])).toEqual([['prompt', 'SHOP-2'], ['review', 'SHOP-1']])
+  // each carries the card it opens: the question's, the hand-in's decision
+  expect(bar.map((i) => i.q?.kind)).toEqual(['card', 'decision'])
+  // a task's own bar: its own alone
+  expect(barItems(s, { task: 'SHOP-1' }, NOW).map((i) => i.action.kind)).toEqual(['review'])
+  expect(barItems(s, { place: BLOG }, NOW)).toEqual([])
+})
+
+test('blockers first: questions, prompts and words an agent waits on, then asks, then reviews, then the rest', () => {
+  const rank = (kind: string, alert?: object) => blockerRank({ kind, alert } as never)
+  expect(['prompt', 'question', 'wait'].map((k) => rank(k))).toEqual([0, 0, 0])
+  expect(rank('alert', { prompt: true })).toBe(0)
+  expect([rank('ask'), rank('chat')]).toEqual([1, 1])
+  expect(rank('review')).toBe(2)
+  expect([rank('alert'), rank('triage')]).toEqual([3, 3])
 })

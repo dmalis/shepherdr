@@ -65,7 +65,7 @@ test('the on-hold card leads with the hold and offers the three choices, the rec
     // and the person's own words to Shepherdr
     expect(s).toContain('Or tell Shepherdr what to do, in your own words')
   }
-  // pinned in the tray, flat under its row: the row is its question
+  // pinned on the bar, flat under its row: the row is its question
   const flat = text(renderToStaticMarkup(<ReviewCard t={held(WHY)} ctx="pin" flat={{ labelledBy: 'r' }} />))
   expect(flat).not.toContain('On hold: its last fix')
   expect(flat).toContain('One more review round')

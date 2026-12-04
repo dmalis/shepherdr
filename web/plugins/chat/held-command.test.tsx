@@ -3,13 +3,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
 
-// Layer 11c (#600): a command the guard held opens from the tray as its own card: why and the recommendation, the
+// Layer 11c (#600): a command the guard held opens from the chat's pinned bar as its own card: why and the recommendation, the
 // command, where it runs, Copy command and Leave it. A cut one, or one whose session wasn't kept, offers no copy.
 
 ;(globalThis as { location?: unknown }).location ??= new URL('http://127.0.0.1/')
 const { getState, registry } = await import('@client/kernel.ts')
 const { putBack } = await import('@client/mock-module.ts')
-const { Answer } = await import('./tray.tsx')
+const { Answer } = await import('./bar-panel.tsx')
 
 putBack(registry)
 const was = { snap: getState().snap, ui: getState().ui }

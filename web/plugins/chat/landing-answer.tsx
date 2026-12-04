@@ -41,7 +41,7 @@ export function landingPlace(snap: Snapshot, task: string | undefined) {
 }
 
 /** the decision card a landing's choices sit on: its id, and what its frame says (a hand-up's question and who; flat
- *  under its tray row) */
+ *  under its row on the pinned bar) */
 export interface LandingFrame {
   id: string
   title?: string
@@ -103,10 +103,10 @@ function LandDirect({ t, wait, choices, card }: { t: Task; wait: string; choices
   const busy = waiting(acts.now)
   const run = (c: string, w?: string) => landRun(t, wait, LANDING_HOW[c].how, w)
   // Cancel and Escape: back to the choices, focus on the one opened (as a menu's Escape returns to its button), looked
-  // up only in this answer's own place (its tray row or its card), never the same choice elsewhere on the page
+  // up only in this answer's own place (its card, on the pinned bar or in the chat), never the same choice elsewhere on the page
   const set = (v: string | null) => {
     if (v !== null) return setWords(v)
-    const here = document.activeElement?.closest('.qtray-p, .card')
+    const here = document.activeElement?.closest('.card')
     setOpen(null)
     requestAnimationFrame(() => here?.querySelector<HTMLElement>(`[data-land="${CSS.escape(`${wait} ${open}`)}"]`)?.focus())
   }

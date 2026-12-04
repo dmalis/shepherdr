@@ -113,8 +113,8 @@ export interface Registry {
     taskHead?: FC<{ task: Task; where: 'chat' | 'pane'; scrolled?: boolean }>
     /** an open task's status line, over its messages */
     taskTop?: FC<{ task: Task }>
-    /** dmalis/shepherdr#898: a hand-in's decision as its pin in a chat's tray opens it (tasks); here: the tray is in that
-     *  task's own chat */
+    /** dmalis/shepherdr#898: a hand-in's decision as a chat's pinned bar opens it (tasks); here: the bar is
+     *  that task's own chat's */
     decision?: FC<{ task: Task; here: boolean; flat?: { labelledBy: string } }>
     /** Tasks › Scheduled: the schedules of a space, or of every space (schedules) */
     scheduled?: FC<{ place: string }>
@@ -165,6 +165,12 @@ export interface Registry {
   /** above the message box, in the middle by default. whenDown: shown too while its space's machine can't be reached
    *  (no box then): what it shows stays true without the link (dmalis/shepherdr#592: the open questions) */
   aboveBox: { order: number; inPane?: boolean; whenDown?: boolean; View: FC<{ thread: Thread }> }[]
+  /** under a chat's header, over its scroll, in the middle and in a task's pane alike, shown while its machine can't be
+   *  reached too (the chat's pinned bar, docs/specs/ui-rebuild.md slice 2) */
+  underHead: { order: number; View: FC<{ thread: Thread }> }[]
+  /** settled items still on a chat's pinned bar until they are over (an answer on its way to its asker): how many in
+   *  this thread, and the rows that draw them in the bar's list */
+  pinned: { order: number; count: (snap: Snapshot, thread: Thread) => number; View: FC<{ thread: Thread }> }[]
   /** takes the message box's place in a thread `when` it matches (channel: "This project runs on Stable",
    *  dmalis/shepherdr#848) */
   boxInstead: { when: (snap: Snapshot | null, thread: Thread) => boolean | string | undefined; View: FC<{ thread: Thread }> }[]
@@ -202,7 +208,7 @@ export interface Registry {
 export const registry: Registry = {
   views: {},
   header: [], taskHeader: [], panes: [], bar: [], spaceMenu: [], taskMenu: [], messageParts: [], messageEdge: [], messageQuick: [],
-  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxInstead: [], boxButtons: [], drawer: [], sideHead: [], aboutRows: [], overlays: [], topBars: [], settings: [],
+  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], underHead: [], pinned: [], boxInstead: [], boxButtons: [], drawer: [], sideHead: [], aboutRows: [], overlays: [], topBars: [], settings: [],
   keys: [], commands: [], voiceWake: null, afterUpdate: null, middle: [], failAct: null, tasksTop: [],
 }
 
@@ -223,7 +229,7 @@ export function installPlugins(plugins: ClientPlugin[], enabled: string[], user:
     else p.setup(registry)
   }
   const byOrder = (a: { order: number }, b: { order: number }) => a.order - b.order
-  for (const k of ['header', 'taskHeader', 'bar', 'spaceMenu', 'taskMenu', 'messageParts', 'messageEdge', 'messageQuick', 'messageMenu', 'chatTail', 'aboveBox', 'boxButtons', 'settings', 'keys'] as const)
+  for (const k of ['header', 'taskHeader', 'bar', 'spaceMenu', 'taskMenu', 'messageParts', 'messageEdge', 'messageQuick', 'messageMenu', 'chatTail', 'aboveBox', 'underHead', 'pinned', 'boxButtons', 'settings', 'keys'] as const)
     (registry[k] as { order: number }[]).sort(byOrder)
 }
 

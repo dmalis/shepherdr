@@ -25,12 +25,16 @@
 .cv-line.cv-look .ql{color:var(--amber)}
 
 /* the answered card, pinned above the message box until its asker has the answer */
-.cv-pins{display:grid;gap:8px;justify-items:start;margin:0 0 8px}
-.cv-card{width:min(100%,560px)}
-.cv-card .t{overflow-wrap:anywhere}
-.cv-card .cv-s{display:flex;align-items:flex-start;gap:4px;color:var(--sub)}
-.cv-card .cv-s .s{min-width:0;overflow-wrap:anywhere}
-.cv-card.cv-look .cv-s{color:var(--amber)}
+/* an answer on its way, a quiet row in the pinned bar's list (chat/bar-panel.tsx): its mark on the row's first line, its
+   question, then what was answered and its marks; amber when it needs a look */
+.cv-pins{display:grid;margin:0;padding:0;list-style:none}
+.cv-pin{display:flex;align-items:flex-start;gap:8px;min-width:0;padding:6px 8px}
+.cv-pm{flex:none;margin-block:calc((var(--uil) - var(--ic)) / 2);color:var(--muted)}
+.cv-pt{display:grid;min-width:0}
+.cv-pin .t{overflow-wrap:anywhere;color:var(--sub)}
+.cv-pin .cv-s{display:flex;align-items:flex-start;gap:4px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
+.cv-pin .cv-s .s{min-width:0;overflow-wrap:anywhere}
+.cv-pin.cv-look .cv-s{color:var(--amber)}
 
 /* your own message's marks, under its bubble at its end */
 .cv-edge{display:flex;justify-content:flex-end;margin-top:2px}

@@ -1,10 +1,10 @@
 // Core rebuild layer 12 (docs/specs/layers/12-the-page.md), behind its switch (Settings › Plugins › Conversations and
 // marks, off): the plugin's places, and only which conversations a thread shows. What it draws (views.tsx: the marks,
-// the quiet lines, the pinned answered card) comes after the first screen, and only where there is something to draw,
+// the quiet lines, the answered rows on the chat's pinned bar) comes after the first screen, and only where there is something to draw,
 // so the plugin costs the first screen next to nothing (its 250 kB budget, web/first-screen.ts).
-import { definePlugin, useSnap, type Thread } from '@client/kernel.ts'
+import { definePlugin, type Thread } from '@client/kernel.ts'
 import { laterView } from '@client/later.tsx'
-import type { PageConversation } from '@shared/marks.ts'
+import { lineOf, type PageConversation } from '@shared/marks.ts'
 import type { Message, Snapshot } from '@shared/types.ts'
 
 const Line = laterView(() => import('./views.tsx').then((m) => m.ConversationLine))
@@ -28,9 +28,9 @@ export function conversationCards(snap: Snapshot, thread: Thread) {
 }
 export const leftOutWords = (n: number) => `${n} older conversation${n === 1 ? '' : 's'} not shown`
 
-function PinsHere({ thread }: { thread: Thread }) {
-  return mineOf(useSnap(), thread).length ? <Pins thread={thread} /> : null
-}
+/** the developer's answers still on their way to their askers (lineOf: pinned): each stays on the chat's pinned bar,
+ *  quiet, until its asker has it (docs/specs/ui-rebuild.md slice 2, "An answered item") */
+export const answeredCount = (snap: Snapshot, thread: Pick<Thread, 'place' | 'task'>) => mineOf(snap, thread).filter((c) => lineOf(c, String).show === 'pinned').length
 
 function EdgeHere({ msg }: { msg: Message }) {
   return msg.delivery && msg.who === 'you' ? <Edge msg={msg} /> : null
@@ -40,7 +40,7 @@ export default definePlugin({
   name: 'conversations',
   setup(reg) {
     reg.chatCards.push({ order: 60, cards: conversationCards })
-    reg.aboveBox.push({ order: 11, inPane: true, whenDown: true, View: PinsHere })
+    reg.pinned.push({ order: 10, count: answeredCount, View: Pins })
     reg.messageEdge.push({ order: 90, View: EdgeHere })
   },
 })

@@ -3,10 +3,9 @@ import type { Chat } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
 import { editedDraft, heldOf, isHeld, queuedWords } from './queued.ts'
 import type { PageConversation } from '@shared/marks.ts'
-import { questionsBelow } from './newest.ts'
 
 // #1560: messages held for the agent's turn are rows over the box (Send now, Edit, Remove) until they go in; while
-// its agent's own question is open the box says your words answer it; the scroll pill says how many questions wait below.
+// its agent's own question is open the box says your words answer it.
 
 const out = (o: Partial<Outgoing>): Outgoing => ({ cid: 'c1', chat: 'k', text: 'hi', files: [], at: 1, state: 'sent', ...o })
 
@@ -25,11 +24,6 @@ test('Edit puts its words back above what is typed', () => {
   expect(editedDraft('fix it', '')).toBe('fix it')
   expect(editedDraft('fix it', '  ')).toBe('fix it')
   expect(editedDraft('fix it', 'and more')).toBe('fix it\n\nand more')
-})
-
-test('the pill counts questions below', () => {
-  expect(questionsBelow(1)).toBe('1 question below')
-  expect(questionsBelow(3)).toBe('3 questions below')
 })
 
 test("12d: a held row says what its record in the store says (why it waits), and Queued only while there is none", () => {

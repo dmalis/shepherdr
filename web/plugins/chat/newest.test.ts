@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { JUMP_PAD, isOffEnd, jumpBy, newSince, onEnd, pillOf, setOffEnd, toEnd } from './newest.ts'
+import { JUMP_PAD, isOffEnd, jumpBy, newSince, onEnd, setOffEnd, toEnd } from './newest.ts'
 
 const r = (id: string, mine = false) => ({ id, mine })
 
@@ -42,14 +42,6 @@ test('a jumped-to card that fits is centred; a taller one shows its end, where i
   // a card just short of the view but taller than it less the pad: its end still clears the pad
   const near = { top: 900, height: 590 }
   expect(near.top - jumpBy(near, view) + near.height).toBeLessThanOrEqual(view.top + view.height - JUMP_PAD)
-})
-
-test('the questions-below pill hides while a jumped-to card is highlighted; the plain ↓ stays', () => {
-  expect(pillOf({ count: 0, asks: 1 }, false, false)).toBe('asks')
-  expect(pillOf({ count: 0, asks: 1 }, false, true)).toBeNull()
-  expect(pillOf({ count: 2 }, false, true)).toBe('end')
-  expect(pillOf({ count: 0, asks: 1 }, true, false)).toBe('end')
-  expect(pillOf(null, false, false)).toBeNull()
 })
 
 test('the room under a jumped-to card clears the pill over the chat foot', () => {

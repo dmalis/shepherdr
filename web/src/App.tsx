@@ -97,6 +97,7 @@ function ChatColumn({ snap }: { snap: Snapshot }) {
   return (
     <section className="col chat" aria-label={thread.task ? thread.task.name : 'Chat'}>
       <ChatHeader snap={snap} thread={thread} place={place} scrolled={scrolled} />
+      {registry.underHead.map((u, i) => <u.View key={i} thread={thread} />)}
       <div className="scroll" ref={scroll} data-scroll={thread.chat}>
         <div className="msgs">
           {down ? (
@@ -140,12 +141,13 @@ function PaneColumn() {
 }
 
 /** what a pane is made of: its header, what scrolls, what stays at its foot, and a terminal drawer under it */
-export function PaneFrame({ head, children, foot, drawer, scrollKey, flush }: { head: (scrolled: boolean) => ReactNode; children: ReactNode; foot?: ReactNode; drawer?: ReactNode; scrollKey?: string; flush?: boolean }) {
+export function PaneFrame({ head, under, children, foot, drawer, scrollKey, flush }: { head: (scrolled: boolean) => ReactNode; under?: ReactNode; children: ReactNode; foot?: ReactNode; drawer?: ReactNode; scrollKey?: string; flush?: boolean }) {
   const scroll = useRef<HTMLDivElement>(null)
   const scrolled = useScrolled(scroll)
   return (
     <>
       {head(scrolled)}
+      {under}
       <div className="scroll" ref={scroll} data-scroll={scrollKey} style={flush ? { padding: 0 } : undefined}>
         {children}
       </div>
