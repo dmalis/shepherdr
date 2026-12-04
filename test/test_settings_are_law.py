@@ -519,10 +519,11 @@ class Overrides(unittest.TestCase):
         with self.assertRaises(Fail):
             o.schedule_sets(a, ["merge=auto", "proof=off"])
         self.assertNotIn("set_by", a)
-        o.schedule_sets(a, ["proof=off"])                  # not one of the five: anyone's
+        with self.assertRaises(Fail):
+            o.schedule_sets(a, ["proof=off"])              # layer 17: Proof is guarded with the switch off too
         self.me, self.terminal = PERSON, False   # their own shell
-        o.schedule_sets(a, ["merge=auto"])
-        self.assertEqual(a["set_by"]["merge"]["by"], "person")
+        o.schedule_sets(a, ["merge=auto", "proof=off"])
+        self.assertEqual((a["set_by"]["merge"]["by"], a["set_by"]["proof"]["by"]), ("person", "person"))
         t = {"set": {"merge": "auto", "review": "off"}}
         o.from_schedule(t, a)
         self.assertEqual(o.describe(t, "merge"), "from its schedule Nightly (set by the person)")
@@ -546,7 +547,8 @@ class Overrides(unittest.TestCase):
         for argv in (["--se", "merge=auto"], ["--se=merge=auto"], ["--s", "review.rounds=4"], ["--review-m"], ["--fin=off"]):
             with self.subTest(argv):
                 self.assertTrue(r(["--on", "mini", "edit" if argv[0].startswith("--s") else "answer", "X-1"] + argv))
-        self.assertIsNone(r(["--on", "mini", "edit", "X-1", "--se", "proof=off"]))
+        self.assertIn("Proof", r(["--on", "mini", "edit", "X-1", "--se", "proof=off"]) or "")   # layer 17: guarded too
+        self.assertIsNone(r(["--on", "mini", "edit", "X-1", "--se", "model=opus"]))
         self.terminal = False
         self.assertIsNone(r(["--on", "mini", "edit", "X-1", "--set", "merge=auto"]))   # the person's own shell
 

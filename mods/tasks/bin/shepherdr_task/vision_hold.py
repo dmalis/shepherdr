@@ -7,9 +7,9 @@ Everywhere's or a repo's, and a task's own `--set vision_changes=<it>`.
   card says WHY, and the person's Accept merges it.
 - "merge" ("Like any other change"): the vision file follows Merge, as any other file does.
 
-Which file: the task's vision file as it was resolved at its start (vision.kept); none resolved, nothing watched
-(the plugin off then). The plugin off (Settings › Plugins), or the vision off for the project or the task now: nothing is
-held. A pull request's merge only: a merge here in the folder, with no pull request, follows Merge as before.
+Which file: the task's vision file as it was resolved at its start (vision.kept); none resolved, its project's now (layer 17:
+a task's own vision value never moves it). The plugin off (Settings › Plugins), or the vision off for the project now:
+nothing is held. A pull request's merge only: a merge here in the folder, with no pull request, follows Merge as before.
 
 Bound to the exact head, as the risk hold is: judged on the commit being merged, at ready (policy) and again at the
 one merge guard (merge_guard.pr_merge: merge_hold), from its merge base with the base commit GitHub diffs its pull
@@ -39,6 +39,7 @@ VALUES = {"accept": "accept", "wait": "accept", "ask": "accept", "hold": "accept
 LINE = {"accept": "wait for the person's Accept: a pull request that changes {path} never merges on its own, whatever "
                   "Merge says",
         "merge": "like any other change: a change to {path} merges as Merge says"}
+ASKS = {"merge": 0, "accept": 1}   # how much each asks of the developer: a task's own value never asks less (mode)
 WHY = "Waits for your Accept: it changes the project's vision file"
 UNREAD = "Waits for your Accept: Herdr couldn't read whether it changes the project's vision file"
 LINKED = ("Waits for your Accept: the project's vision file is a link, or inside one, so Herdr can't read "
@@ -55,36 +56,44 @@ def value_of(v, loose=False):
 
 
 def mode(s, t=None, space=None):
-    """(value, by): the task's own --set vision_changes, else tasks.vision_changes in its settings (its repo's, then
-    Everywhere's), else DEFAULT. by: "task", "repo", "machine", "all", or None for Herdr's default."""
+    """(value, by): tasks.vision_changes in its settings (its repo's, then Everywhere's, a preset's gate below them),
+    else DEFAULT; the task's own --set vision_changes only asks more: its accept holds, its merge never loosens the
+    settings' accept (layer 17, the gates hold on every path: a change to the vision file waits for the developer's
+    own Accept whatever the task's settings say). by: "task", "repo", "machine", "all", a preset's id, or None for
+    Herdr's default."""
     own = value_of(((t or {}).get("set") or {}).get(KEY))
-    if own:
-        return own, "task"
     try:
         from .settings import by_layer, settings_for
         space = space or (t or {}).get("space")
         set_here = value_of((settings_for(s, space).get("tasks") or {}).get(KEY))
         # the layer that set it, a value set by hand that equals the default too (Settings keeps its source as well)
-        return set_here or DEFAULT, by_layer(s, space, "tasks", KEY, set_here, object()) if set_here else None
+        got = (set_here or DEFAULT, by_layer(s, space, "tasks", KEY, set_here, object()) if set_here else None)
     except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default
-        return DEFAULT, None
+        got = (DEFAULT, None)
+    return got if not own or ASKS[got[0]] > ASKS[own] else (own, "task")
 
 
 def watched(s, t):
     """The vision file this task's merges watch (a path inside its project), or None: the plugin off, or the vision
-    off for its project or for it now, or no path resolved at its start. The one it started with."""
+    off for its project now. The one it started with; layer 17 (the gates hold on every path): a task's own --set
+    vision, off or another path, never moves it off the file its project's settings name, and a task with none kept
+    (started with the plugin off, or before it) watches that file too, judged on its pull request's own diff."""
     from . import vision
     if not vision.on():
         return None
-    now = vision.path_of(s, t)[0]
+    t = t or {}
+    own = (t.get("set") or {}).get(vision.KEY)
+    now = vision.path_of(s, {**t, "set": {k: x for k, x in (t.get("set") or {}).items() if k != vision.KEY}})[0]
     if not now:
-        return None   # the vision off for its project (or for it) now: nothing is held, as Settings says
+        return None   # the vision off for its project now: nothing is held, as Settings says
     v = vision.kept(t)
     if v:
+        if own is not None and own != "":
+            return now   # its own value (now, or kept at its start) is no way around the project's file
         return None if v.get("state") == "off" else v.get("path")
-    # no path resolved at its start (started with the plugin off, or before it): nothing resolved, nothing watched; the
-    # task follows Merge, as the brief's "the path is the one resolved at task start" says
-    return None
+    # no path resolved at its start: the project's file now. Turned down (before layer 17): nothing watched, which let
+    # such a task merge a change to the vision file past Wait for my Accept
+    return now
 
 
 def line(s, t, space=None):

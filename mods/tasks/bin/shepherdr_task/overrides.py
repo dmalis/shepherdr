@@ -32,13 +32,15 @@ from . import wait_record, review_records, review_ledger
 KEY = "assistant_rounds"
 MAX = 3   # the row's choices, None to 3 (web/shared/overrides.ts)
 LABEL = "Rounds the Assistant may add"
-GUARDED = ("review", "review_rounds", "final_check", "merge", "decides", "review_not_green")   # #730: the last one too
+# #730: When review isn't fully green too. Layer 17 (the gates hold on every path): Proof with the settlement switch off
+# too, through the same rule (auto_settles: authority.may_set), so a worker's Proof change is a card, never silent
+GUARDED = ("review", "review_rounds", "final_check", "merge", "decides", "review_not_green", "proof")
 # the Settings block's label of each (settings.task_settings)
 FIELD_OF = {"Review": "review", "Review rounds": "review_rounds", "Final check": "final_check", "Merge": "merge",
             "Approvals": "decides", "When review isn't fully green": "review_not_green", "Proof": "proof"}
 NAMES = {"review": "Review", "review_rounds": "Review rounds", "final_check": "Final check", "merge": "Merge",
          "decides": "Approvals", "review_not_green": "When review isn't fully green", "proof": "Proof"}
-GUARDED_ON = GUARDED + ("proof",)   # 10b part 2: with the switch on, Proof is guarded too (authority.ASSISTANT_SETS)
+GUARDED_ON = GUARDED   # 10b part 2 guarded Proof with the switch on only; layer 17: on and off alike
 ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off",
         "Merge anyway": "land_merge"}   # dmalis/shepherdr#730: the `ask` card's (answer --land merge)
 
@@ -128,8 +130,8 @@ def refusal(argv):
             other = True
     guarded = any(SET_KEYS.get(p.split("=", 1)[0].strip().lower()) in guarded_fields() for p in sets)
     if guarded or other or rest[:1] in (["review-more"], ["override"]):
-        return ("A task's Review, Review rounds, Final check, Merge, Who decides or When review isn't fully green, and its "
-                "extra rounds, are changed on "
+        return ("A task's Review, Review rounds, Final check, Merge, Who decides, When review isn't fully green or Proof, "
+                "and its extra rounds, are changed on "
                 "the machine that has the task, from your own terminal there (another machine can't tell who asked). "
                 "Nothing was sent.")
     return None
@@ -618,7 +620,7 @@ def describe(t, field):
     r = (t.get("overrides") or {}).get(field)
     if not isinstance(r, dict):
         if field == "proof":
-            return None   # 10b part 2: guarded only with the switch on; before it, a task's own Proof said no more
+            return None   # guarded since 10b part 2 (switch on) and layer 17 (off too); before, its own Proof said no more
         if field == "review_rounds" and t.get("brief_rounds") == (t.get("set") or {}).get(field):
             return "its brief's words, before settings decided"
         if t.get("automation") and field in (t.get("automation_set") or {}):
@@ -1012,14 +1014,14 @@ def rounds_words(t):
 def row(cfg):
     """assistant_settings.rows' line: (key, label, text, value, parts)."""
     n = count((cfg.get("tasks") or {}).get(KEY))
-    other = ("A task's Review, rounds, Final check, Merge or Approvals change only on the person's yes: run add/edit "
-             "--set as they asked; Herdr confirms it on the task's card")
+    other = ("A task's Review, rounds, Final check, Proof, Merge or Approvals change only on the person's yes: run "
+             "add/edit --set as they asked, confirmed on its card")
     from .who_decides import ASSISTANT, DEFAULT, value_of
     if on() or (value_of((cfg.get("tasks") or {}).get("decides")) or DEFAULT) == ASSISTANT:
         # 10b part 2 (#920), and #603: Approvals Auto, the settlement switch on or off. Short: the note's room
-        other = ("You set a task's Review, rounds, Final check" + (" and Proof" if on() else "") + " yourself "
-                 "(add/edit --set) under Auto, before it says ready: no card, listed as yours. Merge, Approvals and "
-                 "When review isn't fully green stay the person's: edit --set as they asked, confirmed on its card")
+        other = ("You set a task's Review, rounds, Final check and Proof yourself "
+                 "(add/edit --set) under Auto, before ready: no card, listed as yours. Merge, Approvals and "
+                 "When review isn't fully green stay the person's: edit --set as asked, confirmed on its card")
     if n:
         # dmalis/shepherdr#730: an older setting, kept only for tasks started before the landing switches (allowance)
         text = ("only for a task started before When review isn't fully green (an older setting, kept for those): "

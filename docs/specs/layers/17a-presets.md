@@ -118,3 +118,26 @@ Approvals is the one rule on both paths. With 10b's `settlement` switch on, `aut
 Review rounds or Final check, before ready, with no move and no review hold, applies with no card and is listed as its
 own. Merge, Approvals and When review isn't fully green stay cards, as do a worker's or another project's edit, rounds
 past their allowance, and any change when who calls can't be told.
+
+## The gates hold on every path (layer 17 follow-up, #603)
+
+A Codex audit of 17a found three ways around a gate; each is closed where its rule lives.
+
+- **The vision gate.** `vision_hold.mode` reads the settings first (explicit at any scope, else a preset's gate). A
+  task's own `vision_changes` only asks more: its `accept` holds, its `merge` never loosens the settings' `accept`. So
+  `vision_changes` stays out of the override guard: a task's own value can no longer weaken anything. Turned down:
+  guarding it as a card the person confirms, since a change to the vision file waits for their own Accept whatever
+  the task's settings say (AGENTS.md, Rules); to loosen it, they change the repo's setting. The review round found
+  the same way round through the path: `vision_hold.watched` now watches the file the project's settings name
+  whenever the task sets its own `vision` (off, or another path, now or kept at its start), and for a task with no
+  snapshot kept (started with the plugin off, or before it) too, judged on its pull request's own diff. Turned down:
+  nothing watched for those, which let them merge a vision change past the Accept.
+- **Proof with the switch off.** `overrides.GUARDED` now holds Proof on both paths (`GUARDED_ON` is the same tuple), so
+  add and edit route it through `auto_settles`, the same `authority.may_set` the switch on uses: the task's own
+  Assistant under Auto sets it as its own, a worker's change is a card, Ask me makes it a card. A schedule's Proof
+  with the switch off is the person's alone, as its other guarded values are.
+- **The preview.** The page's level carries `gatesSet`, the gates any level at or below sets by hand (`levelOf`,
+  `withGates` adds none); the Preset row's preview leaves those out, as Apply keeps them.
+
+Tests: `test_presets.TheGates`, `test_assistant_decides` (both callers, switch on and off), `service/presets.test.ts`
+(the preview against Apply's result).

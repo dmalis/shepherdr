@@ -38,8 +38,9 @@ export function preview(lv: LevelConfig, own: (k: string) => boolean, id: string
     if (!at) continue
     const now = at[0](lv) ?? declaredDefault(key)
     const mine = own(at[1])
-    // an approval gate set here keeps its value: any explicit value wins over a preset
-    if (PRESET_GATES.includes(key) && mine) continue
+    // an approval gate set here or at a level below keeps its value: any explicit value wins over a preset, as Apply
+    // reads it (service/next.ts withGates)
+    if (PRESET_GATES.includes(key) && (mine || lv.gatesSet?.includes(key))) continue
     if (now !== v || mine) changes.push(`${label}: ${now === v ? words(key, v) : `${words(key, now)} → ${words(key, v)}`}${mine ? ' (your value here gives way)' : ''}`)
   }
   return { changes, advice }
