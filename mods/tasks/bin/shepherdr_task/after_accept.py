@@ -65,8 +65,15 @@ def run_command(cmd, cwd, env, log):
     with open(log, "wb") as out:
         out.write(f"$ {cmd}\n".encode())
         out.flush()
+        from .base import Fail
+        from .launch import bounded
         try:
-            p = subprocess.Popen(["/bin/sh", "-c", cmd], cwd=cwd, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
+            argv = bounded(["/bin/sh", "-c", cmd], cwd)   # inside the execution boundary where it's required
+        except Fail as e:
+            out.write(f"Not run: {e}\n".encode())
+            return 126, f"Not run: {e}".splitlines()[0]
+        try:
+            p = subprocess.Popen(argv, cwd=cwd, env={**os.environ, **env}, stdin=subprocess.DEVNULL,
                                  stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
             out.write(f"Couldn't start it: {e}\n".encode())

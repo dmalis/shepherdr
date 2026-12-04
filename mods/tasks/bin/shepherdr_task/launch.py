@@ -738,6 +738,119 @@ def low_priority(argv, name):
     return out
 
 
+# ---- the execution boundary (incident 2026-12-04, docs/boundary.md) ---------------------------------------------
+# Where the machine requires it (boundary.policy: a root-owned /etc/shepherdr/boundary.json, else Settings > Machines'
+# "boundary": "required"), every task agent, reviewer and after-accept command runs inside boundary.py's sandbox:
+# only its own folder, its repo's git folder and the agent's own state are writable. Before each start the runner
+# proves itself on canaries; when it can't, nothing starts (Fail), so scheduled work stays off too. "off" (the
+# default for now) starts as before.
+
+# The agent's own state it must write, beside its folder (under its HOME). On fleet-box HOME is the agent user's.
+AGENT_STATE = (".claude", ".claude.json", ".codex", ".cache", ".npm", ".bun/install/cache", ".local/state/herdr-core")
+
+
+def boundary_runner(pol):
+    """[python, the runner] or Fail: the machine's root-owned copy when it names one, else this bundle's own."""
+    from . import boundary
+    if pol.get("error"):
+        raise Fail(f"Shepherdr won't start agents here: {pol['from']} can't be trusted ({pol['error']}).")
+    if pol["runner"]:
+        why = boundary.trusted(pol["runner"])
+        if why:
+            raise Fail(f"Shepherdr won't start agents here: the boundary's runner {pol['runner']} can't be trusted ({why}).")
+        return [sys.executable, os.path.realpath(pol["runner"])]
+    src = boundary.__file__
+    if not os.path.isfile(src):   # inside the zipapp: write the one file out where the bundle keeps its own
+        from .base import WHERE
+        dest = os.path.join(WHERE.roots["state"], "boundary.py")
+        # read from the zipapp itself (its entry's loader keeps only code, and the bundle has no folder entries)
+        import zipfile
+        archive, _, rel = src.rpartition(os.sep + "shepherdr_task" + os.sep)
+        with zipfile.ZipFile(archive) as z:
+            text = z.read("shepherdr_task/" + rel).decode()
+        try:
+            with open(dest) as f:
+                same = f.read() == text
+        except OSError:
+            same = False
+        if not same:
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            with open(dest + ".tmp", "w") as f:
+                f.write(text)
+            os.replace(dest + ".tmp", dest)
+        src = dest
+    return [sys.executable, src]
+
+
+def boundary_paths(folder, more=()):
+    """(rw, tmp) for a start in folder: the folder, its repo's shared git folder, the agent's own state and
+    Shepherdr's task store; tmp a folder of its own (the Mac's TMPDIR inside; Linux has a private /tmp)."""
+    from .base import STORE, WHERE
+    from .settings import machine_option
+    rw = [folder, *more]
+    ok, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if ok and common:
+        rw.append(common)
+    rw += [os.path.join(HOME, rel) for rel in AGENT_STATE]
+    rw += [STORE, WHERE.roots["state"], WHERE.roots["data"]]
+    extra = machine_option("boundary_rw", [])
+    rw += [os.path.expanduser(str(p)) for p in (extra if isinstance(extra, list) else [])]
+    tmp = os.path.join(WHERE.roots["cache"], "boundary-tmp", secrets.token_hex(4))
+    os.makedirs(tmp, exist_ok=True)
+    return [p for p in rw if p and os.path.exists(p)], tmp
+
+
+def bounded(argv, folder, rw=()):
+    """argv inside the execution boundary when this machine requires it, else argv as it is. rw: more it may change
+    (the task's own temp folder). Fail when it is required and doesn't hold here (no sandbox, a failed canary check,
+    an untrusted runner)."""
+    from . import boundary
+    from .settings import machine_option
+    pol = boundary.policy(machine_option)
+    if pol["boundary"] != "required":
+        return argv
+    runner = boundary_runner(pol)
+    # A worker starting its reviewer is inside already: its start ran the check, and a Mac can't nest sandbox-exec.
+    # The wrap below still applies (herdr-core starts the reviewer outside), and `run` still refuses with no sandbox.
+    inside = bool(os.environ.get(boundary.INSIDE))
+    try:
+        r = None if inside else subprocess.run(
+            [*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90)
+        got = {"ok": True} if inside else json.loads(r.stdout or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        raise Fail(f"Shepherdr won't start agents here: the boundary's check didn't answer ({e}).")
+    if not inside and (r.returncode != 0 or not got.get("ok")):
+        raise Fail("Shepherdr won't start agents here: this machine requires the execution boundary and it doesn't "
+                   "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
+    rw, tmp = boundary_paths(folder, [p for p in rw if p])
+    flags = [w for p in rw for w in ("--rw", p)]
+    return [*runner, "run", *flags, "--ro", HOME, "--home", HOME, "--cwd", folder, "--tmp", tmp, "--", *argv]
+
+
+def cmd_boundary(args):
+    """`shepherdr-task boundary`: whether this machine requires the boundary, and the canary proof."""
+    from . import boundary
+    from .output import say
+    from .settings import machine_option
+    pol = boundary.policy(machine_option)
+    try:
+        runner = boundary_runner(pol)
+    except Fail as e:
+        say(args, {"ok": False, **pol, "error": str(e)}, str(e))
+        return 1
+    r = subprocess.run([*runner, "check", "--json", *(["--user", pol["user"]] if pol["user"] else [])],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=90)
+    try:
+        got = json.loads(r.stdout)
+    except ValueError:
+        got = {"ok": False, "checks": [], "kind": None, "user": "", "refused": True}
+    head = (f"This machine requires the execution boundary ({pol['from']})." if pol["boundary"] == "required" else
+            "The execution boundary is off on this machine: agents start as before (docs/boundary.md).")
+    say(args, {**got, "policy": pol}, head + "\n" + boundary.words(got))
+    return 0 if got.get("ok") or pol["boundary"] != "required" else 1
+
+
 def caller_labels():
     me = os.environ.get("HC_TERMINAL_ID")
     k = hc_json("get", me) if me else None
@@ -1454,9 +1567,12 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     env =[*browser_env(key, bare(space)), f"SHEPHERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
            *github_ssh.shell_env(folder_for(s, task)),  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
            *SHELL_QUIET]
+    # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all
+    inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
+                    rw=[tmp])
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
-                               *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)],
+                               *low_priority(inner, name)],
                                by=by, pressed=pressed, run_with=run)
     try:
         out = json.loads(r.stdout)

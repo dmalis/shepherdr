@@ -394,6 +394,7 @@ edits the file, or edit it yourself.
 | `automations.enabled` | Off: schedules don't run |
 | `machine.start_memory`, `machine.start_load`, `machine.start_disk` | A machine's limits before new tasks start there |
 | `machine.low_priority`, `machine.worker_memory` | How task agents run on a machine |
+| `machine.boundary`, `machine.boundary_runner`, `machine.boundary_user`, `machine.boundary_rw` | `"required"`: every task agent, reviewer and accept command runs inside the execution boundary, or doesn't start ([boundary.md](boundary.md)). A root-owned `/etc/shepherdr/boundary.json` wins over these |
 | `machine.home` | A machine's own Assistant, in its home folder: on for the serving machine, off for others unless set |
 
 Ignored from 3.2 on, wherever a file still has them: `autopilot`, `tasks.max_running` (Tasks at once), the add-ons'

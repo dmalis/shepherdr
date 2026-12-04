@@ -12,7 +12,7 @@ import time
 from . import analytics, durable, kept_writes, layout, link, logs, overrides, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
-from .launch import cmd_allow, name_tabs
+from .launch import cmd_allow, cmd_boundary, name_tabs
 from .commands import (
     cmd_accept, cmd_add, cmd_archive, cmd_config, cmd_edit, cmd_fix, cmd_list, cmd_merge, cmd_ready, cmd_reply,
     cmd_resume, cmd_review, cmd_review_more, cmd_reviewed, cmd_rm, cmd_show, cmd_start, cmd_state, cmd_status,
@@ -1028,6 +1028,8 @@ def main():
     c = cmd("sandbox", cmd_sandbox, "whether Codex's sandbox (bwrap) can start on this machine, and the fix for it when it can't "
             "(asked once and kept; --check asks again)", id=False)
     c.add_argument("--check", action="store_true", help="ask again now")
+    cmd("boundary", cmd_boundary, "whether this machine requires the execution boundary for agents, and its canary "
+        "proof here (docs/boundary.md)", id=False)
     c = sub.add_parser("_setup-failed")  # a task's setup before its agent failed in its terminal (launch.SETUP_SH)
     c.add_argument("id")
     c.add_argument("--folder")

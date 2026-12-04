@@ -1,0 +1,277 @@
+"""The execution boundary and the test gate (incident 2026-12-04, docs/boundary.md, shepherdr_task/boundary.py).
+
+Everywhere: no sandbox means refusal (exit 70, nothing runs), the sandbox's argv and profile, trust in a runner
+and the machine's policy, and the canary proof on this machine's real sandbox when there is one.
+Inside the gate only (`python3 test/gate.py test_gate`): a check with the sandbox taken away must fail (negative
+control). Task 868's regression is test_gate_868, in a sandbox of its own (it wipes the copy it runs in)."""
+import home_guard  # noqa: F401  (first: a throwaway HOME)
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+
+import gate  # noqa: E402
+from shepherdr_task import boundary  # noqa: E402
+
+REAL = boundary.kind()
+
+
+class NoSandbox(unittest.TestCase):
+    """Fail closed: with no sandbox nothing runs, from the module, its program or the gate."""
+
+    def setUp(self):
+        p = mock.patch.object(boundary, "kind", return_value=None)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_wrap_refuses(self):
+        with self.assertRaises(boundary.NoBoundary):
+            boundary.wrap(["true"], rw=[tempfile.gettempdir()])
+
+    def test_the_program_refuses_with_70_and_runs_nothing(self):
+        with mock.patch.object(os, "execve", side_effect=AssertionError("ran")), mock.patch("sys.stderr"):
+            self.assertEqual(boundary.main(["run", "--rw", tempfile.gettempdir(), "--", "true"]), boundary.REFUSED)
+        with mock.patch("sys.stdout"):
+            self.assertEqual(boundary.main(["check"]), boundary.REFUSED)
+
+    def test_check_says_refused(self):
+        r = boundary.check()
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["refused"])
+        self.assertIn("Refused", boundary.words(r))
+
+    def test_the_gate_refuses_and_runs_nothing(self):
+        with mock.patch.object(subprocess, "call", side_effect=AssertionError("ran")), mock.patch("sys.stderr"):
+            self.assertEqual(gate.main(["test_guard"]), boundary.REFUSED)
+
+
+class Argv(unittest.TestCase):
+    def test_bwrap(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "kind", return_value="bwrap"), \
+                mock.patch.object(boundary, "_bwrap", return_value="/usr/bin/bwrap"):
+            a = boundary.wrap(["sh", "-c", "x"], rw=[t], ro=[ROOT], home=t, cwd=t)
+        rt = os.path.realpath(t)
+        self.assertEqual(a[0], "/usr/bin/bwrap")
+        for words in (["--ro-bind", "/", "/"], ["--tmpfs", "/home"], ["--tmpfs", "/tmp"], ["--tmpfs", "/run"],
+                      ["--cap-drop", "ALL"], ["--bind", rt, rt], ["--setenv", "HOME", t], ["--chdir", rt]):
+            self.assertIn(words, [a[i:i + len(words)] for i in range(len(a))], words)
+        self.assertIn("--unshare-all", a)
+        self.assertEqual(a[-4:], ["--", "sh", "-c", "x"])
+        binds = [a[i + 1] for i, w in enumerate(a) if w in ("--bind", "--dev-bind")]
+        self.assertEqual(binds, [rt])   # the only writable host path
+        self.assertLess(a.index("--tmpfs"), a.index("--bind"))   # the binds come after what they sit in
+
+    def test_sandbox_exec(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "kind", return_value="sandbox-exec"):
+            a = boundary.wrap(["true"], rw=[t], hide=[ROOT])
+        self.assertEqual(a[:2], [boundary.SANDBOX_EXEC, "-p"])
+        prof = a[2]
+        self.assertIn('(deny file-write* (subpath "/"))', prof)
+        self.assertIn(f'(allow file-write* (subpath "{os.path.realpath(t)}")', prof)
+        self.assertIn('(literal "/usr/bin/sudo")', prof)
+        self.assertIn(f'(deny file-read* (subpath "{os.path.realpath(ROOT)}"))', prof)
+        self.assertLess(prof.index("deny file-write*"), prof.index("allow file-write*"))   # the later rule wins
+        self.assertEqual(a[-1], "true")
+
+    def test_profile_quotes_paths(self):
+        self.assertIn('(subpath "/a\\"b")', boundary.mac_profile(['/a"b']))
+
+
+class Trust(unittest.TestCase):
+    def test_a_runner_only_root_can_change(self):
+        if not os.environ.get(gate.CANARY_ENV):   # in bwrap's user namespace root's files show as nobody's
+            self.assertEqual(boundary.trusted("/bin/sh"), "")
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        f = os.path.join(t, "runner")
+        open(f, "w").close()
+        if os.getuid() != 0:
+            self.assertIn("not root's", boundary.trusted(f))
+        self.assertIn("not there", boundary.trusted(os.path.join(t, "none")))
+
+    def test_policy(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "POLICY", os.path.join(t, "none.json")):
+            self.assertEqual(boundary.policy()["boundary"], "off")
+            opt = {"boundary": "required", "boundary_runner": "/x"}.get
+            got = boundary.policy(lambda name, default=None: opt(name, default))
+            self.assertEqual((got["boundary"], got["runner"]), ("required", "/x"))
+            # anything but "required" is off
+            self.assertEqual(boundary.policy(lambda name, default=None: "yes" if name == "boundary" else default)["boundary"], "off")
+        # a policy file the confined user could write: required anyway, with why
+        p = os.path.join(t, "policy.json")
+        with open(p, "w") as f:
+            json.dump({"boundary": "off"}, f)
+        if os.getuid() != 0:
+            with mock.patch.object(boundary, "POLICY", p):
+                got = boundary.policy()
+            self.assertEqual(got["boundary"], "required")
+            self.assertIn("not root's", got["error"])
+
+
+class Inside(unittest.TestCase):
+    def test_not_inside_without_the_gate(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(gate.CANARY_ENV, None)
+            self.assertIn("not inside", gate.inside())
+
+    def test_a_writable_canary_is_no_gate(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.dict(os.environ, {gate.CANARY_ENV: t}):
+            self.assertIn("writable", gate.inside())
+        self.assertEqual(os.listdir(t), [])   # its probe is gone
+
+    def test_regress_868_refuses_to_import_outside(self):
+        env = {k: v for k, v in os.environ.items() if k != gate.CANARY_ENV}
+        r = subprocess.run([sys.executable, "-c", "import regress_868"], cwd=HERE, env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("refused", r.stderr)
+
+    def test_never_discovered(self):
+        self.assertFalse(os.path.exists(os.path.join(HERE, "test_regress_868.py")))
+
+
+@unittest.skipUnless(REAL, "no sandbox on this machine")
+@unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: a Mac can't nest sandbox-exec")
+class Proof(unittest.TestCase):
+    """The canary proof on this machine's real sandbox: direct and sh -c rm -rf leave the canaries outside whole."""
+
+    def test_the_boundary_holds_here(self):
+        r = boundary.check()
+        self.assertTrue(r["ok"], boundary.words(r))
+        names = [c["name"] for c in r["checks"]]
+        for n in ("outside canaries whole (direct and sh -c rm -rf)", "inside, the same deletes worked", "no sudo"):
+            self.assertIn(n, names)
+
+
+class Bounded(unittest.TestCase):
+    """5.2 on the launch path: every task agent, reviewer and after-accept command goes through launch.bounded."""
+
+    def setUp(self):
+        from shepherdr_task import launch, settings
+        self.launch = launch
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        p = mock.patch.object(boundary, "POLICY", os.path.join(self.t, "no-policy.json"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.opts = {}
+        p = mock.patch.object(settings, "machine_option", lambda name, default=None, machine=None: self.opts.get(name, default))
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_off_starts_as_before(self):
+        self.assertEqual(self.launch.bounded(["claude"], self.t), ["claude"])
+
+    def test_required_without_a_sandbox_starts_nothing(self):
+        self.opts["boundary"] = "required"
+        fake = os.path.join(self.t, "runner.py")
+        with open(fake, "w") as f:
+            f.write('import json, sys\nprint(json.dumps({"ok": False, "refused": True, "checks": [], "kind": None, "user": "x"}))\n'
+                    'sys.exit(70)\n')
+        with mock.patch.object(self.launch, "boundary_runner", return_value=[sys.executable, fake]):
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["claude"], self.t)
+        self.assertIn("won't start agents here", str(e.exception))
+        self.assertIn("Refused", str(e.exception))
+
+    def test_an_untrusted_runner_starts_nothing(self):
+        self.opts.update(boundary="required", boundary_runner=os.path.join(self.t, "runner.py"))
+        open(self.opts["boundary_runner"], "w").close()
+        if os.getuid() != 0:
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["claude"], self.t)
+            self.assertIn("can't be trusted", str(e.exception))
+
+    def test_every_start_goes_through_it(self):
+        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "launch.py")) as f:
+            src = f.read()
+        self.assertIn('inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), '
+                      'folder_for(s, task),', src)
+        self.assertIn("*low_priority(inner, name)]", src)
+        self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
+        here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
+        with open(os.path.join(here, "after_accept.py")) as f:
+            self.assertIn('bounded(["/bin/sh", "-c", cmd], cwd)', f.read())
+        with open(os.path.join(here, "review_records.py")) as f:   # a reviewer its worker starts (reviewed)
+            self.assertIn("*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [])]", f.read())
+
+    def test_inside_skips_the_check_but_still_wraps(self):
+        self.opts["boundary"] = "required"
+        with mock.patch.dict(os.environ, {boundary.INSIDE: "sandbox-exec"}), \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")), \
+                mock.patch.object(self.launch, "git", return_value=(False, "", "")):
+            argv = self.launch.bounded(["codex", "review"], self.t)
+        self.assertEqual(argv[1:3], [argv[1], "run"])
+        self.assertEqual(argv[argv.index("--") + 1:], ["codex", "review"])
+
+    def test_the_zipapp_writes_its_runner_out(self):
+        """Another machine runs shepherdr-task as one zipapp: its runner is written out of it, byte for byte."""
+        from shepherdr_task import base
+        z = os.path.join(self.t, "shepherdr-task")
+        with open(z, "wb") as f:
+            f.write(base.bundle())
+        home = os.path.join(self.t, "home")
+        os.makedirs(home)
+        r = subprocess.run([sys.executable, z, "boundary", "--json"], env={**os.environ, "HOME": home,
+                           "SHEPHERDR_TASK_STORE": os.path.join(self.t, "store")}, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(json.loads(r.stdout)["policy"]["boundary"], "off")
+        found = [os.path.join(d, n) for d, _, fs in os.walk(home) for n in fs if n == "boundary.py"]
+        self.assertEqual(len(found), 1, found)
+        with open(found[0]) as a, open(boundary.__file__) as b:
+            self.assertEqual(a.read(), b.read())
+
+    @unittest.skipUnless(REAL, "no sandbox on this machine")
+    @unittest.skipIf(os.environ.get(gate.CANARY_ENV), "inside the gate: a Mac can't nest sandbox-exec")
+    def test_required_runs_inside_and_the_outside_stays(self):
+        self.opts["boundary"] = "required"
+        folder, outside = os.path.join(self.t, "task"), os.path.join(self.t, "outside")
+        os.makedirs(folder)
+        want = boundary._canaries(outside)
+        argv = self.launch.bounded(["sh", "-c", 'rm -rf "$0"; rm -rf "$0/"; echo done > ok', outside], folder)
+        self.assertIn("run", argv)
+        self.assertEqual(argv[argv.index("--") + 1:][:2], ["sh", "-c"])
+        r = subprocess.run(argv, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           timeout=60)
+        self.assertEqual(boundary._tree(outside), want, r.stderr)
+        with open(os.path.join(folder, "ok")) as f:
+            self.assertEqual(f.read(), "done\n")   # it ran, and could write its own folder
+
+
+@gate.gated
+class NegativeControl(unittest.TestCase):
+    """With the sandbox taken away, the same check must fail: the proof can tell a wall from none. Inside the gate,
+    so the real rm that runs here reaches only the gate's own scratch folder."""
+
+    def test_no_wall_is_caught(self):
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        with mock.patch.object(boundary, "wrap", side_effect=lambda argv, **kw: list(argv)), \
+                mock.patch.object(boundary, "kind", return_value="sandbox-exec"):
+            r = boundary.check(home=t)
+        self.assertFalse(r["ok"])
+        bad = {c["name"] for c in r["checks"] if not c["ok"]}
+        self.assertIn("outside canaries whole (direct and sh -c rm -rf)", bad)
+        self.assertIn("the caller's home is not writable", bad)
+
+
+if __name__ == "__main__":
+    unittest.main()
