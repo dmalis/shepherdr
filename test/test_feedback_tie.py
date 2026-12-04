@@ -112,6 +112,49 @@ class Tied(World):
         self.assertTrue(tp.eligible(self.kept()))
         self.assertEqual(self.tie("k1", "none")[1]["changed"], False)
 
+    def test_a_merged_pull_request_names_the_task_that_opened_it(self):
+        # Feedback 70f62a5fba: a fix already on main was found by its pull request; its task's key only by hand
+        self.task_list([{"id": 12, "title": "Show the quoted message", "state": "done",
+                         "pr": {"number": 514, "repo": "acme/shep", "url": "https://github.com/acme/shep/pull/514"}}])
+        for value in ("#514", "acme/shep#514", "https://github.com/acme/shep/pull/514"):
+            with self.subTest(value):
+                self.tie("k1", "none")
+                code, out = self.tie("k1", value)
+                self.assertEqual((code, out["changed"]), (0, True), out)
+                f = self.kept()["fixed_by"]
+                self.assertEqual(f["task"]["key"], "SHOP-12")
+                self.assertNotIn("issue", f, "a pull request's number is never read as an issue's")
+                self.assertEqual(self.row()["fixed_by"]["state"], "done")
+        # another repo's #514 is no pull request of this task's: read as that repo's issue, as before
+        self.tie("k1", "none")
+        self.tie("k1", "other/repo#514")
+        self.assertEqual(self.kept()["fixed_by"]["issue"]["repo"], "other/repo")
+        # a pull request URL no task here opened is refused, never kept as an issue
+        code, out = self.tie("k1", "https://github.com/acme/shep/pull/999")
+        self.assertNotEqual(code, 0)
+        self.assertIn("No task here opened pull request #999", out)
+
+    def test_a_task_set_aside_in_the_archive_is_found_by_its_pull_request(self):
+        with open(os.path.join(self.tasks, "shop.json"), "w") as f:
+            json.dump({"folder": "/scratch/shop", "prefix": "SHOP", "tasks": [], "archive": True}, f)
+        aside = [{"id": 3, "title": "Old fix", "state": "done", "pr": {"number": 77, "repo": "acme/shep"}}]
+        with mock.patch.object(store, "set_aside_tasks", lambda path, d: aside):
+            code, out = self.tie("k1", "#77")
+        self.assertEqual((code, out["changed"]), (0, True), out)
+        self.assertEqual(self.kept()["fixed_by"]["task"]["key"], "SHOP-3")
+
+    def test_an_agents_undo_on_a_tied_row_names_the_untie(self):
+        # Feedback 88267144bd: a task that tied the wrong row tried --undo (the person's) and found no way back
+        self.caller = TASK
+        self.tie("k1", "SHOP-12")
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}):
+            code, out = self.say("--key", "k1", "--undo")
+        self.assertNotEqual(code, 0)
+        self.assertIn("--key k1 --fixed-by none", out)
+        self.assertIn("fixed_by", self.kept(), "nothing changed")
+        code, out = self.tie("k1", "none")
+        self.assertEqual((code, out["changed"]), (0, True))
+
     def test_tied_to_an_issue_it_is_followed_on_github(self):
         for value in ("#370", "370", "acme/shep#370", "https://github.com/acme/shep/issues/370"):
             self.tie("k1", "none")

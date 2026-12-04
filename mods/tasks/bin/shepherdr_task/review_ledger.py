@@ -467,8 +467,12 @@ def cmd_reviewed(args):
     for flag, name in (("without", "--without"), ("pr_body", "--pr-body"), ("answer", "--answer"),
                        ("go_ahead", "--go-ahead")):
         if getattr(args, flag, None) is not None:
-            raise Fail(f"{name} is only for a task whose brief says Herdr starts its reviewer; this one records its "
-                       "rounds as its brief says.")
+            from .review_records import on   # Feedback 2105acf62d: the rule that starts its reviewer; --proof sent it here
+            with open_store(args, write=False) as s:
+                proof = getattr(args, "proof", None) and on(s.find(args.id))
+            raise Fail(f"Leave out --proof: {name} goes with the round Herdr starts on your commit (ready takes --proof)."
+                       if proof else f"{name} is only for a task whose brief says Herdr starts its reviewer; this one "
+                       "records its rounds as its brief says.")
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] not in ("running", "ready"):

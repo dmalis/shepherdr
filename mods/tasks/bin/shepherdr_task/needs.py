@@ -90,7 +90,8 @@ def cmd_status(args):
     # dmalis/shepherdr#730, asked once: the next step said up front when it is a review round or a landing decision,
     # read after the list is let go (git only, nothing written)
     from .landing import next_words
-    nxt = next_words(s, t) if t.get("state") == "running" else None
+    # Feedback a73edcb2bc: a review round only once the status says the work is done (landing.WORK_DONE)
+    nxt = next_words(s, t, done=args.done) if t.get("state") == "running" else None
     if nxt:
         note += f" {nxt}"
     # layer 10d part 6 (Feedback af6bebb92f): a branch that conflicts with its base, said while it works, not at ready

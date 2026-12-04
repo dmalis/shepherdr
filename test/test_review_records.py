@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import review_log, review_records, review_since, review_slots, sessions  # noqa: E402
 from cmdspace import commands  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
 
 HOME = os.environ["HOME"]
 LAUNCH = "rv-0123456789ab"
@@ -363,6 +364,28 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.rounds = 2
         v, text = self.reviewed()
         self.assertIn("already reviewed commit", text)
+
+    def test_a_must_fix_in_the_last_round_names_the_next_step(self):
+        # Feedback e5066f7a42: the one round said must fix and reviewed's output stopped at the verdict, so its worker
+        # couldn't tell that ready now takes the fix unreviewed
+        self.rounds = 1
+        a = self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "1. major: retry breaks.\nVerdict: must fix")
+        v, text = self.reviewed()
+        self.assertIn("Its verdict: must fix", text)
+        self.assertIn(f"No review rounds are left (1 of 1 used): fix what must be fixed on {a[:7]}, commit, and say ready, "
+                      "writing in --details that the last fix wasn't reviewed again. Don't run reviewed again.", text)
+        self.assertNotIn("When you start the next round", text, "there is no next round")
+        # with a round left, the next round is the step, as before
+        self.rounds = 2
+        self.task["reviews"].clear()
+        self.task["review_launches"].clear()
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], "1. major: retry breaks.\nVerdict: must fix")
+        v, text = self.reviewed()
+        self.assertNotIn("No review rounds are left", text)
+        self.assertIn("When you start the next round", text)
 
     def test_a_disputed_must_fix_is_reviewed_again_with_the_workers_reasons(self):
         a = self.commit("fixed")
@@ -719,6 +742,32 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         self.assertIn(f"read for you when this round started: {path} (the planned pull request description and the issues "
                       "the task names: #7, #12)", prompt)
         self.assertEqual(self.task["pr_body"], "Says fixed on retry.\n\nPart of #7", "kept for ready")
+
+    def test_pr_body_with_proof_is_refused_for_what_is_wrong(self):
+        # Feedback 2105acf62d: reviewed --proof <id> --pr-body said "--pr-body is only for a task whose brief says Herdr
+        # starts its reviewer" on a task whose reviewer Herdr starts; a plain reviewed then started it
+        self.commit("fixed")
+        args = argparse.Namespace(id="SHEP-1", json=False, folder=None, report=None, commit=None, proof="a1b2c3",
+                                  pr_body="Says fixed.\n\nPart of #7", pr_body_file=None, design=None, go_ahead=None,
+                                  without=None, answer=None)
+        with mock.patch.object(commands, "own_core_check", lambda: None), self.assertRaises(Fail) as e:
+            commands.cmd_reviewed(args)
+        said = str(e.exception)
+        self.assertNotIn("--pr-body is only for", said)
+        self.assertIn("Leave out --proof", said)
+        self.assertNotIn("review_launches", self.task, "nothing started")
+        # the same without --proof: taken, and its reviewer starts
+        args.proof = None
+        with mock.patch.object(commands, "own_core_check", lambda: None):
+            commands.cmd_reviewed(args)
+        self.assertIn("started your reviewer", self.said[-1][1])
+        self.assertEqual(self.task["pr_body"], "Says fixed.\n\nPart of #7")
+        # a task whose rounds its worker records itself: still refused, naming that rule
+        self.task["review_records"] = False
+        args.pr_body = "Again."
+        with mock.patch.object(commands, "own_core_check", lambda: None), self.assertRaises(Fail) as e:
+            commands.cmd_reviewed(args)
+        self.assertIn("--pr-body is only for a task whose brief says Herdr starts its reviewer", str(e.exception))
 
     def test_an_issue_github_cant_give_says_so_and_the_round_still_starts(self):
         self.task["prompt"] = "Part of #5"
