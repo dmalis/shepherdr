@@ -316,13 +316,15 @@ def trusted(path):
         cur = up
 
 
-def policy(option=None):
+def policy(option=None, carried=False):
     """{"boundary": "off"|"required", "runner": path or "", "user": name or "", "rw": [paths], "from": where it
     was set}. A root-owned POLICY file wins whole, its extra writable paths too (nothing the confined user can change
-    widens it); else option(name, default), the machine's settings (settings.machine_option); else off."""
+    widens it); else option(name, default), the machine's settings (settings.machine_option); else off. carried: read
+    inside the wall, where root's files show as nobody's (the user namespace), so its owner isn't asked here: the
+    caller compares what it reads with a mark written outside, where the owner was checked (launch.again_problem)."""
     if os.path.isfile(POLICY):
         bad = {"boundary": "required", "runner": "", "user": "", "rw": [], "from": POLICY}
-        why = trusted(POLICY)
+        why = "" if carried else trusted(POLICY)
         if why:
             return {**bad, "error": why}
         try:
@@ -348,13 +350,12 @@ def mark(pol, runner):
     return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def marked(script):
-    """The mark an again script carries, or ""."""
+def marked(script, what="policy"):
+    """The mark an again script carries (what="own": the checkout it may write, launch.bounded's "# own" line), or ""."""
     try:
         with open(script) as f:
-            f.readline()
-            return f.readline().partition("# policy ")[2].strip()
-    except (OSError, TypeError):
+            return next((ln.partition(f"# {what} ")[2].strip() for ln in f if ln.startswith(f"# {what} ")), "")
+    except (OSError, TypeError, UnicodeDecodeError):
         return ""
 
 

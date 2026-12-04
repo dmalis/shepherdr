@@ -87,6 +87,9 @@ python3 test/gate.py --check                          # the canary proof on this
 python3 test/gate.py test_boundary test_guard test_boundary_868   # each module in a sandbox and checkout copy of its own
 ```
 
+From a task's terminal, already inside the boundary, the gate exits 70 at once and says to run it outside (a sandbox
+can't nest there); GitHub's Check runs it.
+
 The gate copies the checkout (git's tracked and new files) into a disposable folder, with HOME and TMPDIR in it, and
 runs `unittest` there inside the runner. The real home, the real checkout, `/Volumes`, `/mnt` and `/media` can't
 even be read. A canary folder outside is readable but not writable (`SHEPHERDR_GATE_CANARY`). A class marked
@@ -168,6 +171,14 @@ The policy (`boundary.policy`):
    copy of the runner, checked every start: the file and every folder above it must be root's and not writable by
    others), `machine.boundary_user` (the user every start must run as), and `machine.boundary_rw`.
 3. Otherwise off: starts are as before. This first change keeps off as the default (see "Later").
+
+**Trust inside the wall (#1041).** Inside bwrap's user namespace root's files show as `nobody`'s, so a worker starting
+its reviewer can't check the policy's or runner's owner. Chosen: the launcher checks their owner outside and writes
+their mark into the again script; inside, `launch.again_problem(carried=True)` only asks that the policy and runner as
+read give that same mark (a change is refused, named), and the script's first step (`_boundary-again`, outside) checks
+their owner again before anything starts.
+Turned down: trusting a file because its owner can't be seen inside, and skipping the check inside (a changed policy
+would then be found only by the outside step, whose words nobody reads).
 
 ### Stage 1: as the person, inside the sandbox (no agent user yet)
 
