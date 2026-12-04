@@ -39,6 +39,10 @@ when its step passed.
   patch-list [--at <sha>]                  the patches this tree (or that commit) carries: docs/specs/patches/<issue>.json
   patch-tests [--issue <n>]                runs each patch's tests in this tree (only those named)
   clear-broken                             the person's only: clears a broken phase (refused in a task's terminal)
+  settle-failed --channel insiders [--dry-run]   the person's only: with no run under way, Insiders' current
+                                           moved off a release the pipeline failed onto its way back (whole, healthy,
+                                           passed) once both are seen stopped, named healthy and the baseline; nothing
+                                           started (refused in a task's terminal)
   watchdog [--repo <worktree>]             the install timer's look: an install left open 20 minutes by a run still
                                            open is finished with the install step's own outcome, health and
                                            rollback, and the person told; no install open removes the timer
@@ -211,6 +215,14 @@ def clear_broken(a, p):
     with state.locked(p) as st:
         state.clear_broken(st)
     return {"phase": None}
+
+
+def settle_failed(a, p):
+    return channel.settle_failed(p, dry_run=a.dry_run, live=live(a))
+
+
+def settle_failed_args(c):
+    c.add_argument("--dry-run", action="store_true", help="say what it would change, change nothing")
 
 
 def read_patches(repo, at=None):
@@ -587,6 +599,8 @@ COMMANDS = [
     ("patch-list", "the patches a tree or a commit carries", patch_list_args, patch_list),
     ("patch-tests", "runs each patch's tests (docs/specs/patches/<issue>.json)", patch_tests_args, patch_tests),
     ("clear-broken", "the person's only: clears a broken phase", None, clear_broken),
+    ("settle-failed", "the person's only: Insiders' current off a failed release, onto its way back, nothing started",
+     settle_failed_args, settle_failed),
     ("watchdog", "the install timer's look: finishes an install left open, never starts one", watchdog_args,
      watchdog_step),
 ]

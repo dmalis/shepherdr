@@ -3079,6 +3079,121 @@ class ChannelInstall(unittest.TestCase):
         with open(os.path.join(self.croot, "installed.json")) as f:
             return json.load(f)
 
+    def failed_at_current(self):
+        """The 2026-12-04 incident's state: B, then C, installed and passed doctor; C's next candidate failed and so did
+        the rollback's update back to C, so C is quarantined and listed failed while current still names it, nothing
+        running; the person cleared broken. B is whole, marked healthy and listed passed: the way back."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok")
+        self.go(self.C)
+        with state.locked(self.p) as st:
+            state.quarantine(st, self.C, "the rollback's update")
+            st["phase"] = "broken"
+        channel.unmark(self.p, self.C)
+        with state.locked(self.p) as st:
+            state.clear_broken(st, env={})
+        self.assertEqual(self.current(), self.C[:12])
+        self.assertIn(self.C[:12], self.record()["failed"])
+        self.assertIn(self.B[:12], self.record()["passed"])
+        self.assertTrue(self.marked(self.B))
+
+    def settle_failed(self, *more, guard=None):
+        """`tools/pipeline settle-failed --channel insiders` from the person's terminal (guard: a task's): its line."""
+        env = {k: v for k, v in os.environ.items() if not k.endswith("_GUARD_SESSION")}
+        env.update({"SHEPHERDR_GUARD_SESSION": guard} if guard else {})
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "pipeline"), "settle-failed", *more, "--root",
+                            self.home, "--channel", "insiders"], capture_output=True, text=True, cwd=self.wt,
+                           timeout=120, env=env)
+        self.assertEqual(r.stderr, "", "the step ends in its own line, never a traceback")
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def unchanged(self, then):
+        self.assertEqual(self.current(), then["current"])
+        self.assertEqual(self.record(), then["record"])
+        self.assertEqual(state.load(self.p), then["state"])
+
+    def test_settle_failed_moves_current_back_to_the_last_release_that_passed_and_starts_nothing(self):
+        """The 2026-12-04 incident: current named a release the pipeline failed and quarantined (the rollback's update
+        failed too, nothing swapped), so every baseline step held and no tool settled it but by starting something. The
+        person's settle-failed moves current, the link alone, onto the installer's way back (whole, healthy, passed),
+        names it healthy in Insiders' record and the pipeline's baseline; its dry run first says so and changes
+        nothing. Then the baseline step passes and the next merge installs over it."""
+        self.failed_at_current()
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+        # the runner's --status kept out: with a stop it can see, it would point current back and START the way back
+        with mock.patch.object(channel, "stop_failed", return_value=(False, None, None)):
+            held = self.attempt(install.baseline, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((held["outcome"], held["gate"]), ("held", "baseline"), held)
+        self.assertIn("which failed at the rollback's update", held["refused"])
+        with state.locked(self.p) as st:
+            st["lease"] = None
+        calls = len(self.calls())
+        then = {"current": self.current(), "record": self.record(), "state": state.load(self.p)}
+        dry = self.settle_failed("--dry-run")
+        self.assertEqual((dry["ok"], dry.get("dry_run")), (True, True), dry)
+        self.assertEqual((dry["from"], dry["to"], dry["baseline"]["sha"]), (self.C[:12], self.B[:12], self.B), dry)
+        self.assertIn("would", dry["says"])
+        self.unchanged(then)
+        out = self.settle_failed()
+        self.assertEqual((out["ok"], out["dry_run"], out["from"], out["to"]), (True, False, self.C[:12], self.B[:12]),
+                         out)
+        self.assertEqual(self.current(), self.B[:12])
+        rec = self.record()
+        self.assertEqual(rec["healthy"], self.B[:12])
+        self.assertIn(self.C[:12], rec["failed"], "C stays failed, never started again")
+        self.assertTrue(os.path.exists(os.path.join(self.croot, "releases", self.C[:12], ".failed")))
+        st = state.load(self.p)
+        self.assertEqual((st["phase"], st["lease"], st["baseline"]["sha"]), (None, None, self.B), st)
+        self.assertEqual(st["quarantine"], then["state"]["quarantine"], "the quarantine is never lifted")
+        self.assertEqual(len(self.calls()), calls, "nothing asked of the runner: nothing started")
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+        ok = self.pipeline("baseline")
+        self.assertEqual((ok["ok"], ok["baseline"]["sha"]), (True, self.B), ok)
+
+    def test_settle_failed_refuses_and_changes_nothing_unless_it_is_that_state(self):
+        """Only the person's, only with no run holding the lease, the phase none, current naming a release the record
+        lists failed, and a way back; and current moves only once both are seen stopped (point's own check): any
+        refusal writes nothing. Nothing is started, ever."""
+        from shepherdr_task import channel_install
+        self.failed_at_current()
+        then = {"current": self.current(), "record": self.record(), "state": state.load(self.p)}
+        out = self.settle_failed(guard="shepherdr")
+        self.assertEqual(out["ok"], False, out)
+        self.assertIn("only the person", out["why"])
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+        self.assertIn("holds the lease", self.settle_failed()["why"])
+        with state.locked(self.p) as st:
+            st.update(lease=None, phase="held")
+        self.assertIn("the phase is held", self.settle_failed()["why"])
+        with state.locked(self.p) as st:
+            st["phase"] = None
+        then["state"] = state.load(self.p)
+        self.unchanged(then)
+        with mock.patch.object(channel_install, "point", side_effect=channel_install.Refused(
+                "current stays on it: its scheduler still runs: nothing was installed")), \
+                mock.patch.object(channel_install, "service", side_effect=AssertionError("nothing is started")):
+            with self.assertRaises(Refused) as e:
+                channel.settle_failed(self.p, live=False, env={})
+        self.assertIn("its scheduler still runs", e.exception.why)
+        self.unchanged(then)
+        rec = self.record()
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump(dict(rec, passed=[]), f)
+        out = self.settle_failed()
+        self.assertIn("no release that passed doctor", out["why"])
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump(rec, f)
+        with mock.patch.object(channel_install, "service", side_effect=AssertionError("nothing is started")):
+            done = channel.settle_failed(self.p, live=False, env={})
+        self.assertEqual(done["to"], self.B[:12])
+        again = self.settle_failed()
+        self.assertEqual(again["ok"], False, again)
+        self.assertIn("isn't a release that failed", again["why"])
+
     def test_a_release_that_failed_doctor_loses_its_mark_at_once_and_is_never_fallen_back_to(self):
         """dmalis/shepherdr#848, Codex's check of the activation fix: C passed its activation, the pipeline's doctor
         failed on it and the rollback to B went well, yet C kept its healthy mark, so D's failed activation fell back

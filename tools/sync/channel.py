@@ -37,7 +37,7 @@ import shutil
 import sys
 import tempfile
 
-from . import public, state
+from . import names, public, state
 from .health import Check
 from .state import Refused
 
@@ -460,6 +460,49 @@ def unresolved(p, why):
     with state.locked(p) as st:
         st["unresolved"] = why
     return why
+
+
+def settle_failed(p, dry_run=False, live=True, env=None):
+    """The person's only, as clear-broken is: Insiders' `current` names a release the pipeline failed (the record's
+    `failed`) with no run under way, so every baseline step holds on it, and neither rollback nor recover settles it
+    without starting something (the 2026-12-04 incident: the rollback's update failed too, nothing was swapped).
+    `current` moves, the link alone, onto the installer's own way back (whole, marked healthy, listed passed:
+    Root.way_back), once both are seen stopped (channel_install.point, #846's must-keep 1); Insiders' record names it
+    healthy and the pipeline takes it as the baseline. Nothing is started: the next merge's install starts Insiders.
+    The failed release stays failed and the quarantine stays. dry_run: says what it would change, changes nothing."""
+    from .install import site, tasks_module
+    if names.env("GUARD_SESSION", os.environ if env is None else env):
+        raise Refused("only the person can settle a failed release, from their own terminal: a task's agent can't",
+                      outcome="stop")
+    if not p.channel:
+        raise Refused("a channel's step (--channel insiders): Stable has no record of failed releases", outcome="stop")
+    s, r, ci = site(p, live), root(p), tasks_module("channel_install")
+    with state.locked(p) as st:
+        if (st.get("lease") or {}).get("run"):
+            raise Refused(f"run {st['lease']['run']} holds the lease: nothing moved", outcome="stop")
+        if st.get("phase") is not None:
+            raise Refused(f"the phase is {st['phase']}, not none: nothing moved", outcome="stop")
+        cur = r.current_id()
+        if not cur or cur not in (r.record().get("failed") or []):
+            raise Refused(f"current names {cur or 'no release'}, which isn't a release that failed: nothing moved",
+                          outcome="stop")
+        back, no = r.way_back(cur)
+        seen = seen_release(s, back, r.record()) if back else {}
+        if not back or not seen.get("sha") or failed_at(st, seen["sha"]):
+            raise Refused(f"{p.channel.capitalize()} has no release that passed doctor to go back to"
+                          f"{f' ({no})' if no else ''}: nothing moved", outcome="stop")
+        out = {"dry_run": dry_run, "from": cur, "to": back, "baseline": seen}
+        if dry_run:
+            return dict(out, says=f"would move current from {cur} to {back} once both are seen stopped, name {back} "
+                                  "healthy in the record and take it as the baseline; nothing would be started")
+        try:
+            ci.point(r, back)
+        except (ci.Refused, tasks_module("layout").RootRefused) as e:
+            raise Refused(f"{e}: nothing moved", outcome="stop")
+        r.save(dict(r.record(), healthy=back))
+        st["baseline"] = dict(seen, captured=state.stamp(), adopted=True, settled_from=cur)
+    return dict(out, says=f"current moved from {cur} to {back}, named healthy and taken as the baseline; nothing was "
+                          "started: the next install starts it")
 
 
 def held_stopping(s, task, folder, why):
