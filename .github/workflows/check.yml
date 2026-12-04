@@ -149,6 +149,8 @@ jobs:
           python3 test/gate.py -v test_boundary test_guard test_boundary_868
           # the real two-hop start can't nest inside the gate's own sandbox: here, outside it (it removes nothing)
           (cd test && python3 -m unittest -v test_boundary.Bounded.test_two_hops_both_go_through_the_runner)
+          # name lookups inside (the 2026-12-04 restart): with the resolver hidden again, the check fails closed
+          (cd test && python3 -m unittest -v test_boundary.NamesHidden)
 
   python:
     # shepherdr-task's tests (test_shepherdr_task and the test_task_<module> files, one per module) and test_install are the
