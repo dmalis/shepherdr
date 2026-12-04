@@ -302,6 +302,8 @@ class Proof(unittest.TestCase):
                   "names: the resolver inside is the machine's", f"names: {boundary.LOOKUP} is found inside"):
             self.assertIn(n, names)
 
+    @unittest.skipIf(REAL == "bwrap", "bwrap hides every temp folder, so a scratch resolver file isn't there inside; "
+                                      "the decode this guards is the outside one, the same on every machine")
     def test_a_resolver_file_not_in_utf8(self):
         """A comment in another encoding is compared as it is and never crashes the check (Codex on #1034)."""
         t = tempfile.mkdtemp()
