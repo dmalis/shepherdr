@@ -315,6 +315,28 @@ def policy(option=None):
             "user": str(get("boundary_user", "") or ""), "rw": _paths(get("boundary_rw", [])), "from": "settings"}
 
 
+def root_policy_problem(me):
+    """Why the root-owned policy file, as it is now, forbids this run, or "": whatever argv a start saved (a moved
+    terminal, a helper's re-entry), the runner itself holds the policy's user, its runner and that runner's trust."""
+    pol = policy()
+    if pol["from"] != POLICY:
+        return ""
+    if pol.get("error"):
+        return f"this machine's boundary policy can't be trusted ({pol['error']})"
+    if pol["boundary"] != "required":
+        return ""
+    if pol["user"] and me != pol["user"]:
+        return f"this machine's boundary runs agents only as {pol['user']}, not {me}"
+    if pol["runner"]:
+        mine, theirs = os.path.realpath(__file__), os.path.realpath(pol["runner"])
+        if mine != theirs:
+            return f"this machine's boundary runs only through {pol['runner']}, not {mine}"
+        why = trusted(pol["runner"])
+        if why:
+            return f"this machine's boundary runner can't be trusted ({why})"
+    return ""
+
+
 def _paths(v):
     return [os.path.expanduser(str(p)) for p in v if p] if isinstance(v, list) else []
 
@@ -359,6 +381,10 @@ def main(argv):
         me = pwd.getpwuid(os.geteuid()).pw_name
         if user and me != user:
             print(f"Refused: this boundary runs only as {user}, not {me}. Nothing ran.", file=sys.stderr)
+            return REFUSED
+        why = root_policy_problem(me)
+        if why:
+            print(f"Refused: {why}. Nothing ran.", file=sys.stderr)
             return REFUSED
         try:
             full = wrap(child, **opts)

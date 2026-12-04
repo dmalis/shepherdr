@@ -374,23 +374,31 @@ def local_unbounded(k, argv, dry=False):
         from . import boundary
         from .launch import boundary_runner
         from .settings import machine_option
+        from .base import Fail
         pol = boundary.policy(machine_option)
         required = pol["boundary"] == "required"
-        runner = boundary_runner(pol) if required else []
+        try:
+            runner = boundary_runner(pol) if required else []
+        except Fail as e:   # no trusted runner here now: it can't start bounded, so it stays
+            return f"{e} So it stays in the default session."
     if not required:
         return ""
     want = [*runner, "run"]
     if runner and any(argv[i:i + len(want)] == want for i in range(len(argv))):   # low_priority's wrappers first
-        if m:
-            return ""   # its own again script asks that machine's policy as it starts (_boundary-again)
-        from .launch import policy_mark
+        # its saved command was written for a policy: the destination checks it still holds (its user, its grants,
+        # its runner's trust) before anything is ended
         script = argv[argv.index("--again") + 1] if "--again" in argv[:-1] else ""
-        try:
-            with open(script) as f:
-                if f"# policy {policy_mark(pol)}\n" in f.read():
+        if script and m:
+            from .cli import remote_run
+            try:
+                if remote_run(m, ["_boundary-again", script]).returncode == 0:
                     return ""
-        except OSError:
-            pass
+            except Exception:
+                pass
+        elif script:
+            from .launch import again_holds
+            if again_holds(script):
+                return ""
         return ("this machine's execution boundary changed since it started, so it stays in the default session; "
                 "`shepherdr-task resume` starts it again under the new one")
     return (f"{m or 'this machine'} requires the execution boundary and it was started outside it, so it stays in the "

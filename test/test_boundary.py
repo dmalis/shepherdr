@@ -9,6 +9,7 @@ import home_guard  # noqa: F401  (first: a throwaway HOME)
 import io
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -138,6 +139,40 @@ class Trust(unittest.TestCase):
             got = boundary.policy(lambda name, default=None: opt(name, default))
         self.assertEqual(got["rw"], [os.path.expanduser("~")])   # no root file: the settings' own
 
+    def test_the_runner_holds_the_root_policy_at_every_run(self):
+        """Codex 4: whatever argv a start saved (a moved terminal, a re-entry), `run` reads the root policy file as it
+        is now: its user, its runner and that runner's trust."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        p = os.path.join(t, "policy.json")
+        me = pwd.getpwuid(os.geteuid()).pw_name
+
+        def runs(pol, trust=""):
+            with open(p, "w") as f:
+                json.dump(pol, f)
+            err = io.StringIO()
+            with mock.patch.object(boundary, "POLICY", p), \
+                    mock.patch.object(boundary, "trusted", side_effect=lambda path: trust if path != p else ""), \
+                    mock.patch.object(os, "execve", side_effect=SystemExit("ran")), mock.patch.object(sys, "stderr", err):
+                try:
+                    return boundary.main(["run", "--", "true"]), err.getvalue()
+                except SystemExit:
+                    return "ran", ""
+
+        here = os.path.realpath(boundary.__file__)
+        if boundary.kind():
+            self.assertEqual(runs({"boundary": "required", "user": me, "runner": here})[0], "ran")
+            self.assertEqual(runs({"boundary": "off", "user": "someone-else"})[0], "ran")
+        rc, err = runs({"boundary": "required", "user": "someone-else"})
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("only as someone-else", err)
+        rc, err = runs({"boundary": "required", "runner": "/usr/local/lib/x/agent-sandbox"})
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("runs only through /usr/local/lib/x/agent-sandbox", err)
+        rc, err = runs({"boundary": "required", "runner": here}, trust="group-writable")
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("can't be trusted (group-writable)", err)
+
     def test_run_as_another_user_refuses(self):
         """Codex 1, Spec 2: `run --user` holds even for a start that skipped the check (a worker's reviewer)."""
         err = io.StringIO()
@@ -235,7 +270,7 @@ class Bounded(unittest.TestCase):
         return repo, os.path.realpath(wt)
 
     def test_off_starts_as_before(self):
-        self.assertEqual(self.launch.bounded(["claude"], self.t), ["claude"])
+        self.assertEqual(self.launch.bounded(["claude"], self.t, made=self.t), ["claude"])
 
     def test_required_without_a_sandbox_starts_nothing(self):
         self.opts["boundary"] = "required"
@@ -245,7 +280,7 @@ class Bounded(unittest.TestCase):
                     'sys.exit(70)\n')
         with mock.patch.object(self.launch, "boundary_runner", return_value=[sys.executable, fake]):
             with self.assertRaises(self.launch.Fail) as e:
-                self.launch.bounded(["claude"], self.t)
+                self.launch.bounded(["claude"], self.t, made=self.t)
         self.assertIn("won't start agents here", str(e.exception))
         self.assertIn("Refused", str(e.exception))
 
@@ -254,7 +289,7 @@ class Bounded(unittest.TestCase):
         open(self.opts["boundary_runner"], "w").close()
         if os.getuid() != 0:
             with self.assertRaises(self.launch.Fail) as e:
-                self.launch.bounded(["claude"], self.t)
+                self.launch.bounded(["claude"], self.t, made=self.t)
             self.assertIn("can't be trusted", str(e.exception))
 
     def test_every_start_goes_through_it(self):
@@ -262,20 +297,22 @@ class Bounded(unittest.TestCase):
             src = f.read()
         self.assertIn('inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), '
                       'folder_for(s, task),', src)
+        self.assertIn('rw=[tmp], made=task.get("worktree_made"))', src)
+        self.assertIn('rw=[tmp], made=task.get("worktree_made"))', src)
         self.assertIn("*low_priority(inner, name)]", src)
         self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
         here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
         with open(os.path.join(here, "after_accept.py")) as f:
             self.assertIn('bounded(["/bin/sh", "-c", cmd], cwd, checkout=True)', f.read())
         with open(os.path.join(here, "review_records.py")) as f:   # a reviewer its worker starts (reviewed)
-            self.assertIn("*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [])]", f.read())
+            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_made"))]', f.read())
 
     def test_inside_skips_the_check_but_still_wraps(self):   # no again script: the full wrap, no check
         self.opts["boundary"] = "required"
         with mock.patch.dict(os.environ, {boundary.INSIDE: "sandbox-exec"}), \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")), \
                 mock.patch.object(self.launch, "git", return_value=(False, "", "")):
-            argv = self.launch.bounded(["codex", "review"], self.t)
+            argv = self.launch.bounded(["codex", "review"], self.t, made=self.t)
         self.assertEqual(argv[1:3], [argv[1], "run"])
         self.assertEqual(argv[argv.index("--") + 1:], ["codex", "review"])
 
@@ -291,7 +328,7 @@ class Bounded(unittest.TestCase):
                 mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")), \
                 mock.patch.object(base, "core_socket", return_value=sock), \
                 mock.patch.object(self.launch, "workspace_problem", return_value=""):
-            argv = self.launch.bounded(["claude"], task)
+            argv = self.launch.bounded(["claude"], task, made=task)
         rw = [argv[i + 1] for i, w in enumerate(argv) if w == "--rw"]
         self.assertIn(task, rw)
         self.assertIn(sock, rw)   # stage 1: herdr-core's socket (docs/boundary.md)
@@ -320,8 +357,14 @@ class Bounded(unittest.TestCase):
                 mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]):
             for folder in (repo, plain):
                 with self.assertRaises(self.launch.Fail) as e:
-                    self.launch.bounded(["claude"], folder)
+                    self.launch.bounded(["claude"], folder, made=folder)
                 self.assertIn("won't start an agent in", str(e.exception))
+            # Codex 4: a worktree in the right place, but not the one Shepherdr made for this task (--branch took over
+            # a checkout that was there), is not its own
+            for made in (None, plain):
+                with self.assertRaises(self.launch.Fail) as e:
+                    self.launch.bounded(["claude"], wt, made=made)
+                self.assertIn("isn't the worktree Shepherdr made for this task", str(e.exception))
             with mock.patch.object(subprocess, "run", return_value=ok):
                 argv = self.launch.bounded(["/bin/sh", "-c", "make clean"], repo, checkout=True)
         self.assertEqual(argv[argv.index("--") + 1:], ["/bin/sh", "-c", "make clean"])
@@ -337,7 +380,7 @@ class Bounded(unittest.TestCase):
         ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
         with mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
                 mock.patch.object(subprocess, "run", return_value=ok):
-            argv = self.launch.bounded(["claude"], task)
+            argv = self.launch.bounded(["claude"], task, made=task)
         again = argv[argv.index("--again") + 1]
         with open(again) as f:
             text = f.read()
@@ -353,10 +396,10 @@ class Bounded(unittest.TestCase):
         inside = {boundary.INSIDE: "bwrap", boundary.AGAIN: again}
         with mock.patch.dict(os.environ, inside), \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
-            self.assertEqual(self.launch.bounded(["codex", "p"], task), [again, "codex", "p"])
+            self.assertEqual(self.launch.bounded(["codex", "p"], task, made=task), [again, "codex", "p"])
             self.opts["boundary_user"] = "agent"   # the policy changed since the worker started
             with self.assertRaises(self.launch.Fail) as e:
-                self.launch.bounded(["codex", "p"], task)
+                self.launch.bounded(["codex", "p"], task, made=task)
         self.assertIn("changed since this worker started", str(e.exception))
 
     def test_two_hops_both_go_through_the_runner(self):
@@ -371,7 +414,7 @@ class Bounded(unittest.TestCase):
         ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
         with mock.patch.object(self.launch, "boundary_runner", return_value=[sys.executable, stub]), \
                 mock.patch.object(subprocess, "run", return_value=ok):
-            argv = self.launch.bounded(["claude"], task)
+            argv = self.launch.bounded(["claude"], task, made=task)
         again = argv[argv.index("--again") + 1]
         conf = os.path.join(self.t, "settings.json")
         env = {**os.environ, "SHEPHERDR_TASK_SETTINGS": conf, "SHEPHERDR_TASK_STORE": os.path.join(self.t, "store")}
@@ -388,6 +431,16 @@ class Bounded(unittest.TestCase):
                            stderr=subprocess.PIPE)
         self.assertEqual((r.returncode, r.stdout), (boundary.REFUSED, ""))
         self.assertIn("changed since this agent started", r.stderr)
+        # Codex 4: the same policy, but its runner no longer trusted: nothing starts either
+        from shepherdr_task import launch
+        with open(conf, "w") as f:
+            json.dump({"everywhere": {"machine": {"boundary": "required", "boundary_runner": stub}}}, f)
+        args = mock.Mock(mark=launch.policy_mark(boundary.policy(lambda n, d=None: {"boundary": "required",
+                                                                                     "boundary_runner": stub}.get(n, d))))
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": conf}), mock.patch.object(sys, "stderr", io.StringIO()):
+            from shepherdr_task import settings
+            with mock.patch.object(settings, "SETTINGS", conf):
+                self.assertEqual(launch.cmd_boundary_again(args), boundary.REFUSED)   # stub isn't root's
 
     def test_the_zipapp_writes_its_runner_out(self):
         """Another machine runs shepherdr-task as one zipapp: its runner is written out of it, byte for byte."""
@@ -415,7 +468,7 @@ class Bounded(unittest.TestCase):
         outside = os.path.join(self.t, "outside")
         want = boundary._canaries(outside)
         with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem):
-            argv = self.launch.bounded(["sh", "-c", 'rm -rf "$0"; rm -rf "$0/"; echo done > ok', outside], folder)
+            argv = self.launch.bounded(["sh", "-c", 'rm -rf "$0"; rm -rf "$0/"; echo done > ok', outside], folder, made=folder)
         self.assertIn("run", argv)
         self.assertEqual(argv[argv.index("--") + 1:][:2], ["sh", "-c"])
         r = subprocess.run(argv, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
@@ -462,6 +515,11 @@ class CarryOver(unittest.TestCase):
             with open(script, "w") as f:
                 f.write("#!/bin/sh\n# policy 0000\n")   # written under another policy
             self.assertIn("changed since it started", carry_over.local_unbounded(k, saved))
+            with open(script, "w") as f:
+                f.write(f"#!/bin/sh\n# policy {launch.policy_mark(pol)}\n")
+            with mock.patch.object(launch, "boundary_runner", side_effect=launch.Fail("group-writable")):
+                # Codex 4: the same policy, its runner no longer trusted: it stays, nothing raised
+                self.assertIn("stays in the default session", carry_over.local_unbounded(k, saved))
             self.assertEqual(carry_over.local_unbounded({"labels": {}}, ["claude"]), "")   # an Assistant: later
 
     def test_one_on_another_machine_asks_that_machines_policy(self):
@@ -478,7 +536,27 @@ class CarryOver(unittest.TestCase):
             self.assertEqual(carry_over.local_unbounded(k, ["claude"]), "")
         with there(True):
             self.assertIn("vm requires the execution boundary", carry_over.local_unbounded(k, ["claude"]))
-            self.assertEqual(carry_over.local_unbounded(k, ["/py", "/r.py", "run", "--", "claude"]), "")
+            # through the runner but with no again script: nothing says which policy it was started under
+            self.assertIn("changed since it started", carry_over.local_unbounded(k, ["/py", "/r.py", "run", "--", "claude"]))
+        # Codex 4: with one, that machine checks the script still holds (its user, grants, runner's trust) before
+        # anything is ended there
+        saved = ["/py", "/r.py", "run", "--again", "/state/b/x.again", "--", "claude"]
+        asked = []
+
+        def answers(policy_now, holds):
+            def remote_run(m, argv, timeout=None):
+                asked.append(argv)
+                if argv[0] == "boundary":
+                    return subprocess.CompletedProcess([], 0, json.dumps({"policy": {"boundary": policy_now},
+                                                                          "runner": ["/py", "/r.py"]}), "")
+                return subprocess.CompletedProcess([], 0 if holds else 70, "", "")
+            return mock.patch.object(cli, "remote_run", side_effect=remote_run)
+
+        with answers("required", True):
+            self.assertEqual(carry_over.local_unbounded(k, saved), "")
+        self.assertEqual(asked[-1], ["_boundary-again", "/state/b/x.again"])
+        with answers("required", False):   # a user added there since, say
+            self.assertIn("changed since it started", carry_over.local_unbounded(k, saved))
         with mock.patch.object(cli, "remote_run", side_effect=OSError("link down")):
             self.assertIn("couldn't ask vm", carry_over.local_unbounded(k, ["claude"]))
         with mock.patch.object(cli, "remote_run", side_effect=AssertionError("asked in a dry run")):

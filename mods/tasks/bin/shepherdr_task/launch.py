@@ -843,7 +843,7 @@ def policy_mark(pol):
     return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def bounded(argv, folder, rw=(), checkout=False):
+def bounded(argv, folder, rw=(), checkout=False, made=None):
     """argv inside the execution boundary when this machine requires it, else argv as it is. rw: more it may change
     (the task's own temp folder). checkout: folder may be a repo's own checkout (the person's accept command; an
     agent's start never). Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an
@@ -866,7 +866,13 @@ def bounded(argv, folder, rw=(), checkout=False):
             raise Fail("This machine's execution boundary changed since this worker started, so it starts nothing "
                        "more: resume the task to start it under the new one (docs/boundary.md).")
         return [again, *argv]
-    why = "" if checkout else workspace_problem(folder)
+    # the task's own: the worktree Shepherdr made for it (worktree_made, #784, as codex_trust reads it), never one
+    # taken over with --branch, and a linked worktree in Shepherdr's own folders
+    own = bool(made) and os.path.realpath(made) == os.path.realpath(folder)
+    why = "" if checkout else (workspace_problem(folder) or ("" if own else "it isn't the worktree Shepherdr made for "
+                                                                           "this task (one taken over with --branch, or "
+                                                                           "made before 2026-12-01 and not yet confirmed "
+                                                                           "as its own in the recovery list)"))
     if why:
         raise Fail(f"Shepherdr won't start an agent in {folder} here: {why}, and this machine requires the execution "
                    "boundary, so the agent could change all of it. Start the task in a worktree (docs/boundary.md).")
@@ -907,13 +913,32 @@ def bounded(argv, folder, rw=(), checkout=False):
     return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
 
 
-def cmd_boundary_again(args):
-    """`shepherdr-task _boundary-again <mark>`: an again script's first step (bounded). 0 while this machine's policy
-    is the one the script was written for, else 70 and why: nothing starts under grants the policy no longer gives."""
+def again_holds(mark):
+    """Whether this machine's policy is still the one an again script was written for: required, sound, its runner
+    trusted (checked every start) and the same mark. mark: the mark, or the again script's path."""
     from . import boundary
     from .settings import machine_option
+    if os.sep in mark:
+        try:
+            with open(mark) as f:
+                f.readline()
+                mark = f.readline().partition("# policy ")[2].strip()
+        except OSError:
+            return False
     pol = boundary.policy(machine_option)
-    if pol["boundary"] == "required" and policy_mark(pol) == args.mark:
+    try:
+        sound = not pol.get("error") and bool(boundary_runner(pol))
+    except Fail:
+        sound = False
+    return bool(mark) and sound and pol["boundary"] == "required" and policy_mark(pol) == mark
+
+
+def cmd_boundary_again(args):
+    """`shepherdr-task _boundary-again <mark|script>`: an again script's first step (bounded), and carry-over's ask
+    before it ends a terminal. 0 while this machine's policy is the one the script was written for, else 70 and why:
+    nothing starts under grants the policy no longer gives."""
+    from . import boundary
+    if again_holds(args.mark):
         return 0
     print("Refused: this machine's execution boundary changed since this agent started, so it starts nothing more: "
           "resume the task to start it under the new one (docs/boundary.md). Nothing ran.", file=sys.stderr)
@@ -1661,7 +1686,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
            *SHELL_QUIET]
     # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all
     inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
-                    rw=[tmp])
+                    rw=[tmp], made=task.get("worktree_made"))
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
                                *low_priority(inner, name)],

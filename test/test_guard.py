@@ -229,7 +229,19 @@ class BoundaryAgain(Stand):
 
     def test_one_already_through_it_is_not_wrapped_twice(self):
         self.call(f"hc run --bg -- {self.again} codex review", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
-        self.assertEqual(self.after_dashes(), ["GUARD", "throwaway", self.again, "codex", "review"])
+        self.assertEqual(self.after_dashes(), [self.again, "GUARD", "throwaway", "codex", "review"])
+
+    def test_the_guard_puts_the_marks_back_into_an_env_i_command(self):
+        """Codex 4: a helper's command that starts `env -i ...` keeps the boundary's marks, so its own next hc run is
+        wrapped too."""
+        self.call("true", session="throwaway")
+        guard_bin = os.path.join(self.dir, "shepherdr-guard")
+        env = {"HOME": self.canary_home, "PATH": f"{self.fake}:{self.helpers}", "SHEPHERDR_BOUNDARY_AGAIN": self.again,
+               "SHEPHERDR_BOUNDARY": "bwrap"}
+        r = subprocess.run([guard_bin, "throwaway", "env", "-i", "sh", "-c",
+                            'echo "$SHEPHERDR_BOUNDARY_AGAIN|$SHEPHERDR_BOUNDARY|$SHEPHERDR_GUARD_SESSION"'],
+                           env=env, cwd=self.tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(r.stdout.strip(), f"{self.again}|bwrap|throwaway", r.stderr)
 
     def test_a_run_without_its_dashes_is_refused(self):
         r = self.call("hc run echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)

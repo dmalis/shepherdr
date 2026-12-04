@@ -99,7 +99,8 @@ Where a machine requires it, these start through the runner:
   sandbox, so it starts through the runner again;
 - every other `hc run … -- cmd` an agent runs inside (a helper, a reviewer started by hand): the guard's `hc`
   stand-in puts the runner's script (`SHEPHERDR_BOUNDARY_AGAIN`) in front of `cmd`, and refuses an `hc run` with no
-  `--` there, and puts the guard first on that command's PATH, labelled or not. The script names itself to the next
+  `--` there, and puts the guard right after the runner, so the guard runs inside and sees the command's own
+  environment: first on its PATH, labelled or not, with the boundary's marks put back into an `env -i` command. The script names itself to the next
   hop (`run --again "$0"`), so a helper's own `hc run` is wrapped too. It lives in Shepherdr's state folder, which no
   start may write. Its first step (`shepherdr-task _boundary-again <mark>`) checks that this machine's policy is
   still the one it was written for, and starts nothing (exit 70) once it isn't, whoever runs it;
@@ -108,14 +109,17 @@ Where a machine requires it, these start through the runner:
 
 `carry-over` never ends a task's terminal whose command doesn't start through the runner where that machine requires
 it. On another machine it asks that machine (`shepherdr-task boundary --json` there), and with no answer the terminal
-stays too. A dry run (doctor's) never asks. A local command written under another policy stays too.
+stays too. A dry run (doctor's) never asks. Before ending anything, the destination checks the saved command's again
+script still holds (`_boundary-again <script>`, there or here): written under another policy, or its runner no
+longer trusted, it stays.
 `shepherdr-task resume` starts it again inside.
 
 `run` sets `SHEPHERDR_BOUNDARY` inside. A start made from inside (a worker's reviewer) skips the canary check, which
 its own start already ran and which a Mac can't nest, and goes through the same runner script again, only while the
 policy it was written for still holds. Once the policy changed (a user added, say), it starts nothing and says to
 resume the task. `run --user` refuses a start as anyone but the policy's user, the starts that skipped the check
-too.
+too. With a root-owned policy file, `run` also reads that file itself at every start, whatever argv a start saved (a
+moved terminal, a re-entry): its user, its runner (this file must be it) and that runner's trust.
 
 Writable, and nothing else:
 - the task's folder (its worktree), its own temp folder (`task_tmp`) and its repo's shared git folder
@@ -127,8 +131,10 @@ Writable, and nothing else:
 - herdr-core's socket (stage 1, below);
 - the policy's own extra paths.
 
-An agent starts only in a git worktree of its own: a linked worktree inside one of Shepherdr's task worktree folders
-(the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
+An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_made`, as
+`codex_trust` reads it, never one taken over with `--branch`; one made before that marker, 2026-12-01, needs the
+owner to confirm it, as the incident's recovery list does), a linked worktree inside one of Shepherdr's task
+worktree folders (the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
 a plain folder (a home-folder task) or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
 worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
 there is no sandbox, or the runner can't be trusted, `launch` raises `Fail` and `hc run` is never called. So scheduled

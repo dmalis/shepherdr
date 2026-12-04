@@ -104,7 +104,9 @@ if [ "$me" = shepherdr-guard ]; then
               PATH=*) a="PATH=$here:${a#PATH=}" ;;
               -u|-C|-S|--unset|--chdir|--split-string) skip=1 ;;
               -*|*=*) ;;
-              *) pre=; set -- "$@" "SHEPHERDR_GUARD_SESSION=$s" ;;
+              *) pre=; set -- "$@" "SHEPHERDR_GUARD_SESSION=$s" \
+                   ${SHEPHERDR_BOUNDARY_AGAIN:+"SHEPHERDR_BOUNDARY_AGAIN=$SHEPHERDR_BOUNDARY_AGAIN"} \
+                   ${SHEPHERDR_BOUNDARY:+"SHEPHERDR_BOUNDARY=$SHEPHERDR_BOUNDARY"} ;;
             esac
           fi
         fi
@@ -492,12 +494,14 @@ if [ -n "$wrap" ] || [ -n "$again" ]; then
   # session it protects, as a task's agent does (no yes word: a reviewer or helper never speaks for the person). On
   # another machine: that machine's shepherdr-task says where its own folder is; an older one, or none, runs it as asked.
   # Inside the boundary its runner comes first (once: a command that already starts with it is left so).
-  n=$# seen= pend=
+  n=$# seen= pend= drop=
   for a in "$@"; do
     if [ -n "$pend" ]; then
       pend=
-      if [ -n "$again" ] && [ "$a" != "$SHEPHERDR_BOUNDARY_AGAIN" ]; then
+      if [ -n "$again" ]; then
+        # the runner first, so this guard runs inside it and sees the command's own environment
         set -- "$@" "$SHEPHERDR_BOUNDARY_AGAIN"
+        [ "$a" = "$SHEPHERDR_BOUNDARY_AGAIN" ] && drop=1
       fi
       if [ "$wrap" = on ]; then
         set -- "$@" sh -c 'g=$(shepherdr-task _guard-dir 2>/dev/null || "$HOME/.local/bin/shepherdr-task" _guard-dir 2>/dev/null) && [ -x "$g/shepherdr-guard" ] && exec "$g/shepherdr-guard" "${HC_SESSION:-default}" "$@"; exec "$@"' shepherdr-guard
@@ -505,6 +509,7 @@ if [ -n "$wrap" ] || [ -n "$again" ]; then
         set -- "$@" "$here/shepherdr-guard" "$own"
       fi
     fi
+    if [ -n "$drop" ]; then drop=; continue; fi
     set -- "$@" "$a"
     if [ -z "$seen" ] && [ "$a" = -- ]; then
       seen=1 pend=1
