@@ -271,7 +271,9 @@ async function runChecks() {
         await toEnd.click({ delay: 100 })
         await bottom(page, 'jump to the newest from the task pane', taskChat)
 
-        await page.getByRole('button', { name: 'View as terminal', exact: true }).last().click()
+        // the Stuck banner's button went with slice 2 (its prompt is on the pinned bar): the task's More menu swaps it
+        await page.getByRole('region', { name: 'tasks' }).getByRole('button', { name: 'More', exact: true }).click()
+        await page.getByRole('menuitem', { name: /^View as terminal\b/ }).click()
         await checkTerminal(taskChat)
         await page.getByRole('button', { name: 'View as chat', exact: true }).click()
         await bottom(page, 'from terminal back to task chat', taskChat)
