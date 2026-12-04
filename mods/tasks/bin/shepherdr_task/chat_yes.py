@@ -1,7 +1,7 @@
 """A chat yes is the Accept: the developer's own chat message to a project's Assistant, answering a Ready task with a
 yes, counts as their Accept of it (merge_gate.cmd_accept, `accept <task> --chat-yes <message id>`).
 
-The message is the one the page sent and the service recorded in Delivery's store as the developer's (page_send.record,
+The message is the one the page sent and the service recorded in Delivery's store as the developer's (the service's
 `chat-mark`, which no agent's terminal may run: cli.main). Shepherdr checks it, never the agent that names it:
 - the caller is that task's project's Assistant (caller.caller(), from what it can't forge) or the developer;
 - the id is a `chat` message from the developer to that Assistant, in this machine's store;
@@ -34,7 +34,7 @@ def _assistant(t):
 
 def _mine(rec, to):
     env = (rec or {}).get("envelope") or {}
-    # the sender it was recorded under: the developer's only through page_send.record (the service's chat-mark)
+    # the sender it was recorded under: the developer's only through the service's chat-mark
     return (env.get("kind") == Kind.CHAT.value and (rec or {}).get("sender") == Position.DEVELOPER.value
             and to in (env.get("to") or []))
 
@@ -42,15 +42,8 @@ def _mine(rec, to):
 def since_ready(t, storage=None):
     """[{id, words, at}] of the developer's chat messages to its project's Assistant since t said Ready."""
     from . import outbox
-    to, since = _assistant(t), t.get("ready_at") or 0
-    if not to:
-        return []
-    out = []
-    for mid, env, _ in outbox.of_kind(Kind.CHAT.value, storage):
-        rec = outbox.state(mid, storage)
-        if _mine(rec, to) and rec["at"] > since:
-            out.append({"id": mid, "words": env.get("body", ""), "at": rec["at"]})
-    return out
+    to = _assistant(t)
+    return outbox.developer_chats(to, t.get("ready_at") or 0, storage) if to else []
 
 
 def _listed(t, storage):
