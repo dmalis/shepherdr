@@ -48,8 +48,9 @@ instead of a change when a claim doesn't hold.
 | A recovered branch | `git ls-remote` has it at that commit | a problem; that task isn't recreated |
 
 `holds` are the files `plan` lays down if missing and `done` lifts: both channels' `recovery-hold` and `sync-hold`
-(nothing copies a helper to another machine meanwhile). A release with reconcile also holds every copy while
-`recovery-hold` is there (`base.sync_held`), so an install's `shepherdr doctor` lifting `sync-hold` doesn't let one go. `channels` are the running channels' own `shepherdr-task`
+(nothing copies a helper to another machine meanwhile). In a release with reconcile, nothing takes `sync-hold`
+away while `recovery-hold` is there (not an install's end, not `shepherdr doctor`, not `base.sync_held`'s cleanup), so
+every helper's copy (task, artifact, secret) stays held through allow-stable until `done`. `channels` are the running channels' own `shepherdr-task`
 commands: `done` asks each of them (`boundary --json`), not this checkout.
 
 The installs aren't reconcile's. Before Jobs on, their files are the restore's: the backup tool's own verification of

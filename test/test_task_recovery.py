@@ -317,14 +317,17 @@ class Recovery(unittest.TestCase):
         t = next(x for x in self.list_now()["tasks"] if x["id"] == t["id"])
         self.assertTrue(t.get("worktree_own"))
 
-    def test_no_copy_to_another_machine_until_jobs_on_whatever_an_install_does(self):
-        """Codex 5-3: an install's doctor lifts sync-hold; the recovery hold still holds every copy (base.sync_held)."""
+    def test_the_sync_hold_stays_until_jobs_on_whatever_an_install_does(self):
+        """Codex 5-3, 6-1: the sync marker is the one rule every helper reads (task, artifact, secret): an install
+        that ends whole leaves it while the recovery hold is there; Jobs on lets go of both."""
         from shepherdr_task import base
-        with mock.patch.dict(base.WHERE.roots, {"state": self.state}), mock.patch.object(base, "SYNC_HOLDS", ()):
-            self.assertIsNone(base.sync_held())
-            recovery.lay_hold([recovery.HOLD], "held")
-            self.assertIn("recovery", base.sync_held())
-            recovery.lift_hold([recovery.HOLD, recovery.HOLD])   # Codex 5-5: a path named twice
+        sync = os.path.join(self.state, "sync-hold")
+        with mock.patch.dict(base.WHERE.roots, {"state": self.state}), mock.patch.object(base, "SYNC_HOLDS", (sync,)), \
+                mock.patch.object(base, "_install_done", return_value=True):
+            recovery.lay_hold([recovery.HOLD, sync], "held")
+            self.assertEqual(base.sync_held(), "held")
+            self.assertTrue(os.path.exists(sync))
+            recovery.lift_hold([recovery.HOLD, recovery.HOLD, sync])   # Codex 5-5: a path named twice
             self.assertIsNone(base.sync_held())
 
     def test_a_rollback_copy_not_on_disk_stops_apply(self):

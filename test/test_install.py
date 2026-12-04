@@ -492,6 +492,20 @@ class Install(unittest.TestCase):
         finally:
             shutil.rmtree(src, ignore_errors=True)
 
+    def test_doctor_keeps_the_sync_hold_while_the_recovery_hold_is_there(self):
+        """The 2026-12-04 incident's recovery (docs/recovery.md): the sync to other machines stays held through an
+        update's doctor until Jobs on (`shepherdr-task reconcile done`) lets go of both."""
+        run("install", "--root", self.root, "--yes")
+        recovery = self.p(".local/state/shepherdr/recovery-hold")
+        for f in (".herdr/sync-hold", ".local/state/shepherdr/recovery-hold"):
+            with open(self.p(f), "w") as h:
+                h.write("held\n")
+        run("doctor", "--root", self.root)
+        self.assertTrue(os.path.exists(self.p(".herdr/sync-hold")), "the recovery still holds the sync")
+        os.remove(recovery)
+        run("doctor", "--root", self.root)
+        self.assertFalse(os.path.exists(self.p(".herdr/sync-hold")))
+
     def test_the_installed_copy_uninstalls_to_its_end(self):
         """#1430: the installed shepherdr removes its own shepherdr_task, then still needs layout.py (the sync hold's and
         the data folders' paths): uninstall finishes and takes away everything it lists."""
