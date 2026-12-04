@@ -774,10 +774,9 @@ def boundary_runner(pol):
         except OSError:
             same = False
         if not same:
+            from . import durable
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(dest + ".tmp", "w") as f:
-                f.write(text)
-            os.replace(dest + ".tmp", dest)
+            durable.write(dest, text)
         src = dest
     return [sys.executable, src]
 
