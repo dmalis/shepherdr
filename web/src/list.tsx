@@ -582,7 +582,7 @@ type Reorder = (keys: string[], said?: string) => void
  *  spaces need you; what its filter shows when that is not Active; then a warning mark (to Settings › Machines), its
  *  own filter and New space. Held and moved (a mouse: just moved), it drags the machine with its rows; Alt with up or
  *  down moves it from the keyboard. */
-function MachineHead({ snap, m, keys, shut, needs, reorder }: { snap: Snapshot; m: ListMachine; keys: string[]; shut: boolean; needs: number; reorder: Reorder }) {
+function MachineHead({ snap, m, keys, shut, open, reorder }: { snap: Snapshot; m: ListMachine; keys: string[]; shut: boolean; open: string; reorder: Reorder }) {
   const { machine, warn, filter, archived } = m
   const key = machine.machine
   const name = machineLabel(snap, key)
@@ -638,7 +638,7 @@ function MachineHead({ snap, m, keys, shut, needs, reorder }: { snap: Snapshot; 
         {filter !== 'Active' && <span className="mf">{filter}</span>}
         <I n="down" c="chev s16" />
       </button>
-      {shut && <NeedsCount n={needs} of={name} onOpen={() => { const ids = foldedSpaces(m, getState().ui.at); openNeeds(ids.flatMap((id) => needsItems(snap, id)), ids) }} />}
+      {shut && <FoldedNeeds snap={snap} spaces={[...m.groups.flatMap((g) => g.spaces), ...m.spaces]} of={name} open={open} />}
       {warn && (
         <button type="button" className="ib" aria-label={`${machine.name}: ${warn}. Open Machines`} onClick={() => openSettings('all', 'Machines')}>
           <I n="warn" c="c-ask s16" />
@@ -660,11 +660,12 @@ function MachineHead({ snap, m, keys, shut, needs, reorder }: { snap: Snapshot; 
   )
 }
 
-/** a folded machine's count: what its spaces as its filter shows them need from you, the open one aside (it shows) */
-export function foldedNeeds(snap: Snapshot, m: ListMachine, open?: string | null) {
-  return [...m.groups.flatMap((g) => g.spaces), ...m.spaces].reduce((n, p) => n + (p.id === open ? 0 : needsCount(snap, p.id)), 0)
+/** a folded machine's or a closed group's count (#1038): the sum of its spaces' own counts, as its filter shows them,
+ *  the one still in sight aside (a folded machine keeps the open space); nothing at zero. It opens their questions. */
+function FoldedNeeds({ snap, spaces, of, open }: { snap: Snapshot; spaces: Space[]; of: string; open?: string }) {
+  const ids = spaces.flatMap((p) => (p.id === open ? [] : [p.id]))
+  return <NeedsCount n={ids.reduce((n, id) => n + needsCount(snap, id), 0)} of={of} onOpen={() => openNeeds(ids.flatMap((id) => needsItems(snap, id)), ids)} />
 }
-const foldedSpaces = (m: ListMachine, open?: string | null) => [...m.groups.flatMap((g) => g.spaces), ...m.spaces].flatMap((p) => (p.id === open ? [] : [p.id]))
 
 /** keys (the machines as they show) in the order `want` names; any it doesn't name keep their place after */
 export function inMachineOrder<T>(list: T[], keyOf: (x: T) => string, want: string[] | null): T[] {
@@ -712,7 +713,7 @@ export function List({ snap }: { snap: Snapshot }) {
         const { machine, groups, spaces, filter, items } = m
         const key = machine.machine
         const shut = !!ui.shut[machine.id]
-        const head = <MachineHead key={machine.id} snap={snap} m={m} keys={keys} shut={shut} needs={shut ? foldedNeeds(snap, m, ui.at) : 0} reorder={reorder} />
+        const head = <MachineHead key={machine.id} snap={snap} m={m} keys={keys} shut={shut} open={ui.at} reorder={reorder} />
         if (shut) {
           // folded: the open space stays in sight under its machine
           const open = [...groups.flatMap((g) => g.spaces.map((p) => [p, g.id] as const)), ...spaces.map((p) => [p, `m:${key}`] as const)].find(([p]) => p.id === ui.at)
@@ -727,6 +728,9 @@ export function List({ snap }: { snap: Snapshot }) {
           ...items.flatMap((it) => {
             if (!it.group) return [<SpaceRow key={it.space.id} snap={snap} p={it.space} under={`m:${key}`} siblings={order} item={it.space.id} />]
             const g = it.group
+            // #1038: a closed group shows none of its spaces (VS Code's folders, Linear's teams): its name is bold while one
+            // of them is unread, and its count is the sum of theirs, which open shows on each
+            const closed = !!ui.shut[g.id]
             return [
               <div
                 className="rowx"
@@ -736,16 +740,13 @@ export function List({ snap }: { snap: Snapshot }) {
                 data-heading={g.id}
                 data-drop={g.id}
                 data-item={g.id}
-                onPointerDown={(e) => {
-                  if ((e.target as HTMLElement).closest('.ib')) return
-                  press(e, { id: g.id, siblings: order, level: 'item', drop: (ids) => void tryAct({ type: 'order', under: `m:${key}`, ids }) })
-                }}
+                onPointerDown={(e) => onButton(e) || press(e, { id: g.id, siblings: order, level: 'item', drop: (ids) => void tryAct({ type: 'order', under: `m:${key}`, ids }) })}
               >
-                <Row icon={ui.shut[g.id] ? 'right' : 'down'} label={g.name} expanded={!ui.shut[g.id]} onClick={() => setUI({ shut: { ...ui.shut, [g.id]: !ui.shut[g.id] } })} />
+                <Row icon={closed ? 'right' : 'down'} label={g.name} className={closed && g.spaces.some((p) => p.id !== ui.at && spaceUnread(snap, p)) ? 'unread' : undefined} expanded={!closed} onClick={() => setUI({ shut: { ...ui.shut, [g.id]: !closed } })} />
+                {closed && <FoldedNeeds snap={snap} spaces={g.spaces} of={g.name} />}
                 <IB icon="dots" label={`More for ${g.name}`} aria-haspopup="menu" onClick={(e) => groupMenu(e.currentTarget, g.id, g.name, g.spaces)} />
               </div>,
-              // dmalis/shepherdr#45: a folded group still shows a space that needs you (a waiting prompt), with its count
-              ...(ui.shut[g.id] ? g.spaces.filter((p) => p.id === ui.at || spaceUnread(snap, p) || needsCount(snap, p.id) > 0) : g.spaces).map((p) => <SpaceRow key={p.id} snap={snap} p={p} sub under={g.id} siblings={g.spaces.map((x) => x.id)} section={g.id} item={g.id} />),
+              ...(closed ? [] : g.spaces).map((p) => <SpaceRow key={p.id} snap={snap} p={p} sub under={g.id} siblings={g.spaces.map((x) => x.id)} section={g.id} item={g.id} />),
             ]
           }),
         ]
