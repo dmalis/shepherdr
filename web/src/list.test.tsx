@@ -282,6 +282,69 @@ test('the open space stays in sight under its folded machine, and its own count 
   }
 })
 
+// #1038: a closed group shows none of its spaces; its row carries the sum of their counts and is bold while one is unread
+const grouped = (x: object = {}) => ({
+  ...snap,
+  places: snap.places.map((p) => (p.id === 'shop' || p.id === 'blog' ? { ...p, needs: true } : p)),
+  sections: [{ id: 's:g1', name: 'Work', machine: 'mini', spaces: ['shop', 'blog'] }],
+  last: { shop: 4 },
+  read: { shop: 3 },
+  ...x,
+}) as Snapshot
+/** the group's own row */
+const groupRow = (html: string) => html.slice(html.indexOf('data-heading="s:g1"'), html.indexOf('</div>', html.indexOf('data-heading="s:g1"')))
+
+test('#1038: a closed group hides every space in it, even one that needs you, is unread or is open', () => {
+  setUI({ shut: { 's:g1': true }, at: 'shop' })
+  try {
+    const html = renderToStaticMarkup(<List snap={grouped()} />)
+    expect(html).not.toContain('data-project="shop"')
+    expect(html).not.toContain('data-project="blog"')
+    expect(groupRow(html)).toContain('aria-expanded="false"')
+  } finally {
+    setUI({ shut: {}, at: '' })
+  }
+})
+
+test("#1038: a closed group's row carries the sum of its spaces' counts, named for a screen reader; none at zero", () => {
+  setUI({ shut: { 's:g1': true }, at: 'home' })
+  try {
+    const row = groupRow(renderToStaticMarkup(<List snap={grouped()} />))
+    expect(row).toContain('<button type="button" class="ncnt" aria-label="Work: 2 need you"><span class="cnt needs">2</span></button>')
+    const calm = grouped({ places: snap.places })
+    expect(groupRow(renderToStaticMarkup(<List snap={calm} />))).not.toContain('cnt')
+  } finally {
+    setUI({ shut: {}, at: '' })
+  }
+})
+
+test("#1038: a closed group's name is bold while one of its spaces is unread, and plain once all are read", () => {
+  setUI({ shut: { 's:g1': true }, at: 'home' })
+  try {
+    expect(groupRow(renderToStaticMarkup(<List snap={grouped()} />))).toContain('class="row unread"')
+    expect(groupRow(renderToStaticMarkup(<List snap={grouped({ read: { shop: 4 } })} />))).not.toContain('unread')
+  } finally {
+    setUI({ shut: {}, at: '' })
+  }
+})
+
+test('#1038: opened, the group shows each space with its own count and bold, and its row carries neither', () => {
+  setUI({ shut: {}, at: 'home' })
+  try {
+    const html = renderToStaticMarkup(<List snap={grouped()} />)
+    const row = groupRow(html)
+    expect(row).toContain('aria-expanded="true"')
+    expect(row).not.toContain('cnt')
+    expect(row).not.toContain('unread')
+    const shop = html.slice(html.indexOf('data-project="shop"'), html.indexOf('data-project="blog"'))
+    expect(shop).toContain('unread')
+    expect(shop).toContain('<span class="cnt needs">1</span>')
+    expect(html).toContain('data-project="blog"')
+  } finally {
+    setUI({ shut: {}, at: '' })
+  }
+})
+
 test("fold flips one machine's state on this device, beside the groups' (ui.shut, kept across loads)", async () => {
   const { fold } = await import('./list.tsx')
   setUI({ shut: { g1: true } })

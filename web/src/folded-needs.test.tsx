@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 
-// dmalis/shepherdr#45: a space whose task waits on a prompt keeps its row, with its count, under a folded group (as a
-// space with something unread does), and its folded machine counts it.
+// dmalis/shepherdr#45: a space whose task waits on a prompt counts on its closed group (#1038: the group hides it) and
+// on its folded machine.
 const { setUI } = await import('./kernel.ts')
 const { List } = await import('./list.tsx')
 
@@ -17,16 +17,14 @@ const snap = (tasks: any[]): Snapshot => ({
   sections: [{ id: 's:g1', name: 'Work', machine: 'mini', spaces: ['shop', 'blog'] }],
 } as any)
 
-test('#45: a folded group keeps the space that needs you, with its count; the others stay folded', () => {
+// #1038 replaced #45's rule: a closed group hides that space too, and its own row counts it
+test('#45, #1038: a closed group counts the space whose task waits on a prompt; answered, the count goes', () => {
   setUI({ shut: { 's:g1': true }, at: 'home' })
   try {
     const html = renderToStaticMarkup(<List snap={snap([held])} />)
-    expect(html).toContain('data-project="shop"')
-    expect(html).not.toContain('data-project="blog"')
-    const shop = html.slice(html.indexOf('data-project="shop"'))
-    expect(shop.slice(0, shop.indexOf('</div>', shop.indexOf('cnt')) + 6)).toContain('<span class="cnt needs">1</span>')
-    // answered: it folds away with the rest
-    expect(renderToStaticMarkup(<List snap={snap([{ ...held, state: 'working', status: 'work' }])} />)).not.toContain('data-project="shop"')
+    expect(html).not.toContain('data-project="shop"')
+    expect(html).toContain('aria-label="Work: 1 needs you"')
+    expect(renderToStaticMarkup(<List snap={snap([{ ...held, state: 'working', status: 'work' }])} />)).not.toContain('Work: 1 needs you')
   } finally {
     setUI({ shut: {}, at: '' })
   }
