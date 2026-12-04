@@ -409,7 +409,7 @@ class OneListOfHolds(unittest.TestCase):
         for entry in merge_gate.HOLDS:
             if entry != merge_gate.READ:
                 p = mock.patch.object(merge_gate, entry[3].__name__,
-                                      lambda s, t, head, v, accept, call, _r=entry[0]: self.said.get(_r))
+                                      lambda s, t, head, v, accept, call, forge, _r=entry[0]: self.said.get(_r))
                 p.start()
                 self.addCleanup(p.stop)
         p = mock.patch.object(merge_gate, "_view", lambda s, t: self.reads.append(1) or {"headRefOid": "a"})
@@ -423,7 +423,7 @@ class OneListOfHolds(unittest.TestCase):
 
     def test_the_order_is_the_one_merge_guards(self):
         names = [e if e == self.gate.READ else e[0] for e in self.gate.HOLDS]
-        self.assertEqual(names, ["triage", "landing", "vision", "read", "checks", "main-red", "issue", "queue-owed",
+        self.assertEqual(names, ["triage", "landing", "vision", "read", "checks", "main-red", "issue", "queue-owed", "up-to-date",
                                  "pre-ready"])
 
     def test_nothing_holds_it_goes_on_the_view_it_read(self):

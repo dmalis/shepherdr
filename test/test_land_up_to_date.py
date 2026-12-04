@@ -139,6 +139,14 @@ class LandOnlyUpToDate(Line):
         self.assertTrue(self.b[land_line.KEY].get("turn"), "a check failed after its rebase: its turn stays while its worker fixes it")
         self.assertNotIn(land_line.KEY, self.c, "out of line until nothing before this hold holds it")
 
+    def test_a_ready_task_whose_merge_was_withdrawn_holds_no_line(self):
+        self.land(self.a)
+        self.land(self.b)   # its turn
+        self.land(self.c)   # behind it
+        from shepherdr_task import landing
+        landing.withdraw(self.b)   # the person's Stop: its merge is no longer on its way
+        self.assertEqual(self.land(self.c).owner, "worker", "its turn now")
+
     def test_a_base_github_cannot_show_holds_the_merge_and_says_so(self):
         del self.forge.tips[("o/r", "main")]
         held = self.land(self.a)

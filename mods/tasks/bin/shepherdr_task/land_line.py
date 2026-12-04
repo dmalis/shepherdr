@@ -48,11 +48,15 @@ def _said(t, words):
 
 
 def _ahead(s, t, repo, base):
-    """This list's tasks waiting to land on repo's base before t: the one whose turn it is, then by when each joined."""
+    """This list's tasks waiting to land on repo's base before t: the one whose turn it is, then by when each joined.
+    Only a Ready one whose merge is on its way (a Stop withdrew none), or one whose worker brings it up to date."""
+    from .landing import MERGE_ON_ITS_WAY
+    from .store import TaskState
     order = lambda x: (not x[KEY].get("turn"), x[KEY].get("since") or 0)
     return sorted((x for x in (getattr(s, "data", None) or {}).get("tasks") or [] if x is not t and isinstance(x.get(KEY), dict)
                    and (x.get("pr") or {}).get("repo") == repo and (x.get("base") or "main") == base and order(x) < order(t)
-                   and (x.get("state") == "ready" or x[KEY].get("turn") and x.get("state") == "running")), key=order)
+                   and (x.get("state") == TaskState.READY and any(x.get(k) for k in MERGE_ON_ITS_WAY)
+                        or x[KEY].get("turn") and x.get("state") == TaskState.RUNNING)), key=order)
 
 
 def look(forge, repo, base, head):
