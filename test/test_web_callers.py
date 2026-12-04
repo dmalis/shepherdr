@@ -44,7 +44,6 @@ NO_WEB_CALLER = {
     # called from outside this repo
     "/api/voice/wake": "Shepherdr Wake, the Android app",
     "/api/voice/handoff": "Shepherdr Wake, the Android app",
-    "/api/state": "GET: people and agents reading the state with curl (AGENTS.md); POST: 3.1's store, no caller",
 }
 
 TS = re.compile(r"\.(ts|tsx|js)$")

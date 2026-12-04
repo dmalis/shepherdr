@@ -435,6 +435,9 @@ def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, re
                 "a message in its chat starts a new one in Shepherdr")
         return {**base, "state": "stuck", "why": f"Shepherdr can't tell which conversation it runs, so it can't move it: {rm}; then {what}"}
     argv, keep = cmd
+    from . import recovery
+    if lb.get("shepherdr.task") and recovery.held():
+        return {**base, "state": "waiting", "why": recovery.WHY}
     from . import launch_gate  # dmalis/shepherdr#754: one its provider stopped stays where it is, never restarted
     held = launch_gate.log_stop((rec or {}).get("kind"), (rec or {}).get("log"))
     if held:

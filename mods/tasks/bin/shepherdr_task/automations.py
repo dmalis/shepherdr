@@ -638,6 +638,7 @@ def cmd_auto(args):
                     msg += f"\nHeads-up: {heads}"
             elif sub == "pause":
                 a["paused"] = True
+                a.pop("recovery_paused", None)   # the person's own pause now: Jobs on leaves it paused
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "rm":
                 from .tick import stop_at_start
@@ -1120,6 +1121,9 @@ def one_pass(report):
     waits for a tick that holds the lock rather than skipping: the window's (or the service's)
     tick also comes every 15 s, and once in step with it a round that gave way skipped every time
     (SHEP-34: no automations ran for as long as they stayed in step)."""
+    from .recovery import held
+    if held():   # the incident's recovery hold: no automation fires and nothing queued starts until Jobs on
+        return
     lock = durable.Lock(os.path.join(STORE, ".tick.lock"), wait=LOCK_WAIT_S)
     if not lock.held:
         lock.close()

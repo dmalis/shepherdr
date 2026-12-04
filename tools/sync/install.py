@@ -1538,11 +1538,24 @@ def installed_files_differ(s, repo_folder, sha, rec):
     return None if n else "installed.json lists none of the commit's files"
 
 
+def recovering(s):
+    """Whether the 2026-12-04 incident's recovery hold is in the state folder beside the sync hold (docs/recovery.md):
+    until its Jobs on, no doctor lets go of the sync hold, whichever release is installed (a rolled-back restored one
+    too). Can't say where: held."""
+    try:
+        return os.path.exists(os.path.join(os.path.dirname(hold_paths(s)[1]), "recovery-hold"))
+    except Refused:
+        return True
+
+
 def doctor(s):
     """`shepherdr doctor` (the installed one), without the hold variable: it lets go of the sync hold once the install
-    is whole. Its words stay private: only whether it passed comes back."""
+    is whole; with it while the incident's recovery holds (recovering). Its words stay private: only whether it
+    passed comes back."""
     cli = os.path.join(s.share, "bin", "shepherdr")
     env = {k: v for k, v in os.environ.items() if k != "SHEPHERDR_KEEP_SYNC_HOLD"}
+    if recovering(s):
+        env[HOLD_VAR] = "1"   # the installer's own hold goes to its side file; sync-hold stays for `reconcile done`
     argv = [cli, "doctor"] + ([] if s.live else ["--root", s.home])
     code, _, _ = run(argv, env=env, timeout=600)
     return None if code == 0 else "shepherdr doctor didn't pass"

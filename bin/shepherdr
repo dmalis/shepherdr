@@ -227,7 +227,10 @@ def hold_paths(root):
 
 
 def release_hold(root):
-    """Takes the sync hold away: True when there was one."""
+    """Takes the sync hold away: True when there was one. Never while the incident's recovery hold is there
+    (shepherdr_task.recovery.HOLD): `shepherdr-task reconcile done` (Jobs on) lets go of both."""
+    if os.path.exists(os.path.join(where_for(root).roots["state"], "recovery-hold")):
+        return False
     held = False
     for p in hold_paths(root):
         try:
