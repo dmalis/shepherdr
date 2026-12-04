@@ -368,13 +368,11 @@ class CheckWorkflow(unittest.TestCase):
         # dmalis/shepherdr#897: ready makes the list's own calls (`tools/pre-ready --steps`), so check.yml's are those
         import json
         import shlex
-        values = {'"$RATCHET_BASE"': "{base}", '"$RATCHET_BRANCH"': "{branch}", '"$RATCHET_TITLE"': "{title}"}
-        calls = [shlex.split(" ".join(values.get(w, w) for w in line.split()))[1:]
-                 for line in re.findall(r"(?m)^\s+run: (tools/pre-ready .*)$", text())]
+        calls = [shlex.split(line)[1:] for line in re.findall(r"(?m)^\s+run: (tools/pre-ready .*)$", text())]
         steps = json.loads(subprocess.run([os.path.join(ROOT, "tools", "pre-ready"), "--steps"], capture_output=True,
                                           text=True, check=True).stdout)
         self.assertEqual(sorted(calls), sorted(steps["calls"]))
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
         # and the pull requests it runs for are those into the list's bases: one into another base starts no run
         bases = re.search(r"(?m)^  pull_request:\n    branches: \[(.*)\]\n", text()).group(1)
         self.assertEqual([b.strip() for b in bases.split(",")], steps["bases"])
