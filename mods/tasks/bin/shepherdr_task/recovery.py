@@ -37,7 +37,7 @@ import tempfile
 import time
 
 from . import boundary, durable
-from .base import Fail, WHERE, git, now
+from .base import HOME, Fail, WHERE, git, now
 from .store import Store, TaskState, locate, read_list, store_files, store_path
 
 STATE = WHERE.roots["state"]
@@ -76,7 +76,7 @@ def lay_hold(paths, reason):
 
 
 def lift_hold(paths):
-    for p in [p for p in paths if os.path.lexists(p)]:
+    for p in dict.fromkeys(p for p in paths if os.path.lexists(p)):   # a path named twice: once
         os.unlink(p)
 
 
@@ -192,11 +192,8 @@ def _others(p, fn):
 def _copy(taken, s):
     """A copy of open list s, on disk (synced) before it changes."""
     with open(s.path) as f:
-        durable.write(os.path.join(taken, os.path.basename(s.path)), f.read(), sync=True)
-    for d in (taken, os.path.dirname(taken)):   # strictly: durable.sync_dir lets a failure be, a rollback copy can't
-        fd = os.open(d, os.O_RDONLY)
-        os.fsync(fd)   # raises: apply stops before the list changes
-        os.close(fd)
+        durable.write(os.path.join(taken, os.path.basename(s.path)), f.read())
+    durable.confirm(os.path.join(taken, os.path.basename(s.path)), HOME)   # with every folder to it; raises: no apply
 
 
 def plan(spec):
@@ -321,7 +318,7 @@ def apply(p):
         _copy(taken, s)
         by = {t["id"]: t for t in s.data.get("tasks") or []}
         autos = {a.get("id"): a for a in s.data.get("automations") or []}
-        mark = {"plan": p["id"], "at": now()}
+        mark, left = {"plan": p["id"], "at": now()}, []
         def merged(o, t):
             if t:
                 t.update(state=TaskState.DONE.value, done_at=t.get("done_at") or now(),
@@ -341,6 +338,7 @@ def apply(p):
                     raise Fail(f"{wt} isn't {o['branch']} at {o['sha']}: nothing was written.")
                 if not n.get("worktree_own"):   # a checkout already there (an earlier try's, or anyone's): the person's
                     n["recovery_stopped"] = mark   # `own` confirms it, as for a stopped task (launch.own_mark)
+                    left.append(f"Task {n['id']} ({wt}) waits for your `reconcile own|leave <plan.json> {n['id']}`.")
 
         how = {"bookkeeping": lambda o, t: t and t.update(o["set"]),
                "merged": merged,
@@ -355,7 +353,7 @@ def apply(p):
         s.data["recovery_applied"] = [*_mark(s), p["id"]]
         s.dirty = True
     lay_hold(_paths(spec)["holds"], "incident 2026-12-04: recovery")
-    return f"Applied plan {p['id']}: {len(p['ops'])} changes. Nothing was started."
+    return "\n".join([f"Applied plan {p['id']}: {len(p['ops'])} changes. Nothing was started.", *left])
 
 
 # ---- the person's decisions, tell, done ---------------------------------------------------------------------------

@@ -48,7 +48,8 @@ instead of a change when a claim doesn't hold.
 | A recovered branch | `git ls-remote` has it at that commit | a problem; that task isn't recreated |
 
 `holds` are the files `plan` lays down if missing and `done` lifts: both channels' `recovery-hold` and `sync-hold`
-(nothing copies a helper to another machine meanwhile). `channels` are the running channels' own `shepherdr-task`
+(nothing copies a helper to another machine meanwhile). A release with reconcile also holds every copy while
+`recovery-hold` is there (`base.sync_held`), so an install's `shepherdr doctor` lifting `sync-hold` doesn't let one go. `channels` are the running channels' own `shepherdr-task`
 commands: `done` asks each of them (`boundary --json`), not this checkout.
 
 The installs aren't reconcile's. Before Jobs on, their files are the restore's: the backup tool's own verification of
@@ -113,7 +114,9 @@ Only the person, and only when:
 - every stopped task in the list is decided, whichever plan marked it;
 - this machine requires the execution boundary and its canary proof holds (`shepherdr-task boundary`, #1029), and so
   does each running channel's own code (`channels`). The restored code predates #1029, so Jobs on waits until each
-  channel runs a release with #1029 and reconcile (allow-stable for Stable, once Insiders proved them).
+  channel runs a release with #1029 and reconcile (allow-stable for Stable, once Insiders proved them). Run it only
+  once each channel's update passed its health check, which waits for the running scheduler to run the installed
+  code (Stable's `scheduler_line`, a channel's `channel_core.scheduler`), and with both channels in `channels`.
 
 Then, in every list, the automations it paused are unpaused, the tasks it took out of the queue or their schedule
 go back, and its `stop_hold`s go (a provider's own stays); and the hold files go. Then run `shepherdr doctor` for both

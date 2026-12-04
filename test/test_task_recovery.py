@@ -307,14 +307,25 @@ class Recovery(unittest.TestCase):
         p = recovery.plan(self.spec())
         recovery.fetch_branch(self.folder, "origin", "recovery/863-pinned-bar", self.pinned)
         subprocess.run(GIT + ["-C", self.folder, "worktree", "add", "-q", at, "recovery/863-pinned-bar"], check=True)
-        recovery.apply(p)
+        said = recovery.apply(p)
         t = next(t for t in self.list_now()["tasks"] if (t.get("recovery") or {}).get("from") == 12)
+        self.assertIn(f"Task {t['id']} ({at}) waits for your `reconcile own|leave", said)   # Codex 5-4
         self.assertFalse(t.get("worktree_own"))
         self.assertTrue(t.get("recovery_stopped"))
         with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "worktrees")]):
             recovery.decide(p, t["id"], "own")
         t = next(x for x in self.list_now()["tasks"] if x["id"] == t["id"])
         self.assertTrue(t.get("worktree_own"))
+
+    def test_no_copy_to_another_machine_until_jobs_on_whatever_an_install_does(self):
+        """Codex 5-3: an install's doctor lifts sync-hold; the recovery hold still holds every copy (base.sync_held)."""
+        from shepherdr_task import base
+        with mock.patch.dict(base.WHERE.roots, {"state": self.state}), mock.patch.object(base, "SYNC_HOLDS", ()):
+            self.assertIsNone(base.sync_held())
+            recovery.lay_hold([recovery.HOLD], "held")
+            self.assertIn("recovery", base.sync_held())
+            recovery.lift_hold([recovery.HOLD, recovery.HOLD])   # Codex 5-5: a path named twice
+            self.assertIsNone(base.sync_held())
 
     def test_a_rollback_copy_not_on_disk_stops_apply(self):
         """Codex 4-2: a folder sync that fails (durable.sync_dir lets it be) stops apply before the list changes."""

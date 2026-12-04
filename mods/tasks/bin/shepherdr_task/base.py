@@ -65,7 +65,10 @@ SYNC_HOLDS = (SYNC_HOLD,) if layout.is_root() else (SYNC_HOLD, os.path.join(HOME
 def sync_held():
     """Why copies to other machines wait now (the hold's first line), or None. A hold whose install got to its end
     whole (installed.json's "at" is the hold's stamp, and not "whole": false) goes here and now (#1419): older
-    installers left it for `shepherdr doctor` to take away."""
+    installers left it for `shepherdr doctor` to take away. The incident's recovery hold (recovery.HOLD) holds until
+    its Jobs on, whatever an install does."""
+    if os.path.exists(os.path.join(WHERE.roots["state"], "recovery-hold")):
+        return "held for the 2026-12-04 recovery until Jobs on (shepherdr-task reconcile done)"
     for p in SYNC_HOLDS:
         try:
             with open(p) as f:
