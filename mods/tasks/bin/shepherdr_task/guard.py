@@ -234,6 +234,13 @@ hc_check() {
       # own shepherdr-task, and the session it runs in.
       if [ -n "$dash" ] && [ -n "$kid" ]; then
         if [ -n "$on" ]; then wrap=on; elif protected "$target"; then wrap=1; fi
+      fi
+      # Inside the execution boundary (docs/boundary.md, stage 1): herdr-core starts the command outside this
+      # sandbox, as its owner, so it starts through the boundary's runner again. It stops a slip, not an agent set on
+      # leaving: hc by its full path, or without this variable, gets past it (stage 2 closes that).
+      if [ -z "$on" ] && [ -n "${SHEPHERDR_BOUNDARY_AGAIN:-}" ]; then
+        [ -n "$dash" ] || refuse "inside the execution boundary, \`$me run\` needs \`--\` before its command, so that starts inside it too"
+        again=1
       fi ;;
     serve|hold)
       protected "$target" && refuse "\`$me $cmd\` here would start a second core on the live session \"$target\"" ;;
@@ -466,7 +473,7 @@ if [ -f "$here/intent" ] && risky "$@" && task_cli; then
   [ "$?" = 77 ] && exit 77
 fi
 
-wrap=
+wrap= again=
 case "$me" in
   hc|herdr-core) hc_check "$@" ;;
   systemctl) systemctl_check "$@" ;;
@@ -478,20 +485,27 @@ case "$me" in
 esac
 
 [ -n "$real" ] || { echo "$me: command not found" >&2; exit 127; }
-if [ -n "$wrap" ]; then
+if [ -n "$wrap" ] || [ -n "$again" ]; then
   # `hc run … -- <command>`: <command> starts through shepherdr-guard (above), with this folder first on its PATH and the
   # session it protects, as a task's agent does (no yes word: a reviewer or helper never speaks for the person). On
   # another machine: that machine's shepherdr-task says where its own folder is; an older one, or none, runs it as asked.
-  n=$# seen=
+  # Inside the boundary its runner comes first (once: a command that already starts with it is left so).
+  n=$# seen= pend=
   for a in "$@"; do
-    set -- "$@" "$a"
-    if [ -z "$seen" ] && [ "$a" = -- ]; then
-      seen=1
+    if [ -n "$pend" ]; then
+      pend=
+      if [ -n "$again" ] && [ "$a" != "$SHEPHERDR_BOUNDARY_AGAIN" ]; then
+        set -- "$@" "$SHEPHERDR_BOUNDARY_AGAIN"
+      fi
       if [ "$wrap" = on ]; then
         set -- "$@" sh -c 'g=$(shepherdr-task _guard-dir 2>/dev/null || "$HOME/.local/bin/shepherdr-task" _guard-dir 2>/dev/null) && [ -x "$g/shepherdr-guard" ] && exec "$g/shepherdr-guard" "${HC_SESSION:-default}" "$@"; exec "$@"' shepherdr-guard
-      else
+      elif [ -n "$wrap" ]; then
         set -- "$@" "$here/shepherdr-guard" "$own"
       fi
+    fi
+    set -- "$@" "$a"
+    if [ -z "$seen" ] && [ "$a" = -- ]; then
+      seen=1 pend=1
     fi
   done
   shift "$n"

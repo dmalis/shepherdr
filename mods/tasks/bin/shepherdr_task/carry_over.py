@@ -352,6 +352,24 @@ def agents_pass(dry=False):
     return [rows[k["address"]] for k in ours]
 
 
+def local_unbounded(k, argv):
+    """Why a task's worker or reviewer can't move here (it stays, its terminal not ended), or "": this machine
+    requires the execution boundary (docs/boundary.md) and its command doesn't start through the runner."""
+    if machine_of(k) or not (k.get("labels") or {}).get("shepherdr.task"):
+        return ""   # another machine's policy is its own; an Assistant is not bounded yet (docs/boundary.md, "Later")
+    from . import boundary
+    from .launch import boundary_runner
+    from .settings import machine_option
+    pol = boundary.policy(machine_option)
+    if pol["boundary"] != "required":
+        return ""
+    want = [*boundary_runner(pol), "run"]
+    if any(argv[i:i + len(want)] == want for i in range(len(argv))):   # low_priority's wrappers may come first
+        return ""
+    return ("this machine requires the execution boundary and it was started outside it, so it stays in the default "
+            "session; `shepherdr-task resume` starts it again inside the boundary")
+
+
 def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, record_of):
     lb = k.get("labels") or {}
     addr = k["address"]
@@ -380,6 +398,9 @@ def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, re
     if held:
         return {**base, "state": "waiting", "why": f"{held}: it stays in the default session; start it yourself in "
                                                    "Shepherdr once you want it again"}
+    unbounded = local_unbounded(k, argv)
+    if unbounded:
+        return {**base, "state": "waiting", "why": unbounded}
     if dry:
         return {**base, "state": "would-move"}
     code, _, err = hc_in(OLD_SESSION, "kill", addr)

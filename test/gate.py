@@ -10,9 +10,11 @@ person's real home can't even be read. A canary folder outside it is readable in
 SHEPHERDR_GATE_CANARY: a test that must run only here (gated()) proves it by failing to write there. After the run the
 gate checks the canary itself. No sandbox here: exit 70 and nothing runs. Never a fallback to running unboxed.
 """
+import errno
 import os
 import pwd
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -33,12 +35,16 @@ def inside():
         return "not inside the test gate (python3 test/gate.py <test>)"
     if not os.path.isdir(d):
         return f"the gate's canary folder {d} is missing"
+    st = os.stat(d)
+    if st.st_uid != os.geteuid() or not st.st_mode & stat.S_IWUSR:
+        return f"the gate's canary folder {d} is not one its owner may write: a refusal there proves nothing"
     probe = os.path.join(d, f"probe-{os.getpid()}")
     try:
         with open(probe, "w"):
             pass
-    except OSError:
-        return ""
+    except OSError as e:
+        # a read-only bind (bwrap) or the sandbox's deny (sandbox-exec); a plain permission error is no sandbox
+        return "" if e.errno in (errno.EROFS, errno.EPERM) else f"writing in {d} failed with {e}, not the sandbox's refusal"
     os.unlink(probe)
     return f"{d} is writable: this is no sandbox"
 
@@ -128,13 +134,24 @@ def run_one(argv):
         return rc
     finally:
         for d in (scratch, host):
-            for p, dirs, _ in os.walk(d):
-                for n in dirs:
-                    try:
-                        os.chmod(os.path.join(p, n), 0o755)
-                    except OSError:
-                        pass
-            shutil.rmtree(d, True)
+            remove(d)
+
+
+def remove(d):
+    """d and everything in it. A test may leave folders it can't list: they open again first, but only real folders
+    inside d. A link to a folder elsewhere is never followed (chmod through it would change that folder on the host),
+    and rmtree removes the link, not what it points at."""
+    top = os.path.realpath(d)
+    for p, dirs, _ in os.walk(d):
+        for n in dirs:
+            q = os.path.join(p, n)
+            if os.path.islink(q) or not os.path.realpath(q).startswith(top + os.sep):
+                continue
+            try:
+                os.chmod(q, 0o755)
+            except OSError:
+                pass
+    shutil.rmtree(d, True)
 
 
 if __name__ == "__main__":

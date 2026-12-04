@@ -192,6 +192,38 @@ class TheStand(Stand):
             f.write(self.canaries[p])
 
 
+class BoundaryAgain(Stand):
+    """Stage 1 (docs/boundary.md, option A): inside the execution boundary, `hc run … -- cmd` starts cmd through the
+    boundary's runner again, since herdr-core starts it outside the sandbox. A slip is caught; an agent set on leaving
+    is not (hc by its full path): stage 2 is the real wall."""
+
+    def setUp(self):
+        super().setUp()
+        self.again = os.path.join(self.tmp, "again.sh")
+        with open(self.again, "w") as f:
+            f.write("#!/bin/sh\nexec \"$@\"\n")
+        os.chmod(self.again, 0o755)
+
+    def test_a_local_run_starts_through_the_runner(self):
+        r = self.call("hc run --bg --name x -- echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ran(), [f"hc HC_SESSION=throwaway run --bg --name x -- {self.again} echo hi"])
+
+    def test_one_already_through_it_is_not_wrapped_twice(self):
+        self.call(f"hc run --bg -- {self.again} codex review", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
+        self.assertEqual(self.ran(), [f"hc HC_SESSION=throwaway run --bg -- {self.again} codex review"])
+
+    def test_a_run_without_its_dashes_is_refused(self):
+        r = self.call("hc run echo hi", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
+        self.assertEqual(r.returncode, 77)
+        self.assertIn("needs `--`", r.stderr)
+        self.assertEqual(self.ran(), [])
+
+    def test_outside_the_boundary_nothing_changes(self):
+        self.call("hc run --bg -- echo hi", session="throwaway")
+        self.assertEqual(self.ran(), ["hc HC_SESSION=throwaway run --bg -- echo hi"])
+
+
 class Refuses(Stand):
     def test_shep321_bare_stop_after_an_export_in_an_earlier_call(self):
         r1 = self.call("export HC_SESSION=shep321try; unset HC_TERMINAL_SOCKET; hc run --bg --name p1 -- sleep 30")

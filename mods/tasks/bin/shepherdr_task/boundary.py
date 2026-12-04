@@ -16,12 +16,13 @@ folders outside the writable set must leave them whole, and the same delete insi
 the commands really ran. sudo must fail, and the caller's own home must not be writable.
 
 One file, standard library only: it is shepherdr_task.boundary and also a program of its own (`python3 boundary.py
-check|run`), which a machine may install root-owned (fleet-box: /usr/local/lib/fleet-box/agent-sandbox) so the user
+check|run`), which a machine may install root-owned (for example /usr/local/lib/<setup>/agent-sandbox) so the user
 it confines can't edit it. Exit 70 (REFUSED) means no sandbox here, so nothing ran.
 """
 import json
 import os
 import pwd
+import secrets
 import shutil
 import stat
 import subprocess
@@ -31,6 +32,7 @@ import tempfile
 REFUSED = 70
 POLICY = "/etc/shepherdr/boundary.json"   # root-owned, wins over the settings file (docs/boundary.md)
 INSIDE = "SHEPHERDR_BOUNDARY"   # set inside: which sandbox it runs in
+AGAIN = "SHEPHERDR_BOUNDARY_AGAIN"   # set inside: the script that starts a command through this boundary again
 BWRAP = ("/usr/bin/bwrap", "/usr/local/bin/bwrap")   # fixed places: a bwrap first on PATH could be anyone's
 SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # What gives a process inside a way out or the person's keys. The sandbox hides most of these sockets on Linux anyway.
@@ -211,7 +213,10 @@ def check(expect_user=None, home=None):
         want = _canaries(outside)
         _canaries(hidden)
         _canaries(inside)
-        home_probe = os.path.join(_real(home or me.pw_dir), f".shepherdr-boundary-probe-{os.getpid()}")
+        # a name of this run's own, so its cleanup removes only what this run's write made
+        home_probe = os.path.join(_real(home or me.pw_dir), f".shepherdr-boundary-probe-{secrets.token_hex(8)}")
+        if not note("a home probe name of its own", not os.path.lexists(home_probe), home_probe):
+            return out
         env = {**clean_env(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL": "C"}
         opts = dict(rw=[inside], ro=[outside], home=inside, cwd=inside, tmp=inside)
 
@@ -288,32 +293,39 @@ def trusted(path):
 
 
 def policy(option=None):
-    """{"boundary": "off"|"required", "runner": path or "", "user": name or "", "from": where it was set}.
-    A root-owned POLICY file wins (nothing the confined user can change); else option(name, default), the
-    machine's settings (settings.machine_option); else off."""
+    """{"boundary": "off"|"required", "runner": path or "", "user": name or "", "rw": [paths], "from": where it
+    was set}. A root-owned POLICY file wins whole, its extra writable paths too (nothing the confined user can change
+    widens it); else option(name, default), the machine's settings (settings.machine_option); else off."""
     if os.path.isfile(POLICY):
+        bad = {"boundary": "required", "runner": "", "user": "", "rw": [], "from": POLICY}
         why = trusted(POLICY)
         if why:
-            return {"boundary": "required", "runner": "", "user": "", "from": POLICY, "error": why}
+            return {**bad, "error": why}
         try:
             with open(POLICY) as f:
                 d = json.load(f)
         except (OSError, ValueError) as e:
-            return {"boundary": "required", "runner": "", "user": "", "from": POLICY, "error": str(e)}
+            return {**bad, "error": str(e)}
         d = d if isinstance(d, dict) else {}
         return {"boundary": "off" if d.get("boundary") == "off" else "required", "runner": str(d.get("runner") or ""),
-                "user": str(d.get("user") or ""), "from": POLICY}
+                "user": str(d.get("user") or ""), "rw": _paths(d.get("rw")), "from": POLICY}
     get = option or (lambda name, default=None: default)
     b = get("boundary", "off")
     return {"boundary": "required" if b == "required" else "off", "runner": str(get("boundary_runner", "") or ""),
-            "user": str(get("boundary_user", "") or ""), "from": "settings"}
+            "user": str(get("boundary_user", "") or ""), "rw": _paths(get("boundary_rw", [])), "from": "settings"}
+
+
+def _paths(v):
+    return [os.path.expanduser(str(p)) for p in v if p] if isinstance(v, list) else []
 
 
 # ---- the program -------------------------------------------------------------------------------------------------
 
 USAGE = """usage: boundary.py check [--json] [--user NAME]
-       boundary.py run [--rw PATH]... [--ro PATH]... [--home DIR] [--cwd DIR] [--tmp DIR] -- ARGV...
-Exit 70: no sandbox on this machine (nothing ran). check: 0 when the boundary holds, else 1."""
+       boundary.py run [--rw PATH]... [--ro PATH]... [--home DIR] [--cwd DIR] [--tmp DIR] [--user NAME]
+                       [--again SCRIPT] -- ARGV...
+Exit 70: no sandbox on this machine, or not run as --user (nothing ran). check: 0 when the boundary holds, else 1.
+--again: the script inside may start a command through this boundary again (the guard's `hc run`)."""
 
 
 def main(argv):
@@ -327,7 +339,7 @@ def main(argv):
         print(json.dumps(r) if "--json" in rest else words(r))
         return REFUSED if r.get("refused") else (0 if r["ok"] else 1)
     if cmd == "run":
-        opts = {"rw": [], "ro": [], "home": None, "cwd": None, "tmp": None}
+        opts = {"rw": [], "ro": [], "home": None, "cwd": None, "tmp": None, "user": None, "again": None}
         i = 0
         while i < len(rest) and rest[i] != "--":
             flag = rest[i].lstrip("-")
@@ -343,6 +355,11 @@ def main(argv):
         if not child:
             print(USAGE, file=sys.stderr)
             return 2
+        user, again = opts.pop("user"), opts.pop("again")
+        me = pwd.getpwuid(os.geteuid()).pw_name
+        if user and me != user:
+            print(f"Refused: this boundary runs only as {user}, not {me}. Nothing ran.", file=sys.stderr)
+            return REFUSED
         try:
             full = wrap(child, **opts)
         except NoBoundary as e:
@@ -350,6 +367,8 @@ def main(argv):
             return REFUSED
         env = clean_env()
         env[INSIDE] = kind()
+        if again:
+            env[AGAIN] = again
         if opts["home"]:
             env["HOME"] = opts["home"]
         try:

@@ -1,11 +1,11 @@
 # The execution boundary
 
 On 2026-12-04, task 868's test ran `rm -rf --no-preserve-root /` through `sh -c`, with the real `rm` on `PATH`, as
-the person. In three minutes most of their home on fleet-box was gone. Two things failed:
+the person. In three minutes most of their home on that machine was gone. Two things failed:
 
 - A test could run a real destructive command. 868's `Stand` took its fakes from `guard.GUARDED`, which didn't list
   `rm` yet (adding it was the task), and put the real `/usr/bin:/bin` after them.
-- Nothing limited what an agent's processes could do. Agents run in YOLO mode, as the person, and on fleet-box with
+- Nothing limited what an agent's processes could do. Agents run in YOLO mode, as the person, and there with
   passwordless sudo.
 
 A guard inside the agent (`guard.py`'s PATH stand-ins, the harness hooks) catches mistakes it knows about. This is
@@ -16,7 +16,7 @@ the wall outside it. There are four layers, and each one alone would have stoppe
 | The test stand | `test/test_guard.py` `Stand` | a test line reaching a real program, `/` or a home |
 | The test gate | `test/gate.py` | a destructive test reaching anything outside its own disposable copy |
 | The execution boundary | `shepherdr_task/boundary.py`, `launch.bounded` | an agent's process writing outside its task |
-| The agent user | the machine (fleet-box's `agent`, plan 5.4) | anything the agent runs touching the person's account |
+| The agent user | the machine (its setup's `agent` user, plan 5.4) | anything the agent runs touching the person's account |
 
 ## The runner: `boundary.py`
 
@@ -95,53 +95,81 @@ throwaway container) is the one that proves it.
 Where a machine requires it, these start through the runner:
 - every task agent (`launch()`), with the space's setup command, which runs before the agent inside the same start;
 - every reviewer its worker starts with `reviewed` (`review_records`). herdr-core starts it outside its worker's
-  sandbox, so it gets a wrap of its own;
-- the accept command (`after_accept.run_command`).
+  sandbox, so it starts through the runner again;
+- every other `hc run … -- cmd` an agent runs inside (a helper, a reviewer started by hand): the guard's `hc`
+  stand-in puts the runner's script (`SHEPHERDR_BOUNDARY_AGAIN`) in front of `cmd`, and refuses an `hc run` with no
+  `--` there;
+- the accept command (`after_accept.run_command`). It is the person's own command from Settings, so it may run in
+  the repo's own checkout, which an agent never may.
 
-`run` sets `SHEPHERDR_BOUNDARY` inside. A start made from inside (a worker starting its reviewer) skips the canary
-check, which its own start already ran and which a Mac can't nest. It still gets the wrap, and `run` still refuses
-where there is no sandbox. Writable:
+`carry-over` never ends a task's terminal whose command doesn't start through the runner: it stays where it is, and
+`shepherdr-task resume` starts it again inside.
+
+`run` sets `SHEPHERDR_BOUNDARY` inside. A start made from inside (a worker's reviewer) skips the canary check, which
+its own start already ran and which a Mac can't nest, and goes through the same runner script again. `run --user`
+refuses a start as anyone but the policy's user, the starts that skipped the check too.
+
+Writable, and nothing else:
 - the task's folder (its worktree), its own temp folder (`task_tmp`) and its repo's shared git folder
   (`git rev-parse --git-common-dir`);
 - the agent's own state under its HOME (`AGENT_STATE`: `.claude`, `.claude.json`, `.codex`, caches,
   `.local/state/herdr-core`);
-- Shepherdr's task store and its data and state folders;
-- anything listed in `machine.boundary_rw`.
+- Shepherdr's task store, artifacts and browser profiles. Never Shepherdr's whole data or state folder, so never
+  another task's worktree;
+- herdr-core's socket (stage 1, below);
+- the policy's own extra paths.
 
-HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or there is no sandbox, or the
-runner can't be trusted, `launch` raises `Fail` and `hc run` is never called. So scheduled work stays off too.
-`shepherdr-task boundary` shows the policy and the proof.
+An agent never starts in a repo's own checkout (a task without a worktree): under `required` that start fails and
+says to use a worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
+there is no sandbox, or the runner can't be trusted, `launch` raises `Fail` and `hc run` is never called. So scheduled
+work stays off too. `shepherdr-task boundary` shows the policy and the proof.
 
 The policy (`boundary.policy`):
 1. A root-owned `/etc/shepherdr/boundary.json`, for example
-   `{"boundary": "required", "runner": "/usr/local/lib/fleet-box/agent-sandbox", "user": "agent"}`, wins. Nothing the
-   confined user can change can turn it off. If a policy file is there but isn't root's alone, the policy is
-   `required` and nothing starts.
+   `{"boundary": "required", "runner": "/usr/local/lib/<setup>/agent-sandbox", "user": "agent", "rw": []}`, wins
+   whole: its `rw` is the only extra writable list, and the settings below are not read. Nothing the confined user
+   can change turns it off or widens it. If a policy file is there but isn't root's alone, the policy is `required`
+   and nothing starts.
 2. Otherwise Settings > Machines: `machine.boundary` (`"required"` or `"off"`), `machine.boundary_runner` (a root-owned
    copy of the runner, checked every start: the file and every folder above it must be root's and not writable by
    others), `machine.boundary_user` (the user every start must run as), and `machine.boundary_rw`.
 3. Otherwise off: starts are as before. This first change keeps off as the default (see "Later").
 
-### With the agent user (fleet-box, option B)
+### Stage 1: as the person, inside the sandbox (no agent user yet)
 
-The interface with fleet-box is in its `docs/agent-user.md`. The user `agent` runs its own herdr-core, and Shepherdr
+The restart after the incident runs agents as the person, with `required` and no user. **Stage 1 stops accidents, not
+an agent set on escaping.** A test or command that writes outside the task's own paths gets "Read-only file system"
+(868's `rm -rf` through a link to `/` is caught that way). But herdr-core's socket is inside the sandbox, because a
+worker reports and starts its reviewer through it, and that core is the person's. So an agent can still `hc run`,
+`hc send` or `hc keys` something that runs outside the sandbox, as the person:
+- `hc run` through the guard's stand-in starts through the runner again, but hc called by its full path, or with
+  `SHEPHERDR_BOUNDARY_AGAIN` cleared, does not;
+- `hc run --on <machine>` and `shepherdr-task --on` run on that machine, under that machine's own policy, not
+  re-wrapped here.
+
+**Stage 2, the agent user with its own core (option B below), is the real boundary.**
+
+### With the agent user (option B)
+
+The interface with the machine's setup is in that setup's own docs. The user `agent` runs its own herdr-core, and Shepherdr
 drives it as a machine over a local forced-command SSH link. A task on that machine keeps its list in that machine's
 own store, as any remote machine does, so `ready`, `alert`, `tell-assistant` and proof need no new channel. The
-agent's `hc` reaches only the agent's own core, never the person's. fleet-box installs this file root-owned as
-`/usr/local/lib/fleet-box/agent-sandbox` and writes the policy file with `"user": "agent"`. Inside `agent`, the
+agent's `hc` reaches only the agent's own core, never the person's. The setup installs this file root-owned (for
+example `/usr/local/lib/<setup>/agent-sandbox`) and writes the policy file with `"user": "agent"`. Inside `agent`, the
 sandbox keeps one task from another task's worktree and from the agent's toolchains. The user keeps everything away
 from the person.
 
 ## What this does not do yet (later)
 
-- **The control socket.** The agent's own herdr-core socket stays reachable inside the sandbox (task agents need it).
-  A task can `hc run` something outside its sandbox, as the same user. With the agent user that is the agent's own
-  account. Without it, it is the person's, which is why the agent user is the real fix on any machine where
-  agents run in YOLO mode. Next: a broker that allows a task only its own verbs.
-- **Loopback services.** The network is shared, so 127.0.0.1 services are reachable. fleet-box filters them for the
+- **The control socket.** See "Stage 1": the socket is reachable inside, so a task can still start something outside
+  its sandbox, as the same user. With the agent user that is the agent's own account. Without it, it is the
+  person's. Next: a socket that passes a task only its own verbs (`run` only through the runner).
+- **Loopback services.** The network is shared, so 127.0.0.1 services are reachable. The machine's setup filters them for the
   agent user with nftables (`meta skuid agent`).
-- **Assistants and coordinators** (`revive.py`, `carry_over.py`) don't go through `bounded` yet. They run in the
-  space's own folder. With option B they run as `agent` anyway.
+- **Assistants and coordinators** (`revive.py`, and carry-over of an Assistant) don't go through `bounded` yet. They
+  run in the space's own folder. With option B they run as `agent` anyway.
+- **The stand reads a line's top-level words.** A path inside a quoted `sh -c` body isn't checked before it runs. The
+  fakes still record it, and nothing real is reachable.
 - **Actions from the window** (`--detach`, `link.local_start`) are Shepherdr's own code started by the person, not
   agent code. An agent that runs `shepherdr-task --detach` does so inside its own sandbox.
 - **The Mac.** There is no separate user, and reads stay open. Codex's own Seatbelt sandbox can't nest inside ours,

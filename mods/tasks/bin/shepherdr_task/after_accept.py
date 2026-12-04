@@ -68,7 +68,7 @@ def run_command(cmd, cwd, env, log):
         from .base import Fail
         from .launch import bounded
         try:
-            argv = bounded(["/bin/sh", "-c", cmd], cwd)   # inside the execution boundary where it's required
+            argv = bounded(["/bin/sh", "-c", cmd], cwd, checkout=True)   # inside the execution boundary where it's required
         except Fail as e:
             out.write(f"Not run: {e}\n".encode())
             return 126, f"Not run: {e}".splitlines()[0]

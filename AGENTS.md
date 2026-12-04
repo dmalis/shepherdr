@@ -235,7 +235,7 @@ A task is done when the next change in its area is no harder than this one was, 
   `test_guard.Stand`'s recording fakes, never the real program, and a test line never names `/`, a folder above its own, the real home or a link to
   them (use `self.canary_root` and `self.canary_home`). A test that must run a real one is `@gate.gated` and runs only through
   `python3 test/gate.py <module>`, which refuses (exit 70) where there is no sandbox. Never run
-  `test/regress_868.py` any other way: it is the test that deleted fleet-box's home ([docs/boundary.md](docs/boundary.md)).
+  `test/regress_868.py` any other way: it is the test that deleted a person's home ([docs/boundary.md](docs/boundary.md)).
 
 ## Trying a change
 

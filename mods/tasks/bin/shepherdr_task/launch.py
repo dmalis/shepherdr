@@ -745,7 +745,7 @@ def low_priority(argv, name):
 # proves itself on canaries; when it can't, nothing starts (Fail), so scheduled work stays off too. "off" (the
 # default for now) starts as before.
 
-# The agent's own state it must write, beside its folder (under its HOME). On fleet-box HOME is the agent user's.
+# The agent's own state it must write, beside its folder (under its HOME). With an agent user, HOME is that user's.
 AGENT_STATE = (".claude", ".claude.json", ".codex", ".cache", ".npm", ".bun/install/cache", ".local/state/herdr-core")
 
 
@@ -781,33 +781,47 @@ def boundary_runner(pol):
     return [sys.executable, src]
 
 
-def boundary_paths(folder, more=()):
-    """(rw, tmp) for a start in folder: the folder, its repo's shared git folder, the agent's own state and
-    Shepherdr's task store; tmp a folder of its own (the Mac's TMPDIR inside; Linux has a private /tmp)."""
-    from .base import STORE, WHERE
-    from .settings import machine_option
+def boundary_paths(folder, more=(), extra=()):
+    """(rw, tmp) for a start in folder. Writable: the folder, its repo's shared git folder, the agent's own state,
+    Shepherdr's task store, artifacts and browser profiles, herdr-core's socket (stage 1: docs/boundary.md) and the
+    policy's own extra paths; never Shepherdr's whole data or state folder, so never another task's worktree. tmp: a
+    folder of its own (the Mac's TMPDIR inside; Linux has a private /tmp)."""
+    from .base import STORE, WHERE, core_socket
     rw = [folder, *more]
     ok, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if ok and common:
         rw.append(common)
     rw += [os.path.join(HOME, rel) for rel in AGENT_STATE]
-    rw += [STORE, WHERE.roots["state"], WHERE.roots["data"]]
-    extra = machine_option("boundary_rw", [])
-    rw += [os.path.expanduser(str(p)) for p in (extra if isinstance(extra, list) else [])]
+    rw += [STORE, WHERE.path("artifacts"), WHERE.path("browser"), core_socket(), *extra]
     tmp = os.path.join(WHERE.roots["cache"], "boundary-tmp", secrets.token_hex(4))
     os.makedirs(tmp, exist_ok=True)
     return [p for p in rw if p and os.path.exists(p)], tmp
 
 
-def bounded(argv, folder, rw=()):
+def primary_checkout(folder):
+    """True when folder is a repo's own checkout (not a worktree of it): its git folder is the shared one."""
+    ok, gd, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-dir")
+    ok2, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return bool(ok and ok2 and gd and os.path.realpath(gd) == os.path.realpath(common))
+
+
+def bounded(argv, folder, rw=(), checkout=False):
     """argv inside the execution boundary when this machine requires it, else argv as it is. rw: more it may change
-    (the task's own temp folder). Fail when it is required and doesn't hold here (no sandbox, a failed canary check,
-    an untrusted runner)."""
+    (the task's own temp folder). checkout: folder may be a repo's own checkout (the person's accept command; an
+    agent's start never). Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an
+    untrusted runner, an agent in a repo's own checkout)."""
     from . import boundary
     from .settings import machine_option
     pol = boundary.policy(machine_option)
     if pol["boundary"] != "required":
         return argv
+    again = os.environ.get(boundary.AGAIN) or ""
+    if os.environ.get(boundary.INSIDE) and os.path.isfile(again):
+        return [again, *argv]   # a worker's reviewer: the worker's own boundary, once more (the guard sees it is)
+    if not checkout and primary_checkout(folder):
+        raise Fail("Shepherdr won't start an agent in a repo's own checkout here: this machine requires the execution "
+                   f"boundary, and the agent could change everything in {folder}. Start the task in a worktree "
+                   "(docs/boundary.md).")
     runner = boundary_runner(pol)
     # A worker starting its reviewer is inside already: its start ran the check, and a Mac can't nest sandbox-exec.
     # The wrap below still applies (herdr-core starts the reviewer outside), and `run` still refuses with no sandbox.
@@ -822,9 +836,16 @@ def bounded(argv, folder, rw=()):
     if not inside and (r.returncode != 0 or not got.get("ok")):
         raise Fail("Shepherdr won't start agents here: this machine requires the execution boundary and it doesn't "
                    "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
-    rw, tmp = boundary_paths(folder, [p for p in rw if p])
-    flags = [w for p in rw for w in ("--rw", p)]
-    return [*runner, "run", *flags, "--ro", HOME, "--home", HOME, "--cwd", folder, "--tmp", tmp, "--", *argv]
+    rw, tmp = boundary_paths(folder, [p for p in rw if p], pol.get("rw") or [])
+    flags = [*(w for p in rw for w in ("--rw", p)), "--ro", HOME, "--home", HOME, "--tmp", tmp,
+             *(["--user", pol["user"]] if pol["user"] else [])]
+    # what the guard's `hc run` inside starts its command with: herdr-core starts it outside this sandbox, as its
+    # owner, so through the same boundary again (its cwd is hc run's). Beside tmp, not in it: nothing inside changes it.
+    again = tmp + ".again"
+    from . import durable
+    durable.write(again, "#!/bin/sh\nexec " + shlex.join([*runner, "run", *flags]) + ' -- "$@"\n')
+    os.chmod(again, 0o755)
+    return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
 
 
 def cmd_boundary(args):
