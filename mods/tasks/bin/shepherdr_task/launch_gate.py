@@ -247,7 +247,10 @@ def start(argv, refusal=None, run_with=None, **kw):
 
 
 def task_start(s, t, argv, by=None, pressed=None, **kw):
-    """A task's worker or reviewer: check_task right before hc run."""
+    """A task's worker or reviewer: check_task right before hc run. The incident's recovery hold first: no task's
+    agent starts until the person's Jobs on (recovery.py; an Assistant starts through assistant_start)."""
+    from .recovery import refuse
+    refuse()
     check_task(s, t, by, pressed)
     return start(argv, **kw)
 
@@ -263,6 +266,9 @@ def recheck(s, t, by=None, pressed=None):
     minutes after the launch's own check). Bound to that launch: the person's own start released the stop open then
     (launch_by's `stop`), so only a stop since holds it; any other start is read as at its launch (task_stop).
     -> words, or None."""
+    from .recovery import WHY, held
+    if held():
+        return WHY
     if not (by and by != "run now"):
         spent = t.get("run_now") or {}
         if spent.get("stop") and not spent.get("checked"):

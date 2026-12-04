@@ -371,9 +371,6 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
     """Starts these slots on the round's commit, each with the command its brief's check fixed (never looked up again
     here), each reading on from the last commit it judged itself, saved as starting (with its launch id) before its
     `hc run`. Returns the first Fail when a start failed, else None."""
-    from . import recovery
-    if recovery.held():   # the incident's recovery hold: no reviewer starts until the person's Jobs on
-        return Fail(recovery.WHY)
     first = None
     for sl in which:
         if not sl.get("command"):

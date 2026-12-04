@@ -2,7 +2,7 @@
 tell and done, and the recovery hold. A real task list in a throwaway store and git repo; GitHub (`gh`), `git
 ls-remote` and the service's send are stood in for. Never the real home, the box or a real install.
 
-Run it inside the gate: `python3 test/gate.py test_recovery`."""
+Run it inside the gate: `python3 test/gate.py test_task_recovery`."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import hashlib
 import json
@@ -16,7 +16,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import launch, recovery, review_slots, settings, store, tick  # noqa: E402
+from shepherdr_task import automations, cli, launch, launch_gate, recovery, settings, store, tick  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 
 GIT = ["git", "-c", "user.name=T", "-c", "user.email=t@example.com"]
@@ -162,7 +162,7 @@ class Recovery(unittest.TestCase):
         rec = {"build": "d259f333b6b5", "files": {".local/share/shepherdr/bin/x": hashlib.sha256(b"one").hexdigest()}}
         json.dump(rec, open(os.path.join(stable, "installed.json"), "w"))
         ins = os.path.join(home, ".local/share/shepherdr-insiders")
-        os.makedirs(os.path.join(ins, "releases", "f2b3f866639b"))
+        os.makedirs(os.path.join(ins, "releases", "f2b3f866639b", "bin"))
         os.symlink("releases/f2b3f866639b", os.path.join(ins, "current"))
         installs = [{"name": "Stable", "home": home, "root": stable, "build": "d259f333"},
                     {"name": "Insiders", "home": home, "root": ins, "release": "f2b3f866639b"}]
@@ -175,7 +175,75 @@ class Recovery(unittest.TestCase):
         self.assertTrue(any("Stable" in w and "bin/x" in w for w in got), got)
         self.assertTrue(any("Insiders" in w and "78c759671270" in w for w in got), got)
 
+    def test_done_without_a_pr_needs_its_evidence(self):
+        """Codex 1-8: SD-815, ended by its Assistant at 03:38, has no pull request."""
+        p = recovery.plan(self.spec(done=[{"id": 5, "pr": 1015}, {"id": 4}]))
+        self.assertTrue(any("task 4" in w and "why" in w for w in p["problems"]), p["problems"])
+        p = recovery.plan(self.spec(done=[{"id": 5, "pr": 1015}, {"id": 4, "why": "ended at 03:38, see SD-870"}]))
+        self.assertEqual(p["problems"], [])
+        self.assertIn("4 (ended at 03:38, see SD-870)", recovery.show(p))
+        recovery.apply(p)
+        self.assertEqual({t["id"]: t for t in self.list_now()["tasks"]}[4]["state"], "done")
+
+    def test_a_spec_written_with_the_home_as_tilde(self):
+        with mock.patch.dict(os.environ, {"HOME": self.tmp}):
+            p = recovery.plan(self.spec(folder="~/shepherdr-dev", holds=["~/state/recovery-hold"]))
+        self.assertEqual(p["folder"], os.path.realpath(self.folder))
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "recovery-hold")))
+        self.assertIn(f"reconcile own <plan.json> 3", recovery.show(p))   # a command that runs as printed
+
+    def test_a_missing_layout_or_release_is_a_problem(self):
+        home = os.path.join(self.tmp, "home")
+        stable = os.path.join(home, ".local/share/shepherdr")
+        os.makedirs(stable)
+        json.dump({"build": "d259f333", "files": {".local/share/shepherdr/layouts/a.kdl": "x"}},
+                  open(os.path.join(stable, "installed.json"), "w"))
+        ins = os.path.join(home, ".local/share/shepherdr-insiders")
+        os.makedirs(ins)
+        os.symlink("releases/f2b3f866639b", os.path.join(ins, "current"))   # its name, but no release there
+        got = recovery.plan(self.spec(installs=[{"name": "Stable", "home": home, "root": stable, "build": "d259f333"},
+                                                {"name": "Insiders", "root": ins, "release": "f2b3f866639b"}]))["problems"]
+        self.assertTrue(any("Stable" in w and "layouts/a.kdl" in w for w in got), got)
+        self.assertTrue(any("Insiders" in w for w in got), got)
+
     # ---- apply ---------------------------------------------------------------------------------------------------
+
+    def test_ids_are_never_given_twice(self):
+        """Codex 1-4: a carve whose next is a carried task's own id; and a second plan after the first."""
+        d = json.load(open(self.carved))
+        d["next"] = 11
+        d["tasks"] = [t for t in d["tasks"] if t["id"] < 12]
+        json.dump(d, open(self.carved, "w"))
+        recovery.apply(recovery.plan(self.spec(recreate=[{"from": 4, "note": "again"}])))
+        ids = [t["id"] for t in self.list_now()["tasks"]]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+        recovery.apply(recovery.plan(self.spec(recreate=[{"from": 4, "note": "again"}])))   # replanned, same evidence
+        tasks = self.list_now()["tasks"]
+        self.assertEqual(len([t for t in tasks if t.get("recovery")]), 1)
+        copies = [f for _, _, fs in os.walk(os.path.join(self.state, "taken-in")) for f in fs]
+        self.assertEqual(len(copies), 2)   # Codex 1-5: each apply's copy kept, never one over the other
+
+    def test_a_branch_moved_since_the_plan_changes_nothing(self):
+        p = recovery.plan(self.spec())
+        subprocess.run(GIT + ["-C", self.folder, "push", "-q", "-f", "origin", "HEAD:refs/heads/recovery/863-pinned-bar"],
+                       check=True)
+        with self.assertRaises(Fail):
+            recovery.apply(p)
+        self.assertEqual(subprocess.run(["git", "-C", self.folder, "rev-parse", "-q", "--verify",
+                                         "refs/heads/recovery/863-pinned-bar"], stdout=subprocess.PIPE).returncode, 1)
+        self.assertEqual(self.list_now()["revision"], self.backup["revision"])
+
+    def test_a_recreated_task_starts_in_a_worktree_of_its_branch_marked_its_own(self):
+        recovery.apply(recovery.plan(self.spec()))
+        roots = os.path.join(self.tmp, "worktrees")
+        with mock.patch.object(launch, "WORKTREES", roots), \
+                mock.patch.object(launch.layout, "worktree_root_problem", lambda root: None), \
+                store.Store(store.locate(self.folder)) as s:
+            t = next(x for x in s.data["tasks"] if (x.get("recovery") or {}).get("from") == 12)
+            wt = launch.folder_for(s, t)
+        head = subprocess.run(["git", "-C", wt, "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True).stdout.strip()
+        self.assertEqual(head, self.pinned)
+        self.assertTrue(launch.own_checkout(t["worktree_own"], wt))
 
     def test_apply_writes_once_and_starts_nothing(self):
         p = recovery.plan(self.spec())
@@ -221,10 +289,13 @@ class Recovery(unittest.TestCase):
 
     def test_the_hold_starts_no_worker_reviewer_or_scheduled_work(self):
         recovery.lay_hold([os.path.join(self.state, "recovery-hold")], "incident 2026-12-04")
-        with self.assertRaises(Fail) as e:
-            launch.launch(None, {"id": 1}, ["claude"], "dev")
+        with mock.patch.object(launch_gate, "start", side_effect=AssertionError("started")):
+            with self.assertRaises(Fail) as e:   # every task agent: worker, reviewer, design review (one door)
+                launch_gate.task_start(None, {"id": 1}, ["run", "--", "claude"])
         self.assertIn("recovery", str(e.exception))
-        self.assertIsInstance(review_slots.launch(None, {"id": 1}, "/wt", 1, 1, [{"command": ["codex"]}]), Fail)
+        self.assertIn("recovery", launch_gate.recheck(None, {"id": 1}))   # a setup that outlasted the hold's start
+        with mock.patch.object(automations.durable, "Lock", side_effect=AssertionError("a scheduler round ran")):
+            automations.one_pass({"started": [], "fired": []})        # Codex 1: the background scheduler fires nothing
         ran = []
         passes = tuple((key, (lambda k: lambda report, folder: ran.append(k))(key)) for key, _ in tick.PASSES)
         with mock.patch.object(tick, "PASSES", passes), mock.patch.object(tick, "STORE", os.path.join(self.tmp, "t")):
@@ -241,6 +312,14 @@ class Recovery(unittest.TestCase):
         p = recovery.plan(self.spec())
         recovery.apply(p)
         return p
+
+    def test_an_agents_decision_is_refused_before_it_is_sent_on(self):
+        """Codex 1-2: over --on (or as a job) the terminal that asked can't be read there."""
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}), \
+                mock.patch.object(cli, "remote", side_effect=AssertionError("sent on")):
+            for verb in ("done", "apply", "own", "leave"):
+                with mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "box", "reconcile", verb, "plan.json"]):
+                    self.assertEqual(cli.main(), 1)
 
     def test_only_the_person_decides_a_stopped_task(self):
         p = self.applied()
@@ -268,6 +347,15 @@ class Recovery(unittest.TestCase):
         with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "elsewhere")]):
             with self.assertRaises(Fail):                   # never one outside Shepherdr's worktree folders
                 recovery.decide(p, 3, "own")
+        other = os.path.join(self.tmp, "other")             # Codex 1-10: another repository's worktree at its path
+        subprocess.run(GIT + ["init", "-q", "-b", "main", other], check=True)
+        subprocess.run(GIT + ["-C", other, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+        subprocess.run(GIT + ["-C", self.folder, "worktree", "remove", "--force", wt], check=True)
+        subprocess.run(GIT + ["-C", other, "worktree", "add", "-q", "-b", "y", wt], check=True)
+        with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "worktrees")]):
+            with self.assertRaises(Fail) as e:
+                recovery.decide(p, 3, "own")
+        self.assertIn("another repository", str(e.exception))
 
     def test_done_needs_the_person_every_decision_and_the_boundary(self):
         p = self.applied()
@@ -280,6 +368,8 @@ class Recovery(unittest.TestCase):
             with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}):
                 with self.assertRaises(Fail):
                     recovery.done(p)                        # an agent's: refused
+            with self.assertRaises(Fail):
+                recovery.done(recovery.plan(self.spec(stopped=[])))   # Codex 1-3: a plan never applied
             with self.assertRaises(Fail) as e:
                 recovery.done(p)
             self.assertIn("still to decide", str(e.exception))   # task 3
@@ -289,11 +379,16 @@ class Recovery(unittest.TestCase):
                     recovery.done(p)
                 self.assertIn("boundary", str(e.exception))
             self.assertTrue(os.path.isfile(hold))
+            with store.Store(store.locate(self.folder)) as s:   # Codex 1-6: the person pauses it during recovery
+                a = s.data["automations"][0]
+                a["paused"] = True
+                a.pop("recovery_paused", None)
+                s.dirty = True
             recovery.done(p)
         self.assertFalse(os.path.exists(hold))
         d = self.list_now()
         autos = {a["id"]: a for a in d["automations"]}
-        self.assertEqual((autos[1]["paused"], autos[2]["paused"]), (False, True))   # only what it paused
+        self.assertEqual((autos[1]["paused"], autos[2]["paused"]), (True, True))   # the person's pauses stay
         self.assertEqual({t["id"]: t for t in d["tasks"]}[6]["state"], "queued")    # back in the queue
 
     # ---- tell ----------------------------------------------------------------------------------------------------
@@ -304,12 +399,14 @@ class Recovery(unittest.TestCase):
 
         def http(method, path, body=None):
             if method == "GET":
-                return {"spaces": [{"id": "dev", "name": "Dev", "folder": self.folder},
-                                   {"id": "home", "name": "Home", "folder": os.path.join(self.tmp, "home")}]}
+                return {"version": 3, "value": {"spaces": [   # Codex 1-7: the service's document, as GET gives it
+                    {"id": "dev", "name": "Dev", "folder": self.folder, "machine": None},
+                    {"id": "home", "name": "Home", "folder": os.path.join(self.tmp, "home"), "machine": None},
+                    {"id": "kin", "name": "Kin", "folder": "/srv/kin", "machine": "mini"}]}}
             sent.append(body)
             return {"ok": True}
         recovery.tell(p, http, home="home")
-        self.assertEqual(sorted(b["chat"] for b in sent), ["p:dev", "p:home"])
+        self.assertEqual(sorted(b["chat"] for b in sent), ["p:dev", "p:home", "p:mini:kin"])
         dev = next(b for b in sent if b["chat"] == "p:dev")
         self.assertIn("pinned bar", dev["text"])
         self.assertIn("Jobs on", dev["text"])
@@ -317,7 +414,18 @@ class Recovery(unittest.TestCase):
         home = next(b for b in sent if b["chat"] == "p:home")
         self.assertIn("pinned bar", home["text"])           # the home space's Assistant gets the whole list
         recovery.tell(p, http, home="home")
-        self.assertEqual(len(sent), 2)                      # once per plan
+        self.assertEqual(len(sent), 3)                      # once per plan
+
+    def test_a_send_the_service_refuses_is_said(self):
+        p = self.applied()
+
+        def http(method, path, body=None):
+            if method == "GET":
+                return {"version": 1, "value": {"spaces": [{"id": "dev", "folder": self.folder}]}}
+            raise OSError("HTTP Error 500")
+        with self.assertRaises(Fail) as e:
+            recovery.tell(p, http)
+        self.assertIn("dev", str(e.exception))
 
 
 if __name__ == "__main__":

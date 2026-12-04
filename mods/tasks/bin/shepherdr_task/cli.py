@@ -273,6 +273,11 @@ def main():
             print("shepherdr-task: a refused reviewer's go-ahead is the person's own command, in their own terminal: "
                   "nothing sent.", file=sys.stderr)
             return 1
+    if verb == "reconcile" and in_agent_terminal() and set(rest) & {"apply", "own", "leave", "done"}:
+        # the incident's recovery: the person's decisions, refused here, before it goes to another machine or runs as
+        # a job, where the terminal that asked can't be read any more (recovery._person checks it there too)
+        return _refused(argparse.Namespace(json="--json" in argv), "Recovery's decisions are the person's, from "
+                        "their own terminal, never an agent's. Nothing was sent.")
     if verb == "alert" and lead and in_agent_terminal():
         # layer 11b (review round 1): a held command's row (prompt:…) is the developer's alone (may_settle): there no
         # terminal can be read, so an agent's clear would count as theirs: refused here, before it goes anywhere
