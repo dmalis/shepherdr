@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { planRows, meterWords, windowWords, whyWords, freshWords, healthReadWords, noHealthWords, noPlanWords, cliTitle, readOld,
+import { planRows, meterWords, windowWords, whyWords, healthReadWords, noHealthWords, noPlanWords, cliTitle, readOld,
   meterSub, healthErrorWords, span } from "./machines.js";
 
 const NOW = Date.UTC(2026, 10, 4, 12, 0);
@@ -16,9 +16,6 @@ test("an agent with no usage source says so; one with a source is never listed t
 });
 
 test("the details' words, as the window's popup says them", () => {
-  expect(freshWords(NOW - 5000, false, NOW)).toBe("Updated just now");
-  expect(freshWords(NOW - 5 * 60e3, false, NOW)).toBe("Updated 5m ago");
-  expect(freshWords(NOW, true, NOW)).toBe("Updating…");
   expect(healthReadWords({ error: "x" }, NOW)).toBe("Couldn't read it now");
   expect(healthReadWords({ at: NOW - 120e3 }, NOW)).toBe("Read 2m ago");
   expect(noHealthWords({ error: "timed out" })).toBe("Couldn't read it: timed out");

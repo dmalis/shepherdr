@@ -63,7 +63,6 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "person-asks", name: "Question cards", about: "Your Assistant asks you on a card under Needs you and keeps working meanwhile. Off, it asks with its own question tool, which holds its turn until you answer; a question it already asked on a card stays there until you answer it." },
   // layer 3d (docs/specs/layers/3d-start-intent.md): off until its Insiders proof, then removed with its off path
   { id: "start-intent", name: "Start and Add for later", offByDefault: true, about: "A task added for later says so on its row, with who added it, and nothing starts it until a start." },
-  { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
   // core rebuild layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): the writers' switch; the reader is always on
   // core rebuild layer 9c (docs/specs/layers/9-safe-delivery-and-settlement.md): the send gate on the agent's word
   { id: "safe-delivery", name: "Safe delivery", offByDefault: true, about: "A message to an agent that is still starting or waits on its own prompt is held and goes in once it can take it, never typed into the prompt. Off, messages go as before." },
@@ -79,7 +78,7 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "guard-intent", name: "Guard reads what a command means", offByDefault: true, about: "Agents' guard judges what a command does, not its exact words. It keeps agents from typing into a trust, permission or sign-in prompt, or an agent's own menu, on Shepherdr's own session (not yet the Herdr app's). It no longer takes an Assistant's word that you asked for a command that would stop, restart, update or reconfigure the live Shepherdr (a kill by process number and a copy over the live install included): the command waits under Needs you, for you to run yourself or leave. Applies to agents started after you switch it. Off, the guard works as before." },
   // core rebuild layer 10 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): who may settle a need, read from the
   // switches at that moment. Its id is what authority.py, settings-safe.ts BOUNDARY and needs.ts SETTLEMENT read (Everywhere's
-  // plugins_on); listed here so the snapshot's `off` carries it to the readers (the tray, voice, Radar) and it can be switched
+  // plugins_on); listed here so the snapshot's `off` carries it to the readers (the tray, voice) and it can be switched
   { id: "settlement", name: "Settlement", offByDefault: true, about: "Only who may decide a question can answer it, read from your switches at that moment, and Needs you, voice and the phone list only what is yours. Off, answers and Needs you work as before." },
   // core rebuild layers 5 and 5b (docs/specs/layers/5-the-task-store.md, 5b-the-owner.md): read by shepherdr-task only
   // (store.py ARCHIVE_SWITCH, owner.py SWITCH); declared so a Settings toggle no longer drops them from plugins_on

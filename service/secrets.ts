@@ -12,7 +12,7 @@ import { DATA, HOME, ownCommand, where } from "./paths.ts";
 import * as SC from "../core/secrets.js";
 import * as HC from "../core/host.js";
 import { PY } from "../core/paths.js";
-import { spawn } from "./spawn.ts";
+import { capture, spawn } from "./spawn.ts";
 import { log } from "./logs.ts";
 
 const { NAME, ASK, asksIn, keptLine, declinedLine, SECRETS_DOC, secretsRecord, believeRecord, autoKeeper, followTo, COUNT_SCRIPT } = SC as any;
@@ -53,12 +53,7 @@ export async function secretValue(name: string, hub?: Pick<Hub, "call">): Promis
   return b64 ? Buffer.from(b64, "base64").toString("utf8") : undefined;
 }
 
-async function run(args: string[], input?: string) {
-  const p = spawn([BIN, ...args], { stdin: input === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
-  if (input !== undefined) { (p.stdin as any).write(input); (p.stdin as any).end(); }
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code: await p.exited, out, err };
-}
+const run = (args: string[], input?: string) => capture([BIN, ...args], input);
 async function hc(args: string[]) {
   const p = spawn([process.env.SHEPHERDR_HC || "hc", ...args], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
   return p.exited;

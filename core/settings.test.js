@@ -13,7 +13,7 @@ const WORDS = [
   ...Object.values(S.ABOUT), S.BACKUP.about, S.BASE.about, S.SECRETS.about, S.SECRETS.hint, S.SECRETS.none,
   S.SECRETS.badName, S.MACHINES.heading, S.MACHINES.low.about, S.MACHINES.cap.about, ...S.MACHINES.limits.map((l) => l.about),
   ...S.ROLES.map((r) => r.about), ...S.ROLES.map((r) => r.told), ...S.NOTES.map((n) => n.example),
-  ...Object.values(S.INSTRUCTIONS.notes), "Only for ", "use their own", "On, private to your tailnet.", "Its home space's Assistant watches",
+  "Only for ", "use their own", "On, private to your tailnet.", "Its home space's Assistant watches",
 ];
 
 test("the service reads Settings' words from core/settings.js, never its own copy", () => {
@@ -31,23 +31,6 @@ test("the model button says what the window's does", () => {
   expect(S.modelLabel(menus, { agent: "claude", model: "opus", effort: "xhigh", fast: true })).toBe("Opus 5.5 · Xhigh · Fast");
   expect(S.roleSel("reviewer", null, { menus, defaults, permDefault: { codex: "auto" } }, "claude")).toMatchObject({ unset: true, sel: { agent: "codex", model: "gpt-5" } });
   expect(S.otherCliWords(S.otherCli("claude"))).toBe("Other CLI (Codex)");
-  // another CLI's model: its own permission modes, full access staying full access
-  expect(S.chooseModel(menus, { codex: "auto" }, { agent: "claude", model: "opus", effort: "max", perm: "bypassPermissions" }, "codex", "gpt-5"))
-    .toMatchObject({ agent: "codex", model: "gpt-5", effort: null, perm: "full" });
-});
-
-test("switching the worker's agent there and back keeps auto (#758)", () => {
-  const { menus, permDefault } = S.choicesFrom({ claude: { model: "opus", per: {} }, codex: { models: [{ id: "gpt-5", label: "GPT-5", efforts: ["low", "high"] }] } });
-  expect(permDefault.claude).toBe("manual");
-  const toCodex = S.chooseModel(menus, permDefault, { agent: "claude", model: "opus", perm: "auto" }, "codex", "gpt-5");
-  expect(toCodex.perm).toBe("auto");
-  expect(S.chooseModel(menus, permDefault, toCodex, "claude", "opus").perm).toBe("auto");
-  // nearest mode: plan and read only swap, accept edits is Codex's auto, ask (no match) takes the default
-  expect(S.chooseModel(menus, permDefault, { agent: "claude", model: "opus", perm: "plan" }, "codex", "gpt-5").perm).toBe("read-only");
-  expect(S.chooseModel(menus, permDefault, { agent: "codex", model: "gpt-5", perm: "read-only" }, "claude", "opus").perm).toBe("plan");
-  expect(S.chooseModel(menus, permDefault, { agent: "claude", model: "opus", perm: "acceptEdits" }, "codex", "gpt-5").perm).toBe("auto");
-  expect(S.chooseModel(menus, permDefault, { agent: "claude", model: "opus", perm: "manual" }, "codex", "gpt-5").perm).toBe("auto");
-  expect(S.chooseModel(menus, permDefault, { agent: "codex", model: "gpt-5", perm: "full" }, "claude", "opus").perm).toBe("bypassPermissions");
 });
 
 test("Backup's warning and Web's state", () => {

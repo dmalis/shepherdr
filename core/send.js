@@ -21,7 +21,7 @@ export const SHELL = /^(ba|z|fi|da|k|tc|c)?sh$|^nu$|^pwsh$|^powershell$|^xonsh$|
 const RUNTIMES = new Set(["node", "bun", "deno"]); // a CLI run as a script shows its runtime's name
 
 /** A foreground program's own name: its path's last part, and Nix's makeWrapper's ".claude-wrapped" as "claude"
- *  (#1410). The same as shepherdr-task's agents.prog_name() and core/agents.js liveTaskAgent's. */
+ *  (#1410). The same as shepherdr-task's agents.prog_name(). */
 export const progName = (name) => String(name ?? "").split("/").pop().replace(/^\.(.+)-wrapped$/, "$1");
 
 /** A shell's argv that runs a command (-c, -ic, -lic, --command), not a plain shell (shepherdr-task's runs_command()). */

@@ -108,7 +108,6 @@
     "web/plugins/installed/launch.ts": 857,
     "web/plugins/mcp-apps/client.tsx": 743,
     "web/plugins/open-asks/client.tsx": 1373,
-    "web/plugins/radar/client.tsx": 392,
     "web/plugins/reactions/all.tsx": 576,
     "web/plugins/reactions/chips.ts": 426,
     "web/plugins/reactions/client.tsx": 1019,

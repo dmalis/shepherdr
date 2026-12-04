@@ -131,16 +131,6 @@ export const STATUS_WORDS: Record<Status, string> = { ok: 'OK', attention: 'Need
 /** how long it has been up, now */
 export const upOf = (m: Machine, now = Date.now()) => (typeof m.system?.bootAt === 'number' ? upWords(now - m.system.bootAt) : null)
 
-/** A phone card's one line, its status first: "OK · disk 4% · up 2 days", "Needs attention · disk 91% full",
- *  "Can't reach · last seen 14:02". */
-export function summaryOf(m: Machine, serving?: Machine, now = Date.now()): string {
-  const st = statusOf(m, serving)
-  const rest = st === 'off' ? (m.unreachableSince ? `last seen ${m.unreachableSince}` : '')
-    : st === 'attention' ? attentionWords(m, serving)
-    : [((d) => (typeof d === 'number' ? `disk ${Math.round(d)}%` : ''))(gauges(m).find((x) => x.key === 'disk')?.pct), ((u) => (u ? `up ${u}` : ''))(upOf(m, now))].filter(Boolean).join(' · ')
-  return [STATUS_WORDS[st], rest].filter(Boolean).join(' · ')
-}
-
 /** all it needs, inside a sentence: "disk 91% full · restart needed to finish updates" (the Machines page's banner) */
 export const attentionWords = (m: Machine, serving?: Machine) => attention(m, serving).map(lower).join(' · ')
 

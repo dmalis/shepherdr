@@ -619,6 +619,11 @@ function failed(r: { code: number; stdout: string; stderr: string } | null, word
   try { out = r && JSON.parse(r.stdout); } catch {}
   return !r || r.code !== 0 || out?.error ? String(out?.error || r?.stderr.trim().split("\n").pop() || words || "failed") : null;
 }
+/** A shepherdr-task call's answer to the page: { ok: true }, or { ok: false, error } in its words (failed's). */
+function done(r: { code: number; stdout: string; stderr: string }, words: string) {
+  const error = failed(r, words);
+  return error ? { ok: false, error } : { ok: true };
+}
 
 function taskOf(b: any) {
   const ref = str(b.ref, 40), folder = str(b.folder, 4096), machine = b.machine == null ? null : str(b.machine, 80);
@@ -1324,18 +1329,12 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
         // over one its settings give
         ...(word(p.agent) ? ["--compact", String(compactOf(p.compact) ?? 0)] : [])];
       const r = await task(args, folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't start." };
-      return { ok: true };
+      return done(r, "It didn't start.");
     }
     case "task-rename": {
       const { ref, folder, machine } = taskOf(b);
       const r = await task(["edit", ref, "--title", str(b.name, 200).trim()], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It wasn't renamed." };
-      return { ok: true };
+      return done(r, "It wasn't renamed.");
     }
     // dmalis/shepherdr#119: Mark as urgent / Mark as not urgent, on the task's own machine (its list read again at once:
     // main.ts TASK_ACTS); shepherdr-task refuses a Done or archived one, with why
@@ -1343,12 +1342,9 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const { ref, folder, machine } = taskOf(b);
       if (typeof b.on !== "boolean") throw new Error("bad input");
       const r = await task(["edit", ref, "--urgent", ...(b.on ? [] : ["off"])], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
       // a machine whose shepherdr-task is older than the mark: its argparse refuses the flag
       if (r.code !== 0 && /unrecognized arguments:.*--urgent/.test(r.stderr)) return { ok: false, error: `${machine ?? "This computer"} needs Shepherdr's update to mark tasks urgent.` };
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || (b.on ? "It wasn't marked." : "It wasn't unmarked.") };
-      return { ok: true };
+      return done(r, (b.on ? "It wasn't marked." : "It wasn't unmarked."));
     }
     // fork Needs you 6b: the person picked a choice on a hand-up's card (its words went to Shepherdr's chat as theirs):
     // the hand-up is taken back on the task's own machine, so the wait is Shepherdr's again, quiet
@@ -1356,19 +1352,13 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const { ref, folder, machine } = taskOf(b);
       // --wait: only while it is that question (its lead); a newer one on the task stays handed up
       const r = await task(["alert", "--task", ref, "--settled", ...(typeof b.wait === "string" && b.wait ? ["--wait", b.wait.slice(0, 80)] : [])], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It wasn't taken back." };
-      return { ok: true };
+      return done(r, "It wasn't taken back.");
     }
     // dmalis/shepherdr#576: the person checked GitHub for an older record's earlier merge queue entry: its notice cleared
     case "task-queue-checked": {
       const { ref, folder, machine } = taskOf(b);
       const r = await task(["queue-checked", ref], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It wasn't noted." };
-      return { ok: true };
+      return done(r, "It wasn't noted.");
     }
     // dmalis/shepherdr#617: a hand-up's choice Herdr does itself (its acts), as the person's answer to that wait: one
     // more review round, or Final check off for it. shepherdr-task runs with no terminal here, so it is the person's
@@ -1382,10 +1372,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const words = b.act === "review_more" ? "Add a review round" : b.act === "land_merge" ? "Merge anyway" : "Turn Final check off for it";
       const flag = b.act === "review_more" ? ["--review-more"] : b.act === "land_merge" ? ["--land", "merge"] : ["--final-check", "off"];
       const r = await task(["answer", ref, "--wait", wait, ...flag, words], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
-      return { ok: true };
+      return done(r, "It didn't go through.");
     }
     // #883 (VISION promise 6): a landing decision whose Assistant isn't running, answered on its card by the person:
     // straight to the task's wait as `answer --land <how>`, never drafted to the stopped Assistant. shepherdr-task runs
@@ -1414,10 +1401,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     case "task-review-more": {
       const { ref, folder, machine } = taskOf(b);
       const r = await task(["review-more", ref], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "No round was added." };
-      return { ok: true };
+      return done(r, "No round was added.");
     }
     // dmalis/shepherdr#775: a held reviewer's Try again: the person's own tap (review-retry), run with no terminal here,
     // so it is the person's; from an agent's terminal review-retry refuses (overrides.kind: "agent")
@@ -1426,10 +1410,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const who = b.reviewer == null ? "" : str(b.reviewer, 20);
       if (who && !/^[a-z][a-z0-9-]{0,19}$/.test(who)) throw new Error("Not a reviewer of this task.");
       const r = await task(["review-retry", ref, ...(who ? ["--reviewer", who] : [])], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It wasn't started." };
-      return { ok: true };
+      return done(r, "It wasn't started.");
     }
     // dmalis/shepherdr#617: the person's yes or no to a change an agent asked for on a task (shepherdr-task override)
     case "task-override": {
@@ -1437,10 +1418,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const id = str(b.request, 40);
       if (!/^[0-9a-f]{6,32}$/.test(id) || typeof b.yes !== "boolean") throw new Error("Not a request on this task.");
       const r = await task(["override", ref, "--request", id, b.yes ? "--yes" : "--no"], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
-      return { ok: true };
+      return done(r, "It didn't go through.");
     }
     // Move to another space: only before the task has started, and on the same machine
     case "task-move": {
@@ -1450,19 +1428,13 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if ((to.machine ?? null) !== (machine ?? null)) return { ok: false, error: "A task can move to a space on the same machine. For another machine, ask in that space's chat to add it there." };
       const bare = to.id.slice(to.id.lastIndexOf("/") + 1);
       const r = await task(["edit", ref, "--space", bare, ...(to.folder !== folder ? ["--move-to", to.folder] : [])], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't move." };
-      return { ok: true };
+      return done(r, "It didn't move.");
     }
     case "close": case "delete": case "archive": case "reopen": {
       const { ref, folder, machine } = taskOf(b);
       // archiving takes it out of the list without deleting it; Mark as done from the menu closes it without merging
       const r = await task([b.type === "close" ? "done" : b.type === "delete" ? "rm" : b.type === "reopen" ? "reopen" : b.on === false ? "unarchive" : "archive", ref], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "shepherdr-task refused it." };
-      return { ok: true };
+      return done(r, "shepherdr-task refused it.");
     }
     // the Feedback page's own calls (friction loop #94): Not now, Never, Undo, the box's report (service/feedback.ts)
     case "feedback": return feedback.act(b);
@@ -1470,10 +1442,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // dmalis/shepherdr#48: a merged task's commits after its merge, carried by a new task from its base
       const { ref, folder, machine } = taskOf(b);
       const r = await task(["follow-up", ref], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "The follow-up didn't start." };
-      return { ok: true };
+      return done(r, "The follow-up didn't start.");
     }
   }
   // an action this service doesn't answer (yet): said plainly

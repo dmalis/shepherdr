@@ -37,7 +37,6 @@
   "sentTo: x?.how !== \"assistant\"": 1,
   "sentTo: x?.how === \"fix\"": 1,
   "sentTo: x?.how === \"reply\"": 1,
-  "sharedStatus: j.status === \"working\"": 1,
   "subagentStatus: st === \"working\"": 1
  },
  "core/checks-wait.js": {
@@ -57,9 +56,6 @@
  },
  "core/menus.js": {
   "taskMenu: status !== \"done\"": 1
- },
- "core/person.js": {
-  "sendAsPerson: f === \"other\"": 1
  },
  "core/screens.js": {
   "ScreenWatch.open: c?.state === \"open\"": 1,
@@ -102,9 +98,7 @@
   "dictateKeyError: k.why === \"none\"": 1,
   "readUsage: k.why === \"none\"": 1,
   "statusLine: status === \"done\"": 1,
-  "statusLine: status === \"working\"": 1,
-  "toolWords: name === \"open\"": 1,
-  "toolWords: name === \"screen\"": 1
+  "statusLine: status === \"working\"": 1
  },
  "herdr/window-notice/notice.js": {
   "oldLayout: shared(\"layout\") === \"shepherdr\"": 1
@@ -1145,55 +1139,6 @@
  },
  "web/plugins/mcp-apps/bridge.ts": {
   "Bridge.sendToolData: this.call.state === 'done'": 1
- },
- "web/plugins/radar/model.ts": {
-  "freshIds: p.level === 'none'": 1,
-  "open: i.state === 'held'": 1
- },
- "web/plugins/radar/page.tsx": {
-  "AllItems.fits: x === 'open'": 1,
-  "AllItems: f === 'declined'": 1,
-  "AllItems: f === 'open'": 1,
-  "AllItems: p?.level === 'none'": 1,
-  "Detail: i.held!.why === 'stale'": 1,
-  "Detail: i.shipped.how === 'merged'": 2,
-  "Detail: i.state === 'declined'": 1,
-  "Detail: i.state === 'held'": 2,
-  "Detail: p.level === 'fix'": 1,
-  "NextUp: i.state === 'held'": 1,
-  "NextUp: p.level !== 'none'": 1,
-  "NextUp: p.level === 'fix'": 1,
-  "NextUp: p.level === 'none'": 1,
-  "Pulse: p.level === 'none'": 2,
-  "RadarPage: scoped.level !== 'none'": 1,
-  "Shipped: i.shipped!.how === 'merged'": 1,
-  "Since: i.shipped?.how === 'merged'": 1,
-  "Since: p.level === 'none'": 1,
-  "Steps: s === 'done'": 1,
-  "Strip: p.level !== 'none'": 1,
-  "Strip: p.level === 'fix'": 1,
-  "mark: i.shipped?.how === 'merged'": 1,
-  "mark: i.state === 'held'": 1,
-  "openSetup: lv === 'fix'": 3,
-  "openSetup: p.level === 'none'": 1,
-  "pulseLine: p.level === 'none'": 1
- },
- "web/plugins/radar/say.ts": {
-  "levelWords: p.level === 'none'": 1,
-  "queue: a.state === 'held'": 1,
-  "queue: b.state === 'held'": 1,
-  "queue: i.state === 'held'": 1,
-  "stateWords: i.shipped?.how === 'merged'": 1,
-  "stateWords: switch (i.state) case 'declined'": 1,
-  "stateWords: switch (i.state) case 'held'": 1
- },
- "web/plugins/radar/timeline.ts": {
-  "eventOf: how === 'merged'": 1,
-  "eventOf: switch (i.state) case 'declined'": 1,
-  "eventOf: switch (i.state) case 'held'": 1
- },
- "web/plugins/radar/timeline.tsx": {
-  "Timeline: p.level === 'none'": 1
  },
  "web/plugins/schedules/client.tsx": {
   "act: op === 'resume'": 1

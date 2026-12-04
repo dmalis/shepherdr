@@ -13,7 +13,7 @@ import { HOME, where, command } from "./paths.ts";
 import { SH } from "../core/paths.js";
 import type { Hub } from "./hub.ts";
 import { served } from "./media.ts";
-import { spawn } from "./spawn.ts";
+import { capture } from "./spawn.ts";
 import { withLinks } from "./artifact-links.ts";
 export { LINKS_JS, withLinks } from "./artifact-links.ts";
 
@@ -107,11 +107,7 @@ export type Art = { id: string; title: string; version: number; folder: string; 
   proof?: boolean; pinned?: boolean; thumb?: boolean;
   versions: { v: number; at: number; publisher?: string; note?: string; thumb?: boolean }[]; machine?: string; folderName?: string };
 
-async function run(args: string[]) {
-  const p = spawn([tool(), ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  return { code: await p.exited, out, err };
-}
+const run = (args: string[]) => capture([tool(), ...args]);
 
 /** the one the routes and actions below speak for: the service's (main.ts makes it) */
 let current: Artifacts | null = null;

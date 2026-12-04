@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Machine, MachineHealth } from './types.ts'
-import { attention, attentionWords, compareVersions, diskSize, gauges, memSize, moreWarnings, statusOf, summaryOf, upWords } from './machine-facts.ts'
+import { attention, attentionWords, compareVersions, diskSize, gauges, memSize, moreWarnings, statusOf, upWords } from './machine-facts.ts'
 
 // Machines: more health facts, clearer cards (dmalis/shepherdr#107): the words Settings › Machines and the warnings
 // line say of each machine.
@@ -32,7 +32,6 @@ test('the agent\'s own answer, as the card says it: 78 GB of 1.8 TB used, 1.7 TB
   expect(cpu).toMatchObject({ name: 'Processor', pct: 18, lines: ['5.9 load · 32 cores'] })
   expect(mem).toMatchObject({ name: 'Memory', pct: 44, lines: ['33 of 59 GB free'] })
   expect(disk).toMatchObject({ name: 'Disk', pct: 4, lines: ['1.7 of 1.8 TB free'] })
-  expect(summaryOf(machine(), here, NOW)).toBe('OK · disk 4% · up 2 days')
 })
 
 test('two disks: each named with its share and what is free, the fullest first; one disk: free of its size', () => {
@@ -88,7 +87,6 @@ test('what needs attention: a nearly full disk or memory, a restart, an older ve
     "Shepherdr 3.2.21 is older than mini's 3.2.22", "herdr-core 0.1.20 is older than mini's 0.1.22"])
   expect(statusOf(vm, here)).toBe('attention')
   expect(attentionWords(vm, here)).toBe("disk 91% full · memory 93% in use · restart needed to finish updates · Shepherdr 3.2.21 is older than mini's 3.2.22 · herdr-core 0.1.20 is older than mini's 0.1.22")
-  expect(summaryOf(vm, here, NOW)).toMatch(/^Needs attention · disk 91% full/)
   // a newer one, or one the machine can't say, needs nothing; the machine serving the app is never older than itself
   expect(attention(machine({ system: { ...machine().system!, hc: '0.1.23', restart: null } }), here)).toEqual([])
   expect(attention(here, here)).toEqual([])
@@ -97,7 +95,6 @@ test('what needs attention: a nearly full disk or memory, a restart, an older ve
 test('an unreachable machine: when it was last seen, and nothing else', () => {
   const off = machine({ status: 'off', unreachableSince: 'Tue 9:12', health: meters(0, 99, 99) })
   expect(statusOf(off, here)).toBe('off')
-  expect(summaryOf(off, here, NOW)).toBe("Can't reach · last seen Tue 9:12")
   expect(moreWarnings([here, off])).toEqual([])
 })
 

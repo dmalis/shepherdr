@@ -30,7 +30,7 @@ const stub = () => {
 // the plugin's other parts (its page, its settings row) leave with the file, as they came
 putBack(K.registry)
 const was = K.registry.failAct
-// the space and the day a test opens stay its own: another file reads the store's (Radar's row, its scope)
+// the space and the day a test opens stay its own: another file reads the store's
 const ui0 = { ...K.getState().ui }
 afterEach(() => {
   globalThis.fetch = real

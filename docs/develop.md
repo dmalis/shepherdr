@@ -490,7 +490,7 @@ one (a send Not yet confirmed, with Remove). `/demo/change` takes `{ "tasks" | "
 
 Proof screenshots of the demo, without a script of your own: list the states as named click paths and
 `web/demo/shots.ts` takes each at 390 px and desktop width, light and dark (`<name>-<phone|desktop>-<light|dark>.png`).
-`web/demo/shots.example.json` retakes six of Radar's states; copy it and change the paths:
+`web/demo/shots.example.json` takes a ready task and Settings › General; copy it and change the paths:
 
 ```bash
 bun run build

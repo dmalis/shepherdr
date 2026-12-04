@@ -108,13 +108,6 @@ export function clock(at, now = new Date()) {
   return d.toDateString() === now.toDateString() ? hm : `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
 }
 
-// The actions under a message, in order: reply and copy; then its fork on the agent's (when the CLI is known). No
-// rewind: that drove the CLI's /rewind menu with keys (Nothing that risks a ban); type /rewind in its terminal.
-export function bandActs(side, text, { from = null, fork = true } = {}) {
-  if (side === "user") return ["reply", "copy"];
-  return ["reply", "copy", ...(fork ? ["fork"] : [])];
-}
-
 // A message another agent sent with hc often names its sender in its first words ("From HERD-76 (t12u?): …", "From
 // the person's Assistant on m3 (t10v): …"). The
 // quiet row already says who, so its preview starts after them; the name stands in when the sender's address is
@@ -223,13 +216,6 @@ export const firstUser = (items) => (items ?? []).findIndex((x) => x?.kind === "
 // the agent's address). A chat opened again by the agent's address (after a reload) finds them by its labels (#592).
 export function firstKeys({ slot = null, labels = {}, origin = null, addr = null } = {}) {
   return [...new Set([slot, labels?.["shepherdr.chat.slot"], labels?.["shepherdr.chat.origin"], origin, addr].filter(Boolean).map(String))];
-}
-
-// What the person typed, as markdown that shows it as typed (#591): a "<" or an "&" they wrote is a character, not
-// HTML or an entity ("B1 = <yours>" kept its "<yours>"). Code, fenced or inline, is left as it is.
-export function literal(text) {
-  return String(text ?? "").split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
-    .map((part, i) => (i % 2 ? part : part.replace(/</g, "\\<").replace(/&(?=#?\w+;)/g, "\\&"))).join("");
 }
 
 // A user message the person didn't type, in words for its quiet row, else null: the session's first message when the
@@ -372,23 +358,6 @@ export function resolveArtifacts(items, arts, me) {
   return out;
 }
 
-// Image thumbnails under a message: each image whole, its shape kept, fitted in THUMB_ONE (one image) or THUMB_MANY
-// (w, h), never above its own size, all shrunk together when the row would pass the column (width). sizes: each
-// image's { w, h }, or null until known (a 4:3 box). -> { boxes: [{ w, h }], h: the row's height }.
-export const THUMB_ONE = [320, 220], THUMB_MANY = [200, 140], THUMB_GAP = 6;
-export function fitThumbs(sizes, width = Infinity) {
-  const [mw, mh] = sizes.length > 1 ? THUMB_MANY : THUMB_ONE;
-  let boxes = sizes.map((v) => {
-    if (!v?.w || !v?.h) return { w: Math.round((mh * 4) / 3), h: mh };
-    const k = Math.min(1, mw / v.w, mh / v.h);
-    return { w: Math.max(24, Math.round(v.w * k)), h: Math.max(24, Math.round(v.h * k)) };
-  });
-  const total = boxes.reduce((n, b) => n + b.w, 0) + THUMB_GAP * (boxes.length - 1);
-  const k = Math.min(1, width / Math.max(1, total));
-  if (k < 1) boxes = boxes.map((b) => ({ w: Math.floor(b.w * k), h: Math.floor(b.h * k) }));
-  return { boxes, h: Math.max(24, ...boxes.map((b) => b.h)) };
-}
-
 // ---- subagents: an agent's own helper agents in herdr (SHEP-54) ----
 // What a worker (or an Assistant) starts with `hc run` for itself: a reviewer, a second opinion. Each is an hc child of
 // its terminal, labelled shepherdr.role reviewer or helper (shepherdr.task: its worker's task). Never a task's worker (an
@@ -398,25 +367,6 @@ export function fitThumbs(sizes, width = Infinity) {
 export const HELPER_ROLES = ["reviewer", "helper"];
 export const SUBAGENT_KEEP_MS = 60 * 60000;
 
-// ---- the rows over the box, grouped (SHEP-92) ----
-// Several subagents or background shells stacked over the box ate a phone's screen: each kind takes at most one row.
-// One of a kind shows as its own row; two or more as one group row ("3 background processes"), its newest's title, how
-// long that one has run and their shared state, opening in place to the list of them, each opening as before.
-const SUB_KINDS = ["agent", "headless", "child"];
-// shared by a group of subagents: one asking makes it ask, else one at work makes it work, else all are done
-const sharedStatus = (items) =>
-  items.some((j) => j.status === "needs") ? "needs" : items.some((j) => !j.status || j.status === "working") ? "working" : "done";
-export function bgGroups(items) {
-  const sub = items.filter((j) => SUB_KINDS.includes(j.kind));
-  const proc = items.filter((j) => !SUB_KINDS.includes(j.kind));
-  const group = (kind, list) => {
-    const newest = list.reduce((a, b) => ((b.at ?? 0) > (a.at ?? 0) ? b : a));
-    const n = list.length;
-    const words = n < 2 ? null : kind === "sub" ? `${n} subagents` : `${n} background processes`;
-    return { kind, items: list, newest, status: kind === "sub" ? sharedStatus(list) : "working", words };
-  };
-  return [...(sub.length ? [group("sub", sub)] : []), ...(proc.length ? [group("proc", proc)] : [])];
-}
 const roleOf = (k) => k?.labels?.["shepherdr.role"] ?? null;
 export const isHelper = (k) => HELPER_ROLES.includes(roleOf(k)) && !!k?.parent;
 

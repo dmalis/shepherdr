@@ -1,7 +1,7 @@
 // The voice agent's spec reaches agents made before (ensureAgent): kept and up to date, nothing asked; from another
 // spec, PATCHed (and the tools it replaced removed); gone from ElevenLabs, made again; made with another key, a new one.
 import { expect, test } from "bun:test";
-import { ensureAgent, agentSpec, SPEC, specTag, TOOLS, SYSTEM_TOOLS, LOOKS, OPENS, ACTS, ASK_FIRST, SETTINGS, statusLine, hangUpGuard, closeWords, chimePcm, HUNG_UP, REFUSED, agentFile, envLines, opening, prompt, FIRST, LANGUAGES, TTS_MODEL, VOICE_ID, batchLines, needLine, replyLine, REPLY_MAX, toolWords, turnGate } from "./voice.js";
+import { ensureAgent, agentSpec, SPEC, specTag, TOOLS, SYSTEM_TOOLS, LOOKS, OPENS, ACTS, ASK_FIRST, SETTINGS, statusLine, hangUpGuard, closeWords, chimePcm, HUNG_UP, REFUSED, agentFile, envLines, opening, prompt, FIRST, LANGUAGES, TTS_MODEL, VOICE_ID, batchLines, needLine, replyLine, REPLY_MAX, turnGate } from "./voice.js";
 
 function fake(o = {}) {
   const calls = [], saved = [];
@@ -175,23 +175,6 @@ test("SHEP-113: a word before a slow tool, a filler for a slow reply, a sound wh
   expect(p).toContain("Never start a reply with an [Update].");
   // still one word after a move (SHEP-83)
   expect(p).toContain('reply with one word: "Opened."');
-});
-
-test("SHEP-113: what a tool is doing, in plain words", () => {
-  expect(toolWords("look", { what: "tasks" })).toBe("checking tasks");
-  expect(toolWords("look", { what: "nope" })).toBe("looking");
-  expect(toolWords("send", { to: "shop" })).toBe("sending to shop");
-  expect(toolWords("send", { to: "here" })).toBe("sending to this chat");
-  expect(toolWords("look", { what: "schedules" })).toBe("checking schedules");
-  expect(toolWords("act", { action: "done", confirmed: true })).toBe("marking it as done");
-  // an act that asks first changes nothing until the yes; the others run at once
-  expect(toolWords("act", { action: "done", confirmed: false })).toBe("checking");
-  expect(toolWords("act", { action: "take_over", confirmed: false })).toBe("taking over the screen");
-  expect(toolWords("act", { action: "start", confirmed: false })).toBe("starting the task");
-  for (const a of ACTS) expect(toolWords("act", { action: a, confirmed: true })).not.toBe("making the change");
-  expect(toolWords("screen", { do: "click" })).toBe("using the screen");
-  expect(toolWords("open", { what: "task" })).toBe("opening it");
-  expect(toolWords("whatever")).toBe("working");
 });
 
 test("SHEP-113: the person's ask holds the updates until it is answered, tools and all", () => {

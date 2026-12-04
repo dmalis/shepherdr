@@ -3,7 +3,7 @@
 // notice and for voice: resumed; its space back while a pause by hand or the provider's still holds; or, as the
 // action's error, why it stays stopped (its space archived, removed, or not checkable now).
 import { taskCommand } from "./paths.ts";
-import { spawn } from "./spawn.ts";
+import { capture } from "./spawn.ts";
 
 type At = { id: string | number; folder: string; machine?: string | null };
 
@@ -22,11 +22,10 @@ export const busyCloses = () => [`--busy=${[...busy].join(",")}`, `--issued=${cl
 /** The CLI's JSON answer, or its refusal as an Error in its own words. */
 export async function scheduleTool(at: At, args: string[]): Promise<any> {
   const bin = taskCommand();
-  const p = spawn([bin, ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  const { code, out, err } = await capture([bin, ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"]);
   let j: any = null;
   try { j = JSON.parse(out); } catch {}
-  if ((await p.exited) !== 0 || j?.error) throw new Error(forPeople(j?.error ?? (err.trim().split("\n").pop()?.replace(/^shepherdr-task: /, "") || "The schedule didn't change.")));
+  if (code !== 0 || j?.error) throw new Error(forPeople(j?.error ?? (err.trim().split("\n").pop()?.replace(/^shepherdr-task: /, "") || "The schedule didn't change.")));
   return j;
 }
 

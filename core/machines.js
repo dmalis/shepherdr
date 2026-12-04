@@ -83,9 +83,6 @@ export function when(at) {
   return `${DAYS[d.getDay()]} ${hh % 12 || 12}:${mm}${hh < 12 ? "am" : "pm"}`;
 }
 
-// The details' header: how fresh its numbers are.
-export const freshWords = (at, reading, now = Date.now()) =>
-  reading ? "Updating…" : at ? (now - at < 60000 ? "Updated just now" : `Updated ${span(now - at)} ago`) : "";
 // Beside the Health heading.
 export const healthReadWords = (s, now = Date.now()) => (s.error ? "Couldn't read it now" : s.at ? `Read ${ago(s.at, now)}` : "");
 // Under it, while there are no meters.

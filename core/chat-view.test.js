@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { WORDS, clock, bandActs, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, unsigned, elapsed, reportMsg, doingWords, ownWords, outsideTerminal, fromName, sentTo, selfName, literal, firstUser, firstKeys } from "./chat-view.js";
+import { WORDS, clock, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, dayLabel, imagesLine, questionsBelow, unsigned, elapsed, reportMsg, doingWords, ownWords, outsideTerminal, fromName, sentTo, selfName, firstUser, firstKeys } from "./chat-view.js";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -12,12 +12,6 @@ describe("rows", () => {
     expect(clock(new Date(2026, 10, 4, 14, 5).getTime(), now)).toBe("14:05");
     expect(clock(new Date(2026, 10, 3, 9, 7).getTime(), now)).toBe("3 Nov 09:07");
     expect(clock(0)).toBe("");
-  });
-  test("the band's actions: rewind on yours (not a /command), fork on the agent's", () => {
-    expect(bandActs("user", "hi")).toEqual(["reply", "copy"]);
-    expect(bandActs("user", "/compact")).toEqual(["reply", "copy"]);
-    expect(bandActs("agent", "done")).toEqual(["reply", "copy", "fork"]);
-    expect(bandActs("agent", "done", { fork: false })).toEqual(["reply", "copy"]);
   });
   test("who sent a message, never its address", () => {
     const terms = { t1: { labels: { "shepherdr.role": "reviewer" } }, t2: { labels: { "shepherdr.role": "coordinator" } }, "vm/t3": { name: "herd-12-fix" } };
@@ -104,12 +98,6 @@ describe("rows", () => {
     const r = resolveArtifacts([{ kind: "artifact", id: "x1", at: 900 }, { kind: "artifact", id: "x2", at: 8000 }], arts, "t7");
     expect(r.get("x1")).toMatchObject({ id: "a", v: 1, latest: false });
     expect(r.get("x2")).toMatchObject({ id: "a", v: 2, latest: true, title: "Plan", version: 2 });
-  });
-  test("images under a message keep their shape, fitted, shrunk together to the column", () => {
-    expect(fitThumbs([{ w: 1600, h: 1100 }]).boxes[0]).toEqual({ w: 320, h: 220 });
-    expect(fitThumbs([{ w: 100, h: 50 }]).boxes[0]).toEqual({ w: 100, h: 50 });
-    expect(fitThumbs([null, null]).boxes).toEqual([{ w: 187, h: 140 }, { w: 187, h: 140 }]);
-    expect(fitThumbs([{ w: 2000, h: 1000 }, { w: 2000, h: 1000 }], 206).boxes).toEqual([{ w: 101, h: 50 }, { w: 101, h: 50 }]);
   });
   test("day lines and small words", () => {
     const now = new Date(2026, 10, 4, 12);
@@ -227,13 +215,6 @@ test("subagentsOf: its own hc children labelled reviewer or helper, never worker
 
 // SHEP-69 (#591, #592, #589): the person's words as typed, and the session's first message found again.
 describe("the person's words and the session's first message", () => {
-  test("a <word> the person typed stays in their bubble; code is left alone (#591)", () => {
-    expect(literal("Decisions: B1 = <yours>, B3 = <yours>.")).toBe("Decisions: B1 = \\<yours>, B3 = \\<yours>.");
-    expect(literal("a `<code>` and\n```\n<div>\n```\nafter <x>")).toBe("a `<code>` and\n```\n<div>\n```\nafter \\<x>");
-    // an entity typed is its characters; a lone & needs nothing
-    expect(literal("&lt; & ampersand")).toBe("\\&lt; & ampersand");
-    expect(literal(null)).toBe("");
-  });
   test("the first message is the first user item, wherever news read out of it went (#589)", () => {
     expect(firstUser([{ kind: "news" }, { kind: "news" }, { kind: "user" }, { kind: "user" }])).toBe(2);
     expect(firstUser([{ kind: "agent" }])).toBe(-1);
@@ -248,22 +229,6 @@ describe("the person's words and the session's first message", () => {
     expect(firstKeys({ slot: "coord-abc", labels: {}, origin: "slot:coord-abc" })).toEqual(["coord-abc", "slot:coord-abc"]);
     expect(firstKeys({})).toEqual([]);
   });
-});
-
-// SHEP-92: at most one row over the box for each kind of background work
-import { bgGroups } from "./chat-view.js";
-test("bgGroups: one row per kind, subagents first, the newest and their shared state", () => {
-  expect(bgGroups([])).toEqual([]);
-  const one = bgGroups([{ id: "s1", kind: "shell", at: 5, title: "Build" }]);
-  expect(one.map((g) => [g.kind, g.words, g.newest.id])).toEqual([["proc", null, "s1"]]);
-  const many = bgGroups([
-    { id: "s1", kind: "shell", at: 5 }, { id: "m1", kind: "monitor", at: 9 }, { id: "s2", kind: "shell", at: 7 },
-    { id: "c1", kind: "child", at: 3, status: "done" }, { id: "a1", kind: "agent", at: 4 },
-  ]);
-  expect(many.map((g) => [g.kind, g.words, g.newest.id, g.status, g.items.length])).toEqual([
-    ["sub", "2 subagents", "a1", "working", 2], ["proc", "3 background processes", "m1", "working", 3]]);
-  expect(bgGroups([{ kind: "child", at: 1, status: "done" }, { kind: "child", at: 2, status: "needs" }, { kind: "child", at: 3, status: "working" }])[0].status).toBe("needs");
-  expect(bgGroups([{ kind: "child", at: 1, status: "done" }, { kind: "child", at: 2, status: "done" }])[0].status).toBe("done");
 });
 
 import { backgroundWords } from "./chat-view.js";

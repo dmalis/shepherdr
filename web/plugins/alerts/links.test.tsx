@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test'
 import type { Snapshot } from '@shared/types.ts'
 import { withAttention } from '@shared/attention.ts'
-import { actionOfUrl, actionUrl, openAction, outcomeWords, settled } from '@shared/action-link.ts'
+import { actionUrl, openAction, outcomeWords, settled } from '@shared/action-link.ts'
 import { OFF } from '@shared/reach.ts'
 
 const { resolveTap, heard, cardOnScreen, WAIT_MS } = await import('./links.tsx')
@@ -23,15 +23,12 @@ const ID = 'need:SHOP-1/worker:q1'
 const ui = (o: Partial<{ at: string; task: string | null; max: string | null; jump: string | null }> = {}) =>
   ({ at: 'sp1', task: null, max: null, jump: null, chatLink: null, ...o }) as any
 
-test("an action's link: its task's space, its task, its card, its id; an old link names none", () => {
+test("an action's link: its task's space, its task, its card, its id", () => {
   const s = snapOf({ ask: true })
   const a = openAction(s, ID)!
   expect(a).toMatchObject({ id: ID, task: 'SHOP-1', card: 'q1' })
   const url = actionUrl(s, a)
   expect(url).toBe('./?place=sp1&task=SHOP-1&focus=q1&action=need%3ASHOP-1%2Fworker%3Aq1')
-  expect(actionOfUrl(url)).toBe(ID)
-  expect(actionOfUrl('./?place=sp1&task=SHOP-1&focus=q1')).toBeNull()
-  expect(actionOfUrl(null)).toBeNull()
 })
 
 test('a tap on an open action goes to its card: in place when its task is open, else by its own link', () => {

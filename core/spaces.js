@@ -76,14 +76,6 @@ export function spacesFromDoc(doc, machine = null) {
 const HOME_AT = /^\/(home\/[^/]+|Users\/[^/]+|root)(?=\/|$)/;
 // A folder as the sidebar shows it, from a home folder here or on another machine: "~/dev/app".
 export const tilde = (path) => String(path ?? "").replace(HOME_AT, "~");
-// Two spaces with one name on one machine (a worktree under its repo aside: its branch shows): each shows its folder.
-// rows: [{ id, machine, name, linked }]; the ids whose name another shares.
-export function sharedNames(rows) {
-  const key = (r) => `${r.machine ?? ""}\u0000${String(r.name).toLowerCase()}`;
-  const count = new Map();
-  for (const r of rows) if (!r.linked) count.set(key(r), (count.get(key(r)) ?? 0) + 1);
-  return new Set(rows.filter((r) => (count.get(key(r)) ?? 0) > 1).map((r) => r.id));
-}
 export const isHomeFolder = (path, home = null) => { const p = String(path ?? "").replace(/\/+$/, ""); return (!!home && p === home) || (HOME_AT.test(p) && !p.replace(HOME_AT, "")); };
 // A folder as one path, to compare two (SHEP-296): ~ is home, no trailing slash ("/" stays "/").
 /** @param {unknown} path @param {string | null} [home] */
@@ -174,17 +166,6 @@ export function withSectionName(d, id, name, icon) {
   const x = tidyBar(d);
   for (const s of x.sections) if (s.id === id) { s.name = name; if (icon !== undefined) { if (icon) s.icon = icon; else delete s.icon; } }
   return x;
-}
-
-// Only what's unusual after a space's name in the sidebar: "herdr · spike". The repo or branch goes when the name
-// already says it (a worktree is named after its branch), and master/main go: nearly every space is on one.
-// g: { name (repo), branch }; tree: nested under its repo; tag: its machine, in Pinned.
-export function gitTail(g, { name = "", tree = false, tag = null } = {}) {
-  const raw = g?.branch ?? "detached";
-  const same = (a) => String(a ?? "").toLowerCase() === String(name).toLowerCase();
-  const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-  const repo = tree || same(g?.name) ? "" : g?.name ?? "";
-  return { where: [tag, repo, branch].filter(Boolean).join(" \u00b7 ") };
 }
 
 // A machine's own name and emoji in the sidebar (machines[""] is this computer's): empty name goes back to its own.

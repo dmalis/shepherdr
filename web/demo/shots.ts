@@ -9,10 +9,10 @@
 //
 // The list (JSON, or a .ts file whose default export is the same) is an array of paths, or { case, paths }:
 //
-//   { "case": "radar", "paths": [
-//     { "name": "radar-shop", "url": "?place=p:mac-mini:shop&page=radar" },
-//     { "name": "loop-settings", "url": "?place=p:mac-mini:shop&page=radar",
-//       "steps": [{ "click": "role=button[name=\"Loop settings\"]" }, { "wait": "role=dialog" }], "crop": "role=dialog" } ] }
+//   { "case": "normal", "paths": [
+//     { "name": "ready-task", "url": "?task=SHOP-12", "steps": [{ "wait": "text=Faster product search" }] },
+//     { "name": "settings", "url": "/", "steps": [{ "click": "role=button[name=\"Settings\"]" }, { "click": "text=General" },
+//       { "wait": "text=Everything" }] } ] }
 //
 // A path: `name` (letters, digits, - and _: the files are <name>-<phone|desktop>-<light|dark>.png), `url` (the demo's
 // address after its host, `?…` or `/…`; default `/`), `case` (the demo's ?case=, default the list's), `steps`, and
@@ -479,7 +479,7 @@ export async function takeShots(shots: Shot[], o: Options): Promise<Done[]> {
  *  of one colour, a wrong page, a crashed tab and a stopped browser each fail by name and leave no picture (an older
  *  one of that name too), and the paths after a stopped browser still get theirs */
 async function selfCheck(out: string) {
-  const radar = `?place=${encodeURIComponent('p:mac-mini:shop')}&page=radar`
+  const ready = '?task=SHOP-12'
   const one = { sizes: ['desktop'], themes: ['light'] }
   // a cover over the whole page in the canvas's own colour: words on the page, nothing in the picture
   const cover = 'const d = document.createElement("div"); d.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:#808080"; document.body.append(d)'
@@ -490,9 +490,9 @@ async function selfCheck(out: string) {
   mkdirSync(out, { recursive: true })
   await Bun.write(join(out, 'missing-phone-light.png'), 'old')
   const first = await takeShots(parseList({
-    case: 'radar',
+    case: 'normal',
     paths: [
-      { name: 'good', url: radar, steps: [{ wait: 'text=Loop settings' }] },
+      { name: 'good', url: ready, steps: [{ wait: 'text=Faster product search' }] },
       { name: 'missing', url: '/', steps: [{ click: 'role=button[name="No such button"]' }], sizes: ['phone'] },
       { name: 'empty', url: '/', steps: [{ eval: 'document.body.style.visibility = "hidden"' }], ...one },
       { name: 'blank', url: '/', steps: [{ eval: cover }], ...one },
@@ -510,7 +510,7 @@ async function selfCheck(out: string) {
   const busy = '!!document.querySelector(\'[aria-busy="true"]\')'
   const files = `?place=${encodeURIComponent('p:mac-mini:notes')}&pane=files`
   const second = await takeShots(parseList({
-    case: 'radar',
+    case: 'normal',
     paths: [
       { name: 'change', url: '/', steps: [{ eval: `${api('{ type: "analytics", do: "set", on: false }')}` }], ...one },
       { name: 'fresh', url: '/', steps: [{ eval: `${api('{ type: "analytics", do: "state" }')}.then((r) => { if (r.on === false) throw new Error("the last path’s setting stayed") })` }], ...one },
@@ -520,7 +520,7 @@ async function selfCheck(out: string) {
       { name: 'changed', url: `?task=SHOP-12`, steps: [{ change: { tasks: 'SHOP-12', set: { name: 'Changed while you looked' } } }, { wait: 'text=Changed while you looked' }], ...one },
       { name: 'nochange', url: '/', steps: [{ change: { tasks: 'NOPE-1', set: { status: 'done' } } }], ...one },
       { name: 'stopped', url: '/', ...one },
-      { name: 'after', url: radar, ...one },
+      { name: 'after', url: ready, ...one },
     ],
   }), { out, jobs: 1, log, crash: { name: 'stopped', how: 'browser' } })
   // a port another server has: its own server fails, never this one's answers taken for it

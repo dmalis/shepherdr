@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { place, queueReason, queueHeld, reportOf, ownReport, estimated, order, ago, autoPrefix, refOf, taskKey, matches, busyAgain, secondLine, leftOf, ORDER, STATUS, WORKING_AGAIN, GRACE_MS, fromLine, autoWhere, inSpace, holdingItems } from "./tasks.js";
+import { place, queueReason, queueHeld, reportOf, ownReport, estimated, order, ago, autoPrefix, refOf, taskKey, matches, busyAgain, secondLine, leftOf, STATUS, WORKING_AGAIN, GRACE_MS, inSpace } from "./tasks.js";
 import { REASONS, fit } from "./needs.js";
 
 const NOW = 1_800_000_000_000;
@@ -226,23 +226,7 @@ test("a scheduled task says when it starts", () => {
   expect([at(5, 12, 45), at(5, 18), at(7, 12)].map((ms) => leftOf(p(ms), null, now))).toEqual(["45m", "6h", "2d"]);
   const rows = [p(at(7, 9)), p(at(5, 18))];
   expect(rows.sort(order("scheduled")).map((r) => r.task.scheduled_for)).toEqual([at(5, 18), at(7, 9)]);
-  expect(ORDER.indexOf("scheduled")).toBe(ORDER.indexOf("queued") + 1);
   expect(STATUS.scheduled).toBe("Scheduled");
-});
-
-describe("an automation's row (SHEP-43)", () => {
-  test("says its machine and space whatever the grouping, its machine only with more than one", () => {
-    expect(autoWhere("vm-b", "shepherdr", true)).toBe("vm-b · shepherdr");
-    expect(autoWhere("This computer", "Home", true)).toBe("This computer · Home");
-    expect(autoWhere("This computer", "Home", false)).toBe("Home");
-    expect(autoWhere(null, null, true)).toBe(null);
-  });
-  test("one set off from another folder says by what and where", () => {
-    expect(fromLine(["merged"], "vm-b · shepherdr")).toBe("On merges in vm-b · shepherdr");
-    expect(fromLine(["ready", "merged"], "x")).toBe("On ready tasks or merges in x");
-    expect(fromLine(["added", "ready", "merged"], "x")).toBe("On task events in x");
-    expect(fromLine([], "x")).toBe("On task events in x");
-  });
 });
 
 // SHEP-54: a worker's own helper agent (its reviewer, an hc child) is never one of its agents: at work or asking, its
@@ -273,27 +257,6 @@ describe("This space (inSpace)", () => {
   });
   test("no space: nothing is in it", () => {
     expect(inSpace(null, { machine: null, folder: "/work/shop" })).toBe(false);
-  });
-});
-
-describe("Needs-you items the task's own status has moved past (SHEP-195)", () => {
-  // The task as its list says it now, keyed as the Tasks panel keys items.
-  const truthOf = (...ps) => new Map(ps.map((p) => [`${p.list.machine ?? ""}:${p.list.folder}:${refOf(p.list, p.task)}`, p]));
-  const item = (kind, extra = {}) => ({ kind, machine: null, folder: "/f", ref: "X-3", ...extra });
-  test("a check or waiting item for a task now Done is dropped; its row shows Done", () => {
-    const done = at({ id: 3, state: "done", attention: "CI failed", title: "T" });
-    const truth = truthOf(done);
-    expect(holdingItems([item("check"), item("waiting")], truth)).toEqual([]);
-    expect(done.section).toBe("done");
-  });
-  test("an item for a task still needing the person stays", () => {
-    const stuck = at({ id: 3, state: "running", attention: "CI failed" });
-    expect(holdingItems([item("check")], truthOf(stuck))).toHaveLength(1);
-  });
-  test("an item whose task no list has (another machine not loaded) stays, as do asks and provider items", () => {
-    const done = at({ id: 3, state: "done" });
-    const items = [item("check", { ref: "X-9" }), item("blocked", { terminal: "t1" }), item("provider")];
-    expect(holdingItems(items, truthOf(done))).toHaveLength(3);
   });
 });
 

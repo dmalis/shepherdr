@@ -6,7 +6,7 @@
 import { statSync } from "node:fs";
 import { ownCommand } from "./paths.ts";
 import { settingsFile } from "./paths.ts";
-import { spawn } from "./spawn.ts";
+import { capture } from "./spawn.ts";
 
 /** One key's value and source as the page may see it (effective_settings.page_table). */
 export type Eff = { value: unknown; source: string; kept_from: string | null; shown?: "set"; fields?: Record<string, string> };
@@ -28,11 +28,7 @@ export type Run = (req: Request) => Promise<Answer>;
 
 /** The real reader: shepherdr-task config --table, the request on stdin. */
 export const runTable: Run = async (req) => {
-  const p = spawn([ownCommand("shepherdr-task"), "config", "--table"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  p.stdin.write(JSON.stringify(req));
-  p.stdin.end();
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  await p.exited;
+  const { out, err } = await capture([ownCommand("shepherdr-task"), "config", "--table"], JSON.stringify(req));
   try { return JSON.parse(out.trim().split("\n").pop() || ""); }
   catch { throw new Error(err.trim().split("\n").pop()?.replace(/^shepherdr-task: /, "") || "shepherdr-task config gave no answer"); }
 };

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import type { Chat, Question } from '@shared/types.ts'
+import type { Chat } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
-import { editedDraft, heldOf, isHeld, ownAsk, queuedWords } from './queued.ts'
+import { editedDraft, heldOf, isHeld, queuedWords } from './queued.ts'
 import type { PageConversation } from '@shared/marks.ts'
 import { questionsBelow } from './newest.ts'
 
@@ -25,18 +25,6 @@ test('Edit puts its words back above what is typed', () => {
   expect(editedDraft('fix it', '')).toBe('fix it')
   expect(editedDraft('fix it', '  ')).toBe('fix it')
   expect(editedDraft('fix it', 'and more')).toBe('fix it\n\nand more')
-})
-
-test("the box answers only its own agent's open question", () => {
-  const q = (o: Partial<Question>): Question => ({ id: 'q', kind: 'Question', title: 'Which?', to: 'k', choices: [{ label: 'A' }], other: true, ...o }) as Question
-  const chat = (question: Question): Chat => ({ key: 'k', cli: 'claude', messages: [{ id: 'm', who: 'agent', question }] })
-  expect(ownAsk(chat(q({})))?.id).toBe('q')
-  expect(ownAsk(chat(q({ sent: 0 })))).toBeUndefined()
-  expect(ownAsk(chat(q({ closed: 'Closed' })))).toBeUndefined()
-  expect(ownAsk(chat(q({ queued: true })))).toBeUndefined()
-  expect(ownAsk(chat(q({ other: undefined })))).toBeUndefined()
-  expect(ownAsk(chat(q({ by: { ref: 'SHEP-1', chat: 'x/worker' } })))).toBeUndefined()
-  expect(ownAsk(undefined)).toBeUndefined()
 })
 
 test('the pill counts questions below', () => {

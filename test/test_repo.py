@@ -2261,7 +2261,6 @@ FIXTURE_FILES = {
     },
     "a made-up folder in the demo's fictional day": {
         "web/demo/data.ts": {"sam"},
-        "web/demo/radar.ts": {"sam"},
         "web/demo/serve.ts": {"sam"},
     },
     "a made-up folder, home or process path in a test of how paths, folders, spaces, machines or trust are read or shown": {
@@ -2855,7 +2854,6 @@ class SendGateGuard(unittest.TestCase):
     }
     LEFT = {
         "core/send.js": 2,                                   # the typing itself (sendTyped): its callers ask the gate
-        "core/person.js": 1,                                 # the window's person send: the person's own words, typed as they asked
         "mods/tasks/bin/shepherdr_task/herdr_core_port.py": 1,  # the port's send: the harness adapter's type-in (6c) moves it
         "mods/tasks/bin/shepherdr_task/machines.py": 1,      # another machine's send: refuses a starting, asking or working agent itself
         "service/main.ts": 2,                                # the jobs' and the engine's sends through the service: 9d
@@ -3043,11 +3041,10 @@ class NeedsReadersGuard(unittest.TestCase):
     """Layer 10c, part 2 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): with the switch settlement on, the
     service sets Needs' owners once where it builds the snapshot's attention (service/attention.ts attend, through
     needs.ts ownedByNeeds), so the tray and the glance feed (needs-you.ts), the counts and the badge read them there.
-    What reaches a device (push.ts), voice (voice-hear.ts) and Radar read whose an action is only through Needs' door
+    What reaches a device (push.ts) and voice (voice-hear.ts) read whose an action is only through Needs' door
     (attentionNow), never today's attention or yours directly, which would be a second answer."""
 
-    READERS = ("service/push.ts", "service/voice-hear.ts", "web/plugins/radar/row.tsx",
-               "web/plugins/radar/page.tsx", "web/plugins/radar/model.ts")
+    READERS = ("service/push.ts", "service/voice-hear.ts")
     BYPASS = re.compile(r"\battentionOf\(|\byours\(|\bprojectAttention\(|\.attention\??\.actions\b")
 
     def test_the_readers_ask_whose_it_is_only_through_needs(self):
@@ -3055,7 +3052,7 @@ class NeedsReadersGuard(unittest.TestCase):
         self.assertEqual(sorted(set(self.READERS) - set(files)), [])
         bad = sorted(rel for rel in self.READERS if self.BYPASS.search(files[rel]))
         self.assertEqual(bad, [], "a reader of Needs you reads attentionNow (web/shared/needs.ts), never attentionOf or yours")
-        for rel in self.READERS[:4]:
+        for rel in self.READERS:
             self.assertRegex(files[rel], r"\battentionNow\(", rel)
         self.assertRegex(files["service/attention.ts"], r"settlementOn\(snap\) \? ownedByNeeds\(",
                          "the service's attention carries Needs' owners while the switch is on")

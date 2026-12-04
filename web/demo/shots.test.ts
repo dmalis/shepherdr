@@ -5,8 +5,8 @@ import { expect, test } from 'bun:test'
 import { addressOf, looksBlank, parseBox, parseList, pngSize } from './shots.ts'
 
 test('a good list gets its defaults: four shots a path, the list’s case, / as its address', () => {
-  const [a, b] = parseList({ case: 'radar', paths: [{ name: 'radar-shop', url: '?page=radar' }, { name: 'one', case: 'empty', sizes: ['phone'], themes: ['dark'], steps: [{ click: 'text=Pause', on: 'phone' }, { type: 'textarea', text: 'hi' }, { sleep: 200 }, { spaces: true }] }] })
-  expect(a).toMatchObject({ name: 'radar-shop', url: '?page=radar', case: 'radar', steps: [], sizes: ['phone', 'desktop'], themes: ['light', 'dark'] })
+  const [a, b] = parseList({ case: 'triage', paths: [{ name: 'triage-shop', url: '?page=triage' }, { name: 'one', case: 'empty', sizes: ['phone'], themes: ['dark'], steps: [{ click: 'text=Pause', on: 'phone' }, { type: 'textarea', text: 'hi' }, { sleep: 200 }, { spaces: true }] }] })
+  expect(a).toMatchObject({ name: 'triage-shop', url: '?page=triage', case: 'triage', steps: [], sizes: ['phone', 'desktop'], themes: ['light', 'dark'] })
   expect(b).toMatchObject({ url: '/', case: 'empty', sizes: ['phone'], themes: ['dark'] })
   // a bare array is a list too, and the run's --sizes/--themes are the default
   expect(parseList([{ name: 'x' }], { sizes: ['desktop'], themes: ['light'] })[0]).toMatchObject({ sizes: ['desktop'], themes: ['light'] })
@@ -47,8 +47,8 @@ test('a bad path is refused, every mistake named with its path and step', () => 
 })
 
 test('a path opens its case unless its address names one', () => {
-  expect(addressOf('http://127.0.0.1:9/', '?place=p:x&page=radar', 'radar')).toBe('http://127.0.0.1:9/?place=p%3Ax&page=radar&case=radar')
-  expect(addressOf('http://127.0.0.1:9/', '/?case=empty', 'radar')).toBe('http://127.0.0.1:9/?case=empty')
+  expect(addressOf('http://127.0.0.1:9/', '?place=p:x&page=triage', 'triage')).toBe('http://127.0.0.1:9/?place=p%3Ax&page=triage&case=triage')
+  expect(addressOf('http://127.0.0.1:9/', '/?case=empty', 'triage')).toBe('http://127.0.0.1:9/?case=empty')
   expect(addressOf('http://127.0.0.1:9/', '/')).toBe('http://127.0.0.1:9/')
 })
 

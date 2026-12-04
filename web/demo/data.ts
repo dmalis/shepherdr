@@ -4,7 +4,6 @@
 import { settingsDay } from './settings-day.ts'
 import type { Automation, Catalog, Chat, Config, MachineLimits, Message, PersonAsk, Place, Question, SettingRow, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
-import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
 import { marksDay } from './marks.ts'
 import * as CW from '../../core/checks-wait.js'
 import { ON_HOLD_NEXT } from '../../core/tasks.js'
@@ -561,20 +560,6 @@ const cardsDay = (s: Snapshot): Snapshot => ({ ...s, tasks: [...s.tasks,
   ...MORE_READY.map((name, i) => task(`SHOP-4${i}`, name, P.shop, 'ready', { needsAt: NOW - (90 - i * 20) * min, repo: 'branch', summary: `${name}: done and checked.`, waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' })),
   ...MORE_STOPPED.map((name, i) => task(`SHOP-5${i}`, name, P.shop, 'need', { needsAt: NOW - (70 - i * 15) * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Working on it', progress: 40, paused: true } }))] })
 
-// ?case=radar (dmalis/shepherdr "Radar: one place for work coming in"): the clickable prototype's day (radar.ts). Its
-// one card that needs you is a Triage card in #shop's chat, so Needs you counts it as every other card. #shop's
-// payment question is answered that day (serve.ts answers it in the chat too): no "1 question below" covers its Yes
-// Radar follows the space: Shepherdr's own loop is #shepherdr's (a space of its own that day), shop's #shop's, blog's
-// (not set up) #blog's and garden-app's (paused) #garden-app's; #notes has none, and landing-page has no space
-const radarDayOf = (s: Snapshot, now = NOW): Snapshot => ({ ...s, triage: radarTriage(now, P.shop),
-  radar: radarDay(now, { shepherdr: RADAR_SHEPHERDR, shop: P.shop, blog: P.blog, garden: P.garden }),
-  places: [s.places[0]!, place(RADAR_SHEPHERDR, 'shepherdr', 'mac-mini', at('/Users/sam/dev/shepherdr', undefined, { git: 'main' })), ...s.places.slice(1)],
-  tasks: s.tasks.map((t) => (t.id === RADAR_PAID ? { ...t, status: 'work', state: 'work', needsAt: undefined, blocked: undefined, ...(t.agent ? { agent: { ...t.agent, status: 'work' } } : {}), report: { msg: 'Switching to Stripe', progress: 45 } } : t)) } as Snapshot)
-/** `?case=radar`'s day as it reads at `now` (dmalis/shepherdr#633: tests pin one midday, whenever this module loaded) */
-export const radarAt = (now: number): Snapshot => radarDayOf(snapshot('normal'), now)
-/** the task whose question `?case=radar` shows answered */
-export const RADAR_PAID = 'SHOP-14'
-
 // dmalis/shepherdr#730: ?case=more has a task On hold: handed in, its last fix not reviewed again, and its Assistant
 // couldn't decide its landing. Working, its row says why; its card stays for the person's Accept or close
 // (its card leads with the hold's first line, the rest under it, its choices the one the why recommends first; a
@@ -729,7 +714,7 @@ const waitingOnDay = (s: Snapshot): Snapshot => {
   }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' | 'settings' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' | 'settings' = 'normal'): Snapshot {
   if (mode === 'settings') return settingsDay(snapshot('normal'))  // dmalis/shepherdr#995
   if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
@@ -747,7 +732,6 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
   if (mode === 'stalls') return stallsDay(snapshot('normal'))
   if (mode === 'law') return lawDay(snapshot('normal'))   // dmalis/shepherdr#617
   if (mode === 'mainred' || mode === 'mainfix') return mainRedDay(snapshot('normal'), mode === 'mainfix')   // dmalis/shepherdr#730, #934
-  if (mode === 'radar') return radarDayOf(snapshot('normal'))
   if (mode === 'triage') return triageDay(snapshot('normal'))
   if (mode === 'drafts') return draftsDay(snapshot('triage'))
   if (mode === 'cards') return cardsDay(snapshot('drafts'))

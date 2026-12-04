@@ -9,25 +9,7 @@ import { checksWait } from "./checks-wait.js";
 // An agent's own status, most urgent first.
 export const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 export const STATUS = { needs: "Needs you", working: "Working", merging: "Merging", ready: "Ready", queued: "Queued", scheduled: "Scheduled", todo: "To do", done: "Done" };
-// The list's order: its groups, and the filter row's chips.
-// Scheduled (SHEP-38, shepherdr-task --at/--in): a task that starts by itself at a time, after Queued (it waits longer).
-export const ORDER = ["needs", "ready", "merging", "working", "queued", "scheduled", "todo", "done", "automations"];
-
 export const machineOf = (address) => (address?.includes("/") ? address.split("/")[0] : null);
-// A machine as people read it (the Spaces sidebar's words): its name, or This computer.
-export const machineName = (m) => m ?? "This computer";
-
-// An automation set off by another folder's task events (shepherdr-task auto --from), as its row's second line says it:
-// the events, then where they happen ("On merges in vm-b · shepherdr").
-const FROM_EVENTS = { added: "new tasks", ready: "ready tasks", failed: "failures", "needs-you": "tasks that need you", merged: "merges", stalled: "stalls" };
-export function fromLine(events, where) {
-  const words = (events ?? []).map((e) => FROM_EVENTS[e] ?? e);
-  return `On ${words.length && words.length < 3 ? words.join(" or ") : "task events"} in ${where}`;
-}
-
-// What an automation's row says of where it is: its machine and space, both whatever the grouping (the Automations
-// group sits under no machine or space heading); its machine only when more than one machine has tasks.
-export const autoWhere = (machine, space, multi) => [multi ? machine : null, space].filter(Boolean).join(" · ") || null;
 // This space (SHEP-72, the filter row's toggle): a task, automation or Needs-you item is a space's when it is on the
 // space's machine and either its list's folder is the space's folder, or it was started for that space (the space id
 // shepherdr-task keeps on it: "sp3", or "vm/sp3" once read from another machine). space: { id, machine, folder };
@@ -220,20 +202,6 @@ export function place(list, task, { live = [], helpers = [], loaded = true, now 
   // dmalis/shepherdr#756: quiet on a command its worker runs: the row says what, and since when (not a stall)
   if (section === "working" && !why && st === "running" && live.length && task.running?.cmd) why = runningWords(task.running, now);
   return { list, task, live, status, section, needs, why, ...(settles ? { settles } : {}) };
-}
-
-// Needs-you items about a task (check, stopped, waiting) that the task's own status has moved past. The
-// inbox is read from shepherdr-task every 20 s, the lists as they change: when a task reads otherwise now (Done,
-// Working, Queued, ...), its item is stale and its row shows the task's real status. truth: Map of
-// "<machine>:<folder>:<ref>" (the key an item has) -> its place() result, every task, archived ones too.
-// An item with no list read for its task (another machine not loaded) is kept.
-const TASK_ITEMS = new Set(["check", "stopped", "waiting"]);
-export function holdingItems(items, truth) {
-  return items.filter((x) => {
-    if (!TASK_ITEMS.has(x.kind) || !x.ref || !x.folder) return true;
-    const p = truth.get(`${x.machine ?? ""}:${x.folder}:${x.ref}`);
-    return !p || p.section === "needs";
-  });
 }
 
 // Why a queued task waits: the tasks it comes after that aren't done, else its machine is too busy. Nothing waits

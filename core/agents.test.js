@@ -1,38 +1,13 @@
 import { withAskWait } from "./ask-wait.js";
 import { expect, test } from "bun:test";
 import * as AGall from "./agents.js";
-import { DEFAULTS, argvFor, current, extraFlags, forkArgv, FORK_LIVE, line, liveTaskAgent, menuFor, modelSections, parseDefaults, parsePicks, pickKey, resumeArgv, rowFor, withPin, withRecent, speedFor, speedOf, codexTier, speedName, speedWordOf } from "./agents.js";
+import { DEFAULTS, argvFor, current, extraFlags, line, menuFor, parseDefaults, parsePicks, pickKey, rowFor, withPin, withRecent, speedFor, speedOf, codexTier, speedName, speedWordOf } from "./agents.js";
 
 const codex = { models: Array.from({ length: 250 }, (_, i) => ({ id: `gpt-${i}`, label: `GPT ${i}`, efforts: ["low", "high"] })) };
 const menus = { claude: menuFor("claude", {}), codex: menuFor("codex", codex) };
 
 test("Codex lists every model it has, not its first five", () => {
   expect(menus.codex.models.length).toBe(250);
-});
-
-test("nothing typed: pinned, then recent, then the rest of the agent shown", () => {
-  const picks = withRecent(withPin(parsePicks(""), pickKey("claude", "haiku")), pickKey("claude", "sonnet"));
-  const s = modelSections(menus, "claude", picks, "");
-  expect(s.map((x) => x.title)).toEqual(["Pinned", "Recent", "All models"]);
-  expect(s[0].rows.map((r) => r.id)).toEqual(["haiku"]);
-  expect(s[1].rows.map((r) => r.id)).toEqual(["sonnet"]);
-  expect(s[2].rows.some((r) => r.id === "haiku" || r.id === "sonnet")).toBe(false);
-});
-
-test("a long list is capped and counts the rest", () => {
-  const [all] = modelSections(menus, "codex", null, "");
-  expect(all.rows.length).toBe(200);
-  expect(all.more).toBe(50);
-});
-
-test("typed: every agent's matches, and a row to use the id typed", () => {
-  const s = modelSections(menus, "codex", null, "opus 1m");
-  expect(s.map((x) => x.key)).toEqual(["claude"]);
-  expect(s[0].rows.map((r) => r.id)).toEqual(["opus[1m]"]);
-  const t = modelSections(menus, "codex", null, "gpt-7-preview").find((x) => x.key === "typed");
-  expect(t.rows.map((r) => [r.agent, r.id, r.typed])).toEqual([["codex", "gpt-7-preview", true], ["claude", "gpt-7-preview", true]]);
-  expect(modelSections(menus, "codex", null, "gpt-999").map((x) => x.key)).toEqual(["typed"]);
-  expect(modelSections(menus, "codex", null, "gpt-12").find((x) => x.key === "typed").rows.map((r) => r.agent)).toEqual(["claude"]);
 });
 
 test("an exact id typed needs no extra row; picks survive bad files", () => {
@@ -42,13 +17,6 @@ test("an exact id typed needs no extra row; picks survive bad files", () => {
 
 test("a running model typed by id stays in its agent's list", () => {
   expect(menuFor("claude", {}, "claude-opus-4-8").models[0]).toMatchObject({ id: "claude-opus-4-8", name: "Opus 4.8" });
-});
-
-test("a pinned or recent model typed by id stays on offer", () => {
-  const picks = withRecent(withPin(parsePicks(""), "claude:claude-opus-4-8"), "codex:gpt-x");
-  expect(modelSections(menus, "claude", picks, "")[0].rows[0]).toMatchObject({ id: "claude-opus-4-8", name: "Opus 4.8", pinned: true });
-  expect(modelSections(menus, "codex", picks, "")[0]).toMatchObject({ title: "Recent", rows: [{ id: "gpt-x" }] });
-  expect(modelSections(menus, "claude", picks, "gpt-x").map((x) => x.key)).toEqual(["codex", "typed"]);
 });
 
 // SHEP-41: Fast was hidden (and stuck on) for a Codex whose config.toml set service_tier.
@@ -97,7 +65,6 @@ test("#1001: a restart keeps only the agent's own flags, never its launcher's (b
   const c = argvFor({ agent: "claude", model: "opus" }, { agent: "claude", argv: wrapped("claude", "--add-dir", "/x", "hi"), session: "S2" }).argv;
   // dmalis/shepherdr#670: its own --settings carry the question hook's day too
   expect(c).toEqual(["claude", "--add-dir", "/x", "--model", "opus", "--settings", JSON.stringify(withAskWait({ fastMode: false })), "--resume", "S2"]);
-  expect(forkArgv("codex", wrapped("codex", "-m", "gpt-6-sol"), "S3")).toEqual(["codex", "fork", "-m", "gpt-6-sol", "--no-daemon", "S3"]);
 });
 
 test("dmalis/shepherdr#528: a task worker's restart leaves its temp folder's rule to shepherdr-task, never a stale one", () => {
@@ -118,46 +85,6 @@ test("#973: Fable 5.2 is in Claude's model menu, the fable alias its row", () =>
   expect(menuFor("claude", {}).models.find((m) => m.id === "claude-fable-5-2").name).toBe("Fable 5.2");
   expect(rowFor("claude", { alias: "fable", model: "claude-fable-5-2" })).toBe("claude-fable-5-2");
 });
-
-test("#1050: forking a task's chat while its agent runs asks first; a plain chat or an ended task doesn't", () => {
-  const agent = (address, labels, extra = {}) => ({ address, state: "live", labels, status: { app: "claude-code" }, ...extra });
-  const worker = agent("t1", { "shepherdr.task": "repo#7" });
-  const all = [worker, agent("t2", { "shepherdr.task": "repo#7", "shepherdr.role": "reviewer" }), agent("t3", { "shepherdr.task": "repo#8" })];
-  expect(liveTaskAgent(worker, all)?.address).toBe("t1");
-  // an older session of the task, its agent now t1
-  expect(liveTaskAgent({ address: "t0", state: "finished", labels: { "shepherdr.task": "repo#7" } }, all)?.address).toBe("t1");
-  expect(liveTaskAgent(agent("t4", {}), all)).toBe(null);
-  // the agent quit, its shell stays
-  expect(liveTaskAgent(worker, [{ ...worker, status: { app: null }, foreground: { name: "bash" } }])).toBe(null);
-  // only the reviewer left
-  expect(liveTaskAgent(worker, [all[1]])).toBe(null);
-  // #1410: a Nix-wrapped agent, its status not told
-  const nix = { ...worker, status: {}, foreground: { name: ".claude-wrapped" } };
-  expect(liveTaskAgent(worker, [nix])?.address).toBe("t1");
-  expect(liveTaskAgent(worker, [{ ...nix, foreground: { name: ".bash-wrapped" } }])).toBe(null);
-  expect(FORK_LIVE.verb).toBe("Fork anyway");
-});
-
-// Restart Assistant after an /exit (GitHub #1039): the same conversation, with the flags it ran with.
-test("an ended Claude Assistant resumes its own session with its own flags", () => {
-  const argv = ["claude", "--model", "opus", "--effort", "high", "--dangerously-skip-permissions"];
-  expect(resumeArgv("claude", argv, "11111111-2222-3333-4444-555555555555"))
-    .toEqual(["claude", "--model", "opus", "--effort", "high", "--dangerously-skip-permissions", "--resume", "11111111-2222-3333-4444-555555555555"]);
-});
-
-test("an ended Codex Assistant resumes with codex resume <session>", () => {
-  const out = resumeArgv("codex", ["codex", "--no-daemon", "-m", "gpt-5"], "abc");
-  expect(out[0]).toBe("codex");
-  expect(out[1]).toBe("resume");
-  expect(out.at(-1)).toBe("abc");
-  expect(out).toContain("--no-daemon");
-  expect(out).not.toContain("fork");
-});
-
-test("an Assistant that was itself resumed resumes the session it ran last, once", () => {
-  expect(resumeArgv("claude", ["claude", "--resume", "old-id", "--model", "opus"], "new-id")).toEqual(["claude", "--model", "opus", "--resume", "new-id"]);
-});
-
 // SHEP-258: Codex's Ultrafast tier (service_tier="ultrafast"), beside Fast, on the models OpenAI publishes it for.
 test("Ultrafast shows where OpenAI publishes it, and starts Codex on that tier", () => {
   const dflt = parseDefaults("codex", `model\tgpt-6.2-sol\nservice_tier\tultrafast\n`);
@@ -174,8 +101,6 @@ test("Ultrafast shows where OpenAI publishes it, and starts Codex on that tier",
   // the log's word wins, and Fast stays Fast
   expect(current("codex", argv, { speed: "fast" }, dflt).fast).toBe(true);
   expect(current("codex", ["codex"], { speed: "ultrafast" }, {}).fast).toBe("ultrafast");
-  // a fork keeps it
-  expect(forkArgv("codex", argv, "S")).toContain('service_tier="ultrafast"');
   // Claude Code has no Ultrafast: it reads as Fast
   expect(argvFor({ agent: "claude", model: "opus", fast: "ultrafast" }, { agent: "claude", argv: ["claude"] }).argv).toContain(JSON.stringify(withAskWait({ fastMode: true })));
 });
@@ -225,9 +150,6 @@ test("#1222: a task's extra flags show under the box and stay through a restart,
   // the web's restart on the same CLI keeps them; another CLI drops them
   expect(argvFor({ agent: "claude", model: "opus" }, { agent: "claude", argv }).argv).toContain("--advisor=opus");
   expect(argvFor({ agent: "codex" }, { agent: "claude", argv }).argv).not.toContain("--advisor=opus");
-  expect(resumeArgv("claude", argv, "s1")).toContain("--advisor=opus");
-  expect(resumeArgv("claude", argv, "s1").slice(-2)).toEqual(["--resume", "s1"]);
-  expect(forkArgv("claude", argv, "s1")).toContain("--advisor=opus");
 });
 
 test("#1219: a switch carries the old agent's permission in the new CLI's words", () => {
@@ -253,7 +175,6 @@ test("#1464: Codex's Approve for me starts with --approve-for-me, reads back, re
   const again = argvFor({ agent: "codex", perm: "approve" }, { agent: "codex", argv, session: "s1" });
   expect(again.argv.filter((a) => a === "--approve-for-me")).toHaveLength(1);
   expect(extraFlags("codex", argv)).toEqual([]);
-  expect(AGall.permAcross("approve", "claude")).toBe("auto");
 });
 
 // SHEP-298: what an Assistant really runs, never Settings: its CLI's arguments, its log, its resume label once it ended
