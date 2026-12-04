@@ -1,0 +1,324 @@
+"""`shepherdr-task reconcile` (the 2026-12-04 incident's restart; docs/recovery.md): plan, show, apply, own/leave,
+tell and done, and the recovery hold. A real task list in a throwaway store and git repo; GitHub (`gh`), `git
+ls-remote` and the service's send are stood in for. Never the real home, the box or a real install.
+
+Run it inside the gate: `python3 test/gate.py test_recovery`."""
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+from shepherdr_task import launch, recovery, review_slots, settings, store, tick  # noqa: E402
+from shepherdr_task.base import Fail  # noqa: E402
+
+GIT = ["git", "-c", "user.name=T", "-c", "user.email=t@example.com"]
+
+
+class Recovery(unittest.TestCase):
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.folder = os.path.join(self.tmp, "shepherdr-dev")
+        os.makedirs(self.folder)
+        subprocess.run(GIT + ["init", "-q", "-b", "main", self.folder], check=True)
+        subprocess.run(GIT + ["-C", self.folder, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+        # the remote, real: the recovered branch pushed there at its commit
+        self.origin = os.path.join(self.tmp, "origin.git")
+        subprocess.run(GIT + ["init", "-q", "--bare", self.origin], check=True)
+        subprocess.run(GIT + ["-C", self.folder, "remote", "add", "origin", self.origin], check=True)
+        subprocess.run(GIT + ["-C", self.folder, "commit", "-q", "--allow-empty", "-m", "863's work"], check=True)
+        self.pinned = subprocess.run(["git", "-C", self.folder, "rev-parse", "HEAD"], stdout=subprocess.PIPE,
+                                     text=True, check=True).stdout.strip()
+        subprocess.run(GIT + ["-C", self.folder, "push", "-q", "origin", "HEAD:refs/heads/recovery/863-pinned-bar"],
+                       check=True)
+        subprocess.run(GIT + ["-C", self.folder, "reset", "-q", "--hard", "HEAD~1"], check=True)
+        self.state = os.path.join(self.tmp, "state")
+        patches = [mock.patch.object(store, "STORE", os.path.join(self.tmp, "tasks")),
+                   mock.patch.object(recovery, "STATE", self.state),
+                   mock.patch.object(recovery, "HOLD", os.path.join(self.state, "recovery-hold")),
+                   mock.patch.object(settings, "SETTINGS", os.path.join(self.tmp, "settings.json")),
+                   mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": os.path.join(self.tmp, "settings.json"),
+                                                "HC_TERMINAL_ID": "", "HC_TERMINAL_SOCKET": ""})]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        # GitHub, as the evidence has it
+        self.merged = {1015: "MERGED", 1027: "MERGED"}
+        p = mock.patch.object(recovery, "pr_state", side_effect=lambda repo, n: self.merged.get(n, "OPEN"))
+        p.start()
+        self.addCleanup(p.stop)
+        self.backup = self.make_backup()
+        self.carved = self.make_carve()
+
+    # ---- the fixture: the backup's list (as restored) and the carve, newer ----------------------------------------
+
+    def make_backup(self):
+        with store.Store(store.locate(self.folder)) as s:
+            for i in range(1, 11):
+                t = s.new(f"task {i}", f"brief {i}", "worktree")
+                t.update(branch=f"task/{i}", space="dev")
+            by = {t["id"]: t for t in s.data["tasks"]}
+            by[3]["state"] = "running"                      # its agent gone with the wipe
+            by[5]["state"] = "ready"                        # merged on GitHub since
+            by[6]["state"] = "queued"                       # would start by itself
+            s.data["automations"] = [{"id": 1, "title": "nightly", "paused": False},
+                                     {"id": 2, "title": "weekly", "paused": True}]
+            s.dirty = True
+            path = s.path
+        with open(path) as f:
+            return json.load(f)
+
+    def make_carve(self):
+        d = json.loads(json.dumps(self.backup))
+        d["revision"] = d.get("revision", 0) + 7
+        by = {t["id"]: t for t in d["tasks"]}
+        by[5]["state"] = "done"                             # explained: its PR merged
+        by[2]["after_merge_key"] = "k2"                     # bookkeeping
+        for n, title, state in ((11, "carried done", "done"), (12, "pinned bar", "running"),
+                                (13, "move stable", "running")):
+            d["tasks"].append({"id": n, "title": title, "prompt": f"carved brief {n}", "mode": "worktree",
+                               "state": state, "created": "2026-12-04T03:33:00Z", "agents": [], "space": "dev"})
+        d["next"] = 14
+        path = os.path.join(self.tmp, "carved.json")
+        with open(path, "w") as f:
+            json.dump(d, f)
+        return path
+
+    def spec(self, **kw):
+        brief = os.path.join(self.tmp, "5.3-task.md")
+        with open(brief, "w") as f:
+            f.write("the new brief\n")
+        d = {"folder": self.folder, "carved": self.carved, "repo": "dmalis/shepherdr", "remote": "origin",
+             "done": [{"id": 5, "pr": 1015}], "carry": [11],
+             "recreate": [{"from": 12, "branch": "recovery/863-pinned-bar", "sha": self.pinned[:8], "note": "Review it."},
+                          {"from": 13, "note": "Redo from main.", "base": "main"},
+                          {"from": 13, "title": "guard redo", "note": "New brief.", "brief": brief}],
+             "stopped": [3], "holds": [os.path.join(self.state, "recovery-hold")], "installs": []}
+        d.update(kw)
+        return d
+
+    def list_now(self):
+        with open(store.store_path(os.path.realpath(self.folder))[1]) as f:
+            return json.load(f)
+
+    # ---- plan ----------------------------------------------------------------------------------------------------
+
+    def test_a_valid_carve_is_the_base_and_every_claim_is_checked(self):
+        p = recovery.plan(self.spec())
+        self.assertEqual(p["base"], "carved", p["problems"])
+        self.assertEqual(p["problems"], [])
+        ops = [(o["op"], o.get("id") or o.get("from")) for o in p["ops"]]
+        self.assertIn(("bookkeeping", 2), ops)
+        self.assertIn(("done", 5), ops)
+        self.assertIn(("carry", 11), ops)
+        self.assertEqual([o["from"] for o in p["ops"] if o["op"] == "recreate"], [12, 13, 13])
+        self.assertIn(("stopped", 3), ops)
+        self.assertIn(("pause", 1), ops)                    # the old code's own hold: automation paused
+        self.assertNotIn(("pause", 2), ops)                 # already paused: left alone, and never unpaused
+        self.assertIn(("unqueue", 6), ops)
+        self.assertEqual(p["revision"], self.backup["revision"])
+        said = recovery.show(p)
+        for words in ("Done", "#1015", "Recreated", "recovery/863-pinned-bar", "Stopped", "Held"):
+            self.assertIn(words, said)
+
+    def test_a_changed_title_keeps_the_backup_as_the_base(self):
+        d = json.load(open(self.carved))
+        d["tasks"][3]["title"] = "renamed"
+        json.dump(d, open(self.carved, "w"))
+        p = recovery.plan(self.spec())
+        self.assertEqual(p["base"], "backup")
+        self.assertTrue(any("task 4" in w and "title" in w for w in p["base_why"]), p["base_why"])
+        self.assertFalse([o for o in p["ops"] if o["op"] == "bookkeeping"])
+        self.assertEqual(len([o for o in p["ops"] if o["op"] == "recreate"]), 3)   # still its source for them
+
+    def test_an_unmerged_pr_or_a_branch_elsewhere_is_a_problem_not_a_change(self):
+        self.merged[1015] = "OPEN"
+        spec = self.spec()
+        spec["recreate"][0]["sha"] = "0000000"
+        p = recovery.plan(spec)
+        self.assertFalse([o for o in p["ops"] if o["op"] == "done"])
+        self.assertFalse([o for o in p["ops"] if o["op"] == "recreate" and o.get("branch")])
+        self.assertTrue(any("#1015" in w for w in p["problems"]))
+        self.assertTrue(any("recovery/863-pinned-bar" in w for w in p["problems"]))
+        with self.assertRaises(Fail):
+            recovery.apply(p)                               # problems first: nothing written
+        self.assertEqual(self.list_now()["revision"], self.backup["revision"])
+
+    def test_installs_are_checked_against_their_own_records(self):
+        home = os.path.join(self.tmp, "home")
+        stable = os.path.join(home, ".local/share/shepherdr")
+        os.makedirs(os.path.join(stable, "bin"))
+        with open(os.path.join(stable, "bin", "x"), "wb") as f:
+            f.write(b"one")
+        rec = {"build": "d259f333b6b5", "files": {".local/share/shepherdr/bin/x": hashlib.sha256(b"one").hexdigest()}}
+        json.dump(rec, open(os.path.join(stable, "installed.json"), "w"))
+        ins = os.path.join(home, ".local/share/shepherdr-insiders")
+        os.makedirs(os.path.join(ins, "releases", "f2b3f866639b"))
+        os.symlink("releases/f2b3f866639b", os.path.join(ins, "current"))
+        installs = [{"name": "Stable", "home": home, "root": stable, "build": "d259f333"},
+                    {"name": "Insiders", "home": home, "root": ins, "release": "f2b3f866639b"}]
+        self.assertEqual(recovery.plan(self.spec(installs=installs))["problems"], [])
+        with open(os.path.join(stable, "bin", "x"), "wb") as f:
+            f.write(b"two")
+        os.unlink(os.path.join(ins, "current"))
+        os.symlink("releases/78c759671270", os.path.join(ins, "current"))
+        got = recovery.plan(self.spec(installs=installs))["problems"]
+        self.assertTrue(any("Stable" in w and "bin/x" in w for w in got), got)
+        self.assertTrue(any("Insiders" in w and "78c759671270" in w for w in got), got)
+
+    # ---- apply ---------------------------------------------------------------------------------------------------
+
+    def test_apply_writes_once_and_starts_nothing(self):
+        p = recovery.plan(self.spec())
+        recovery.apply(p)
+        d = self.list_now()
+        by = {t["id"]: t for t in d["tasks"]}
+        self.assertEqual(by[5]["state"], "done")
+        self.assertEqual(by[2]["after_merge_key"], "k2")
+        self.assertEqual(by[11]["title"], "carried done")
+        self.assertGreaterEqual(d["next"], 17)
+        new = [t for t in d["tasks"] if t.get("recovery")]
+        self.assertEqual([t["id"] for t in new], [14, 15, 16])   # new ids, never the old ones
+        self.assertEqual((new[0]["branch"], new[0]["state"], new[0]["mode"]), ("recovery/863-pinned-bar", "todo", "worktree"))
+        self.assertIn("Review it.", new[0]["prompt"])
+        self.assertIn("carved brief 12", new[0]["prompt"])
+        self.assertIn("the new brief", new[2]["prompt"])
+        self.assertNotIn("carved brief 13", new[2]["prompt"])
+        self.assertEqual(new[2]["title"], "guard redo")
+        self.assertEqual(by[6]["state"], "todo")            # out of the queue
+        self.assertTrue(by[3].get("recovery_stopped"))
+        autos = {a["id"]: a for a in d["automations"]}
+        self.assertTrue(autos[1]["paused"])
+        self.assertTrue(os.path.isfile(os.path.join(self.state, "recovery-hold")))
+        got = subprocess.run(["git", "-C", self.folder, "rev-parse", "--verify", "-q",
+                              "refs/heads/recovery/863-pinned-bar"], stdout=subprocess.PIPE, text=True).stdout.strip()
+        self.assertEqual(got, self.pinned)                 # a local branch, so its worktree is made from it
+        taken = os.path.join(self.state, "taken-in")
+        self.assertTrue(any(f.endswith(".json") for _, _, fs in os.walk(taken) for f in fs))   # a copy first
+        rev = d["revision"]
+        self.assertIn("already", recovery.apply(p))           # twice: writes nothing
+        self.assertEqual(self.list_now()["revision"], rev)
+
+    def test_a_list_moved_since_the_plan_is_refused(self):
+        p = recovery.plan(self.spec())
+        with store.Store(store.locate(self.folder)) as s:
+            s.data["tasks"][0]["title"] = "changed meanwhile"
+            s.dirty = True
+        with self.assertRaises(Fail) as e:
+            recovery.apply(p)
+        self.assertIn("changed since", str(e.exception))
+
+    # ---- the hold ------------------------------------------------------------------------------------------------
+
+    def test_the_hold_starts_no_worker_reviewer_or_scheduled_work(self):
+        recovery.lay_hold([os.path.join(self.state, "recovery-hold")], "incident 2026-12-04")
+        with self.assertRaises(Fail) as e:
+            launch.launch(None, {"id": 1}, ["claude"], "dev")
+        self.assertIn("recovery", str(e.exception))
+        self.assertIsInstance(review_slots.launch(None, {"id": 1}, "/wt", 1, 1, [{"command": ["codex"]}]), Fail)
+        ran = []
+        passes = tuple((key, (lambda k: lambda report, folder: ran.append(k))(key)) for key, _ in tick.PASSES)
+        with mock.patch.object(tick, "PASSES", passes), mock.patch.object(tick, "STORE", os.path.join(self.tmp, "t")):
+            tick.cmd_tick(mock.Mock(folder=None, machine=None, hold=None, json=True))
+        self.assertEqual(ran, ["record_error"])            # the Assistants' own pass only: they revive
+        recovery.lift_hold([os.path.join(self.state, "recovery-hold")])
+        with mock.patch.object(tick, "PASSES", passes), mock.patch.object(tick, "STORE", os.path.join(self.tmp, "t")):
+            tick.cmd_tick(mock.Mock(folder=None, machine=None, hold=None, json=True))
+        self.assertEqual(len(ran), 1 + len(tick.PASSES))
+
+    # ---- own / leave, done ---------------------------------------------------------------------------------------
+
+    def applied(self):
+        p = recovery.plan(self.spec())
+        recovery.apply(p)
+        return p
+
+    def test_only_the_person_decides_a_stopped_task(self):
+        p = self.applied()
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}):
+            with self.assertRaises(Fail) as e:
+                recovery.decide(p, 3, "leave")
+            self.assertIn("the person's", str(e.exception))
+        recovery.decide(p, 3, "leave")
+        self.assertEqual({t["id"]: t for t in self.list_now()["tasks"]}[3]["recovery_decision"], "leave")
+        with self.assertRaises(Fail):
+            recovery.decide(p, 4, "own")                    # not one of the stopped tasks
+
+    def test_own_confirms_the_worktree_for_the_boundary(self):
+        p = self.applied()
+        wt = os.path.join(self.tmp, "worktrees", "t3")
+        subprocess.run(GIT + ["-C", self.folder, "worktree", "add", "-q", "-b", "task/3x", wt], check=True)
+        with store.Store(store.locate(self.folder)) as s:
+            s.find("3")["worktree"] = wt
+            s.dirty = True
+        with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "worktrees")]):
+            recovery.decide(p, 3, "own")
+        t = {t["id"]: t for t in self.list_now()["tasks"]}[3]
+        self.assertEqual(t["recovery_decision"], "own")
+        self.assertTrue(launch.own_checkout(t["worktree_own"], wt))
+        with mock.patch.object(launch, "task_worktree_roots", return_value=[os.path.join(self.tmp, "elsewhere")]):
+            with self.assertRaises(Fail):                   # never one outside Shepherdr's worktree folders
+                recovery.decide(p, 3, "own")
+
+    def test_done_needs_the_person_every_decision_and_the_boundary(self):
+        p = self.applied()
+        hold = os.path.join(self.state, "recovery-hold")
+        ok = {"ok": True}
+        required = {"boundary": "required", "runner": "", "user": "", "rw": [], "from": None}
+        with mock.patch.object(launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(launch, "proof_verdict", return_value=ok), \
+                mock.patch.object(recovery.boundary, "policy", return_value=required):
+            with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t9"}):
+                with self.assertRaises(Fail):
+                    recovery.done(p)                        # an agent's: refused
+            with self.assertRaises(Fail) as e:
+                recovery.done(p)
+            self.assertIn("still to decide", str(e.exception))   # task 3
+            recovery.decide(p, 3, "leave")
+            with mock.patch.object(launch, "proof_verdict", return_value={"ok": False}):
+                with self.assertRaises(Fail) as e:
+                    recovery.done(p)
+                self.assertIn("boundary", str(e.exception))
+            self.assertTrue(os.path.isfile(hold))
+            recovery.done(p)
+        self.assertFalse(os.path.exists(hold))
+        d = self.list_now()
+        autos = {a["id"]: a for a in d["automations"]}
+        self.assertEqual((autos[1]["paused"], autos[2]["paused"]), (False, True))   # only what it paused
+        self.assertEqual({t["id"]: t for t in d["tasks"]}[6]["state"], "queued")    # back in the queue
+
+    # ---- tell ----------------------------------------------------------------------------------------------------
+
+    def test_tell_gives_every_assistant_its_rows_once(self):
+        p = self.applied()
+        sent = []
+
+        def http(method, path, body=None):
+            if method == "GET":
+                return {"spaces": [{"id": "dev", "name": "Dev", "folder": self.folder},
+                                   {"id": "home", "name": "Home", "folder": os.path.join(self.tmp, "home")}]}
+            sent.append(body)
+            return {"ok": True}
+        recovery.tell(p, http, home="home")
+        self.assertEqual(sorted(b["chat"] for b in sent), ["p:dev", "p:home"])
+        dev = next(b for b in sent if b["chat"] == "p:dev")
+        self.assertIn("pinned bar", dev["text"])
+        self.assertIn("Jobs on", dev["text"])
+        self.assertTrue(dev["cid"].startswith("recovery-"))
+        home = next(b for b in sent if b["chat"] == "p:home")
+        self.assertIn("pinned bar", home["text"])           # the home space's Assistant gets the whole list
+        recovery.tell(p, http, home="home")
+        self.assertEqual(len(sent), 2)                      # once per plan
+
+
+if __name__ == "__main__":
+    unittest.main()

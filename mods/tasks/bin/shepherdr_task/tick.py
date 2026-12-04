@@ -1225,7 +1225,11 @@ def cmd_tick(args):
             set_hold(args.machine, json.loads(args.hold) if args.hold else None)
         except ValueError:
             pass
+    from . import recovery
+    hold = recovery.held()
     for key, run_pass in PASSES:
+        if hold and key != "record_error":   # the recovery hold: only the Assistants' own pass (they revive)
+            continue
         if key is None:
             run_pass(report, args.folder)   # each folder's turn: an error in it is the tick's own
             continue

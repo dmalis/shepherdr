@@ -1705,6 +1705,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     which keeps it under a restarted coordinator) and shepherdr.role=reviewer for a reviewer, kept
     apart from the task's agents. Returns its record. by, pressed: the person's own action that releases a provider's
     stop for this launch (launch_gate, which reads the stop right before hc run and raises Refused)."""
+    from . import recovery
+    recovery.refuse()   # the incident's recovery hold: no agent starts until the person's Jobs on
     key = s.key(task)
     cmd = list(resume or argv)
     auto_review = agent_key(argv) == "codex" and codex_auto_review(cmd)
