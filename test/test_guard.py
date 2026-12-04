@@ -549,9 +549,11 @@ class IntentSwitch(Stand):
         line = f"SHEPHERDR_GUARD_ASKED=1 cp /tmp/x {live}/hc"
         self.task_cli()
         self.switch(False)
-        self.assertEqual(self.call(line, start=guard.assistant_argv).returncode, 0)
+        # the run's shared throwaway HOME, where the live commands are planted (not the stand's own canary home)
+        home = {"HOME": os.environ["HOME"]}
+        self.assertEqual(self.call(line, start=guard.assistant_argv, **home).returncode, 0)
         self.switch(True)
-        r = self.call(line, start=guard.assistant_argv)
+        r = self.call(line, start=guard.assistant_argv, **home)
         self.assertEqual(r.returncode, 77, r.stderr)
         self.assertIn("Shepherdr held:", r.stderr)
         self.assertEqual(len(self.ran()), 1, "only the call with the switch off ran")
