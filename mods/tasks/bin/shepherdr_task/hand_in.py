@@ -230,7 +230,7 @@ def cmd_ready(args):
             # feedback a76d11cd87: a repo that requires it refuses a pull request naming no issue, before anything is pushed
             unlinked = None if collides or unmoved or holds or merged_pr or (t.get("start") and in_base(s, t)) else \
                 issue_link.refusal(s, t, github(s), shlex.quote(s.loc["folder"]), gh)
-            # dmalis/shepherdr#897: the repo's own pre-ready checks (its code-size ceiling, its first screen's budget), the
+            # dmalis/shepherdr#897: the repo's own pre-ready checks (here, its first screen's budget), the
             # ones GitHub runs on the pull request: told here, before any review round is spent on code that must change
             sized = None if collides or unmoved or holds or unlinked or merged_pr or not t.get("start") or in_base(s, t) \
                 else pre_ready.refusal(s, t, wt)

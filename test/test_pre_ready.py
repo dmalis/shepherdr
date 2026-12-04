@@ -330,10 +330,13 @@ class ReadyAsksIt(Scratch):
         """This repo's own list, whose checks run in process groups of their own: none is left running."""
         pid = os.path.join(self.root, "pid.out")
         put(self.root, pre_ready.FILE, open(SCRIPT).read(), 0o755)
-        put(self.root, "test/ratchet.py", f"import os, time\nopen({pid!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n")
         self.git("add", ".")
-        self.git("commit", "-q", "-m", "a slow check")
-        with mock.patch.object(pre_ready, "DEADLINE", 3, create=True):
+        self.git("commit", "-q", "-m", "its list")
+        bin_dir = tempfile.mkdtemp()   # a bun that never ends: the first screen's first command
+        self.addCleanup(shutil.rmtree, bin_dir, True)
+        put(bin_dir, "bun", f"#!/bin/sh\necho $$ > {pid}\nexec sleep 60\n", 0o755)
+        with mock.patch.object(pre_ready, "DEADLINE", 3, create=True), \
+                mock.patch.dict(os.environ, {"PATH": bin_dir + os.pathsep + os.environ.get("PATH", "")}):
             self.went_on("didn't finish")
         with open(pid) as f:
             child = int(f.read())
@@ -520,7 +523,7 @@ class AtTheMerge(Scratch):
 
 
 class ThePullRequestAsGithubWillSeeIt(Scratch):
-    """`--pr`: the head branch and title the ratchet is told are the pull request's own when it stays open, and the task's when
+    """`--pr`: the head branch and title the checks are told are the pull request's own when it stays open, and the task's when
     this hand-in opens a new one in place of a closed or merged one."""
 
     def gh(self, state):
@@ -550,13 +553,12 @@ class ThePullRequestAsGithubWillSeeIt(Scratch):
 
 
 class ThisRepo(unittest.TestCase):
-    """This repo's own list: the two size checks, the same ones check.yml names, in a file both read."""
+    """This repo's own list: the first screen's check, the one check.yml names, in a file both read. No cap on code lines
+    (dmalis/shepherdr#1051: Shepherdr can contain any amount of code)."""
 
-    def test_the_size_checks_are_there_as_check_yml_ran_them(self):
+    def test_the_first_screen_check_is_there_as_check_yml_runs_it(self):
         got = {c["id"]: c for c in LIST.CHECKS}
-        self.assertEqual(got["ratchet-ceiling"]["run"], ["python3", "test/ratchet.py", "--not-above", "{base}", "--pr={branch}", "--title={title}"])
-        self.assertEqual(got["ratchet-ceiling"]["needs"], ["base"])
-        self.assertEqual(got["ratchet-counts"]["run"], ["python3", "test/ratchet.py"])
+        self.assertEqual(list(got), ["first-screen"])
         self.assertEqual(got["first-screen"]["run"], ["bun", "web/first-screen.ts"])
         self.assertIn(["bun", "run", "build"], got["first-screen"]["prepare"])
 
@@ -567,57 +569,8 @@ class ThisRepo(unittest.TestCase):
         with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
             yml = f.read()
         self.assertEqual(re.findall(r"run: tools/pre-ready(.*)", yml),
-                         [" --only first-screen --prepare-only", " --only first-screen --no-prepare",
-                          ' --only ratchet-ceiling --only ratchet-counts --no-prepare --base "$RATCHET_BASE" --branch "$RATCHET_BRANCH" --title "$RATCHET_TITLE"'])
-        for copy in ("test/ratchet.py --not-above", "bun web/first-screen.ts"):
-            self.assertNotIn(copy, yml)
-
-
-class TheRatchetOver(Scratch):
-    """The real list on the real ratchet, in a scratch repo whose main has a lower ceiling than its branch."""
-
-    def setUp(self):
-        super().setUp()
-        os.makedirs(os.path.join(self.root, "test"))
-        shutil.copy(os.path.join(ROOT, "test", "ratchet.py"), os.path.join(self.root, "test", "ratchet.py"))
-        ceiling = {"ceiling": {t: {"code": 10, "duplicated": 0} for t in ("mods/tasks", "service", "core", "web", "total")}}
-        put(self.root, "test/ratchet.json", json.dumps(ceiling))
-        put(self.root, "service/a.ts", "export const a = 1\n" * 3)
-        put(self.root, pre_ready.FILE, open(SCRIPT).read(), 0o755)
-        self.origin = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.origin, True)
-        for cmd in (["init", "-q", "--bare", "-b", "main", self.origin], ["init", "-q", "-b", "main"], ["add", "."],
-                    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"], ["remote", "add", "origin", self.origin],
-                    ["push", "-q", "origin", "main"], ["checkout", "-q", "-b", "task/x"]):
-            subprocess.run(["git", *cmd], cwd=self.root, check=True, capture_output=True)
-
-    def ask(self):
-        """As ready does, after the work is committed: a clean copy holds committed work only, as GitHub's checkout does."""
-        for cmd in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "work"]):
-            subprocess.run(["git", *cmd], cwd=self.root, check=True, capture_output=True)
-        return pre_ready.refusal(ReadyAsksIt.S(self.root), {"branch": "task/x", "title": "Fix it"}, self.root)
-
-    def test_a_ceiling_above_main_s_refuses_with_the_check_s_own_words(self):
-        with open(os.path.join(self.root, "test", "ratchet.json")) as f:
-            data = json.load(f)
-        data["ceiling"]["total"]["code"] = 140
-        put(self.root, "test/ratchet.json", json.dumps(data))
-        said = self.ask()
-        self.assertIn("The code-size ceiling was not raised", said)
-        self.assertIn("the ceiling is raised by", said)
-
-    def test_counts_over_the_ceiling_refuse_with_the_numbers(self):
-        put(self.root, "service/b.ts", "".join(f"export const v{i} = {i}\n" for i in range(40)))
-        said = self.ask()
-        self.assertIn("The code is not above the code-size ceiling", said)
-        self.assertIn("Above the ceiling by", said)
-
-    def test_below_both_the_two_ratchet_checks_pass(self):
-        r = subprocess.run([os.path.join(self.root, pre_ready.FILE), "--base", "refs/heads/main", "--branch", "task/x", "--title", "Fix it",
-                            "--only", "ratchet-ceiling", "--only", "ratchet-counts"], cwd=self.root, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertEqual((r.returncode, r.stderr), (0, ""))
-        self.assertIn("ok: The code-size ceiling was not raised", r.stdout)
+                         [" --only first-screen --prepare-only", " --only first-screen --no-prepare"])
+        self.assertNotIn("bun web/first-screen.ts", yml)
 
 
 class TheListsWords(Scratch):
@@ -635,12 +588,12 @@ class TheListsWords(Scratch):
 
     def test_each_failed_check_s_numbers_come_last_whatever_another_one_printed_after_them(self):
         code, out, _ = self.main(
-            check("ratchet", "print('numbers: 99203 over the ceiling 99186'); print('delete code, the ceiling never rises'); raise SystemExit(1)"),
+            check("first-screen", "print('numbers: 512.4 kB over the budget 480 kB'); print('lazy-load what the first screen does not show'); raise SystemExit(1)"),
             check("build", "print('\\n'.join('build error %d' % i for i in range(65))); raise SystemExit(1)"))
         self.assertEqual(code, 1)
         last = "\n".join(out.strip().splitlines()[-100:])
-        self.assertIn("numbers: 99203 over the ceiling 99186", last)
-        self.assertIn("delete code, the ceiling never rises", last)
+        self.assertIn("numbers: 512.4 kB over the budget 480 kB", last)
+        self.assertIn("lazy-load what the first screen does not show", last)
         self.assertIn("build error 64", last)
 
     def test_a_check_skipped_for_want_of_a_base_is_said_on_stderr_and_passing_still_exits_0(self):
@@ -777,25 +730,23 @@ class Merged(Scratch):
 
 class ReadyCommand(unittest.TestCase):
     """The real `shepherdr-task ready` in a throwaway Shepherdr (test/harness.py), in a repo that keeps this repo's own list
-    and ratchet, a stand-in for bun that says what the first screen weighs: it refuses for each check, goes on when they
-    pass, and a repo without a list is handed in as before."""
-
-    CEILING = {"ceiling": {t: {"code": 10, "duplicated": 0} for t in ("mods/tasks", "service", "core", "web", "total")}}
+    and a stand-in for bun that says what the first screen weighs: over when web/over is there, or web/mine and web/theirs
+    together. It refuses when the check fails, goes on when it passes, and a repo without a list is handed in as before."""
 
     def setUp(self):
         import harness
         self.th = harness.Throwaway(name="presized", settings={"tasks": {"merge": "auto", "proof": False}})
         self.addCleanup(self.th.close)
-        put(self.th.bin, "bun", "#!/bin/sh\n[ \"$1\" = web/first-screen.ts ] && [ -e web/over ] && { echo 'the first screen is 3.1 kB over its budget'; exit 1; }\nexit 0\n", 0o755)
+        put(self.th.bin, "bun", "#!/bin/sh\n[ \"$1\" = web/first-screen.ts ] || exit 0\n"
+                                "[ -e web/over ] && { echo 'the first screen is 3.1 kB over its budget'; exit 1; }\n"
+                                "[ -e web/mine ] && [ -e web/theirs ] && { echo 'the first screen is 0.4 kB over its budget'; exit 1; }\n"
+                                "exit 0\n", 0o755)
         self.n = 0
 
     def repo(self, with_list=True):
         self.n += 1
         repo = self.th.repo(f"sized{self.n}", github=True)
         if with_list:
-            put(repo, "test/ratchet.py", open(os.path.join(ROOT, "test", "ratchet.py")).read())
-            put(repo, "test/ratchet.json", json.dumps(self.CEILING))
-            put(repo, "service/a.ts", "export const a = 1\n" * 3)
             put(repo, "web/first-screen.ts", "// stood in for by the bun on PATH\n")
             put(repo, pre_ready.FILE, open(SCRIPT).read(), 0o755)
         if with_list:
@@ -838,32 +789,22 @@ class ReadyCommand(unittest.TestCase):
         self.assertFalse(self.on_remote(t["branch"]), "nothing pushed")
         return t
 
-    def test_a_ceiling_raised_is_refused_with_the_ratchets_words(self):
-        wt = self.task(self.repo())
-        self.commit(wt, {"test/ratchet.json": json.dumps({"ceiling": {t: {"code": 140, "duplicated": 0} for t in self.CEILING["ceiling"]}})})
-        self.refused(wt, "The code-size ceiling was not raised", "the ceiling is raised by")
-
-    def test_counts_over_the_ceiling_are_refused_with_the_numbers(self):
-        wt = self.task(self.repo())
-        self.commit(wt, {"service/b.ts": "".join(f"export const v{i} = {i}\n" for i in range(40))})
-        self.refused(wt, "The code is not above the code-size ceiling", "Above the ceiling by")
-
     def test_a_first_screen_over_its_budget_is_refused_with_its_words(self):
         wt = self.task(self.repo())
         self.commit(wt, {"web/over": ""})
         self.refused(wt, "The first screen's script is under its budget", "the first screen is 3.1 kB over its budget")
 
-    def test_two_changes_each_under_the_ceiling_and_together_over_it_are_refused_on_the_merged_tree(self):
+    def test_two_changes_each_under_the_budget_and_together_over_it_are_refused_on_the_merged_tree(self):
         repo = self.repo()
         wt = self.task(repo)
-        self.commit(wt, {"service/mine.ts": "export const m = 1\n" * 6})   # 9 lines of 10: passes alone
-        self.commit(repo, {"service/theirs.ts": "export const t = 1\n" * 6})
+        self.commit(wt, {"web/mine": ""})   # passes alone
+        self.commit(repo, {"web/theirs": ""})
         self.git(repo, "push", "-q", "origin", "main")
-        self.refused(wt, "Above the ceiling by", "in a clean copy, as GitHub does")
+        self.refused(wt, "the first screen is 0.4 kB over its budget", "in a clean copy, as GitHub does")
 
     def test_a_branch_under_every_check_is_handed_in(self):
         wt = self.task(self.repo())
-        self.commit(wt, {"service/b.ts": "export const b = 1\n" * 2})
+        self.commit(wt, {"web/b": ""})
         r = self.ready(wt)
         self.assertEqual(r["code"], 0, r["err"])
         self.assertTrue(self.on_remote(self.th.tasks()[0]["branch"]) or self.th.tasks()[0]["state"] == "done", r["out"])
@@ -871,27 +812,26 @@ class ReadyCommand(unittest.TestCase):
     def test_the_base_is_the_one_github_has_never_a_local_main_ahead_of_it(self):
         repo = self.repo()
         wt = self.task(repo)
-        self.commit(wt, {"service/mine.ts": "export const m = 1\n" * 6})   # 9 of 10 lines
-        self.commit(repo, {"service/theirs.ts": "export const t = 1\n" * 6})   # on local main only, never pushed
+        self.commit(wt, {"web/mine": ""})
+        self.commit(repo, {"web/theirs": ""})   # on local main only, never pushed
         r = self.ready(wt)
         self.assertEqual(r["code"], 0, r["out"] + r["err"])
 
     def test_a_list_that_main_gained_after_the_task_branched_is_the_one_that_runs(self):
         repo = self.repo(with_list=False)   # the task starts from a main without it
         wt = self.task(repo)
-        self.commit(wt, {"service/b.ts": "".join(f"export const v{i} = {i}\n" for i in range(40))})
-        for name, text in (("test/ratchet.py", open(os.path.join(ROOT, "test", "ratchet.py")).read()),
-                           ("test/ratchet.json", json.dumps(self.CEILING)), (pre_ready.FILE, open(SCRIPT).read())):
+        self.commit(wt, {"web/over": ""})
+        for name, text in (("web/first-screen.ts", "// stood in for by the bun on PATH\n"), (pre_ready.FILE, open(SCRIPT).read())):
             put(repo, name, text, 0o755 if name == pre_ready.FILE else None)
         self.git(repo, "add", "-A")
         self.git(repo, "commit", "-q", "-m", "its checks")
         self.git(repo, "push", "-q", "origin", "main")
         self.assertFalse(os.path.exists(os.path.join(wt, pre_ready.FILE)))
-        self.refused(wt, "The code is not above the code-size ceiling", "Above the ceiling by")
+        self.refused(wt, "The first screen's script is under its budget", "the first screen is 3.1 kB over its budget")
 
     def test_a_base_that_cannot_be_fetched_is_said_and_never_refuses(self):
         wt = self.task(self.repo())
-        self.commit(wt, {"service/b.ts": "export const b = 1\n"})
+        self.commit(wt, {"web/b": ""})
         os.rename(self.th.gh_remote, self.th.gh_remote + ".away")
         try:
             r = self.ready(wt)
@@ -905,14 +845,14 @@ class ReadyCommand(unittest.TestCase):
 
     def test_an_untracked_file_is_no_part_of_what_github_checks(self):
         wt = self.task(self.repo())
-        self.commit(wt, {"service/b.ts": "export const b = 1\n" * 2})
-        put(wt, "service/scratch.ts", "".join(f"export const v{i} = {i}\n" for i in range(40)))   # never committed
+        self.commit(wt, {"web/b": ""})
+        put(wt, "web/over", "")   # never committed
         r = self.ready(wt)
         self.assertEqual(r["code"], 0, r["out"] + r["err"])
 
     def test_a_repo_without_a_list_is_handed_in_as_before(self):
         wt = self.task(self.repo(with_list=False))
-        self.commit(wt, {"service/b.ts": "".join(f"export const v{i} = {i}\n" for i in range(40))})
+        self.commit(wt, {"web/over": ""})
         r = self.ready(wt)
         self.assertEqual(r["code"], 0, r["err"])
         self.assertNotIn("pre-ready", r["out"] + r["err"])

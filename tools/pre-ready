@@ -35,17 +35,13 @@ LAST = 25       # lines of a failed check's words said again at the end
 TIMEOUT = 300   # seconds a command may take: a check that hangs is a failure that says so, never a ready that doesn't return
 
 CHECKS = [
-    {"id": "ratchet-ceiling", "title": "The code-size ceiling was not raised", "needs": ["base"],
-     "run": ["python3", "test/ratchet.py", "--not-above", "{base}", "--pr={branch}", "--title={title}"]},
-    {"id": "ratchet-counts", "title": "The code is not above the code-size ceiling", "run": ["python3", "test/ratchet.py"]},
     {"id": "first-screen", "title": "The first screen's script is under its budget",
      "prepare": [["bun", "install", "--frozen-lockfile"], ["bun", "web/build-plugins.ts"], ["bun", "run", "build"]],
      "run": ["bun", "web/first-screen.ts"]},
 ]
 
-# check.yml's calls of this file, `{base}`, `{branch}` and `{title}` the pull request's (its RATCHET_* values)
-STEPS = [["--only", "ratchet-ceiling", "--only", "ratchet-counts", "--no-prepare", "--base", "{base}", "--branch", "{branch}",
-          "--title", "{title}"], ["--only", "first-screen", "--prepare-only"], ["--only", "first-screen", "--no-prepare"]]
+# check.yml's calls of this file; in a call, `{base}`, `{branch}` and `{title}` stand for the pull request's own
+STEPS = [["--only", "first-screen", "--prepare-only"], ["--only", "first-screen", "--no-prepare"]]
 BASES = ["main"]   # check.yml's on.pull_request.branches
 
 
@@ -173,7 +169,7 @@ def main(argv=None):
     if a.pr:
         a.branch, a.title, why = pull_request(a.gh, a.pr, a.repo, a.branch, a.title)
         if why:
-            print(f"couldn't read pull request #{a.pr} from GitHub ({why}): its title and branch are what the code-size check goes by. Run this again.")
+            print(f"couldn't read pull request #{a.pr} from GitHub ({why}): its title and branch are what the checks go by. Run this again.")
             return 1
     if a.merged:   # the same checks, by the merged tree's own copy, given what was settled here
         return in_snapshot(["--base", a.base or "", "--branch", a.branch or "", "--title", a.title or "", *[x for o in a.only or [] for x in ("--only", o)],

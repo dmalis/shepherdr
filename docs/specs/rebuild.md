@@ -48,7 +48,7 @@ They own it, the Assistant runs it like a CEO, workers build, reviewers check. I
 **The method** (#850 and the developer's "how the rebuild goes", #774): the strangler fig. Today's behaviour is
 pinned by tests and measured first (layer 1). Communication comes first, then each layer on the one below. Each
 layer is designed, its design reviewed by Codex, built beside the old code, proven, switched over, and the old code
-deleted. The code only gets smaller. Each merge is proven in Insiders on a test project while daily work runs on
+deleted. Each merge is proven in Insiders on a test project while daily work runs on
 Stable (#848). After the
 foundation the developer uses it for some weeks and decides on the rest. No from-scratch rewrite is planned.
 
@@ -79,7 +79,6 @@ interface, seam, adapter, depth). This plan adds:
 - **Cheap end-to-end run:** the end-to-end runner (`run.py` in the e2e folder) on a throwaway copy with the cheapest models that still exercise the flow,
   the scenarios the layer touches plus one smoke run, its token cost beside its verdict (#774, 2026-12-01). It runs
   only for a layer that changes what runs.
-- **Ratchet:** the counts of code lines and duplicated lines, per tree, that may only go down from layer 1's count.
 - **The owner:** the one long-running process on a machine that writes its state (the task store, the conversation
   store, Needs, settings) and serves it to the CLI and the service over a local API ([The stack](#the-stack)).
 
@@ -260,7 +259,7 @@ The dependency research found the stack sound: 17 direct packages, a shipped Pyt
 - **Now, as an ordinary fix, not a layer:** Bun 1.4.5 with its types, the installer aligned with CI (networking
   fixes after CI's pin), and DOMPurify 3.5.0 with Marked 18.4 (a security release), each with its own checks. The
   Assistant files them.
-- **Layer 1, beside the ratchet:** Renovate for grouped weekly updates and immediate security ones; `bun audit` and
+- **Layer 1, beside the baseline:** Renovate for grouped weekly updates and immediate security ones; `bun audit` and
   OSV-Scanner on the lockfile in CI and on a schedule; Actions pinned to full commit SHAs; the unversioned Bun
   bootstrap replaced by a verified release; an SPDX inventory and notices.
 - **Layer 4, operations:** remove the artifact screenshot retry that turns off Chrome's sandbox, and the PipeWire
@@ -389,7 +388,7 @@ their turn comes ([Part 4](#4-the-system-one-layers-loop)).
 
 | Area, base first | Verdict | Why, and the proof | Layers |
 |---|---|---|---|
-| **Runtime and dependencies** | Keep the runtimes: Python with the standard library only for the engine and installer, Bun for the service ([The stack](#bun-or-node-for-the-service)), React and Vite for the page, herdr-core for terminals and agents. Rebuild the dependency rules | Python runs on every machine with nothing to install; the zipapp ships as one file. herdr-core already reports status, events, prompts and machines (deep-modules.md, "What herdr-core already offers"); layer 6 records each harness's signals on it. The npm dependencies are few and pinned exactly. What is rebuilt: one written rule for adding a dependency (mature, maintained, its security record read, pinned) and the Python floor, both set from the library research | 1 (the rule, the ratchet), Stack |
+| **Runtime and dependencies** | Keep the runtimes: Python with the standard library only for the engine and installer, Bun for the service ([The stack](#bun-or-node-for-the-service)), React and Vite for the page, herdr-core for terminals and agents. Rebuild the dependency rules | Python runs on every machine with nothing to install; the zipapp ships as one file. herdr-core already reports status, events, prompts and machines (deep-modules.md, "What herdr-core already offers"); layer 6 records each harness's signals on it. The npm dependencies are few and pinned exactly. What is rebuilt: one written rule for adding a dependency (mature, maintained, its security record read, pinned) and the Python floor, both set from the library research | 1 (the rule), Stack |
 | **Storage** | Rebuild | Three writers race on JSON files, archived rows stay live (#821), a rename hides tasks, settings have two writers ([The stack](#where-state-lives-and-who-owns-it)) | 5, 7, 17 |
 | **Processes** | Rebuild | Two long-running programs in two languages write the same state; each CLI call starts cold (0.2 s, `list` 0.9 s). One owner, kept running by herdr-core as the scheduler is today | 5b, 4 |
 | **Harness adapters** | Rebuild | Ten agent predicates in six files, screen reads where herdr-core reports status, reviewer timers | 6 |
@@ -448,7 +447,7 @@ and the layer design notes sit beside this plan, and "FORK.md" in older text mea
 | 1 | Baseline, and the ratchet | #827 | Sonnet, 3 | — | 2, 3a |
 | R | [The runner](#the-runner-r) and the notes app | #850 (a task of its own) | Sonnet, 3 | Its first part: nothing, before #848's switch-over. Its second: #848 phase 1, 1 | 2, 3, 4 |
 | 2 | The contract | #828 | Opus, 5 | — | 1, 3a, R, 4 |
-| 3 | Prepare the modules: 3a Needs read-only, 3b the split and the two ports, 3c Effective settings' read side, 3d the start intent | #829 | 3a Sonnet 3; 3b Sonnet 3; 3c Opus 3; 3d Sonnet 3 | 3a: —. 3b: 1's harness and ratchet. 3c, 3d: 3b | 3a with 1, 2. 3c with 3d |
+| 3 | Prepare the modules: 3a Needs read-only, 3b the split and the two ports, 3c Effective settings' read side, 3d the start intent | #829 | 3a Sonnet 3; 3b Sonnet 3; 3c Opus 3; 3d Sonnet 3 | 3a: —. 3b: 1's harness. 3c, 3d: 3b | 3a with 1, 2. 3c with 3d |
 | 4 | Install health, and the logs | #846 | Sonnet, 3 | #848 phase 1's install step, 1 | 2, 3, R |
 | 5 | The task store, then the owner (5b) | #844 | Opus, 5 | 3b, 4 (for 5b) | 6, 8 |
 | 6 | Agent state and the harness adapters | #830 | Opus, 5 | 3b | 5, 8 |
@@ -546,8 +545,7 @@ Each layer section below lists only what is its own. Every layer also:
   each to a test or says why not.
 - **Proves:** tests through its interface, with expected values that don't come from the code; its numbers
   against layer 1's baseline (the flows named in its section), p50 and p95; the cheap end-to-end run when it changes
-  what runs ([Part 4](#4-the-system-one-layers-loop)); the ratchet not up, and down by the old path's deletion;
-  each promise's failure state its module touches (#595, #834's 8i); and its use cases in Insiders by their
+  what runs ([Part 4](#4-the-system-one-layers-loop)); each promise's failure state its module touches (#595, #834's 8i); and its use cases in Insiders by their
   gates ([Proving it in Insiders](#proving-it-in-insiders)).
 - **Is built with the repo's skills** ([Part 4](#4-the-system-one-layers-loop), "The skills each kind of work
   uses").
@@ -564,50 +562,18 @@ Each layer section below lists only what is its own. Every layer also:
 
 - **Builds:** a throwaway timing harness for: an answer, a prompt, a task start, a review, a check, a settings
   change, a reconnect; plus the bridge measurement (how the service reads the conversation store), and a thin
-  client's start beside `shepherdr-task`'s and `list`'s today ([The stack](#where-state-lives-and-who-owns-it)). And the ratchet:
-  a count of code lines and duplicated lines per tree (`mods/tasks`, `service`, `core`, `web`), checked in CI, that
-  may only go down. And the supply chain's checks ([Dependencies](#dependencies)): Renovate, `bun audit` and
+  client's start beside `shepherdr-task`'s and `list`'s today ([The stack](#where-state-lives-and-who-owns-it)). And the supply chain's checks ([Dependencies](#dependencies)): Renovate, `bun audit` and
   OSV-Scanner on the lockfile, Actions pinned to commit SHAs, a verified Bun bootstrap, an SPDX inventory. Replaces
   nothing.
 - **Interface:** `test/timing.py`'s flows, each giving p50, p95, idle reads, bytes and agent turns, run on a
-  throwaway core (`test/harness.py`, `test/throwaway.py`); the ratchet's counts file and its test. Generated files
-  (`protocol_gen.py`, `protocol-gen.ts`) are left out of the counts and held by their drift check instead.
-- **The ratchet only goes down, per merged layer** (the developer, #850: code size and duplication may only go
-  down):
-  - Its two numbers are code lines and duplicated lines, summed over the trees, with each tree's own shown.
-  - **Its baseline is pinned:** the counts on the commit that layer 1's ratchet merges on. Code merged before it,
-    layer 2's first pull request (#852) among it, is in that baseline, not owed. Layer 2's later pull requests are
-    held to it, and their offset is named: Ajv replaces the own TypeScript checker (`service/protocol/schema.ts`). The
-    other two offsets first named here did not happen in layer 2: the build-time generated Python checker was turned
-    down (the own one stayed, narrowed), and the raw closed-set strings `test/closed-sets-raw.json` lists were not
-    replaced, since none reads a contract message yet. They are replaced by enums in the layers that rebuild their
-    modules (5, 6, 7, 8, 9 and 12, in their "Must add", "from layer 2").
-  - A layer ends, with its last pull request, at or below both numbers as they stood when it started. The counts
-    file then takes the new numbers as the ceiling.
-  - Between a layer's first and last pull requests its new path stands beside the old one, so CI shows how far
-    above its starting numbers it is and holds the layer open until its last pull request brings them back.
-    **How it is held** (test/ratchet.py, test/ratchet.json, docs/develop.md "The code-size ratchet"): the counts file
-    holds the ceiling and, while a layer is in progress, an `open` entry (its name, its starting numbers, which are
-    the ceiling, and a budget: the most it may stand above them, set when it opens and never raised). Without `open`
-    the check is strict: either total above the ceiling fails. With it, CI prints how far above its starting numbers
-    each tree is, and passes within the budget; only one layer is open at a time. The allowance is the layer's: while it is
-    open, CI lets only a pull request whose branch starts `layer-<name>` or whose title starts "Layer <name>:" stand above its base's counts; any
-    other may not add a line or a duplicate (a rule the task added to the Assistant's open-layer design, after review). A layer closes by removing
-    the entry, which needs both numbers at or below the starting ones, and the ceiling then takes the new numbers.
-    **Layers at once** (the developer's speed rules, #850, 3 December 2026): the one entry is then `rebuild`, whose own
-    are every layer's pull requests (a branch starting `layer-`, or a title "Layer <number>:"), and CI lets only layer
-    18's pull request close it. Its budget was raised once, from 6000 code and 250 duplicated lines to 10000 and 400,
-    since the building layers used it up before the deleting ones (13 to 18) take old paths out: CI passes exactly that
-    step (`REBUILD_RAISE`), and layer 18 removes the exception when it closes the entry.
-    CI also fails a pull request whose file's ceiling or budget is above its base's, and the pull request that
-    introduces the file unless its ceiling is the base's counts exactly. Nothing raises the ceiling.
-  - **Its first counts** (2 December 2026, on main at fa8edf10c, no layer open): 99 305 code lines (`mods/tasks` 43 026,
-    `service` 17 636, `core` 5 883, `web` 32 760) and 560 duplicated lines (318, 66, 32, 144). A duplicated line is in a
-    window of 5 code lines (80 characters or more) that occurs twice in its tree; every copy counts.
-  - Nothing raises the ceiling: no design note, no design round. A layer that can't delete as much as it adds
-    (the contract's checkers in layer 2, the owner's API in 5b) finds its deletions in the code it replaces, or
-    is built smaller.
-  - Tests, fixtures, schemas and generated files are not counted.
+  throwaway core (`test/harness.py`, `test/throwaway.py`).
+- **The ratchet, removed** (#1051, 4 December 2026): layer 1 also built a cap on code lines and duplicated lines
+  per tree, which a layer could stand above only within a shared budget and which nothing could raise. The developer
+  took it out: "Shepherdr can contain any amount of code. This is a stupid rule, so just get rid of it." No layer,
+  pull request or check holds a change to a count of lines; old paths are still deleted, for one way to do each thing
+  ([Every layer has these](#every-layer-has-these)), not to pay for new lines. The duplicated-lines count went with
+  it: it was the same file and the same ceiling, not a rule of its own. Its first counts (2 December 2026, main at
+  fa8edf10c: 99 305 code lines, 560 duplicated) stay in git history.
 - **Must add (#827):** a fresh-install "task completes" flow; "service answers after restart" as a flow; idle reads
   and bytes per machine per hour; a 200+ task, 1 MB list fixture (#820); the task store's cold read, one-task save
   and scheduler contention on the largest real list (the [Storage](#storage) choice waits on them); the "pause
@@ -619,13 +585,10 @@ Each layer section below lists only what is its own. Every layer also:
   scratch database of a real day's size, then wake, patch and render. Its verdict written down by that rule: within
   250 ms the bridge stays, over it the service reads the database directly, read-only with `bun:sqlite`, and Python
   stays the one writer. [The bridge rule](#the-bridge-rule) says how layers 5b, 7 and 12 apply it. The flows' and the bridge's numbers:
-  communication.md's [The baseline (row 1)](communication.md#the-baseline-row-1). The ratchet's first counts. No cheap
+  communication.md's [The baseline (row 1)](communication.md#the-baseline-row-1). No cheap
   end-to-end run: nothing it adds is called.
 - **Libraries:** Python's `time.perf_counter` and `statistics.quantiles`, Bun's own timer (chosen: stdlib, the
-  harness drives real child processes). hyperfine, mitata, tinybench considered: microbenchmarks, not flows. For
-  the ratchet, an own stdlib counter (non-blank, non-comment lines; duplicated windows of normalized lines hashed,
-  as CPD does), about 100 lines, chosen because it runs the same in CI and on macOS with nothing to install; scc
-  (its DRYness counts unique lines, not repeated blocks), jscpd and PMD CPD considered.
+  harness drives real child processes). hyperfine, mitata, tinybench considered: microbenchmarks, not flows.
 
 ### The runner (R)
 
@@ -1300,7 +1263,7 @@ For each layer:
    a test before it changes, then the new path is built beside the old, behind its switch (off) when the layer has
    one ([Every layer has these](#every-layer-has-these)), with the guard test for its module.
 6. **Prove.** The layer's tests and its area's tests; its numbers against layer 1's baseline, written into the
-   design note's "Measured" part; the ratchet; the cheap end-to-end run on a throwaway copy with the switch on, if
+   design note's "Measured" part; the cheap end-to-end run on a throwaway copy with the switch on, if
    the layer changes what runs (a layer whose new code nothing calls yet runs none; the layer that first wires it
    in runs it).
 7. **Review rounds** as the table says, Codex, at the repo's Must fix level. **Every review converges the standard
@@ -1322,11 +1285,11 @@ For each layer:
     A failed gate turns the switch off (or the install back) and opens a fix in the same layer; nothing above it
     starts meanwhile.
 11. **Delete the old path,** whenever the layer replaced one, switch or not (layer 19's old handler is one). The
-    layer's last pull request removes the old path and the switch if there is one, adds the module's guard test,
-    and brings the ratchet down. Same loop from step 6.
+    layer's last pull request removes the old path and the switch if there is one, and adds the module's guard test.
+    Same loop from step 6.
 12. **Update #850.** The Assistant adds one line to the epic's Status: the date, the layer, its pull requests, the
-    Insiders install tag, the cheap end-to-end verdict and token cost, its numbers against the baseline, the
-    ratchet's counts before and after, and which layers can start now. It renames the layer's issue to "Core
+    Insiders install tag, the cheap end-to-end verdict and token cost, its numbers against the baseline, and which
+    layers can start now. It renames the layer's issue to "Core
     rebuild <n>: <name>" when the number differs, posts "Live since" per AGENTS.md, and leaves closing to the install
     step's rule.
 13. **Tell the developer** in one line that the layer is done, with its link.

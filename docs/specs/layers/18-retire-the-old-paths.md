@@ -29,10 +29,10 @@ changes no behaviour a person or a caller sees.
 - `machine.py` and `machine_system.py` each keep their own `_run`: both are sent to a machine as one script's text.
 - The outbox's test readers (`seen_of`, `operations_of`): the tests read the record through them.
 
-**Where the ratchet stands:** this part leaves the rebuild's open entry at +8,512 code lines over its starting
-ceiling (budget 10,000; main was at +10,173) and duplicated lines at -250. The layer's last part brings both counts
-back to their starting ceilings or below, closes the entry (removes `open`) and removes the budget-raise exception
-(`REBUILD_RAISE`).
+**Where the ratchet stood:** this part left the rebuild's open entry at +8,512 code lines over its starting
+ceiling (budget 10,000; main was at +10,173) and duplicated lines at -250. The developer has since removed the cap
+(#1051: "Shepherdr can contain any amount of code"): the layer's later parts owe no line counts, and delete old paths
+for one way to do each thing.
 
 **Left for a later part** (named on #840): the rename stand-ins once no agent runs under an old name; the 3.1 switch
 once 3.1 is no longer supported; the web test seams (`resetSaid`, `keepSent` and the like) once their tests start

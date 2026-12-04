@@ -230,16 +230,6 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun web/build-plugins.ts
-      - name: the code-size ratchet's ceiling was not raised (docs/develop.md, "The code-size ratchet")
-        # test_ratchet holds the counts to the ceiling; this holds the ceiling itself to the base's
-        env:
-          RATCHET_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          RATCHET_BRANCH: ${{ github.head_ref }}
-          RATCHET_TITLE: ${{ github.event.pull_request.title }}
-        # the commands are the pre-ready list's (tools/pre-ready), which `shepherdr-task ready` runs first (#897):
-        # a pull request names its branch and title, which say whether it is the open layer's own; the run after a merge
-        # doesn't. No base (a branch's first push): the checks that compare with one are skipped, the counts still run.
-        run: tools/pre-ready --only ratchet-ceiling --only ratchet-counts --no-prepare --base "$RATCHET_BASE" --branch "$RATCHET_BRANCH" --title "$RATCHET_TITLE"
       - name: the flow check
         working-directory: test
         env:
