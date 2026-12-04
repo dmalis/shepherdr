@@ -649,6 +649,27 @@ class TheListsWords(Scratch):
         self.assertIn("not run, with no base to compare with: needs", err)
         self.assertNotIn("not run", out)
 
+    def test_steps_prints_githubs_calls_and_the_bases_it_runs_for(self):
+        code, out, _ = self.main(args=["--steps"])
+        self.assertEqual((code, json.loads(out)), (0, {"bases": LIST.BASES, "calls": LIST.STEPS}))
+
+    def test_a_program_missing_here_is_no_failure_and_exits_127_naming_it_last(self):
+        code, out, _ = self.main({"id": "gone", "title": "needs a tool", "run": ["no-such-tool-here", "--x"]}, check("free", "pass"))
+        self.assertEqual(code, 127)
+        self.assertNotIn("FAILED", out)
+        self.assertEqual(out.strip().splitlines()[-1], "couldn't run no-such-tool-here --x on this machine")
+
+    def test_a_tree_that_could_not_be_made_here_is_no_failure_either(self):
+        """A prepare command failing (a package download): the check wasn't made, so it didn't fail."""
+        code, out, _ = self.main(check("built", "raise SystemExit(1)", prepare=[[PY, "-c", "raise SystemExit(1)"]]))
+        self.assertEqual(code, 127)
+        self.assertNotIn("FAILED", out)
+
+    def test_a_failure_beside_a_missing_program_still_fails(self):
+        code, out, _ = self.main({"id": "gone", "title": "t", "run": ["no-such-tool-here"]}, check("bad", "raise SystemExit(1)"))
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED: title of bad", out)
+
     def test_prepare_only_makes_the_tree_and_runs_no_check(self):
         mark = os.path.join(self.root, "made")
         code, out, _ = self.main(check("built", "raise SystemExit(1)", prepare=[[PY, "-c", "import sys; open(sys.argv[1], 'w').write('x')", mark]]),
