@@ -284,8 +284,7 @@ def stop_both(root, timeout=None, confirm=False):
             # a list of terminal rows, or no answer: anything else says nothing about the scheduler (#846's must-keep
             # 1). A row is named, or unnamed by its address alone (hc 0.1.23 leaves "name" out: an Assistant's)
             rows = [k for k in ks if k.get("name") == SCHEDULER] if isinstance(ks, list) and all(
-                isinstance(k, dict) and (isinstance(k.get("name"), str) or "name" not in k and isinstance(
-                    k.get("address"), str)) for k in ks) else None
+                isinstance(k, dict) and isinstance(k.get("name", k.get("address")), str) for k in ks) else None
         except (ValueError, AttributeError, TypeError):
             rows = None
         if rows != []:      # None: no answer to read; rows: the scheduler is listed, live or not
