@@ -307,6 +307,8 @@ const ccf = (model: string, effort: string) => ({ ...cc(model, effort), fast: tr
 export const config: Config = {
   codexPerm: 'full',
   codexTrust: { all: false, spaces: { [P.shop]: true } }, // fork #784: shop's own, the rest follow Everything's
+  // layer 11f: shop's chat may install and restart Shepherdr, and did once
+  mayInstall: { spaces: { [P.shop]: true }, last: { [P.shop]: '`systemctl --user restart shepherdr.service`, 5 Dec 14:02' } },
   all: { agents: { Chats: cc('sonnet', 'medium'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'decides', proof: true },
   spaces: { [P.shop]: { agents: { Chats: cc('fable', 'high'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'decides', proof: true, own: ['agents.Chats'] },
     // fork Needs you 3/6: a space with its alerts muted (its menu says Unmute alerts)

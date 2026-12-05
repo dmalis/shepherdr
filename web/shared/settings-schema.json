@@ -82,7 +82,7 @@
     {"key": "agents.feedback_repo", "label": "Feedback goes to", "group": "agents", "type": "text", "default": "eliasstravik/shepherdr", "scopes": ["everywhere", "space"]},
     {"key": "agents.codex_perm", "label": "Codex permission", "group": "agents", "type": "text", "default": "", "scopes": ["everywhere", "space"]},
     {"key": "agents.codex_trust_tasks", "label": "Trust task folders", "group": "agents", "type": "bool", "default": false, "scopes": ["everywhere"]},
-    {"key": "agents.may_install", "label": "Assistant may install and restart Shepherdr", "group": "agents", "type": "bool", "default": false, "scopes": ["space"]},
+    {"key": "agents.may_install", "label": "Shepherdr may install and restart itself", "group": "agents", "type": "bool", "default": false, "scopes": ["space"]},
     {"key": "machine.start_memory", "label": "Start limit: memory", "group": "machine", "type": "number", "default": 80, "scopes": ["everywhere", "machine"]},
     {"key": "machine.start_load", "label": "Start limit: load", "group": "machine", "type": "number", "default": 1.0, "scopes": ["everywhere", "machine"]},
     {"key": "machine.start_disk", "label": "Start limit: disk", "group": "machine", "type": "number", "default": 90, "scopes": ["everywhere", "machine"]},

@@ -11,6 +11,9 @@ count in any order and either form (`--opt value`, `--opt=value`). A word inside
 - The Assistant is guarded like a task (#349): SHEPHERDR_GUARD_ASKED=1 is its own word that the developer asked, and is
   held for the developer instead of letting the command through.
 - The developer is never stopped: the guard isn't on their PATH, and asked for them anyway it runs everything.
+- 11f: a space's switch "Assistant may install and restart Shepherdr" (agents.may_install, off) lets that space's
+  Assistant run the install and Stable's own service restart (own_kind), each recorded (record_let); a task's agent,
+  herdr-core and Insiders stay as they are.
 
 The PATH stand-in (guard.py's SCRIPT) asks this through `shepherdr-task _guard <program> <args…>` only while the switch
 `guard-intent` is on and only for a call with one of RISKY's words; its own sh rules still run after a RUN until the
@@ -396,33 +399,47 @@ def installed_source(home):
         return None
 
 
+def _own_install(args, env):
+    """The install or update of the live home; an install's --source only the one the live install recorded."""
+    cmd = next((a for a, b in zip(args, ["", *args]) if not a.startswith("-") and b not in ("--root", "--source")), None)
+    if cmd not in ("install", "update"):
+        return None
+    src = next((b for a, b in zip(args, args[1:]) if a == "--source"), None) or next(
+        (a.split("=", 1)[1] for a in args if a.startswith("--source=")), None)
+    if src is not None:
+        home = env.get("HOME") or os.environ.get("HOME") or ""
+        if cmd != "install" or installed_source(home) != os.path.realpath(os.path.expanduser(src)):
+            return None
+    return "install"
+
+
+def _own_systemctl(args, env):
+    """Stable's own unit stopped or restarted, and no other unit in the same call."""
+    words = [a for a in args if not a.startswith("-")]
+    verbs = [a for a in words if a in SYSTEMCTL_VERBS or a == "start"]
+    units = [a for a in words if a not in verbs]
+    ok = len(verbs) == 1 and verbs[0] in OWN_SYSTEMCTL and units and all(u in OWN_UNITS for u in units)
+    return "service" if ok else None
+
+
+def _own_launchctl(args, env):
+    """macOS: Stable's own launchd label kickstarted, stopped or booted out, and no other label in the same call."""
+    words = [a for a in args if not a.startswith("-")]
+    verbs = [a for a in words if a in LAUNCHCTL_VERBS]
+    named = [a for a in words if a not in verbs and any(n in a for n in LAUNCHCTL_NAMES)]
+    ok = len(verbs) == 1 and verbs[0] in OWN_LAUNCHCTL and named and all(a.split("/")[-1] == OWN_LABEL for a in named)
+    return "service" if ok else None
+
+
+OWN = {"shepherdr": _own_install, "systemctl": _own_systemctl, "launchctl": _own_launchctl}
+
+
 def own_kind(program, args, env):
     """11f: "install" or "service" when the call is one the switch lets the Assistant run, else None: the install or
     update of the live home (an install's --source only the recorded one), or Stable's own service stopped, started or
     restarted. Anything else in the same call (another unit, uninstall, a second label) keeps it out."""
-    words = [a for a in args if not a.startswith("-")]
-    if program == "shepherdr":
-        cmd = next((a for a, b in zip(args, ["", *args]) if not a.startswith("-") and b not in ("--root", "--source")), None)
-        if cmd not in ("install", "update"):
-            return None
-        src = next((b for a, b in zip(args, args[1:]) if a == "--source"), None) or next(
-            (a.split("=", 1)[1] for a in args if a.startswith("--source=")), None)
-        if src is not None:
-            home = env.get("HOME") or os.environ.get("HOME") or ""
-            if cmd != "install" or installed_source(home) != os.path.realpath(os.path.expanduser(src)):
-                return None
-        return "install"
-    if program == "systemctl":
-        verbs = [a for a in words if a in SYSTEMCTL_VERBS or a in ("start",)]
-        units = [a for a in words if a not in verbs]
-        ok = len(verbs) == 1 and verbs[0] in OWN_SYSTEMCTL and units and all(u in OWN_UNITS for u in units)
-        return "service" if ok else None
-    if program == "launchctl":
-        verbs = [a for a in words if a in LAUNCHCTL_VERBS]
-        named = [a for a in words if a not in verbs and any(n in a for n in LAUNCHCTL_NAMES)]
-        ok = len(verbs) == 1 and verbs[0] in OWN_LAUNCHCTL and named and all(a.split("/")[-1] == OWN_LABEL for a in named)
-        return "service" if ok else None
-    return None
+    own = OWN.get(program)
+    return own(args, env) if own else None
 
 
 # One row per intent: the programs it reads, and the rule over the unwrapped words after the program's name.

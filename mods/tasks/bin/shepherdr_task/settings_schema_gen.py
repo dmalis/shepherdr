@@ -860,7 +860,7 @@ DATA = json.loads(r'''{
   },
   {
    "key": "agents.may_install",
-   "label": "Assistant may install and restart Shepherdr",
+   "label": "Shepherdr may install and restart itself",
    "group": "agents",
    "type": "bool",
    "default": false,

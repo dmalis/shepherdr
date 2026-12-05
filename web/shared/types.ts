@@ -2262,6 +2262,9 @@ export interface Config {
   /** fork #784: Settings › Agents › Trust task folders (agents.codex_trust_tasks): Everywhere's, and the spaces that set
    *  their own */
   codexTrust?: { all: boolean; spaces: Record<string, boolean> }
+  /** layer 11f: Settings › Agents › Shepherdr may install and restart itself (agents.may_install): the spaces that
+   *  turned it on, and each space's last run it let through ("`<command>`, 5 Dec 14:02"), by the space's id */
+  mayInstall?: { spaces: Record<string, boolean>; last: Record<string, string> }
 }
 
 /* ---------- 3.2: screens, an agent's browser and desktop ---------- */

@@ -27,6 +27,7 @@ import { typedAskOf } from "./typed-ask.ts";
 import { landedOf } from "./landing-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { CODEX_TRUST_KEY, codexTrustOf, setCodexTrust } from "./codex-trust.ts";  // fork #784
+import { MAY_INSTALL_KEY, mayInstallOf, setMayInstall } from "./may-install.ts";  // layer 11f
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
 import * as SC from "../core/settings.js";
@@ -378,6 +379,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     ...(off.includes("triage") ? {} : { triage: triageConfig(f, repos) }),
     codexPerm: (SC as any).codexPermOf(f),
     codexTrust: codexTrustOf(f),  // fork #784: Settings › Agents › Trust task folders
+    mayInstall: mayInstallOf(f),  // layer 11f: Settings › Agents › Shepherdr may install and restart itself
     ...(input.addMachine ? { addMachine: input.addMachine } : {}),
     ...(input.desktops?.length ? { desktops: input.desktops } : {}),
   };
@@ -392,7 +394,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
 export function setConfig(place: string, key: string, value: unknown, scope?: { id: string; name: string; machine: string | null; folder?: string | null; repo?: string | null } | null, expect: Expect | null = null): { undo?: Record<string, unknown> } | void {
   // read strictly: a file that can't be read now refuses the change, never a write of {} and one setting over all of it
   const next = draftOf(readSettings());
-  if (expect && (/^(plugin|shortcut|shortcuts|analytics|triage)\./.test(key) || key === "codexPerm" || key === CODEX_TRUST_KEY)) {
+  if (expect && (/^(plugin|shortcut|shortcuts|analytics|triage)\./.test(key) || key === "codexPerm" || key === CODEX_TRUST_KEY || key === MAY_INSTALL_KEY)) {
     throw new Error("That setting can't be set from a card.");
   }
   if (key.startsWith("plugin.")) {
@@ -433,6 +435,8 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   // fork #784: Settings › Agents › Trust task folders, Everywhere's or a space's (service/codex-trust.ts)
   if (key === CODEX_TRUST_KEY) return writeSettings(next, { allow: setCodexTrust(next, place, value, scope) });
+  // layer 11f: Settings › Agents › Shepherdr may install and restart itself, a space's own (service/may-install.ts)
+  if (key === MAY_INSTALL_KEY) return writeSettings(next, { allow: setMayInstall(next, place, value, scope) });
   if (key.startsWith("triage.")) {
     // Settings › Triage (fork #235): checked as shepherdr-task checks them (service/triage-keys.ts); the level's schedule
     // follows in main.ts once saved

@@ -172,9 +172,11 @@ sh function in `guard.py`'s `SCRIPT`, against the table row in `guard_intent.py`
 The developer's standing decision (2026-12-05): "you should be able to install, undo and restart shep as we continue,
 needing me for this is a blocker for throughput". VISION.md promise 9: a standing yes becomes a switch.
 
-- **The switch:** *Assistant may install and restart Shepherdr*, the setting `agents.may_install` (settings-schema.json,
-  group Agents), a space's own (scope `space`), a bool, off by default. Settings › Agents on a space's page shows it,
-  and the developer sets it there; no agent sets it (switches are law).
+- **The switch:** *Assistant may install and restart Shepherdr* in agents' words; on screen *Shepherdr may install and
+  restart itself* (the app calls the Assistant Shepherdr, as settings-are-law.md's rounds row). The setting
+  `agents.may_install` (settings-schema.json, group Agents), a space's own (scope `space`), a bool, off by default.
+  Settings › Agents on a space's page shows it, and the developer sets it there; no agent sets it (switches are law,
+  switch_offer.py: the Assistant never changes a switch itself).
 - **What it lets through, on this machine, for that space's Assistant only** (caller `assistant:<space>`, not marked
   as a task's terminal): the install, `shepherdr install|update` on the live home (an `install --source` only from the
   source the live install recorded, `installed.json`'s `source`: never a worktree's); the undo, which is the same
@@ -193,8 +195,14 @@ needing me for this is a blocker for throughput". VISION.md promise 9: a standin
   takes as it takes the Assistant's yes word. Off, or for any other caller: exactly today's verdicts.
 - **Shown, never hidden:** each run is one line kept in `guard-let.json` beside `guard-intent.json` (the last 20: when,
   the command, the space, the kinds, the folder), and the switch's row in Settings shows the space's last run under it
-  ("Last: `systemctl --user restart shepherdr.service`, Dec 5, 14:02"). The Assistant is told on stderr that it ran on
-  the switch and was recorded.
+  ("Last run: `systemctl --user restart shepherdr.service`, 5 Dec 14:02"). The Assistant is told on stderr that it ran
+  on the switch and was recorded. The row is `web/src/may-install-row.tsx` on Settings › Agents and models of a space
+  (as Trust task folders); `service/may-install.ts` gives the snapshot's `config.mayInstall` (the spaces that turned it
+  on, each space's last run from the serving machine's record) and writes the switch through `setConfig`, never from a
+  card. A space on another machine shows its switch, but its runs are recorded on that machine and not shown here yet.
+- **Tests:** test_guard_intent.py's MayInstall and MayInstallRecord (the decision and `_guard`'s record), test_guard.py's
+  MayInstallStandIn (the stand-in on recording fakes only) and the installer's own check, service/may-install.test.ts
+  and web/src/may-install-row.test.tsx.
 - **Turned down:** taking the Assistant's yes word again (#349 stays: a word is not the developer's), and a schedule
   per install (the "Install each merge" path still exists for its own runs; this is for the Assistant's own turn).
 

@@ -3116,7 +3116,7 @@ def guard_refuses(a, env=None):
     if root or getattr(a, "dry_run", False) or (not task and env.get("SHEPHERDR_GUARD_ASKED") == "1"):
         return None
     # 11f: the guard's stand-in let an Assistant's install or update through on its space's switch "Assistant may
-    # install and restart Shepherdr" (shepherdr_task/guard_intent.py own_kind), and recorded it
+    # install and restart Shepherdr" (the guard's one decision, layer 11f), and recorded it
     if not task and env.get("SHEPHERDR_GUARD_LET") == "1" and a.cmd in ("install", "update"):
         return None
     words = [f"Shepherdr refused: `shepherdr {a.cmd}` would change the live install (use --root <scratch> for a try).",
