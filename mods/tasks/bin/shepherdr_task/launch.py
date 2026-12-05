@@ -828,21 +828,36 @@ def view_of(again, who):
     return f"{base}.view-{who if who in VIEW_STATE else 'any'}.again"
 
 
+def wall_policy():
+    """(policy, again, required) for a start from here: the one reading walled() and bounded() share. again: the
+    script of the wall this process runs inside (bounded wrote it outside, after the policy's owner was checked
+    there), or "" outside it. Inside, bwrap's user namespace shows root's files as nobody's, so the policy is read
+    carried (boundary.policy's carried): its owner isn't asked there, only its mark compared (again_problem), and the
+    script's first step checks the owner outside again before anything starts (#1052; #1072 asked the owner inside
+    and refused every reviewer). required: whether the start goes through the wall; inside, a root policy file read
+    as "off" still does (its owner can't be checked there, so again_problem decides). Outside: as before."""
+    from . import boundary
+    from .settings import machine_option
+    again = os.environ.get(boundary.AGAIN) or ""
+    again = again if os.environ.get(boundary.INSIDE) and os.path.isfile(again) else ""
+    pol = boundary.policy(machine_option, carried=bool(again))
+    return pol, again, pol["boundary"] == "required" or bool(again and pol["from"] == boundary.POLICY)
+
+
 def walled(argv, reviewer=None):
     """(argv, view) for a start through bounded() on this machine. Where the execution boundary is required, a Codex
     runs without its own sandbox, which can't start inside the wall (sandbox.walled); view: the agent whose read-only
     view of its task the wall gives it (a reviewer's, always; a read-only Codex's), else None. A worker started before
     the wall had views (its again script has none beside it) starts it as before: its Codex's own sandbox then fails
     and its reviewer says it couldn't run here, never with a writable worktree. Outside the wall: as it is."""
-    from . import boundary, sandbox
-    from .settings import machine_option
+    from . import sandbox
     argv = list(argv)
-    if boundary.policy(machine_option)["boundary"] != "required":
+    _, again, required = wall_policy()
+    if not required:
         return argv, None
     new, read_only = sandbox.walled(argv)
     view = reviewer or ("codex" if read_only else None)
-    again = os.environ.get(boundary.AGAIN) or ""
-    if view and os.environ.get(boundary.INSIDE) and os.path.isfile(again) and not os.path.isfile(view_of(again, view)):
+    if view and again and not os.path.isfile(view_of(again, view)):
         return argv, None
     return new, view
 
@@ -953,12 +968,10 @@ def bounded(argv, folder, rw=(), checkout=False, made=None, view=None):
     Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an untrusted runner, an agent
     in a repo's own checkout)."""
     from . import boundary
-    from .settings import machine_option
-    pol = boundary.policy(machine_option)
-    if pol["boundary"] != "required":
+    pol, again, required = wall_policy()
+    if not required:
         return argv
-    again = os.environ.get(boundary.AGAIN) or ""
-    if os.environ.get(boundary.INSIDE) and os.path.isfile(again):
+    if again:
         # a worker's reviewer: the worker's own boundary, once more (the guard sees it is), while the policy it was
         # written for still holds (a user added since, say, means the worker starts again first). Carried: its trust
         # was checked outside when the script was written, and the script's first step checks it there again
@@ -1069,8 +1082,17 @@ def cmd_boundary(args):
     """`shepherdr-task boundary`: whether this machine requires the boundary, and the canary proof."""
     from . import boundary
     from .output import say
-    from .settings import machine_option
-    pol = boundary.policy(machine_option)
+    pol, again, _ = wall_policy()
+    if again:
+        # inside the wall: its owner was checked outside when this agent started, and the canaries can't run nested
+        # (a sandbox inside a sandbox): what holds here is whether this agent's own wall may start one more hop
+        why = again_problem(again, write=False, carried=True)
+        head = (f"This terminal runs inside the execution boundary ({os.environ.get(boundary.INSIDE)}), started under "
+                f"this machine's policy ({pol['from']})")
+        text = f"{head}: {why}." if why else f"{head}, which still holds: what it starts goes through the same wall."
+        say(args, {"ok": not why, "inside": os.environ.get(boundary.INSIDE), "policy": pol, "checks": [],
+                   **({"error": why} if why else {})}, text)
+        return 1 if why else 0
     try:
         runner = boundary_runner(pol)
     except Fail as e:
@@ -1645,9 +1667,7 @@ def own_worktree(s, task):
             s.dirty = True
             return path
         why = "its git admin folder can't be written"
-    from . import boundary
-    from .settings import machine_option
-    if boundary.policy(machine_option)["boundary"] != "required":
+    if not wall_policy()[2]:   # the one reading of whether a start goes through the wall (inside it too)
         return path
     main = s.loc["folder"]
     branch = task.get("branch")
