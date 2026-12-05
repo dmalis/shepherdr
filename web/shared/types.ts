@@ -637,6 +637,8 @@ export interface SchedulePause {
   still?: { title?: string; at?: number }
   triage?: 'level' | 'quota'
   spaceOpen?: boolean
+  /** dmalis/shepherdr#1119: stopped for its space by hand (no Archive or Remove): it never lifts by itself */
+  hand?: boolean
 }
 
 export interface Automation {
@@ -666,7 +668,7 @@ export interface Automation {
   /** its next runs by its time rule, in words ("Tomorrow 9:00"); none while paused or without one */
   next: string[]
   /** its latest runs, newest first: when (ms), and the task it added or why it couldn't */
-  runs?: { at: number; task?: string; error?: string; checked?: boolean; checkFailed?: string }[]
+  runs?: { at: number; task?: string; error?: string; checked?: boolean; checkFailed?: string; lifted?: string }[]
   /** dmalis/shepherdr#350: it checks first (--check); and its latest settled check, when one is recorded: when (ms), how
    *  it ended and a line of what it said (why it failed, couldn't start or waits) */
   checks?: boolean
