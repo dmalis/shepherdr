@@ -539,7 +539,7 @@ class BanRiskSwitch(Base):
         self.task["brief_landing"]["not_green"] = "merge"
         a = self.round("1. blocker: a reinstall can break.\nAsk me first: session tokens\nVerdict: must fix")
         self.head()
-        self.task.update(state="ready", landing_held={"head": a, "why": self.OLD_HOLD})
+        self.task.update(state="ready", landing_held={"head": a, "why": self.OLD_HOLD}, waits_why=self.OLD_HOLD)
         return a
 
     def test_a_hold_saved_by_the_old_rule_is_judged_again_and_lands_on_its_assistants_decision(self):
@@ -551,6 +551,7 @@ class BanRiskSwitch(Base):
         self.assertTrue(asked and asked["landing"] == a, "its Assistant's landing decision, opened now")
         self.assertIn(landing.YOURS, asked["q"])
         self.assertTrue(self.task["landing_held"]["why"].startswith(landing.ASSISTANT_LANDS + ": "), "never the person's")
+        self.assertEqual(self.task["waits_why"], self.task["landing_held"]["why"], "its card and Merge row: today's words")
         self.assertEqual(self.task["state"], "ready", "Ready, its request standing")
         self.assertIsNone(landing.rejudge(self.store, self.task), "asked once")
         self.assertNotIn("auto_merge", self.task, "nothing merges before its answer")
@@ -562,6 +563,18 @@ class BanRiskSwitch(Base):
         self.assertEqual(self.task["auto_merge"], "checks")
         self.assertIsNone(landing.merge_hold(self.store, self.task, a))
 
+    def test_a_saved_hold_answered_with_one_fix_is_not_asked_again_before_the_fix(self):
+        """round 2: --land fix on a re-judged hold: the fix is its worker's (or the next one's) first; the next read
+        opens no second decision on the same commit"""
+        self.saved_hold()
+        asked = landing.rejudge(self.store, self.task)
+        self.decide("fix", "keep the reinstall path working")
+        self.task["ask"]["outcome"] = {"how": "land"}   # as asks.cmd_answer marks it
+        self.assertIsNone(landing.rejudge(self.store, self.task), "no second decision on the same commit")
+        self.assertEqual(self.task["ask"]["id"], asked["id"])
+        self.assertIsNone(landing.alert_refused(self.task, "SD-1"), "no landing request open again")
+        self.assertNotIn("auto_merge", self.task, "and nothing merges before the fix")
+
     def test_a_saved_hold_answered_with_its_worker_back_lands_too(self):
         """a worker that is there says ready again on the answer: the same landing, by ready's own policy"""
         a = self.saved_hold()
@@ -572,21 +585,24 @@ class BanRiskSwitch(Base):
         self.assertIsNone(landing.merge_hold(self.store, self.task, a))
 
     def test_a_ready_task_s_standing_request_is_late_and_asked_again_like_any_wait(self):
-        """its request stands in Ready: past its Late after the news pass reads it late, with how to answer"""
+        """its request stands: past its Late after the news pass reads it late, with how to answer, whatever the task
+        shows (Ready, or Working while its checks run)"""
         from shepherdr_task import news
         self.saved_hold()
         asked = landing.rejudge(self.store, self.task)
         self.task["wait"]["deadline"] = 1
-        with mock.patch.object(news, "view", lambda s, t, live=None, helpers=(): {"status": "ready", "needs": None, "why": None}):
-            v, event, stall = news.news_state(self.store, self.task, [])
-        self.assertEqual(event, "ready")
-        self.assertEqual(stall[0], f"late-wait:{asked['id']}:{self.task['wait'].get('gen', 1)}")
-        self.assertIn("--land", stall[1])
+        for shown in ("ready", "working"):
+            with self.subTest(shown=shown), mock.patch.object(
+                    news, "view", lambda s, t, live=None, helpers=(): {"status": shown, "needs": None, "why": None}):
+                v, event, stall = news.news_state(self.store, self.task, [])
+                self.assertEqual(stall[0], f"late-wait:{asked['id']}:{self.task['wait'].get('gen', 1)}")
+                self.assertIn("--land", stall[1])
 
     def test_a_saved_hold_that_is_still_the_persons_stays(self):
         self.saved_hold(["session tokens"])
         self.assertIsNone(landing.rejudge(self.store, self.task))
         self.assertEqual(self.task["landing_held"]["why"], f"{landing.ASKED}: session tokens.")
+        self.assertEqual(self.task["waits_why"], f"{landing.ASKED}: session tokens.")
         self.assertEqual(self.task["state"], "ready")
         self.assertNotIn("landing", self.task.get("ask") or {})
         self.assertNotIn("auto_merge", self.task)
