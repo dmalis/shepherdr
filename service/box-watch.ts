@@ -138,6 +138,13 @@ export class BoxWatch {
     if (found) this.next.set(addr, 0);
     return found;
   }
+  /** Task "Delivered once the agent acts": the agents with a send watched now, whose logs are read for its receipt
+   *  whether or not a page has their chat open (service/chats.ts keeps them followed). Before, a chat's log was read
+   *  only while a page showed it, so a message sent and left was never confirmed. */
+  addresses(): string[] {
+    this.restore();
+    return [...new Set(this.list.filter((w) => !w.discarded).map((w) => w.addr))];
+  }
   /** the log's receipt to keep with a send about to go (priorIn) */
   priorOf(addr: string, text: string) { return priorIn(this.io?.items(addr), text); }
   /** 12e: its log's position now, as a receipt to keep: {prior} (none: no earlier message of these words), or null
