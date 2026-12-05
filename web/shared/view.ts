@@ -317,6 +317,9 @@ export function headLine(t: Task): string {
 
 /** what an Up next task waits for, short: "Starts after Fix typo", or "Starts after 6 tasks" when it waits for several
  *  (a long title then a cut-off line said less than the count) */
+/** "One wait, one since": a task whose prerequisites are all done, in its Start dialog and brief */
+export const AFTER_DONE = 'What it waited for is done, so it can start now'
+
 export function afterWords(t: Pick<Task, 'afterTitle' | 'afterMore'>): string {
   if (!t.afterTitle) return ''
   return t.afterMore ? `Starts after ${t.afterMore + 1} tasks` : `Starts after ${t.afterTitle}`

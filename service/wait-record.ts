@@ -24,7 +24,10 @@ export function waitRecordOf(raw: unknown, needs: string | null | undefined, ref
   const statement = w.kind === "reply" && w.statement === true;
   const check = checkOf(w.check);
   const on = waitsOnOf(w.on, ref);
-  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}), ...(check ? { check } : {}), ...(on ? { on } : {}) };
+  // "One wait, one since": when its run of waits began, never after its own first
+  const began = Number(w.began);
+  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first,
+    ...(Number.isFinite(began) && began > 0 && began < first ? { began } : {}), deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}), ...(check ? { check } : {}), ...(on ? { on } : {}) };
 }
 
 const WHOSE = new Set<WaitsOn["whose"]>(["developer", "task", "project", "shepherdr", "parked"]);

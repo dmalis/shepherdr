@@ -302,6 +302,9 @@ export interface WaitRecord {
   kind: 'reply' | 'attention' | 'stopped'
   /** when Herdr first confirmed it (ms) */
   first: number
+  /** "One wait, one since": when the task's run of waits began (ms, at most first), kept across retries, a reply from
+   *  Shepherdr and restarts (shepherdr_task/wait_record.py began_of): what its header, row and Needs say "since" */
+  began?: number
   /** when it is late if it is still open: first + Late after (ms; never the person's by the clock, #883) */
   deadline: number
   /** Stalls 4b: a reply wait read from its worker's words that ask nothing (shepherdr_task/wait_record.py statement()):
@@ -517,6 +520,9 @@ export interface Task {
   addedBy?: 'person' | 'assistant' | 'agent' | 'schedule' | 'triage' | null
   /** how many more tasks it waits for besides afterTitle's */
   afterMore?: number
+  /** "One wait, one since": everything it was added to wait for is done (no afterTitle then): its Start dialog says it
+   *  can start now, never naming a prerequisite already done */
+  afterDone?: true
   /** dmalis/shepherdr#706: queued, why it can't start by itself (archived, held up, its machine too busy): its row */
   queueHeld?: string
   /** short name, as people say it: GTM-15 */

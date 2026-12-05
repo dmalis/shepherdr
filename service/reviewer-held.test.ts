@@ -33,6 +33,19 @@ test("the one-reviewer path: its newest code launch ended in an error or never c
   expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", at: 2000, round_id: "r1" }] }))).toBeNull();
 });
 
+test("One wait, one since: a review recorded after a reviewer held closes its Try again", () => {
+  const held = { review_held: { codex: { state: "failed", why: "it couldn't run here", at: 2000 } } };
+  expect(reviewerHeld(base(held))?.[0].agent).toBe("codex");
+  // another reviewer gave its verdict after it: the retry no longer applies
+  expect(reviewerHeld(base({ ...held, reviews: [{ at: 3000, result: "report" }] }))).toBeNull();
+  // a verdict from before it held changes nothing
+  expect(reviewerHeld(base({ ...held, reviews: [{ at: 1500, result: "report" }] }))?.[0].agent).toBe("codex");
+  // the one-reviewer path too
+  const launch = { review_launches: [{ agent: "codex", state: "failed", why: "no log", at: 2000 }] };
+  expect(reviewerHeld(base(launch))).not.toBeNull();
+  expect(reviewerHeld(base({ ...launch, reviews: [{ at: 2500, result: "changes" }] }))).toBeNull();
+});
+
 test("not at work, or the person said to go on without review: nothing held", () => {
   const slots = { review_round: { state: "open", slots: [{ agent: "codex", state: "refused" }] } };
   expect(reviewerHeld({ ...base(slots), state: "ready" })).toBeNull();
