@@ -689,8 +689,8 @@ function codexStep(name, args) {
 //   (images: how many were sent; paths: where the ones Claude Code read from files came from;
 //   replyTo: the start of the message it answers; replyTask: the task it answers, when it replies to a task)
 //   { kind: "mark", id }  (a message of only reactions: ends the turn, shows nothing)
-//   { kind: "quiet", id, at }  (the agent's answer of only a reaction or a no-reply: it answered, and shows nothing;
-//   service/box-watch.ts counts it as an answer, so the message before it is Delivered)
+//   a user item's quiet: when the agent answered after it with only a reaction or a no-reply (it shows nothing, yet
+//   it answered: service/box-watch.ts counts it, so the message is Delivered)
 //   { kind: "news", id, at, ref, event, text, needs? }  (one line of task news Herdr told an Assistant)
 //   { kind: "recap", id, at, text, own? }  (a short recap of what happened: Claude Code's own (own), or the reply to
 //   Shepherdr's Recap ask)   { kind: "heads", id, at, text }  (a heads-up note Claude Code wrote, not a message)
@@ -1074,6 +1074,13 @@ export class Conversation {
     return s?.length ? { suggests: s.slice(0, 5) } : {};
   }
 
+  // The agent answered with only a reaction or a no-reply: the newest message to it was answered, though nothing shows
+  // (its quiet: when; service/box-watch.ts reads it as an answer after that message)
+  answeredQuietly(at) {
+    const u = this.items.findLast((x) => x.kind === "user");
+    if (u) u.quiet ??= at;
+  }
+
   // What the agent wrote, without its reaction and no-reply lines (those act instead).
   agentText(text) {
     const out = [];
@@ -1239,8 +1246,8 @@ export class Conversation {
         if (b?.type === "thinking" && !told && !this.open.size) this.doing = "Thinking";
         this.rawSaid = "";
         const said = b?.type === "text" ? this.agentText(b.text ?? "") : told ? this.agentText(b.thinking) : "";
-        // only a reaction or a no-reply: it answered, and shows nothing (quiet, pushed once this block is read)
-        const quiet = !said && !this.rawSaid && (b?.type === "text" || told) && this.acted;
+        // only a reaction or a no-reply: it answered, and shows nothing (quiet)
+        if (!said && !this.rawSaid && (b?.type === "text" || told) && this.acted) this.answeredQuietly(time(l.timestamp));
         const prev = this.replies.get(id);
         if (this.rawSaid && prev && this.items[this.items.length - 1] === prev) {
           // One reply can be written over several lines with the same id: dmalis/shepherdr#42, a plain list is read
@@ -1288,7 +1295,6 @@ export class Conversation {
             if (b.name === "Bash" && !b.input?.run_in_background) this.sent(String(b.input?.command ?? ""), off, time(l.timestamp), String(b.id));
           }
         }
-        if (quiet) this.push({ kind: "quiet", id: `n${off}`, at: time(l.timestamp) });
       }
     }
   }
@@ -1359,7 +1365,7 @@ export class Conversation {
         // dmalis/shepherdr#42: a message of suggestions only, right after its question: that question's buttons
         else if (sg.suggests && last?.kind === "agent" && !this.recapping) Object.assign(last, sg);
         // only a reaction or a no-reply: it answered, and shows nothing
-        if (!words && this.acted) this.push({ kind: "quiet", id: `n${off}`, at: time(l.timestamp) });
+        if (!words && this.acted) this.answeredQuietly(time(l.timestamp));
       } else if ((p.type === "function_call" || p.type === "custom_tool_call" || p.type === "local_shell_call") && p.name !== "wait" && p.name !== "sleep") {
         const cid = String(p.call_id ?? p.id ?? `c${off}`);
         if (p.name === "request_user_input_async") {
