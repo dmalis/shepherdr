@@ -120,7 +120,7 @@ test('every overdue wait is a row in Everything, oldest first: what waits, its k
   expect(overdueCommands(both)).toEqual(['shepherdr-task overdue', 'shepherdr-task --on vm overdue'])
   expect(overdueCommands(both.slice(1))).toEqual(['shepherdr-task --on vm overdue'])
   expect(new Set(STALL_WAITS.map((w) => w.kind)).size).toBe(8)
-  expect(waitLine(STALL_WAITS.find((w) => w.kind === 'ask')!)).toBe(`${WAIT_LABEL.ask} · ${CAUSE_UNKNOWN}`)
+  expect(waitLine({ id: 'vm|held:t31:1:0', kind: 'ask', what: 'A request from shop to notes', since: 1, cause: null })).toBe(`${WAIT_LABEL.ask} · ${CAUSE_UNKNOWN}`)
   expect(CAUSE_UNKNOWN).toBe('cause unknown')
   expect(waitLine(STALL_WAITS.find((w) => w.kind === 'stopped')!)).toBe("Stopped · Out of allowance: its plan's limit")
   // no start time on record: its age is since Shepherdr first saw it, and it says so
@@ -146,11 +146,33 @@ test('a wait row opens its task, else its space chat; with neither it only says 
   expect(r).toContain('class="vh">for 25 minutes<')
 })
 
+// task "Handoff rows say what": two requests to one space, told apart at a glance
+test('a request from another space says its subject, who asked, where it goes, its step and since when, and its cause', () => {
+  const asks = STALL_WAITS.filter((w) => w.kind === 'ask')
+  const html = renderToStaticMarkup(<HeldLines snap={{ ...withStalls(), stalls: { held: [], waits: asks } }} place={EV} />)
+  const row = (id: string) => { const at = html.indexOf(`data-wait="${id}"`); return html.slice(html.lastIndexOf('<', at), html.indexOf('</button>', at)) }
+  const [a, b] = asks.map((w) => row(w.id))
+  expect(a).toContain('class="l1">Add a CSV export to the orders page<')
+  expect(a).toContain('class="l2">Request from shop to notes · Sent, not delivered · cause unknown · asked by “Monthly orders report”<')
+  expect(b).toContain('class="l1">Is the shared button style ready to use?<')
+  expect(b).toContain('class="l2">Request from blog to notes · Sent, not delivered · its agent is busy<')
+  // since when it was sent, read in words too
+  expect(a).toContain('class="vh">for 13 minutes<')
+  // its owner is the Assistant it goes to: a tap opens that space's chat (a button), and it is never a Needs you row
+  expect(a).toMatch(/^<button/)
+  expect(waitsHere(withStalls(), { ...NO_FILTER, view: 'needs' }, EV)).toEqual([])
+  // nor under a red count's "Needs you in notes": that lists what the person must do, and this is not theirs
+  const needsIn = { ...NO_FILTER, needs: ['p:mac-mini:notes'] }
+  expect(waitsHere(withStalls(), needsIn, 'p:mac-mini:notes')).toEqual([])
+  expect(heldHere(withStalls(), needsIn, 'p:mac-mini:notes')).toEqual([])
+  expect(waitsHere(withStalls(), { ...NO_FILTER, here: true }, 'p:mac-mini:notes').map((w) => w.id)).toEqual(asks.map((w) => w.id))
+})
+
 test('in a space only its own waits: its tasks, or its own Assistant; only under All', () => {
   const s = withStalls()
   const here = { ...NO_FILTER, here: true }
   expect(waitsHere(s, here, 'p:mac-mini:blog').map((w) => w.kind)).toEqual(['after', 'held'])
-  expect(waitsHere(s, here, 'p:mac-mini:notes').map((w) => w.kind)).toEqual(['ask'])
+  expect(waitsHere(s, here, 'p:mac-mini:notes').map((w) => w.kind)).toEqual(['ask', 'ask'])
   expect(waitsHere(s, here, EV)).toHaveLength(STALL_WAITS.length)
   expect(waitsHere(s, { ...NO_FILTER, view: 'needs' }, EV)).toEqual([])
 })

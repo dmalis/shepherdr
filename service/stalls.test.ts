@@ -365,6 +365,22 @@ test("every kind is one row, oldest first, named, with its cause or none, linked
   expect(new Set(rows.map((w) => w.id)).size).toBe(rows.length);
 });
 
+// task "Handoff rows say what"
+test("a request with its asker on record keeps its subject, who asked and where it goes; another kind never carries them", async () => {
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([
+    wait("ask:5c2e9a7d10b4f386", "ask", 13 * MIN, { what: "Add a CSV export", from: "blog", by: "Orders report", space: "shop" }),
+    wait("ask:81d0f3b6a2c4e957", "ask", 12 * MIN, { what: "Is the button ready?", from: "blog", space: "shop", cause: "its agent is busy" }),
+    wait("held:t9:1:0", "held", 6 * MIN, { what: "A message for an Assistant", from: "blog", by: "x", space: "shop" }),
+  ]));
+  const rows = await waitsShown(make(s));
+  expect(rows.map((w) => [w.what, w.cause, w.place ?? null, w.request ?? null])).toEqual([
+    ["Add a CSV export", null, "shop", { from: "blog", by: "Orders report", to: "shop" }],
+    ["Is the button ready?", "its agent is busy", "shop", { from: "blog", to: "shop" }],
+    ["A message for shop’s Assistant", null, "shop", null],
+  ]);
+});
+
 test("every wait past its limit reaches the page, after each kind's limit: none crowded out, a machine's count carried", async () => {
   const s = scratch();
   // a busy space whose machine kept its oldest and counted 7 newer (overdue.py PER, per kind), next to one wait in shop,

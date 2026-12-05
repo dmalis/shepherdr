@@ -11,9 +11,12 @@ Each wait is one row, by its source and its instance, read only from what Herdr 
   its cause the start screen it named (trust, hooks, a sign-in); a screen nobody can place is no cause.
 - **held** / **ask**: a message held for an agent (news.py HELD), by its address and the id news.hold gave it (one
   held before ids: its time, a short digest of its words and its place among the same). A request from another space or
-  machine (`<shepherdr-assistant …>`, tell-assistant) is an ask, shown once: its delivery is the wait. Its space is where
-  it goes (the service names it). Its cause is what held_pass saw holding it this pass (saw()); none when it saw
-  nothing. No message's words ever go in a row.
+  machine (`<shepherdr-assistant …>`, tell-assistant) is an ask, one row per request id (news.request_id), shown once:
+  its delivery is the wait. Its space is where it goes (the service names it). Its cause is what held_pass saw holding
+  it this pass (saw()), else what it kept on the message (news.kept_why, also from another process or before a
+  restart); none when nothing was seen. No message's words ever go in a row, but for a request's subject: the first
+  line of its words, without markup, at most SUBJECT characters, with the space and task that asked (task "Handoff
+  rows say what").
 - **schedule**: a due run a schedule's gate holds (schedule_gate.py): its check still running, or its failed check's
   reasons waiting to be checked again, since those reasons first waited (`first`, kept from a fold or a gap and across
   retries; else `checking.since`), one run at a time waiting on the last (`folded.since`), or its `--gap` after the
@@ -45,6 +48,7 @@ LIMITS = {"stopped": 0, "waiting": 5, "reviewer": 5, "held": 5, "ask": 5, "sched
                      # when each kind shows (service/stalls.ts LIMITS, pinned by test_stalls)
 HELD_MAX = 2 * 1024 * 1024   # the held messages' file read whole only up to this
 ASK_TAG = "<shepherdr-assistant "
+SUBJECT = 80         # a request's subject at most
 
 _saw = {}  # what held_pass saw holding each address this pass: {address: {"why", "task", "space"}}
 _off = [None]  # the plugin switch as the last Found read it (None: none yet, saw() reads it once): off, saw() keeps nothing
@@ -168,7 +172,8 @@ HELD_WHY = {"typing": "the person is writing to it", "busy": "its agent is busy"
             "dialog": "not delivered: it waits on its own dialog, which only you may answer in its terminal",
             "other": "another program is in front of it", "stopped": "its agent stopped: kept for its next agent",
             "answer": "an answer before it waits for its go", "shell": "its agent exited: nothing is typed into its shell",
-            "starting": "its agent hasn't begun yet: nothing is typed until it has"}  # layer 9c, the send gate
+            "starting": "its agent hasn't begun yet: nothing is typed until it has",  # layer 9c, the send gate
+            "unread": "Shepherdr couldn't read its terminal: it tries again"}  # layer 9d: kept, never dropped as gone
 
 
 def _attr(tag, name):
@@ -176,6 +181,21 @@ def _attr(tag, name):
     import re
     m = re.search(rf'\s{name}="([^"]*)"', tag)
     return html.unescape(m.group(1)) if m else None
+
+
+def subject(body):
+    """A request's subject, safe to show: the first line of its words (inside its tag), without markup, at most
+    SUBJECT characters; None when it has none."""
+    import html
+    import re
+    inner = body[body.find(">") + 1:] if ">" in body else ""
+    inner = inner.rsplit("</shepherdr-assistant", 1)[0]
+    for ln in inner.splitlines():
+        ln = html.unescape(re.sub(r"<[^>]*>", " ", ln))
+        ln = " ".join(re.sub(r"^[\s#>*\-]+", "", ln).split())
+        if ln:
+            return ln if len(ln) <= SUBJECT else ln[:SUBJECT - 1].rstrip() + "\u2026"
+    return None
 
 
 def of_held(tasks):
@@ -188,7 +208,7 @@ def of_held(tasks):
         held = json.loads(text) if len(text) <= HELD_MAX else {}
     except (OSError, ValueError):
         held = {}
-    out = []
+    out, asks = [], set()
     for addr, items in (held.items() if isinstance(held, dict) else []):
         if not isinstance(items, list):
             continue
@@ -211,16 +231,29 @@ def of_held(tasks):
                 continue
             body = str(x.get("text") or "")
             ask = body.startswith(ASK_TAG)
-            why = HELD_WHY.get(seen.get("why")) if seen.get("why") else ("its agent stopped: kept for its next agent"
-                                                                         if x.get("task") and not seen else None)
+            said = seen.get("why") or x.get("held_why")
+            why = HELD_WHY.get(said) if said else ("its agent stopped: kept for its next agent"
+                                                   if x.get("task") and not seen else None)
+            rid = f"held:{addr}:{inst}:{n[inst]}"
+            more = {}
             if ask:
                 tag = body[:body.find(">") + 1] if ">" in body else ""
                 frm = _attr(tag, "space") or _attr(tag, "machine") or "another space"
-                what = f"A request from {frm}" + (f" for {t[0]}" if t else "")
+                by = tasks.get(_attr(tag, "task") or "")
+                req = _attr(tag, "id")
+                if req:
+                    # one request is one row, however often it was held (copies from before news.hold kept one): its first
+                    if req in asks:
+                        continue
+                    asks.add(req)
+                    rid = f"ask:{req}"
+                sub = subject(body)
+                what = sub or f"A request from {frm}" + (f" for {t[0]}" if t else "")
+                more = {"from": cut(frm), **({"by": cut(by[0])} if by and by[0] else {})}
             else:
                 what = f"A message for {t[0]}" if t else "A message for an Assistant" if not key else "A message for a task's agent"
-            out.append(row(f"held:{addr}:{inst}:{n[inst]}", "ask" if ask else "held", x["at"], what, why, key,
-                           (t[2] if t else None) or seen.get("space")))
+            out.append({**row(rid, "ask" if ask else "held", x["at"], what, why, key,
+                              (t[2] if t else None) or seen.get("space")), **more})
     return out
 
 
