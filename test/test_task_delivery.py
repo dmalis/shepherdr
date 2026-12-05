@@ -10,6 +10,7 @@ import tempfile
 import types
 import time
 import unittest
+import unittest.mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "mods", "tasks", "bin")
 from no_base_ci import setUpModule, tearDownModule  # noqa: F401,E402  (When main breaks: a base with no CI here)
@@ -4702,6 +4703,8 @@ class ChecksWait(unittest.TestCase):
             return v * self.MIN
         if "runs" in pr:
             pr["runs"] = [{**r, **{k: scale(r[k]) for k in ("at", "end", "typ") if r.get(k)}} for r in pr["runs"]]
+        if (pr.get("runs_cut") or {}).get("qa"):
+            pr["runs_cut"] = {**pr["runs_cut"], "qa": scale(pr["runs_cut"]["qa"])}
         return {**task, "pr": pr}
 
     def utc(self):
@@ -4761,11 +4764,56 @@ class ChecksWait(unittest.TestCase):
         """dmalis/shepherdr#1138: past MOST rows, how many of the open ones that didn't fit are queued (runs_cut q)."""
         task = {"id": 9, "state": "ready", "pr": {"repo": "o/r", "checks": "running", "wait": "Checks running"}}
         s = types.SimpleNamespace(data={"tasks": [task]}, dirty=False)
-        rows = [{"name": f"job {i}", "status": "QUEUED", "startedAt": "2026-12-05T22:45:00Z"} for i in range(36)]
+        self.utc()
+        rows = [{"name": f"job {i}", "status": "QUEUED", "startedAt": "2026-12-05T22:45:00Z"} for i in range(35)]
+        rows.append({"name": "job old", "status": "QUEUED", "startedAt": "2026-12-05T22:25:00Z"})  # past the kept rows
         self.cw.keep(s, task, {"statusCheckRollup": rows + [{"name": "build", "status": "IN_PROGRESS", "startedAt": "2026-12-05T22:44:00Z"}]})
-        self.assertEqual(task["pr"]["runs_cut"], {"o": 37 - self.cw.MOST, "q": 37 - self.cw.MOST})
-        self.assertTrue(self.cw.line(task, self.cw._ms("2026-12-05T22:50:00Z")).startswith(
-            "Waiting for GitHub's checks · 0 passed, 1 running, 36 queued at GitHub since "))
+        self.assertEqual(task["pr"]["runs_cut"], {"o": 37 - self.cw.MOST, "q": 37 - self.cw.MOST, "qa": self.cw._ms("2026-12-05T22:25:00Z")})
+        self.assertEqual(self.cw.line(task, self.cw._ms("2026-12-05T22:50:00Z")),
+                         "Waiting for GitHub's checks · 0 passed, 1 running, 36 queued at GitHub since 22:25")
+
+    def test_a_queue_behind_a_required_check_not_shown_yet(self):
+        """dmalis/shepherdr#1138: merging by itself, github.merge_checks() keeps only the required check, which GitHub
+        doesn't show until the jobs it needs ran: the optional ones it left out still show, queued since when."""
+        self.utc()
+        task = {"id": 9, "state": "ready", "auto_merge": "auto", "pr": {"repo": "o/r", "checks": "running", "wait": "Checks running"}}
+        s = types.SimpleNamespace(data={"tasks": [task]}, dirty=False)
+        rows = [{"name": "build", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-12-05T22:40:00Z", "completedAt": "2026-12-05T22:41:00Z"},
+                {"name": "tests", "status": "QUEUED", "startedAt": "2026-12-05T22:41:00Z"},
+                {"name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}]  # red: merge_checks keeps it, never left out
+        v = {"statusCheckRollup": [rows[2]], "optional_checks": ["build", "tests"], "all_checks": rows, "runs_pending": True}
+        self.cw.keep(s, task, v)
+        self.assertEqual([(r["n"], r["s"]) for r in task["pr"]["runs"]], [("lint", "failed"), ("build", "passed"), ("tests", "queued")])
+        task["pr"]["runs"].pop(0)
+        self.assertEqual(self.cw.line(task, self.cw._ms("2026-12-05T22:50:00Z")),
+                         "Waiting for GitHub's checks · 1 passed, 1 queued at GitHub since 22:41")
+
+    def test_a_queued_check_with_no_time_is_queued_since_first_seen(self):
+        """dmalis/shepherdr#1138: GitHub gave no time (startedAt unset): since the tick first saw it queued, kept."""
+        self.utc()
+        task = {"id": 9, "state": "ready", "pr": {"repo": "o/r", "checks": "running", "wait": "Checks running"}}
+        s = types.SimpleNamespace(data={"tasks": [task]}, dirty=False)
+        v = {"statusCheckRollup": [{"name": "tests", "status": "QUEUED", "startedAt": "0001-01-01T00:00:00Z"}]}
+        first = self.cw._ms("2026-12-05T22:41:00Z")
+        with unittest.mock.patch.object(self.cw, "now", return_value=first):
+            self.cw.keep(s, task, v)
+        with unittest.mock.patch.object(self.cw, "now", return_value=first + 9 * self.MIN):
+            s.dirty = False
+            self.cw.keep(s, task, v)
+            self.assertFalse(s.dirty)
+        self.assertEqual(task["pr"]["runs"][0]["at"], first)
+        self.assertEqual(self.cw.line(task, first + 9 * self.MIN), "Waiting for GitHub's checks · 0 passed, 1 queued at GitHub since 22:41")
+
+    def test_a_pending_commit_status_has_no_run_time(self):
+        """dmalis/shepherdr#1138: a commit status (another CI) says only when it was set, never when a job started: it
+        is never taking longer than usual, however long ago it was set."""
+        task = {"id": 9, "state": "ready", "pr": {"repo": "o/r", "checks": "running", "wait": "Checks running"}}
+        s = types.SimpleNamespace(data={"tasks": [task]}, dirty=False)
+        from shepherdr_task import ghbatch
+        row = ghbatch._row({"__typename": "StatusContext", "context": "ci/x", "state": "PENDING", "createdAt": "2026-12-05T22:00:00Z"})
+        self.cw.keep(s, task, {"statusCheckRollup": [row]})
+        self.assertEqual(task["pr"]["runs"], [{"n": "ci/x", "s": "running"}])
+        self.assertEqual(self.cw.line(task, self.cw._ms("2026-12-05T22:40:00Z")), "Waiting for GitHub's checks · 0 of 1 passed")
 
     def test_ready_wait_says_it_before_merging(self):
         """The seam in agents.ready_wait: merging on its own while checks run is never "Merging" yet."""

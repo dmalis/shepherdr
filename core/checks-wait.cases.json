@@ -247,7 +247,7 @@
       "line": "Waiting for GitHub's checks · 0 passed, 1 queued at GitHub since 1:00"
     },
     {
-      "name": "dmalis/shepherdr#1138: queued checks past the kept rows count too (runs_cut q), since the first kept",
+      "name": "dmalis/shepherdr#1138: queued checks past the kept rows count too (runs_cut q), since the first of all (qa)",
       "now": 100,
       "task": {
         "state": "ready",
@@ -256,7 +256,8 @@
           "runs_cut": {
             "p": 2,
             "o": 20,
-            "q": 20
+            "q": 20,
+            "qa": 75
           },
           "runs": [
             {
@@ -268,7 +269,37 @@
           "wait": "Checks running"
         }
       },
-      "line": "Waiting for GitHub's checks · 2 passed, 21 queued at GitHub since 1:30"
+      "line": "Waiting for GitHub's checks · 2 passed, 21 queued at GitHub since 1:15"
+    },
+    {
+      "name": "dmalis/shepherdr#1138: one slow check among mostly queued ones: both said",
+      "now": 100,
+      "task": {
+        "state": "ready",
+        "pr": {
+          "checks": "running",
+          "runs": [
+            {
+              "n": "build",
+              "s": "running",
+              "at": 50,
+              "typ": 2
+            },
+            {
+              "n": "tests",
+              "s": "queued",
+              "at": 80
+            },
+            {
+              "n": "lint",
+              "s": "queued",
+              "at": 81
+            }
+          ],
+          "wait": "Checks running"
+        }
+      },
+      "line": "“build” is taking longer than usual · 50 min so far, usually 2 · 2 queued at GitHub since 1:20"
     },
     {
       "name": "no checks read yet",
