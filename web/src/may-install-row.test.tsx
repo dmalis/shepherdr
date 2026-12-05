@@ -11,7 +11,9 @@ const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#3
 
 test('on a space’s page with its last run; not on Everything’s or a repo’s', () => {
   const snap = snapshot('settings') as Snapshot
+  const was = getState().snap
   Object.assign(getState(), { snap })
+  try {
   const shop = Object.keys(snap.config!.mayInstall!.spaces)[0]!
   const draw = (place: string) => text(renderToStaticMarkup(<Section snap={snap} place={place} sec="Agents and models" />))
   const page = draw(shop)
@@ -22,4 +24,8 @@ test('on a space’s page with its last run; not on Everything’s or a repo’s
   expect(draw('all')).not.toContain('may install and restart')
   const repo = snap.config!.repos!.find((r) => r.name === 'shop')!.key
   expect(draw(`repo:${repo}`)).not.toContain('may install and restart')
+  } finally {
+    // the shared store as this file found it (mock-module.test.ts probes it after each file)
+    Object.assign(getState(), { snap: was })
+  }
 })
