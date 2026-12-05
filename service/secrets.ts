@@ -78,6 +78,17 @@ function scope(level: string): { args: string[]; words: string } {
  *  cancel, its terminal is gone, or its task finished): a quiet "No longer needed" line where it was asked. */
 export type SecretEnd = { id: string; address: string; name: string; why: string; at: number; how: string };
 type Seen = { id: string; address: string; name: string; why: string; at: number };
+type Ask = { address: string; name: string; why: string; id: string; at: number };
+type Level = { id: string; label: string };
+const machineOf = (address: string) => (address.includes("/") ? address.split("/")[0]! : "");
+
+/** Where an agent's secret may be kept, as 2.1's card offers it: its space (from its terminal's labels), its machine,
+ *  Everywhere. A level's id is what keep() takes (p:<machine>:<space>, m:<machine>, all). */
+export function askLevels(address: string, labels: Record<string, string> | undefined): Level[] {
+  const sp = ["shepherdr.space", "shepherdr.task.space", "shepherdr.coordinator.space"].map((k) => labels?.[k]).find(Boolean);
+  const m = machineOf(address);
+  return [...(sp ? [{ id: `p:${m}:${sp}`, label: "This space" }] : []), { id: `m:${m}`, label: m || "This computer" }, { id: "all", label: "Everywhere" }];
+}
 export const NO_LONGER = "No longer needed";
 
 export class Secrets {
@@ -100,7 +111,7 @@ export class Secrets {
   }
 
   /** Every agent's waiting asks: [{ address, name, why, at }]. */
-  asks(): { address: string; name: string; why: string; id: string; at: number }[] {
+  asks(): Ask[] {
     return [...this.hub.terminals.values()].filter((t) => t.state === "live")
       .flatMap((t) => asksIn(t.labels).map((a: any) => {
         const id = `secret:${t.address}:${a.name}`;
@@ -108,6 +119,17 @@ export class Secrets {
         if (!this.seen.has(id)) { this.seen.set(id, { id, address: t.address, name: a.name, why: a.why, at: Date.now() }); this.unsaved = true; }
         return { address: t.address, ...a, id, at: this.seen.get(id)!.at };
       }));
+  }
+
+  /** One secret ask per name per machine: every open ask of a's name from that machine's agents (other spaces' and
+   *  tasks' too), oldest first, as one masked box. Its levels are the places that reach every asker (one space only
+   *  when they all work in it), so one answer reaches each of them. */
+  box(a: { address: string; name: string }): { askers: Ask[]; levels: Level[] } {
+    const all = this.asks();
+    const askers = all.filter((x) => x.name === a.name && machineOf(x.address) === machineOf(a.address)).sort((p, q) => p.at - q.at);
+    if (!askers.some((x) => x.address === a.address)) askers.push(...all.filter((x) => x.address === a.address && x.name === a.name));
+    const each = (askers.length ? askers : [a]).map((x) => askLevels(x.address, this.hub.terminals.get(x.address)?.labels));
+    return { askers, levels: each[0]!.filter((l) => each.every((ls) => ls.some((k) => k.id === l.id))) };
   }
 
   /** The closed asks of an agent, for its chat's quiet lines. */
@@ -169,7 +191,16 @@ export class Secrets {
     if (!NAME.test(name)) throw new Error("Name it like an environment variable: GITHUB_TOKEN.");
     const s = scope(level);
     if (value === null) {
-      if (card) { this.answered.add(`secret:${card.address}:${name}`); await hc(["label", card.address, `${ASK}${name}=`]); await this.hub.send(card.address, declinedLine(name)); return; }
+      if (card) {
+        // a declined box is declined for every agent on it
+        const on = this.box({ address: card.address, name }).askers.map((x) => x.address);
+        for (const address of on.includes(card.address) ? on : [...on, card.address]) {
+          this.answered.add(`secret:${address}:${name}`);
+          await hc(["label", address, `${ASK}${name}=`]);
+          await this.hub.send(address, declinedLine(name));
+        }
+        return;
+      }
       const r = await run(["rm", name, ...s.args]);
       if (r.code !== 0) throw new Error(r.err.trim() || "It wasn't removed.");
       return;
@@ -181,8 +212,13 @@ export class Secrets {
     const prefix = `Kept ${name} in vault `;
     const result = r.out.trimEnd();
     const vault = result.startsWith(prefix) ? result.slice(prefix.length) : "on the machine that keeps secrets";
-    // as the window's: every agent waiting for this name hears it's kept
+    // as the window's: every agent waiting for this name that the place it's kept in reaches hears it's kept; one it
+    // doesn't reach (kept for another space or machine) keeps its ask open
+    const kept = JSON.stringify(s.args);
     for (const a of this.asks().filter((x) => x.name === name)) {
+      const ls = askLevels(a.address, this.hub.terminals.get(a.address)?.labels);
+      const known = s.args[0] === "--space" ? ls.some((l) => l.id.startsWith("p:")) : true;
+      if (known && !ls.some((l) => JSON.stringify(scope(l.id).args) === kept)) continue;
       this.answered.add(a.id);
       await hc(["label", a.address, `${ASK}${name}=`]);
       await this.hub.send(a.address, keptLine(name, s.words, vault));
