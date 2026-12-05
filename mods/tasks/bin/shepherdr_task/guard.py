@@ -26,6 +26,10 @@ Who gets it, all through this module:
   `env "PATH=…"` (a reviewer's command, settings.py) (SHEPHERDR_GUARD_SESSION: no yes word, it never speaks for the person).
 The person's own terminals (the web app's Terminal, their shell) are never guarded.
 
+dmalis/shepherdr#889: nor does its `gh pr merge` publish a personal email as the merge commit's author. Without
+`--author-email`, the stand-in gh adds the no-reply address Shepherdr's own merges name (merge_guard.no_reply, through
+`shepherdr-task _merge-author`), or refuses the merge saying why when there is none. Every other gh call runs as typed.
+
 dmalis/shepherdr#212: nor can it press keys in a reviewer's or helper's screen (`hc keys` on a terminal labelled
 shepherdr.role=reviewer or helper, by name or t-id, on a protected session; the real hc's `get` says): their trust, sign-in and start screens are the person's to answer (AGENTS.md "Nothing that risks a
 ban").
@@ -47,7 +51,8 @@ from .base import SESSION, plugin_on
 from .guard_intent import SWITCH as INTENT, risky_sh
 from .wait_words import wait_line
 
-GUARDED = ("hc", "herdr-core", "systemctl", "launchctl", "pkill", "killall", "kill", "shepherdr", "cp", "mv", "install", "ln")
+GUARDED = ("hc", "herdr-core", "systemctl", "launchctl", "pkill", "killall", "kill", "shepherdr", "cp", "mv", "install", "ln",
+           "gh")
 
 # One POSIX sh script for every name: it looks at $0's name, then runs the next one of that name on PATH after its
 # own folder. Exit 77 when it refuses.
@@ -347,6 +352,23 @@ shepherdr_check() {
   return 0
 }
 
+gh_check() {
+  # dmalis/shepherdr#889: `gh pr merge` without --author-email gets the no-reply address merge_guard.no_reply() names
+  # (author=, put in after `pr merge` below); none found: it stops, as Shepherdr's own merges wait (a leak is worse),
+  # with the words merge_guard decided (this only relays them)
+  [ "${1:-}" = pr ] && [ "${2:-}" = merge ] || return 0
+  for a in "$@"; do
+    case "$a" in -A*|--author-email|--author-email=*|-h|--help|--disable-auto) return 0 ;; esac
+  done
+  out=
+  if task_cli; then
+    out=$("$ht" _merge-author </dev/null 2>/dev/null) && [ -n "$out" ] && { author=$out; return 0; }
+  fi
+  [ -n "$out" ] || out="\`gh pr merge\` needs --author-email here: shepherdr-task couldn't be asked for a GitHub no-reply address to name as the merge's author."
+  printf '%s\n' "$out" >&2
+  exit 77
+}
+
 # the live commands (in ~/.local/bin) and the live install's code (in ~/.local/share/shepherdr)
 NAMES=" hc herdr-core herdr shepherdr-task shepherdr-artifact shepherdr-secret shepherdr-browser shepherdr-desktop shepherdr "
 live_bin= live_share=
@@ -492,7 +514,7 @@ if risky "$@" && task_cli; then
   [ "$rc" = 78 ] && let=1
 fi
 
-wrap= again=
+wrap= again= author=
 [ -n "$let" ] || case "$me" in
   hc|herdr-core) hc_check "$@" ;;
   systemctl) systemctl_check "$@" ;;
@@ -501,7 +523,12 @@ wrap= again=
   kill) pid_check "$@" ;;
   shepherdr) shepherdr_check "$@" ;;
   cp|mv|install|ln) copy_check "$@" ;;
+  gh) gh_check "$@" ;;
 esac
+if [ -n "$author" ]; then
+  shift 2
+  set -- pr merge --author-email "$author" "$@"
+fi
 [ -n "$let" ] && export SHEPHERDR_GUARD_LET=1
 
 [ -n "$real" ] || { echo "$me: command not found" >&2; exit 127; }
