@@ -7,6 +7,7 @@ control). Task 868's regression is test_boundary_868, in a sandbox of its own (i
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -26,6 +27,26 @@ import gate  # noqa: E402
 from shepherdr_task import boundary  # noqa: E402
 
 REAL = boundary.kind()
+
+
+def inside_wall(again=None):
+    """Inside the execution boundary, as a task's terminal is: run's INSIDE mark (and its again script), and root's
+    files shown as nobody's (bwrap's user namespace), whatever machine the test runs on."""
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap", **({boundary.AGAIN: again} if again else {})}))
+    stack.enter_context(mock.patch.object(boundary, "_root_hidden", return_value=True, create=True))
+    return stack
+
+
+def outside_wall():
+    """Outside it, as herdr-core and the service are, even when this test runs in a task's terminal: no INSIDE mark,
+    root's files are root's."""
+    stack = contextlib.ExitStack()
+    stack.enter_context(mock.patch.dict(os.environ))
+    for k in (boundary.INSIDE, boundary.AGAIN):
+        os.environ.pop(k, None)
+    stack.enter_context(mock.patch.object(boundary, "_root_hidden", return_value=False, create=True))
+    return stack
 
 
 class NoSandbox(unittest.TestCase):
@@ -167,6 +188,11 @@ class GateInsideTheWall(unittest.TestCase):
 
 
 class Trust(unittest.TestCase):
+    def setUp(self):
+        stack = outside_wall()   # these read owners as the host does: a task's terminal is inside the wall
+        stack.__enter__()
+        self.addCleanup(stack.close)
+
     def test_a_runner_only_root_can_change(self):
         if not os.environ.get(gate.CANARY_ENV):   # in bwrap's user namespace root's files show as nobody's
             self.assertEqual(boundary.trusted("/bin/sh"), "")
@@ -621,7 +647,7 @@ class Bounded(unittest.TestCase):
             argv = self.launch.bounded(["codex", "p"], task, made=task)
         again = argv[argv.index("--again") + 1]
         nobody = mock.patch.object(boundary, "trusted", side_effect=lambda path: f"{path} is not root's")
-        inside = mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap", boundary.AGAIN: again})
+        inside = inside_wall(again)
         with mock.patch.object(boundary, "POLICY", p), nobody, inside, \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
             cmd, view = self.launch.walled(self.REVIEWER, "codex")
@@ -808,7 +834,7 @@ class Bounded(unittest.TestCase):
             argv = self.launch.bounded(["claude"], task, made=task)
         again = argv[argv.index("--again") + 1]
         nobody = mock.patch.object(boundary, "trusted", side_effect=lambda path: f"{path} is not root's")
-        inside = mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap", boundary.AGAIN: again})
+        inside = inside_wall(again)
         with mock.patch.object(boundary, "POLICY", p), nobody, inside, \
                 mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
             self.assertEqual(self.launch.bounded(["codex", "p"], task, made=task), [again, "codex", "p"])
@@ -822,7 +848,8 @@ class Bounded(unittest.TestCase):
             json.dump({"boundary": "required"}, f)   # back as it was: outside, a file not root's is still refused
         with mock.patch.object(boundary, "POLICY", p), nobody:
             self.assertIn("can't be trusted", self.launch.again_problem(again))
-            self.assertEqual(self.launch.again_problem(again, carried=True), "")
+            with inside_wall(again):
+                self.assertEqual(self.launch.again_problem(again), "")
         with mock.patch.object(boundary, "POLICY", p), mock.patch.object(boundary, "trusted", return_value=""):
             self.assertEqual(self.launch.again_problem(again), "")
 
@@ -909,6 +936,130 @@ class Bounded(unittest.TestCase):
         self.assertEqual(boundary._tree(outside), want, r.stderr)
         with open(os.path.join(folder, "ok")) as f:
             self.assertEqual(f.read(), "done\n")   # it ran, and could write its own folder
+
+
+class EveryStartInsideAndOutside(unittest.TestCase):
+    """#1083, the third time after #1052 and #1080: every start path once more, inside the wall (root's policy file and
+    runner read as nobody's, bwrap's user namespace) and outside it. Inside, none is refused for an owner it can't see
+    there; outside, a policy file that isn't root's is still refused on each. boundary.carried() alone decides which."""
+
+    setUp = Bounded.setUp   # its stand-ins (settings, worktrees, the task's own checkout), not its tests
+
+    def worker(self):
+        """A worker's start from outside under a root policy file, its owner checked there: (task, again, view)."""
+        self.p = os.path.join(self.t, "boundary.json")
+        with open(self.p, "w") as f:
+            json.dump({"boundary": "required", "runner": os.path.realpath(boundary.__file__)}, f)
+        policy = mock.patch.object(boundary, "POLICY", self.p)
+        policy.start()
+        self.addCleanup(policy.stop)
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with outside_wall(), mock.patch.object(boundary, "trusted", return_value=""), \
+                mock.patch.object(subprocess, "run", return_value=ok):
+            argv = self.launch.bounded(["claude"], task, made=task)
+        again = argv[argv.index("--again") + 1]
+        return task, again, self.launch.view_of(again, "codex")
+
+    # the policy file and its runner read as not root's: inside the wall always, outside only when they truly aren't
+    nobody = staticmethod(lambda: mock.patch.object(boundary, "trusted", side_effect=lambda path: f"{path} is not root's"))
+
+    def boundary_again(self, script):
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            return self.launch.cmd_boundary_again(argparse.Namespace(mark=script)), err.getvalue()
+
+    def test_the_one_rule(self):
+        """Inside is the wall's INSIDE mark and root's files hidden, both: the mark alone (an environment carried out
+        of the wall) still asks the owner, and a hidden root alone (no wall of ours) refuses as before."""
+        for env, hidden, want in (({boundary.INSIDE: "bwrap"}, True, True), ({boundary.INSIDE: "bwrap"}, False, False),
+                                  ({}, True, False), ({}, False, False)):
+            with outside_wall(), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(boundary, "_root_hidden", return_value=hidden), self.nobody():
+                self.assertEqual(boundary.carried(), want, (env, hidden))
+                self.assertEqual(boundary.owner_problem("/r") == "", want)
+
+    def test_a_workers_start(self):
+        task, _, _ = self.worker()
+        with inside_wall(), self.nobody(), mock.patch.object(subprocess, "run", side_effect=AssertionError("checked")), \
+                mock.patch.object(self.launch, "git", return_value=(False, "", "")):
+            argv = self.launch.bounded(["claude"], task, made=task)   # from inside with no again script: the full wrap
+        self.assertEqual(argv[argv.index("--") + 1:], ["claude"])
+        with outside_wall(), self.nobody(), self.assertRaises(self.launch.Fail) as e:
+            self.launch.bounded(["claude"], task, made=task)
+        self.assertIn(f"{self.p} can't be trusted ({self.p} is not root's)", str(e.exception))
+
+    def test_a_reviewer_and_its_read_only_view(self):
+        task, again, view = self.worker()
+        with inside_wall(again), self.nobody(), mock.patch.object(subprocess, "run", side_effect=AssertionError("checked")):
+            self.assertEqual(self.launch.bounded(["claude", "p"], task, made=task), [again, "claude", "p"])
+            self.assertEqual(self.launch.bounded(["codex", "p"], task, made=task, view="codex"), [view, "codex", "p"])
+        with outside_wall(), self.nobody():
+            for kw in ({}, {"view": "codex"}):
+                with self.assertRaises(self.launch.Fail) as e:
+                    self.launch.bounded(["codex", "p"], task, made=task, **kw)
+                self.assertIn("can't be trusted", str(e.exception))
+
+    def test_the_again_scripts_first_step(self):
+        """The reported refusal: a reviewer's view started from its worker ran `_boundary-again` inside the worker's
+        wall and exited 70, "boundary.json can't be trusted (… is not root's)". The guard's hop runs the same step."""
+        _, again, view = self.worker()
+        for script in (again, view):
+            with inside_wall(again), self.nobody():
+                self.assertEqual(self.boundary_again(script), (0, ""))
+            with outside_wall(), self.nobody():
+                rc, err = self.boundary_again(script)
+                self.assertEqual(rc, boundary.REFUSED)
+                self.assertIn(f"{self.p} can't be trusted ({self.p} is not root's)", err)
+            with outside_wall(), mock.patch.object(boundary, "trusted", return_value=""):
+                self.assertEqual(self.boundary_again(script), (0, ""))
+            # the wall's mark carried outside (an environment herdr-core inherited) is no way round the owner
+            with outside_wall(), mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap"}), self.nobody():
+                self.assertEqual(self.boundary_again(script)[0], boundary.REFUSED)
+        # inside, a policy changed since is still refused, by its mark
+        with open(self.p, "w") as f:
+            json.dump({"boundary": "required", "runner": os.path.realpath(boundary.__file__), "user": "agent"}, f)
+        with inside_wall(again), self.nobody():
+            rc, err = self.boundary_again(view)
+        self.assertEqual(rc, boundary.REFUSED)
+        self.assertIn("changed since this agent started", err)
+
+    def test_the_runner_a_moved_terminal_replays(self):
+        """`run --again <script>`: what a moved terminal's saved command and every hop start with."""
+        _, again, view = self.worker()
+
+        def run():
+            err = io.StringIO()
+            with mock.patch.object(boundary, "wrap", return_value=["/bin/true"]), mock.patch.object(sys, "stderr", err), \
+                    mock.patch.object(os, "execve", side_effect=SystemExit("ran")):
+                try:
+                    return boundary.main(["run", "--again", script, "--", "true"]), err.getvalue()
+                except SystemExit:
+                    return "ran", ""
+        for script in (again, view):
+            with inside_wall(again), self.nobody():
+                self.assertEqual(run(), ("ran", ""))
+            with outside_wall(), self.nobody():
+                rc, err = run()
+                self.assertEqual(rc, boundary.REFUSED)
+                self.assertIn("this machine's boundary policy can't be trusted", err)
+
+    def test_carry_over(self):
+        """A task terminal carry-over would end and start again here: it moves only while its saved command still
+        holds; inside the wall that is read by its mark, outside its owner is asked as well."""
+        from shepherdr_task import carry_over
+        _, again, _ = self.worker()
+        k = {"labels": {"shepherdr.task": "sd-1"}, "address": "t1"}
+        saved = [sys.executable, os.path.realpath(boundary.__file__), "run", "--again", again, "--", "claude"]
+        with mock.patch.object(self.launch, "boundary_proof", return_value=None), \
+                mock.patch.object(carry_over, "machine_of", return_value=""):
+            with inside_wall(again), self.nobody():
+                self.assertEqual(carry_over.local_unbounded(k, saved), "")
+            with outside_wall(), self.nobody():
+                self.assertIn("can't be trusted", carry_over.local_unbounded(k, saved))
+            with outside_wall(), mock.patch.object(boundary, "trusted", return_value=""):
+                self.assertEqual(carry_over.local_unbounded(k, saved), "")
 
 
 class OwnWorktreeAtStart(unittest.TestCase):

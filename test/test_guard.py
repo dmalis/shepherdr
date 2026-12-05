@@ -231,6 +231,32 @@ class BoundaryAgain(Stand):
         self.call(f"hc run --bg -- {self.again} codex review", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=self.again)
         self.assertEqual(self.after_dashes(), [self.again, "GUARD", "throwaway", "codex", "review"])
 
+    def test_a_reviewers_view_is_its_own_runner(self):
+        """#1083: a worker starts its reviewer through its read-only view (launch.view_of): that view goes first, in
+        the worker's script's place, so it never runs inside the worker's own writable wall. From a view, another
+        script beside it (the worker's own, say) is never taken: it is wrapped by the view like any command."""
+        worker = os.path.join(self.tmp, "7fb70c99.again")
+        views = [os.path.join(self.tmp, f"7fb70c99.view-{who}.again") for who in ("codex", "claude", "any")]
+        for view in views:
+            if os.path.exists(self.log):
+                os.unlink(self.log)
+            self.call(f"hc run --bg -- {view} codex review", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=worker)
+            self.assertEqual(self.after_dashes(), [view, "GUARD", "throwaway", "codex", "review"])
+        # any other command still goes through the worker's own
+        os.unlink(self.log)
+        self.call("hc run --bg -- codex review", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=worker)
+        self.assertEqual(self.after_dashes(), [worker, "GUARD", "throwaway", "codex", "review"])
+        # a view's own next hop keeps its view: the worker's writable script, or another view, is never its runner
+        for other in (worker, views[2]):
+            os.unlink(self.log)
+            self.call(f"hc run --bg -- {other} sh", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=views[0])
+            self.assertEqual(self.after_dashes(), [views[0], "GUARD", "throwaway", other, "sh"])
+        # a name that only looks like a view (a path out of its folder) is no view
+        os.unlink(self.log)
+        odd = os.path.join(self.tmp, "7fb70c99.view-x/../../evil.again")
+        self.call(f"hc run --bg -- {odd} sh", session="throwaway", SHEPHERDR_BOUNDARY_AGAIN=worker)
+        self.assertEqual(self.after_dashes()[0], worker)
+
     def test_the_guard_puts_the_marks_back_into_an_env_i_command(self):
         """Codex 4: a helper's command that starts `env -i ...` keeps the boundary's marks, so its own next hc run is
         wrapped too."""

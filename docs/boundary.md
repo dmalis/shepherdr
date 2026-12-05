@@ -206,9 +206,15 @@ The policy (`boundary.policy`):
 
 **Trust inside the wall (#1041).** Inside bwrap's user namespace root's files show as `nobody`'s, so a worker starting
 its reviewer can't check the policy's or runner's owner. Chosen: the launcher checks their owner outside and writes
-their mark into the again script; inside, `launch.again_problem(carried=True)` only asks that the policy and runner as
-read give that same mark (a change is refused, named), and the script's first step (`_boundary-again`, outside) checks
-their owner again before anything starts.
+their mark into the again script; inside, `launch.again_problem` only asks that the policy and runner as read give that
+same mark (a change is refused, named), and the script's first step (`_boundary-again`, outside) checks their owner
+again before anything starts.
+**One rule decides inside (#1083, the third time after #1052 and #1080).** `boundary.carried()` alone says whether an
+owner can be asked here: the wall's INSIDE mark and `/` not root's (a kernel fact, so the mark carried outside in an
+environment still asks the owner). `boundary.owner_problem` is the only caller of `trusted()`, and no reader takes a
+flag (`test_repo.OneOwnerCheck`). Turned down: the INSIDE mark alone (an environment can carry it out of the wall).
+A reviewer's read-only view is its own runner at the guard's hop: `hc run -- <view script> …` from a worker starts
+that view in place of the worker's script, never inside the worker's writable wall.
 Turned down: trusting a file because its owner can't be seen inside, and skipping the check inside (a changed policy
 would then be found only by the outside step, whose words nobody reads).
 Every reading inside goes through `launch.wall_policy()` (#1072 had asked the owner inside again, so `shepherdr-task

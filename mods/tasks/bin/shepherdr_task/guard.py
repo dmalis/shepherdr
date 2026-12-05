@@ -515,9 +515,19 @@ if [ -n "$wrap" ] || [ -n "$again" ]; then
     if [ -n "$pend" ]; then
       pend=
       if [ -n "$again" ]; then
-        # the runner first, so this guard runs inside it and sees the command's own environment
-        set -- "$@" "$SHEPHERDR_BOUNDARY_AGAIN"
-        [ "$a" = "$SHEPHERDR_BOUNDARY_AGAIN" ] && drop=1
+        # the runner first, so this guard runs inside it and sees the command's own environment. A worker's reviewer
+        # starts through its read-only view (launch.view_of, beside the worker's script): that view is its runner, in
+        # its place, never inside the worker's own writable wall (#1083). Only from a worker's script, never a view's.
+        hop=$SHEPHERDR_BOUNDARY_AGAIN
+        case "$hop" in
+          *.view-*) ;;
+          *.again)
+            case "$a" in
+              "${hop%.again}.view-codex.again"|"${hop%.again}.view-claude.again"|"${hop%.again}.view-any.again") hop=$a ;;
+            esac ;;
+        esac
+        set -- "$@" "$hop"
+        [ "$a" = "$hop" ] && drop=1
       fi
       if [ "$wrap" = on ]; then
         set -- "$@" sh -c 'g=$(shepherdr-task _guard-dir 2>/dev/null || "$HOME/.local/bin/shepherdr-task" _guard-dir 2>/dev/null) && [ -x "$g/shepherdr-guard" ] && exec "$g/shepherdr-guard" "${HC_SESSION:-default}" "$@"; exec "$@"' shepherdr-guard

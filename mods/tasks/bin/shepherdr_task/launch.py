@@ -747,15 +747,15 @@ def low_priority(argv, name):
 AGENT_STATE = (".claude", ".claude.json", ".codex", ".cache", ".npm", ".bun/install/cache", ".local/state/herdr-core")
 
 
-def boundary_runner(pol, write=True, carried=False):
+def boundary_runner(pol, write=True):
     """[python, the runner] or Fail: the machine's root-owned copy when it names one, else this bundle's own.
-    carried: inside the wall, where its owner can't be seen (boundary.policy's carried): only its mark is compared."""
+    Inside the wall its owner can't be seen (boundary.owner_problem): only its mark is compared (again_problem)."""
     from . import boundary
     if pol.get("error"):
         raise Fail(f"Shepherdr won't start agents here: {pol['from']} can't be trusted ({pol['error']}).")
     if pol["runner"]:
         real = os.path.realpath(pol["runner"])   # once: the file trusted is the file marked and run
-        why = "" if carried else boundary.trusted(real)
+        why = boundary.owner_problem(real)
         if why:
             raise Fail(f"Shepherdr won't start agents here: the boundary's runner {pol['runner']} can't be trusted ({why}).")
         return [sys.executable, real]
@@ -832,15 +832,15 @@ def wall_policy():
     """(policy, again, required) for a start from here: the one reading walled() and bounded() share. again: the
     script of the wall this process runs inside (bounded wrote it outside, after the policy's owner was checked
     there), or "" outside it. Inside, bwrap's user namespace shows root's files as nobody's, so the policy is read
-    carried (boundary.policy's carried): its owner isn't asked there, only its mark compared (again_problem), and the
-    script's first step checks the owner outside again before anything starts (#1052; #1072 asked the owner inside
-    and refused every reviewer). required: whether the start goes through the wall; inside, a root policy file read
-    as "off" still does (its owner can't be checked there, so again_problem decides). Outside: as before."""
+    carried (boundary.carried(), the one rule): its owner isn't asked there, only its mark compared (again_problem),
+    and the script's first step checks the owner outside again before anything starts (#1052; #1072 asked the owner
+    inside and refused every reviewer). required: whether the start goes through the wall; inside, a root policy file
+    read as "off" still does (its owner can't be checked there, so again_problem decides). Outside: as before."""
     from . import boundary
     from .settings import machine_option
     again = os.environ.get(boundary.AGAIN) or ""
     again = again if os.environ.get(boundary.INSIDE) and os.path.isfile(again) else ""
-    pol = boundary.policy(machine_option, carried=bool(again))
+    pol = boundary.policy(machine_option)
     return pol, again, pol["boundary"] == "required" or bool(again and pol["from"] == boundary.POLICY)
 
 
@@ -975,7 +975,7 @@ def bounded(argv, folder, rw=(), checkout=False, made=None, view=None):
         # a worker's reviewer: the worker's own boundary, once more (the guard sees it is), while the policy it was
         # written for still holds (a user added since, say, means the worker starts again first). Carried: its trust
         # was checked outside when the script was written, and the script's first step checks it there again
-        why = again_problem(again, carried=True)
+        why = again_problem(again)
         if why:
             raise Fail(f"This worker starts nothing more: {why} (docs/boundary.md).")
         if view:
@@ -1039,20 +1039,20 @@ def bounded(argv, folder, rw=(), checkout=False, made=None, view=None):
     return [*runner, "run", *flags(rw), "--again", again, "--cwd", folder, "--", *argv]
 
 
-def again_problem(script, write=True, carried=False):
+def again_problem(script, write=True):
     """Why an again script may not start one more hop, or "": this machine's policy must still be the one it was
     written for (required, sound, its runner trusted now and the same mark), and the checkout it may write still the
     task's own (own_checkout: its token in that checkout's git admin folder). The one check for every hop: the
-    guard's, a reviewer's, a moved terminal's. write: False for a dry run (the zipapp's runner isn't written out).
-    carried: asked inside the wall (bounded), where root's files show as nobody's: the policy and runner as read must
-    give the very mark the script was written with outside, after their owner was checked there; the script's own
-    first step (_boundary-again, outside) checks their owner once more before anything starts."""
+    guard's, a reviewer's, its read-only view's, a moved terminal's. write: False for a dry run (the zipapp's runner
+    isn't written out). Inside the wall (boundary.carried(), never a caller's flag), where root's files show as
+    nobody's, the policy and runner as read must give the very mark the script was written with outside, after their
+    owner was checked there; outside, their owner is asked too."""
     from . import boundary
     from .settings import machine_option
     mark, own = boundary.marked(script), boundary.marked(script, "own")
-    pol = boundary.policy(machine_option, carried)
+    pol = boundary.policy(machine_option)
     try:
-        runner = boundary_runner(pol, write=write, carried=carried)   # trusted now, resolved: the file it will start
+        runner = boundary_runner(pol, write=write)   # trusted now, resolved: the file it will start
     except Fail as e:
         return str(e).replace("Shepherdr won't start agents here: ", "").rstrip(".")
     if pol["boundary"] != "required" or not mark or boundary.mark(pol, runner[-1]) != mark:
@@ -1070,7 +1070,8 @@ def again_problem(script, write=True, carried=False):
 def cmd_boundary_again(args):
     """`shepherdr-task _boundary-again <script>`: an again script's first step (bounded), and carry-over's ask
     before it ends a terminal. 0 while this machine's policy is the one the script was written for, else 70 and why:
-    nothing starts under grants the policy no longer gives."""
+    nothing starts under grants the policy no longer gives. It runs outside, or inside a wall (a reviewer's view
+    started from its worker's, #1083): again_problem reads carried there on its own."""
     from . import boundary
     why = again_problem(args.mark)
     if why:
@@ -1086,7 +1087,7 @@ def cmd_boundary(args):
     if again:
         # inside the wall: its owner was checked outside when this agent started, and the canaries can't run nested
         # (a sandbox inside a sandbox): what holds here is whether this agent's own wall may start one more hop
-        why = again_problem(again, write=False, carried=True)
+        why = again_problem(again, write=False)
         head = (f"This terminal runs inside the execution boundary ({os.environ.get(boundary.INSIDE)}), started under "
                 f"this machine's policy ({pol['from']})")
         text = f"{head}: {why}." if why else f"{head}, which still holds: what it starts goes through the same wall."
