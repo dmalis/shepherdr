@@ -304,6 +304,8 @@ def run_ended(s, r):
         return "error"
     if r.get("nothing") == "check" or r.get("check_failed"):  # dmalis/shepherdr#229: its check said, no task
         return "check-failed" if r.get("check_failed") else "checked"
+    if r.get("nothing") == "lifted":  # dmalis/shepherdr#1119: its space was live again, its stop lifted: no task
+        return "lifted"
     try:
         n = int(str(r.get("task") or "").rsplit("-", 1)[-1])
     except ValueError:
@@ -385,7 +387,8 @@ def auto_line(v):
 
 RUN_ENDED_WORDS = {"error": "couldn't start", "check-failed": "its check failed", "checked": "check said nothing to do",
                    "queued": "queued", "working": "working", "ready": "ready", "nothing": "nothing to do",
-                   "told": "told the person", "merged": "merged", "done": "done", "removed": "its task was removed"}
+                   "told": "told the person", "merged": "merged", "done": "done", "removed": "its task was removed",
+                   "lifted": "stop lifted"}
 
 
 def auto_detail(v):
@@ -413,7 +416,9 @@ def auto_detail(v):
              ("Stopped", f"{v['stop']['why']}. It starts nothing on its own until it resumes." if (v.get("stop") or {}).get("why") else None),
              # dmalis/shepherdr#1098: what resumes it, and a plan limit's stop lifted by itself after its reset
              ("Paused", f"{(v.get('pause') or {}).get('words')}. {(v.get('pause') or {}).get('resumes')}." if v.get("pause") else None),
-             ("Resumed", f"by itself {clock((v.get('resumed') or {}).get('at'))}, after its plan limit reset" if (v.get("resumed") or {}).get("at") else None),
+             ("Resumed", f"by itself {clock((v.get('resumed') or {}).get('at'))}, "
+              + ("once its space was live again" if (v.get("resumed") or {}).get("by") == "space" else "after its plan limit reset")
+              if (v.get("resumed") or {}).get("at") else None),
              ("Last error", None if v.get("stop") and (v.get("last_error") or {}).get("kind") == "provider" else (v.get("last_error") or {}).get("message"))]
     out += [f"  {k}: {w}" for k, w in facts if w]
     brief = (v.get("prompt") or "").rstrip()
@@ -421,7 +426,7 @@ def auto_detail(v):
     out += ["", f"Runs ({len(runs)}, newest first):" if runs else "Runs: none yet."]
     for r in reversed(runs):
         ended = RUN_ENDED_WORDS.get(r.get("ended"), r.get("ended") or "")
-        extra = r.get("error") or r.get("queued") or ""
+        extra = r.get("error") or r.get("queued") or (r.get("said") if r.get("nothing") == "lifted" else "") or ""
         out.append(f"  {clock(r.get('at'))}  {r.get('task') or '-'}  {r.get('why') or ''}"
                    + (f"  -> {ended}" if ended else "") + (f": {' '.join(str(extra).split())}" if extra else ""))
     return "\n".join(out)
@@ -568,6 +573,9 @@ def _space_set(args, space, stop):
                 if stop:  # dmalis/shepherdr#563: a new mark each stop, so a resume checked meanwhile sees it, and when
                     from .space_resume import mark
                     a["space_pause_mark"], a["space_pause_at"] = mark(), now()
+                    # dmalis/shepherdr#1119: Archive or Remove's (a close) lifts by itself once the space is live again;
+                    # one by hand stays until Unarchive or Resume
+                    a["space_pause_by"] = "close" if getattr(args, "close", None) else "hand"
                     s.dirty = True
                 if bool(a.get("space_paused")) != stop:
                     if stop:
@@ -576,7 +584,13 @@ def _space_set(args, space, stop):
                         a.pop("space_paused", None)
                         a.pop("space_pause_mark", None)
                         a.pop("space_pause_at", None)
+                        a.pop("space_pause_by", None)
                         a["next_run"] = next_run(a.get("every"), now())
+                        # dmalis/shepherdr#1119: what it missed while stopped runs once, as when its stop lifts by itself
+                        missed = a.pop("missed", None)
+                        if missed and missed.get("whys"):
+                            from .space_resume import catch_up
+                            catch_up(a, [tuple(w) for w in missed["whys"]], missed.get("since") or now(), now())
                     s.dirty = True
                 out.append(auto_view(s, a))
     if not stop and out:
@@ -1063,7 +1077,10 @@ def automations_pass(s, seen, report, feeds=None):
             if a.get("every"):
                 a["next_run"] = next_run(a["every"], now())
             logs.info("a plan limit's stop lifted after its reset", folder=s.loc["folder"], schedule=a.get("id"))
-    autos = [a for a in s.data.get("automations") or [] if not a.get("paused") and not a.get("space_paused")
+    # dmalis/shepherdr#1119: one stopped with its space by Archive or Remove still hears what it would have run on, and
+    # keeps it (`missed`) for the one run that catches up once its space is live again (space_resume.lift_pass)
+    from .space_resume import inherited
+    autos = [a for a in s.data.get("automations") or [] if not a.get("paused") and (not a.get("space_paused") or inherited(a))
              and not provider_stop.of(a)]  # dmalis/shepherdr#754
     if not autos:
         return
@@ -1096,6 +1113,24 @@ def automations_pass(s, seen, report, feeds=None):
                     whys.append((f"{ev}: {s.ref(t)}", event_brief(ev, {"ref": s.ref(t), "title": t["title"]})))
         if not on:
             continue
+        if a.get("space_paused"):
+            if whys:
+                m = a.setdefault("missed", {"since": now(), "whys": []})
+                schedule_gate.kept(m, whys)
+                s.dirty = True
+            continue
+        if a.get("catch_up"):
+            # dmalis/shepherdr#1119: its first round after its space was live again: what it missed while stopped, and
+            # what this round heard (events since a look from before the stop), as one run
+            c = a.pop("catch_up")
+            s.dirty = True
+            whys = [tuple(w) for w in c.get("whys") or []] + whys
+            if whys:
+                why, brief = schedule_gate.joined(whys)
+                since = datetime.datetime.fromtimestamp(c["since"] / 1000) if c.get("since") else None
+                note = ("Caught up: this one run covers everything this schedule missed while it was stopped with its "
+                        "space" + (f" (since {since:%a %b %d %H:%M})" if since else "") + ".")
+                whys = [(f"caught up: {why}", f"{brief}\n\n{note}" if brief else note)]
         # dmalis/shepherdr#229: through its check and its one-run-at-a-time first (without either, each fires as before)
         schedule_gate.gate(s, a, whys, report)
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
@@ -1144,6 +1179,11 @@ def one_pass(report):
     from .recovery import held
     if held():   # the incident's recovery hold: no automation fires and nothing queued starts until Jobs on
         return
+    try:  # dmalis/shepherdr#1119: schedules whose space is live again, outside the round's lock (it reads another machine)
+        from .space_resume import lift_pass
+        lift_pass(report)
+    except (Exception, SaveError) as e:  # never stops the scheduler
+        logs.error("space lift failed", cause=e)
     lock = durable.Lock(os.path.join(STORE, ".tick.lock"), wait=LOCK_WAIT_S)
     if not lock.held:
         lock.close()

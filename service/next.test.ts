@@ -70,14 +70,24 @@ test("a paused schedule's row says who paused it, since when, and whether its sp
     { id: 9, title: "Jobs off", folder: "/a", space: "sp1", paused: true, recovery_paused: "p1" },
     { id: 10, title: "Triage", folder: "/a", space: "sp1", paused: true, triage: { paused_by: "level" } },
     { id: 11, title: "Runs", folder: "/a", space: "sp1", paused: false },
+    { id: 12, title: "By hand", folder: "/a", space: "sp1", space_paused: true, space_pause_at: 12, space_pause_by: "hand" },
   ], spaces, "home", () => undefined, undefined, ["sp2"]);
   expect([...rows.sp1!, ...rows.sp2!].map((a) => [a.name, a.pause])).toEqual([
     ["Hand", { by: "you", at: 5 }], ["Agent", { by: "agent", at: 6 }], ["Old", { by: "unknown" }],
     ["Install", { by: "space", at: 7, spaceOpen: true }],
     ["Limit", { by: "limit", at: 9, reset: 99, still: { title: "Other", at: 120 } }], ["Older", { by: "limit", at: 10 }],
     ["Signed out", { by: "provider", at: 11 }], ["Jobs off", { by: "recovery" }], ["Triage", { by: "triage", triage: "level" }],
-    ["Runs", undefined], ["Archived", { by: "space", at: 8 }],
+    ["Runs", undefined], ["By hand", { by: "space", at: 12, spaceOpen: true, hand: true }], ["Archived", { by: "space", at: 8 }],
   ]);
+});
+
+// dmalis/shepherdr#1119: a stop its space lifted by itself is a row of the schedule's runs, with what it said
+test("a schedule's runs list each lift of its space's stop", () => {
+  const said = 'Its space "Shop" is live again, so the stop it took from it was lifted by itself; one run catches up on what it missed (2 reasons)';
+  const [a] = schedulesOf([{ id: 1, title: "Install", folder: "/a", space: "sp1", runs: [
+    { at: 5, why: "its space is live again", nothing: "lifted", said }, { at: 6, why: "caught up: merged: A-1; merged: A-2", task: "A-3" },
+  ] }], [{ id: "sp1", folder: "/a", machine: null }], "home", () => undefined).sp1!;
+  expect(a!.runs).toEqual([{ at: 5, lifted: said }, { at: 6, task: "A-3" }]);
 });
 
 test("a schedule's tier is read from the settings its runs inherit, and Standard clears a faster tier", () => {
