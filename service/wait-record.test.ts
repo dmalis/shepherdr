@@ -1,7 +1,7 @@
 // fork "Needs you 6a: wait lifecycle": an inferred wait is keyed by the record shepherdr-task keeps where it happens
 // (shepherdr_task/wait_record.py), not by a guess from the task's status. The acceptance cases of docs/specs/needs-you.md's
 // part 6a, service side. Made-up data.
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf, pushChanges } from "./push.ts";
 import { waitRecordOf } from "./wait-record.ts";
@@ -153,4 +153,19 @@ test("a wait's waits-on is passed on checked: its four values with words, else n
   expect(waitRecordOf({ ...raw, on: { ...raw.on, whose: "owner" } }, "reply")?.on).toBeUndefined();
   expect(waitRecordOf({ ...raw, on: { ...raw.on, what: "  " } }, "reply")?.on).toBeUndefined();
   expect(waitRecordOf({ ...raw, on: "developer" }, "reply")?.on).toBeUndefined();
+});
+
+describe("dmalis/shepherdr#1121: a wait's condition passes through, checked", () => {
+  const raw = (until: unknown) => ({ id: "w1", gen: 1, kind: "reply", first: 1, deadline: 2, on: { whose: "shepherdr", what: "the fix installed", at: 5, until } });
+  test("its kind, ref, age, deadline, last check and clearing are kept", () => {
+    const u = { id: "u1", kind: "install", ref: "abcdef1", at: 5, deadline: 9, by: "assistant", checked: 7, seen: "installed is 0123456", cleared: { at: 8, what: "installed", token: "secret-ish" } };
+    expect(waitRecordOf(raw(u), "reply")?.on?.until).toEqual({ id: "u1", kind: "install", ref: "abcdef1", at: 5, deadline: 9, by: "assistant", checked: 7, seen: "installed is 0123456", cleared: { at: 8, what: "installed" } });
+  });
+  test("one that isn't a condition is left out, the rest of `on` kept", () => {
+    for (const bad of [{ id: "u1", kind: "deploy", ref: "x", at: 5, deadline: 9 }, { id: "u1", kind: "task", ref: "", at: 5, deadline: 9 }, { kind: "task", ref: "A-1", at: 5 }, "install:abc"]) {
+      const on = waitRecordOf(raw(bad), "reply")?.on;
+      expect(on?.whose).toBe("shepherdr");
+      expect(on?.until).toBeUndefined();
+    }
+  });
 });

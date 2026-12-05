@@ -326,6 +326,24 @@ export interface WaitsOn {
   whose: 'developer' | 'task' | 'project' | 'shepherdr' | 'parked'
   what: string
   at: number
+  /** dmalis/shepherdr#1121: what it waits for, typed, which Shepherdr re-checks and wakes its worker on once it holds
+   *  (shepherdr_task/wait_record.py, wait_until.py) */
+  until?: WaitUntil
+}
+
+/** dmalis/shepherdr#1121: a wait's condition: Shepherdr at or after a commit installed, another task done, another
+ *  project's answer to a request. Its owner is its wait's `whose`, its age from `at`; late from `deadline` while it
+ *  doesn't hold; `seen` is what Shepherdr's last check found (at `checked`), `cleared` when it held and woke its worker */
+export interface WaitUntil {
+  id: string
+  kind: 'install' | 'task' | 'request'
+  ref: string
+  by?: 'assistant' | 'worker'
+  at: number
+  deadline: number
+  checked?: number
+  seen?: string
+  cleared?: { at: number; what: string }
 }
 
 /** #965: a late typed ask's delivery, as shepherdr-task checked it: no live Shepherdr to type it into; held behind

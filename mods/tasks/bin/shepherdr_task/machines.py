@@ -1741,10 +1741,21 @@ def cmd_tell(args):
         wait = int(os.environ.get("SHEPHERDR_TASK_TELL_WAIT") or TELL_WAIT)
     except ValueError:
         wait = TELL_WAIT
+    from . import wait_until
+    rid = getattr(args, "answers", None)
+    if rid is not None and not wait_until.REQUEST_ID.fullmatch(str(rid)):
+        raise Fail(f"--answers takes the request's id (letters, digits, . _ -; at most 64), not {rid!r}. Nothing was sent.")
+    # dmalis/shepherdr#1121: its answer to a project's request says so, where it lands too (held_there.cmd_receive)
+    text = wait_until.marked(rid, args.text) if rid else args.text
     try:
-        r = _timed(lambda: tell(args.target, args.text), wait)
+        r = _timed(lambda: tell(args.target, text), wait)
     except Fail as e:  # dmalis/shepherdr#80: an unknown outcome (held_there.Unknown) is never said not delivered
         raise Fail(f"{getattr(e, 'lead', 'Not delivered to')} {args.target}: {e}") from None
+    if rid:
+        try:
+            wait_until.answered(rid, args.target, args.text)   # a task here waiting on it wakes on the next pass
+        except OSError:  # the message went; the other side records it as it lands
+            pass
     if r.get("left"):
         say(args, r, f"Not delivered yet, left for {r['to']} to fetch: {r['machine']} can't be reached from here, so it picks "
                      "this up itself the next time it checks (within a minute while it waits on an answer).")

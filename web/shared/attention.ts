@@ -350,8 +350,11 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const ask = rec?.up && !rec.up.settled ? rec.up : undefined
     // Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): a worker's words that ask nothing (a
     // statement) wait on no one: its deadline never makes it late
-    const timed = !!rec && !rec.up?.settled && !rec.statement
-    const due = timed && now >= rec.deadline
+    // dmalis/shepherdr#1121: a wait on a condition Shepherdr re-checks (WaitsOn.until) is late by that condition's own
+    // deadline, answered or not, never by Late after: an install can take an hour
+    const until = rec?.on?.until && !rec.on.until.cleared ? rec.on.until : undefined
+    const timed = !!rec && (!!until || (!rec.up?.settled && !rec.statement))
+    const due = timed && now >= (until ? until.deadline : rec.deadline)
     // a record that never lands (its scheduler stopped) holds it quiet a moment only: then it is late, as one whose
     // deadline passed (the service wakes for that moment too)
     // counted from when the service first saw it so (service/attention.ts stamps it), never from the task's own older
@@ -376,11 +379,12 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // with no Shepherdr running, the need says so first: nobody else will settle it (VISION promise 6). #883: its words
     // are the question it waits on (the hand-up's, else its typed ask's: a landing decision's), never only the worker's
     // own "Waiting for Shepherdr's decision", so a row never says one thing while counted as another
-    const what = ask?.what || on?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
+    // dmalis/shepherdr#1121: a condition says what Shepherdr's last check of it found, beside its words
+    const what = (until && !ask ? [on?.what, until.seen].filter(Boolean).join(' · ') : '') || ask?.what || on?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
     const elsewhere = on && !THEIRS[on.whose] && !up ? on.whose as Exclude<WaitsOn['whose'], 'developer'> : undefined
-    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since: elsewhere && elsewhere in PARKED_SINCE ? on!.at : since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
+    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since: until && elsewhere ? until.at : elsewhere && elsewhere in PARKED_SINCE ? on!.at : since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
       card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}), ...(elsewhere ? { on: elsewhere } : {}),
-      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(stalled ? { stalled } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
+      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: until ? until.deadline : rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(stalled ? { stalled } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
   }
   // #883: a typed ask no wait here holds (its worker at work again, or a later wait over it) is the person's only with
   // no Shepherdr running in its space, as a wait's: projected once here, so the tray, the counts, push and Glance agree
