@@ -434,7 +434,8 @@ def merged_before(s, t):
         if not t.get("start") or not _in(main, t["start"], head) or not _in(main, head, tip):
             return None
         t["pr"] = {**pr, "number": found["number"], "url": found.get("url"), "repo": repo}
-    t["merged_head"], t["merged_head_by"] = head, "github"
+    from .merged_sweep import note
+    note(t, v)   # dmalis/shepherdr#1120: its merged head, and when GitHub merged it
     return close(s, t) or {}
 
 

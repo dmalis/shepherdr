@@ -167,6 +167,13 @@ class MemoryForge:
             self.parents[f"merge-{len(self.merges)}"], self.tips[into] = [self.tips[into]], f"merge-{len(self.merges)}"
         return True, ""
 
+    def merged(self, repo, numbers):
+        if self.limited:
+            return None
+        got = {n: self.pull.get((repo, n)) for n in numbers}
+        return {n: {k: copy.deepcopy(p.get(k)) for k in ("mergedAt", "headRefOid", "mergeCommit")}
+                for n, p in got.items() if p and p.get("state") == "MERGED"}
+
     def base(self, repo, branch):
         return None if self.limited else copy.deepcopy(self.base_reads.get((repo, branch)))
 
