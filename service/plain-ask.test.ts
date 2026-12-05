@@ -66,8 +66,47 @@ test("the message that went unseen: one action of yours in Needs you, counted ev
   expect(x.pushes).toBe(0);
   const [a] = attentionOf(x.snap).actions;
   expect(a).toMatchObject({ id: "chat:p:box:shop", owner: "you", kind: "chat", plain: true, place: "p:box:shop", chat: "p:box:shop" });
-  // its row: the space asks you, its words under it
-  expect(needsChats(x.snap, [""])[0]).toMatchObject({ place: "p:box:shop", card: null, sub: a!.what });
+  // its row (#1096): its words first, then the project and that it asks in chat
+  expect(needsChats(x.snap, [""])[0]).toMatchObject({ place: "p:box:shop", card: null, title: a!.what, sub: "#shop · Asks you in chat" });
+});
+
+// dmalis/shepherdr#1096: the two asks the audit found unseen, word for word in shape
+const WAITING = "Two things are still waiting on you:\n\n1. Revoke the two old robots, **mcp-truth** and **metakocka-proof-editor**, at auth.example.com/admin/machines.\n2. Try a new device on real phones and computers.";
+const DEPLOY = "Both are done and on GitHub, but the update isn't live yet: you need to run the deploy, since the permission check blocks it for me.";
+
+test("#1096: a step asked of you in the closing words waits on you, with since when; said in the negative or as a condition it doesn't", () => {
+  const said = 1_799_999_000_000;
+  expect(plainAskOf({ who: "agent", text: WAITING, at: said }, 7)).toEqual({
+    what: "Two things are still waiting on you: Revoke the two old robots, mcp-truth and metakocka-proof-editor, at auth.example.c…", turn: 7, at: said });
+  // the action leads its row: the clause that asks, on
+  expect(asked(DEPLOY)?.what).toBe("You need to run the deploy, since the permission check blocks it for me.");
+  for (const s of ["Merged. Only you can sign in to the dashboard, so that step is yours.", "It's over to you now.", "Please run the migration on the server."])
+    expect(asked(s)).not.toBeNull();
+  for (const s of [
+    "All merged. Nothing is waiting on you.",
+    "Merged and live. You don't need to do anything.",
+    "If you want it live today, you need to run the deploy.",
+    // asked earlier, then the turn went on: only its closing words count
+    "You need to run the deploy.\n\nNever mind, I found a way and it's live now.",
+    "No step is waiting for you; the deploy ran on its own.",
+  ]) expect(asked(s)).toBeNull();
+});
+
+test("#1096: the audit's two asks are each a Needs you row of their space, counted, with since when, never pushed", () => {
+  const said = NOW - 50 * min;
+  for (const text of [WAITING, DEPLOY]) {
+    const x = surfaces(withAsk(plainAskOf({ who: "agent", text, at: said }, 7)));
+    expect([x.count, x.space, x.items, x.rows, x.badge, x.pushes]).toEqual([1, 1, 1, 1, 1, 0]);
+    const [a] = attentionOf(x.snap).actions;
+    expect([a!.kind, a!.since]).toEqual(["chat", said]);
+    expect(needsChats(x.snap, [""])[0]).toMatchObject({ sub: "#shop · Asks you in chat", since: said });
+  }
+  // the developer replies in that chat: the newest words are theirs, and it goes
+  expect(plainAskOf({ who: "you", text: "Done, deployed", at: NOW }, 8)).toBeNull();
+});
+
+test("#1096: the service keeps when the ask was said, from its log", () => {
+  expect(wordsOf([{ kind: "user", text: "Go", at: 1 }, { kind: "agent", text: DEPLOY, at: 5 }])).toEqual({ who: "agent", text: DEPLOY, at: 5 });
 });
 
 test("a direct question waits on you whatever its bubbles, and while tasks run", () => {

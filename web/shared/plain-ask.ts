@@ -9,7 +9,10 @@
 // never the reply bubbles (they end almost every reply) or what runs in the space. Shepherdr's newest words, with
 // nothing the person wrote since, wait on the person when
 // - they close on a direct question (not a throwaway "Anything else?"), or
-// - they hand the next step to the person in so many words ("your call", "up to you", "your go-ahead").
+// - they hand the next step to the person in so many words ("your call", "up to you", "your go-ahead"), or
+// - their closing words ask the person for a step ("Two things are still waiting on you:", "you need to run the
+//   deploy"): dmalis/shepherdr#1096, only the turn's closing paragraph (and the line leading into a closing list), never
+//   said in the negative ("Nothing waits on you") or as a condition ("If you want it live, you need to…").
 // Slack and Linear mark what waits on you (a mention, a review asked of you), not every message; GitHub keeps a review
 // request until you act on it. So it lasts until the person answers, not until it is read.
 import type { Place, Task } from './types.ts'
@@ -20,10 +23,12 @@ export interface PlainAsk {
   what: string
   /** the chat's turn it was read at (snapshot `last`): words from another turn never count */
   turn: number
+  /** when it was said (ms), as its log has it: the row's since (#1096) */
+  at?: number
 }
 
 /** a chat's newest message with words, the person's or its agent's (service/plain-ask.ts wordsOf) */
-export interface LastWords { who: 'you' | 'agent'; text: string }
+export interface LastWords { who: 'you' | 'agent'; text: string; at?: number }
 
 const MAX = 120
 const cut = (s: string) => (s.length > MAX ? `${s.slice(0, MAX - 1).trimEnd()}…` : s)
@@ -35,6 +40,28 @@ const sentencesOf = (paras: string[]) => paras.flatMap((p) => p.split('\n')).fla
 // a closing offer that asks nothing in particular: the chat's own end, not a wait
 const THROWAWAY = /^(is there )?(anything|something) else\b|^what(['’]s| is| now)? next\b|^(need|want) anything( else)?\b|^any (other )?questions\b/i
 // the next step handed to the person in so many words
+// #1096: a step asked of the person in the closing words, addressed to them
+const ASKED = /\b((still )?(waits?|waiting) (on|for) you\b(?! to\b)|needs? you to|you(['’]ll| will)? (need|have) to|only you can|over to you|for you to \w+|(is|are) (still )?(yours|on you)\b|your turn\b|(please|kindly) (run|confirm|check|approve|merge|sign|add|set|send|deploy|restart|review|decide|reply|answer|revoke|try|open|paste))/i
+// said in the negative just before it ("Nothing waits on you", "you don't need to"), or a condition ("If you want…")
+const NEGATED = /\b(nothing|nobody|no one|none|not|never|no)\b|n['’]t\b/i
+const CONDITION = /^(if|when|once|whenever|in case|should you|unless)\b/i
+/** the sentence from its clause that asks the person for a step on (the action leads: "You need to run the deploy,
+ *  since…"), else null */
+function asksStep(sentence: string): string | null {
+  if (CONDITION.test(sentence)) return null
+  let from = 0
+  for (const clause of sentence.split(/[:;,—–]\s*/)) {
+    const at = sentence.indexOf(clause, from)
+    from = at + clause.length
+    const m = ASKED.exec(clause)
+    if (!m) continue
+    const before = clause.slice(0, m.index).trim().split(/\s+/).slice(-3).join(' ')
+    if (NEGATED.test(before)) continue
+    const rest = sentence.slice(at)
+    return rest.charAt(0).toUpperCase() + rest.slice(1)
+  }
+  return null
+}
 const HANDOVER = /\b(your call|up to you|your (decision|choice|pick|go-ahead|go ahead|say-so|ok|okay)\b|you decide|waiting (on|for) your (answer|reply|word|go|decision|ok|okay)|which (one|option|way) (do you|would you|should i)|pick one)\b/i
 
 /** the ask in Shepherdr's newest words, or null: none when the person wrote last, or when its words wait on nothing */
@@ -47,11 +74,22 @@ export function plainAskOf(m: LastWords | null | undefined, turn: number): Plain
   // its closing words: the last paragraph, and the one that leads into it when that is a list of options
   const last = paras.length - 1
   const closing = isList(paras[last]!) && last > 0 ? [paras[last - 1]!, paras[last]!] : [paras[last]!]
+  const at = typeof m.at === 'number' && m.at > 0 ? { at: m.at } : {}
   const q = sentencesOf(closing).findLast(asks)
-  if (q && !THROWAWAY.test(q)) return { what: cut(q), turn }
+  if (q && !THROWAWAY.test(q)) return { what: cut(q), turn, ...at }
   const handed = sentencesOf(paras).find((s) => HANDOVER.test(s))
-  return handed ? { what: cut(handed), turn } : null
+  if (handed) return { what: cut(handed), turn, ...at }
+  // #1096: a step asked in its closing words; a line leading into a closing list says its first item too
+  const lead = closing.length > 1 ? sentencesOf([closing[0]!]) : []
+  const said = sentencesOf(closing).find((x) => asksStep(x) !== null)
+  const step = said && asksStep(said)
+  if (!said || !step) return null
+  const listed = lead.includes(said) ? firstItem(closing[1]!) : ''
+  return { what: cut(listed ? `${step.replace(/[:\s]+$/, '')}: ${listed}` : step), turn, ...at }
 }
+
+/** a list's first item, its marker off */
+const firstItem = (list: string) => plain(list.split('\n').find((l) => l.trim()) ?? '').replace(/^([-*•]|\d+[.)])\s+/, '')
 
 const RUNNING: ReadonlyArray<Task['status']> = ['work', 'merging', 'queued']
 const inSpace = (t: Task, place: string) => t.place === place || !!t.also?.includes(place)

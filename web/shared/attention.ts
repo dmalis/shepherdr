@@ -261,7 +261,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // fork "Shepherdr's asks in Needs you": or it ended its turn asking in plain words, its question unanswered
     const plain = p.needs || carded.has(p.id) ? null : asksYou(p, snap.last)
     if (p.needs || plain)
-      add({ id: `chat:${p.id}`, owner: 'you', kind: 'chat', what: plain?.what ?? 'Waits for you', since: 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
+      add({ id: `chat:${p.id}`, owner: 'you', kind: 'chat', what: plain?.what ?? 'Waits for you', since: plain?.at ?? 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
   for (const t of snap.tasks) {
     if (!open(t)) continue
