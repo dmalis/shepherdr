@@ -782,8 +782,10 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   // the tasks it still waits for (a done one holds nothing up): the first by title, the rest counted ("+5"). One whose
   // prerequisites are all done names none of them ("One wait, one since": its Start dialog said it waited for a task
   // merged days before): afterDone says it can start now
-  const waitsFor = (r: any, ids: unknown) => (Array.isArray(ids) ? ids : []).map((id) => rowIn(r, id)).filter(Boolean);
-  const notDone = (x: any) => x.section !== "done";
+  const waitsFor = (r: any, ids: unknown) => {
+    const all = (Array.isArray(ids) ? ids : []).map((id) => rowIn(r, id)).filter(Boolean);
+    return { all, open: all.filter((x: any) => x.section !== "done") };
+  };
   // dmalis/shepherdr#602: a task's own project rows where an older settings file keeps them on its own space (read
   // once, only when a task has settings facts)
   let sf: any;
@@ -822,9 +824,9 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     // (service/model.ts passes only the ones not done or gone)
     const ext = Array.isArray(x.after_ext) ? x.after_ext.filter((e: any) => e?.title) : [];
     const here = waitsFor(r, x.after);
-    const waits = [...here.filter(notDone), ...ext];
+    const waits = [...here.open, ...ext];
     const after = waits[0]?.title as string | undefined;
-    const afterDone = !after && here.length + ext.length > 0;
+    const afterDone = !after && here.all.length + ext.length > 0;
     const defaults = defaultsForTask(f.config, r.folder, r.machine ?? null);
     const repo602 = repoKey(r.machine ?? null, r.folder), rows602 = x.settings ? spaceRows(repo602, r) : undefined;
     return {
