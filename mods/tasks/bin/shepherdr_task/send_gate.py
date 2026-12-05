@@ -9,7 +9,7 @@ Behind the switch `safe-delivery` (Settings › Plugins, off by default): off, e
 
 from collections import namedtuple
 
-from .agent_word import ASKING, STARTING, agent_state
+from .agent_word import ASKING, STARTING, UNSENT, agent_state
 from .base import plugin_opted_in
 
 SWITCH = "safe-delivery"
@@ -25,6 +25,10 @@ def hold(k):
     when it may be. Pure: the switch is the caller's (held())."""
     w = agent_state(k)
     if w.state not in HOLDS:
+        return None
+    # idle at turn 0 with its first message unsent (a start screen was up then; herdr-core never tries it again): past
+    # its start, at its prompt, so a send may be typed (service/send-gate.ts holdOf, the same rule)
+    if w.state is STARTING and (w.cause or "").startswith(UNSENT):
         return None
     if w.state is STARTING:
         return Hold(w.state, f"it is still starting ({w.cause or 'launching'}); it goes once it has begun")

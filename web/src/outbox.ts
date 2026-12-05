@@ -36,6 +36,8 @@ export interface Outgoing {
   /** a new Assistant's first message held past its limit (waitsFor start, the server's clock): not delivered yet, since
    *  it was held (service/actions.ts firstWhenIdle) */
   stalledSince?: number
+  /** what holds it, as the server said (send-state's why), shown once it is held past its limit */
+  heldWhy?: string
   /** the chat shows it waiting for the agent (and this one stays hidden behind it) */
   queued?: boolean
   /** when it went in after waiting, by this screen's clock */

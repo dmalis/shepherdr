@@ -30,5 +30,9 @@ export const START = "Sends once its Assistant is ready.";
 export const STALLED = "Not delivered yet: its Assistant isn't ready";
 export const stalledWords = (since) => `${STALLED} · ${`since ${since}`.replace(/ /g, "\u00a0")}`;
 
+/** One waiting for an answer, held past its limit (service/actions.ts HELD_LIMIT_MS): not delivered yet, what holds it
+ *  (the server's words, else cause unknown) and since when it was held (VISION promise 1); Send now beside it. */
+export const heldStalledWords = (why, since) => `Not delivered yet: ${String(why || "cause unknown").replace(/[.;]\s*$/, "")} · ${`since ${since}`.replace(/ /g, "\u00a0")}`;
+
 /** a held message's waitsFor while its agent asks (web/shared/types.ts Message.waitsFor) */
 export const WAITS_ANSWER = "answer";

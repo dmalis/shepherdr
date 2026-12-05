@@ -8,7 +8,7 @@
 import { AgentState } from "../web/shared/protocol-gen.ts";
 import type { Hub, HubWord } from "./hub.ts";
 import { pluginOn } from "./next.ts";
-import { agentState } from "./agent-state.ts";
+import { agentState, UNSENT } from "./agent-state.ts";
 
 export const SWITCH = "safe-delivery";
 /** why a send waits: the agent's word, or its word not known now */
@@ -18,6 +18,11 @@ export type Hold = { state: typeof AgentState.STARTING | typeof AgentState.ASKIN
 /** Why a message to an agent with this word can't be typed now, or null when it may be. Pure: the switch is gate()'s. */
 export function holdOf(w: HubWord): Hold | null {
   if (!w.known) return { state: NOT_KNOWN, why: `its state isn't known now (${w.cause ?? "the link is down"}); it goes once it is` };
+  // Task "Held first message after a dialog": its program reports idle at turn 0, its first message unsent (a start
+  // screen was up then, and herdr-core never tries it again): it is past its start, at its prompt, and only a message
+  // from elsewhere ends that "start", so a send may be typed (its screen is still read right before: Hub.send).
+  // Turned down: holding it as starting, which held every message to a new space's Assistant for good.
+  if (w.state === AgentState.STARTING && w.cause?.startsWith(UNSENT)) return null;
   if (w.state === AgentState.STARTING) return { state: AgentState.STARTING, why: `it is still starting (${w.cause ?? "launching"}); it goes once it has begun` };
   if (w.state === AgentState.ASKING) return { state: AgentState.ASKING, why: `it waits on its own ${w.asks ?? "prompt"}, which only the developer answers; it goes once that's answered` };
   return null;

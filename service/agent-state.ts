@@ -23,6 +23,9 @@ const REPORTED: Record<string, Asks> = { "claude-code|permission|trust this fold
 const asksOf = (st: any): Asks | null =>
   typeof st === "object" && st ? REPORTED[`${st.app ?? ""}|${st.kind ?? ""}|${st.msg ?? ""}`] ?? ASKS[st.kind] ?? null : null;
 const LAUNCHING = "launching";
+/** herdr-core couldn't hand its first message in (a start screen was up then) and never tries it again: the cause of a
+ *  start that only ends with a message from elsewhere (send-gate.ts lets one through; agent_word.py the same words) */
+export const UNSENT = "its first message wasn't sent";
 // shepherdr_task/harness.py's HARNESSES, what this side needs of it: which agents have start screens their program
 // doesn't report (pi and opencode are held: no screen of theirs is read for one); Claude Code when it names none
 const START_SCREENS: Record<string, boolean> = { claude: true, codex: true, pi: false, opencode: false };
@@ -80,7 +83,7 @@ export function agentState(k: any, screen: Screen = null): Word {
   if (state === AgentState.ASKING) return word(state, since, null, asksOf(st));
   const first = k.first_message;
   if (said !== "error" && state === AgentState.RESTING && !k.turn && first && typeof first === "object" && !first.started) {
-    return word(AgentState.STARTING, since, first.sent ? LAUNCHING : `its first message wasn't sent: ${first.reason || "no reason given"}`);
+    return word(AgentState.STARTING, since, first.sent ? LAUNCHING : `${UNSENT}: ${first.reason || "no reason given"}`);
   }
   if (state === AgentState.WORKING) return word(state, since, null, null, since);
   if (said === "error") return word(state, since, `it reported an error: ${(typeof st === "object" && st?.msg) || "no message"}`);
