@@ -19,7 +19,7 @@ import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
 import { asksYou, type CallAbout } from './plain-ask.ts'
 // Needs owns whose call a chat ask is; it reads this file's actions in turn, so neither calls the other while loading
-import { whoseCall } from './needs.ts'
+import { assistantsCall } from './needs.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 import { askWords } from './overrides.ts'
 import { NOT_RUNNING, stalledBy } from './needs-words.ts'
@@ -276,7 +276,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const plain = p.needs || carded.has(p.id) ? null : asksYou(p, snap.last)
     // "Assistant keeps its own calls": an ask about a call its space's settings give it (a landing, a retry, a restart,
     // an optional check) stays its own wait, quiet (Needs decides whose: web/shared/needs.ts whoseCall)
-    const own = !p.needs && !!plain?.about && whoseCall(snap, p.id, plain.about) === 'assistant'
+    const own = !p.needs && !!plain?.about && assistantsCall(snap, p.id, plain.about)
     if (p.needs || plain)
       add({ id: `chat:${p.id}`, owner: own ? 'shepherdr' : 'you', kind: 'chat', ...(own ? { ownCall: plain!.about! } : {}), what: plain?.what ?? 'Waits for you', since: plain?.at ?? 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
