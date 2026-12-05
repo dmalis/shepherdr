@@ -528,6 +528,27 @@ class Delivered(Flow):
         ask_outbox.answers_typed(line)
         self.assertEqual(len(self.answer_mark()["evidence"]["tries"]), 2)
 
+    def test_an_answer_its_worker_took_as_a_message_is_delivered_from_its_log(self):
+        """Task "Delivered once the agent acts": the worker got its answer as a message (never through wait-for) and
+        went on working: its log is the receipt. Live, every such answer said "not yet confirmed" for good."""
+        from shepherdr_task import receipts
+        line = self.answer()
+        ask_outbox.answers_typed(line, "t7")
+        log = os.path.join(self.store, "worker.jsonl")
+        rows = [{"type": "user", "message": {"role": "user", "content": "Earlier words"}},
+                {"type": "user", "message": {"role": "user", "content": line}}]
+        with open(log, "w") as f:
+            f.write("\n".join(json.dumps(r) for r in rows) + "\n")
+        receipts.receipt_pass({}, log_for={"t7": log}.get)
+        self.assertEqual(self.answer_mark()["state"], "typed", "in its log, but its worker did nothing after it yet")
+        with open(log, "a") as f:
+            f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Renaming."}]}}) + "\n")
+        report = {}
+        receipts.receipt_pass(report, log_for={"t7": log}.get)
+        m = self.answer_mark()
+        self.assertEqual((m["state"], m["evidence"]["by"]), ("taken", "in-log"))
+        self.assertEqual(report["delivered"], [f"answer:{self.mid()}"])
+
     def test_an_answer_line_with_no_recorded_answer_marks_nothing(self):
         ask_outbox.answers_typed(f'<shepherdr-answer task="SHOP-7" wait="{self.ASK}">x</shepherdr-answer>')
         self.assertIsNone(outbox.state(f"answer:{self.mid()}"))
