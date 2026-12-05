@@ -1,6 +1,10 @@
 // The Tasks panel's filter (SHEP-331): every task everywhere by default; narrowed by groups of choices (Machine,
 // Space, State, Repo), each a multi-select where nothing picked means all. Two quick
-// choices beside them: "This space only" (follows the space you are in) and "Hide done". Kept on this device.
+// choices beside them: "All spaces" and "Hide done". Kept on this device.
+// "Tasks follows the open space": Tasks lists the space you are in (Everything: every space's), and its heading names
+// that scope (scopeLabel), as Linear's and Slack's views always name theirs. What you pick in a space is for that space:
+// going to another one takes it off (leaveSpace), keeping only how the list is shown (the view and Hide done).
+// Turned down: one filter for every space (SHEP-331's), which kept a Needs you chip of the space you had left.
 // fork UI 13 (dmalis/shepherdr#151, "Tasks: views for a day of many projects"): a view on top of it, one of All, Needs
 // you, Working, Stopped, Done today and Urgent, for the day's questions; Repo is named Project and Space reads where a
 // task was asked; a choice's count is for the view and the other groups' picks (a faceted count, as GitHub's and
@@ -39,8 +43,9 @@ export interface TaskFilter {
   space: string[]
   /** SHEP-325's repos and folders, by their key (machine and folder): the sheet's Project */
   repo: string[]
-  /** only the space you are in (nothing in Everything) */
-  here: boolean
+  /** every space's tasks though you are in one (nothing in Everything, which lists them all anyway); off: only the
+   *  space you are in */
+  allSpaces: boolean
   /** Done and Archived left out */
   hideDone: boolean
   /** only what the red count of these spaces counts (a tap on it, needs-open.ts) */
@@ -48,7 +53,7 @@ export interface TaskFilter {
   /** fork UI 13: the view picked above the list; none: All */
   view?: View
 }
-export const NO_FILTER: TaskFilter = { state: [], machine: [], space: [], repo: [], here: false, hideDone: false }
+export const NO_FILTER: TaskFilter = { state: [], machine: [], space: [], repo: [], allSpaces: false, hideDone: false }
 
 /** a filter kept from an older visit, or hand-edited: whatever is not a list or a flag counts as nothing picked */
 export function clean(f: Partial<TaskFilter> | null | undefined): TaskFilter {
@@ -58,7 +63,7 @@ export function clean(f: Partial<TaskFilter> | null | undefined): TaskFilter {
   const old = list(f?.state).length > 0 && list(f?.state).every((s) => s === 'needs') && !list(f?.needs).length
   const view = VIEWS.includes(f?.view as View) ? { view: f!.view } : old ? { view: 'needs' as const } : {}
   const state = old ? list(f?.state).filter((s) => s !== 'needs') : list(f?.state)
-  return { state, machine: list(f?.machine), space: list(f?.space), repo: list(f?.repo), here: f?.here === true, hideDone: f?.hideDone === true, ...(list(f?.needs).length ? { needs: list(f?.needs) } : {}), ...view }
+  return { state, machine: list(f?.machine), space: list(f?.space), repo: list(f?.repo), allSpaces: f?.allSpaces === true, hideDone: f?.hideDone === true, ...(list(f?.needs).length ? { needs: list(f?.needs) } : {}), ...view }
 }
 
 /** a task's state as the filter names it: Stopped apart from Needs you, Scheduled apart from Up next */
@@ -90,8 +95,15 @@ export const GROUPS: Group[] = [
 
 const doneLike = (t: Task) => ['done', 'archived'].includes(tstate(t))
 
-/** "This space only" applies: it is on and you are in a space, not Everything */
-export const hereOn = (snap: Snapshot, f: TaskFilter, at: string) => f.here && !!at && !isEverything(snap, at)
+/** the list is the open space's: you are in a space, not Everything, and All spaces isn't picked */
+export const hereOn = (snap: Snapshot, f: TaskFilter, at: string) => !f.allSpaces && !!at && !isEverything(snap, at)
+
+/** the scope the heading names: "#shop", or "all spaces" (Everything, or All spaces picked in a space) */
+export const scopeLabel = (snap: Snapshot, f: TaskFilter, at: string) => (hereOn(snap, f, at) ? spaceLabel(snap, at) || 'this space' : 'all spaces')
+
+/** what stays when you go to another space: how the list is shown (its view, Hide done). What you picked to narrow it,
+ *  or to widen it to all spaces, was for the space you left. */
+export const leaveSpace = (f: TaskFilter): TaskFilter => ({ ...NO_FILTER, hideDone: f.hideDone, ...(f.view ? { view: f.view } : {}) })
 
 /** local midnight of the day `now` is in: Done today starts there (this device's clock, as Things' and Reminders'
  *  Today do) */
@@ -142,7 +154,7 @@ export const filterCount = (snap: Snapshot, f: TaskFilter, at: string) => {
 }
 
 /** a filter is on: anything picked, or a quick choice that applies here (the view shows in its own row, not here) */
-export const filterOn = (snap: Snapshot, f: TaskFilter, at: string) => hereOn(snap, f, at) || f.hideDone || !!f.needs?.length || GROUPS.some((g) => f[g.key].length > 0)
+export const filterOn = (snap: Snapshot, f: TaskFilter, at: string) => (f.allSpaces && !!at && !isEverything(snap, at)) || f.hideDone || !!f.needs?.length || GROUPS.some((g) => f[g.key].length > 0)
 
 /** a view picked (none: All). A red count's filter takes it off: what a red count counts shows whatever view was
  *  kept. The sheet's picks stay. */
@@ -264,8 +276,8 @@ function projectLabel(snap: Snapshot, id: string): string {
 
 export function chipsOf(snap: Snapshot, f: TaskFilter, at: string): Chip[] {
   const out: Chip[] = []
-  if (hereOn(snap, f, at)) out.push({ key: 'here', label: `${spaceLabel(snap, at)} only`, icon: 'hash', off: (x) => ({ ...x, here: false }) })
-  if (f.needs?.length) out.push({ key: 'needs', label: needsChip(snap, f.needs), icon: 'ask', off: ({ needs: _, ...x }) => x })
+  if (f.allSpaces && at && !isEverything(snap, at)) out.push({ key: 'allSpaces', label: 'All spaces', icon: 'layers', off: (x) => ({ ...x, allSpaces: false }) })
+  if (f.needs?.length) out.push({ key: 'needs', label: needsChip(snap, f.needs, hereOn(snap, f, at) ? at : undefined), icon: 'ask', off: ({ needs: _, ...x }) => x })
   if (f.hideDone) out.push({ key: 'hideDone', label: 'Done hidden', icon: 'check', off: (x) => ({ ...x, hideDone: false }) })
   for (const id of f.repo) out.push({ key: `repo:${id}`, label: projectLabel(snap, id), icon: 'folder', off: (x) => toggle(x, 'repo', id) })
   for (const id of f.space.filter((x) => x.trim())) out.push({ key: `space:${id}`, label: (spaceLabel(snap, id) || id).replace(/^#/, ''), icon: isEverything(snap, id) ? 'layers' : 'hash', off: (x) => toggle(x, 'space', id) })

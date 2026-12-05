@@ -24,7 +24,7 @@ export const openItem = (i: NeedItem) => openLink(itemLink(i), true)
 /** the Needs you list of these spaces, and only it, is what Tasks shows now */
 const shown = (scopes: string[], goTo?: string) => {
   const ui = getState().ui
-  return ui.pane === 'tasks' && !ui.task && ui.tab === 'Now' && (!goTo || ui.at === goTo) && JSON.stringify(clean(ui.tf)) === JSON.stringify(needsFilter(scopes))
+  return ui.pane === 'tasks' && !ui.task && ui.tab === 'Now' && (!goTo || ui.at === goTo) && JSON.stringify(clean(ui.tf)) === JSON.stringify(needsFilter(scopes, ui.at))
 }
 
 /** Tasks, filtered to these spaces' Needs you (a chip, one tap to take off). False when it is already on screen, so a
@@ -36,7 +36,7 @@ export function listNeeds(scopes: string[], goTo?: string): boolean {
     return true
   }
   if (goTo && getState().ui.at !== goTo) go(goTo)
-  setUI({ tf: needsFilter(scopes), pane: 'tasks', task: null, art: null, artWide: false, tab: 'Now', drawer: false })
+  setUI({ tf: needsFilter(scopes, getState().ui.at), pane: 'tasks', task: null, art: null, artWide: false, tab: 'Now', drawer: false })
   return true
 }
 
