@@ -34,7 +34,7 @@ REAL_HOME = home_guard.REAL   # the person's real home, never named by a test li
 FAKES = ("hc", "herdr-core", "systemctl", "launchctl", "pkill", "killall", "kill", "shepherdr", "sudo",
          "su", "doas", "rm", "rmdir", "unlink", "mv", "cp", "ln", "install", "find", "git", "chmod", "chown",
          "dd", "truncate", "shred", "rsync", "tar", "bash", "zsh", "python3", "node", "bun", "perl", "ssh", "curl",
-         "claude", "codex", "sleep")
+         "claude", "codex", "sleep", "gh")
 # The only real programs on a test line's PATH: the shell the guard and the line run in, wrappers that only run the
 # next program by its name on PATH (so the guard is seen through them, and what they reach is a fake), and what the
 # guard reads with (ps, grep). Anything else fails loudly (127, not found).
@@ -534,6 +534,74 @@ class Refuses(Stand):
         r = self.call(f'PATH="{self.dir}:{self.dir}:$PATH" hc ls')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.ran(), ["hc HC_SESSION=shepherdr ls"])
+
+
+class HandMerge(Stand):
+    """dmalis/shepherdr#889: an Assistant merged four pull requests by hand (`gh pr merge <n> --squash`) and GitHub named
+    the account's personal email as each merge's author, public on main. The stand-in gh adds the no-reply address
+    Shepherdr's own merges name (merge_guard.no_reply), or refuses the merge; every other gh call goes as typed."""
+
+    MINE, ACCOUNT = "1+dev@users.noreply.github.com", "7+dev@users.noreply.github.com"
+
+    def setUp(self):
+        super().setUp()
+        # the repo's git email ($FAKE_GIT_EMAIL) and the account's no-reply one from `gh api user` ($FAKE_GH_USER; none:
+        # GitHub can't be reached)
+        self.fake_of("git", 'if [ "${3:-} ${4:-}" = "config user.email" ]; then echo "${FAKE_GIT_EMAIL:-}"; fi\n')
+        self.fake_of("gh", 'if [ "$1 $2" = "api user" ]; then [ -n "${FAKE_GH_USER:-}" ] || { echo "HTTP 502" >&2; exit 1; }\n'
+                           '  echo "$FAKE_GH_USER"; fi\n')
+        # the real shepherdr-task (its _merge-author, the one rule), with what it runs (git, gh) the stand's fakes
+        self.fake_of("shepherdr-task", f'exec "{sys.executable}" "{os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")}" "$@"\n')
+
+    def fake_of(self, name, body):
+        p = os.path.join(self.fake, name)
+        with open(p, "w") as f:
+            f.write(FAKE + body)
+        os.chmod(p, 0o755)
+
+    def merges(self):
+        return [x.split(" ", 2)[2] for x in self.ran() if x.startswith("gh ") and " pr merge" in x]
+
+    def test_a_merge_by_hand_names_the_repo_s_own_no_reply_email(self):
+        for start in (guard.guard_argv, guard.assistant_argv):
+            with self.subTest(start.__name__):
+                os.path.exists(self.log) and os.remove(self.log)
+                r = self.call("gh pr merge 1086 --squash", start=start, FAKE_GIT_EMAIL=self.MINE)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(self.merges(), [f"pr merge --author-email {self.MINE} 1086 --squash"])
+                self.assertIn("shepherdr-task HC_SESSION=shepherdr _merge-author", self.ran())
+                self.assertFalse([x for x in self.ran() if x.startswith("gh ") and "api user" in x])
+
+    def test_else_the_account_s_own_no_reply_address(self):
+        r = self.call("gh pr merge 1088 --squash -R dmalis/shepherdr", FAKE_GIT_EMAIL="someone@example.com",
+                      FAKE_GH_USER=self.ACCOUNT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.merges(), [f"pr merge --author-email {self.ACCOUNT} 1088 --squash -R dmalis/shepherdr"])
+
+    def test_with_neither_the_merge_is_refused_saying_why(self):
+        r = self.call("gh pr merge 1090 --squash", FAKE_GIT_EMAIL="someone@example.com")
+        self.assertEqual(r.returncode, 77)
+        self.assertIn("Shepherdr refused: `gh pr merge` without --author-email", r.stderr)
+        self.assertIn("Couldn't reach a GitHub no-reply address to name as the merge's author (HTTP 502)", r.stderr)
+        self.assertNotIn("someone@example.com", r.stderr)
+        self.assertEqual(self.merges(), [])
+
+    def test_no_shepherdr_task_refuses_too(self):
+        os.remove(os.path.join(self.fake, "shepherdr-task"))
+        r = self.call("gh pr merge 1092 --squash", FAKE_GIT_EMAIL=self.MINE)
+        self.assertEqual(r.returncode, 77)
+        self.assertIn("shepherdr-task couldn't be asked for a GitHub no-reply address", r.stderr)
+        self.assertEqual(self.merges(), [])
+
+    def test_every_other_gh_call_goes_as_typed_without_asking(self):
+        lines = ("gh pr merge 5 --squash --author-email x@example.com", "gh pr merge 5 -A x@example.com",
+                 "gh pr merge 5 -Ax@example.com", "gh pr merge 5 --author-email=x@example.com", "gh pr merge --help",
+                 "gh pr merge 5 --disable-auto", "gh pr view 5 --json state", "gh issue create -t merge -b x",
+                 "gh api -X PUT repos/o/r/pulls/5/merge", "gh pr list --search 'pr merge'")
+        for line in lines:
+            with self.subTest(line):
+                self.assertEqual(self.call(line).returncode, 0, line)
+        self.assertEqual([x.split(" ", 2)[2] for x in self.ran()], [" ".join(shlex.split(x)[1:]) for x in lines])
 
 
 class TwoGuards(Stand):

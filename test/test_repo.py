@@ -20,9 +20,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 J = lambda *p: os.path.join(ROOT, *p)
 # What ships (bin/shepherdr share_items) and what it's built from
 SHIPPED = ("mods", "bin", "hooks", "herdr", "templates", "service", "core", "web/src", "web/plugins", "web/shared")
-# dmalis/shepherdr#889: main's commits dated after 2026-12-05T12:00Z must name a no-reply author. The Shepherdr doing
+# dmalis/shepherdr#889: main's commits dated after 2026-12-05T16:45:10Z must name a no-reply author. The Shepherdr doing
 # the merges names one by then; what is older stays, as history isn't rewritten.
-AUTHORS_CUTOFF = "2026-12-05T12:00:00+00:00"
+AUTHORS_CUTOFF = "2026-12-05T16:45:10+00:00"
 
 
 def authors_exposed(repo, ref="origin/main"):
@@ -1863,7 +1863,8 @@ class OneGuardDecision(unittest.TestCase):
 
     # 11b: a second decision is caught by its words and its need: only these write a refusal or a hold, and only the
     # decision raises the developer's need for a held command (a prompt row); counts only go down
-    WORDS = {"mods/tasks/bin/shepherdr_task/guard.py": 3, "bin/shepherdr": 1}
+    # #889: a hand `gh pr merge` with no no-reply author to name, decided by the author rule's owner (the stand-in relays it)
+    WORDS = {"mods/tasks/bin/shepherdr_task/guard.py": 3, "bin/shepherdr": 1, "mods/tasks/bin/shepherdr_task/merge_guard.py": 1}
     PROMPT_ROWS = {}
 
     def test_no_second_decision_writes_a_refusal_or_raises_a_held_command(self):
@@ -3405,11 +3406,11 @@ class EffectiveSettingsOneDeclaration(unittest.TestCase):
 
 
 class MergeAuthors(unittest.TestCase):
-    """dmalis/shepherdr#889: what main gains after AUTHORS_CUTOFF (2026-12-05T12:00Z) is authored by a GitHub no-reply
+    """dmalis/shepherdr#889: what main gains after AUTHORS_CUTOFF (2026-12-05T16:45:10Z) is authored by a GitHub no-reply
     address; its own cases run on a throwaway repo."""
 
     PERSON, NO_REPLY = "someone@example.com", "1+dev@users.noreply.github.com"
-    BEFORE, AT, AFTER = "2026-12-05T11:59:59+00:00", "2026-12-05T12:00:00+00:00", "2026-12-05T12:00:01+00:00"
+    BEFORE, AT, AFTER = "2026-12-05T16:45:09+00:00", "2026-12-05T16:45:10+00:00", "2026-12-05T16:45:11+00:00"
 
     def setUp(self):
         self.repo = tempfile.mkdtemp()
@@ -3430,8 +3431,8 @@ class MergeAuthors(unittest.TestCase):
     def exposed(self):
         return authors_exposed(self.repo, "main")
 
-    def test_the_cutoff_is_noon_utc_on_5_december(self):
-        self.assertEqual(AUTHORS_CUTOFF, "2026-12-05T12:00:00+00:00")
+    def test_the_cutoff_is_one_second_after_the_last_hand_merge(self):
+        self.assertEqual(AUTHORS_CUTOFF, "2026-12-05T16:45:10+00:00")
 
     def test_personal_authors_pass_up_to_the_cutoff(self):
         self.commit(self.PERSON, self.BEFORE)

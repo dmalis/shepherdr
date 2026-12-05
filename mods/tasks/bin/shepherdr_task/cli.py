@@ -343,6 +343,11 @@ def main():
         # when it may, 1 when not. The guard's refusals name wait-for only then.
         from .helper_wait import refusal
         return 1 if refusal(argv[1]) else 0
+    if argv == ["_merge-author"]:
+        # the no-reply author the guard's `gh pr merge` names (merge_guard.no_reply, the one rule): printed, exit 0;
+        # none found: exit 1 and why
+        from .merge_guard import cmd_merge_author
+        return cmd_merge_author(None)
     if argv[:1] == ["_hold"] and len(argv) == 3 and argv[2] == "--long":
         # restart.sh's late handoff to an agent on its own menu: kept while the person takes their time (TASK_KEEP_MS)
         from .news import TASK_KEEP_MS, hold
