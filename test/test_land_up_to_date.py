@@ -28,6 +28,8 @@ from shepherdr_task import effective_settings as E  # noqa: E402
 from shepherdr_task import github, land_line, merge_gate, pre_ready, stack  # noqa: E402
 from shepherdr_task.github_port import GhCli  # noqa: E402
 
+REBASE_BRANCH = stack.rebase_branch   # Herdr's real rebase, before Line's in-memory Worktrees stands in for it
+
 
 def setUpModule():
     no_base_ci.base_without_ci()   # When main breaks is another hold's: a base with no CI here
@@ -442,6 +444,130 @@ class NeverCircles(Line):
         self.assertEqual(self.landed()[0][0], 1)
 
 
+class Saved(S):
+    """A task list that lets its lock go around slow git work and reads itself again after, as store.Store.released()
+    does: each task stays the same dict, its fields (its pull request's record too) new objects from the file."""
+
+    @__import__("contextlib").contextmanager
+    def released(self):
+        import copy
+        fresh = copy.deepcopy(self.data["tasks"])
+        yield
+        for old, new in zip(self.data["tasks"], fresh):
+            old.clear()
+            old.update(new)
+
+
+class MainMovesUnderEach(Line):
+    """dmalis/shepherdr#1136, the livelock on a busy main: "Bell shows open work first" was refused five times as behind
+    main. Herdr rebased it at its turn and never pushed it (the list read again during the rebase made its pull request
+    record a new object, and the push was skipped), so it went back to its worker; the worker pushed by hand, it joined
+    the end of the line, its ~11-minute checks ran again, and main moved before they ended.
+
+    Here Herdr's real rebase (stack.rebase_branch) runs with the list let go and read again (Saved), on worktrees whose
+    git is in memory; a pushed commit's checks run for CHECKS ticks; and while each head's checks run, main moves under
+    it once (a merge from outside the line: the Assistant's, the person's on GitHub)."""
+
+    CHECKS = 2
+    more, consistent = NeverCircles.more, NeverCircles.consistent   # borrowed, not inherited: its tests run once
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        self.s = Saved(self.s.data["tasks"])
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.root, True)
+        self.at, self.runs, self.outside, self.moved_under = {}, {}, 0, set()
+        from shepherdr_task import base
+        for target, attr, fake in ((stack, "rebase_branch", REBASE_BRANCH), (stack, "git", self.git),
+                                   (base, "git", self.git), (stack, "pr_push", self.push)):
+            p = mock.patch.object(target, attr, fake)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def tree(self, t):
+        """Its worktree: a real folder, its HEAD in memory (its pull request's head until Herdr rebases it)."""
+        wt = os.path.join(self.root, t["id"])
+        os.makedirs(wt, exist_ok=True)
+        t["worktree"] = wt
+        self.at.setdefault(wt, self.forge.pull[("o/r", t["pr"]["number"])]["headRefOid"])
+        return wt
+
+    def git(self, wt, *args):
+        """The git calls Herdr's rebase makes in a worktree, in memory: a rebase puts its one own commit on main's newest."""
+        if args[:2] == ("rev-parse", "HEAD"):
+            return True, self.at[wt], ""
+        if args[:2] == ("rev-parse", "--git-path"):
+            return True, os.path.join(wt, ".no-" + args[2]), ""
+        if args[0] == "rebase":
+            tip, was = self.forge.tips[("o/r", "main")], self.at[wt]
+            if tip not in self.forge.parents.get(was, []):
+                new = f"{was.rstrip('r0123456789')}{len(self.forge.parents)}r"
+                self.forge.parents[new], self.at[wt] = [tip], new
+            return True, "", ""
+        if args[0] == "merge-base":
+            return True, self.forge.tips[("o/r", "main")], ""
+        return True, "", ""   # status: nothing uncommitted
+
+    def push(self, s, t, repo):
+        """Herdr's push of its branch: GitHub's pull request moves to it and its checks start there."""
+        sha = self.at[t["worktree"]]
+        self.forge.pull[("o/r", t["pr"]["number"])]["headRefOid"] = sha
+        t["pushed"] = {"sha": sha}
+        self.runs[sha] = 0
+
+    def tick(self, s=None, backwards=False):
+        """One scheduler pass, with checks that take time: GitHub shows a pushed head's checks running for CHECKS
+        passes, and main moves under the first head whose checks run, once each."""
+        from shepherdr_task import landing, merge_guard
+        s = s or self.s
+        for t in s.data["tasks"]:
+            self.tree(t)
+        running = [t for t in s.data["tasks"] if t["state"] == "ready"
+                   and self.runs.get(self.forge.pull[("o/r", t["pr"]["number"])]["headRefOid"], self.CHECKS) < self.CHECKS]
+        if running and running[0]["id"] not in self.moved_under:
+            self.moved_under.add(running[0]["id"])
+            self.outside += 1
+            old = self.forge.tips[("o/r", "main")]
+            self.forge.parents[f"o{self.outside}"], self.forge.tips[("o/r", "main")] = [old], f"o{self.outside}"
+        for t in list(s.data["tasks"]):
+            if t["state"] != "ready" or t.get("attention"):
+                continue
+            head = self.forge.pull[("o/r", t["pr"]["number"])]["headRefOid"]
+            done = self.runs.get(head, self.CHECKS) >= self.CHECKS
+            rollup = GREEN if done else [{"name": "check", "workflowName": "Check", "conclusion": "", "status": "IN_PROGRESS"}]
+            v = {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "statusCheckRollup": rollup}
+            with mock.patch.object(E, "read", self.settings), mock.patch.object(landing, "write", lambda *a, **k: None), \
+                    mock.patch.object(landing, "saved_first", lambda s, t: None), \
+                    mock.patch.object(merge_guard, "author_email", lambda t, s, call: ("a@users.noreply.github.com", None)):
+                ok, err, _ = merge_guard.pr_merge(t, head, v=v, s=s, forge=self.forge)
+            if ok:
+                t["state"], t["merged"] = "done", True
+            elif not merge_gate.merge_waits(err):
+                t["state"], t["back"] = "running", err
+        for sha in self.runs:
+            self.runs[sha] += 1
+        self.consistent(s)
+
+    def test_five_tasks_land_in_order_with_main_moving_under_each(self):
+        self.more("Add filters", "Fix footer")
+        heads = []
+        for _ in range(60):
+            if all(t["state"] != "ready" for t in self.s.data["tasks"]):
+                break
+            order = self.order()
+            if order:
+                heads.append(order[0])
+            self.tick()
+        self.assertEqual([t.get("back") for t in self.s.data["tasks"]], [None] * 5, "none went back to its worker")
+        self.assertEqual([n for n, _ in self.landed()], [1, 2, 3, 4, 5], "in order, with nobody handing in again")
+        self.assertEqual(self.moved_under, {"SD-2", "SD-3", "SD-4", "SD-5"}, "main moved under each one's checks")
+        self.assertEqual(list(dict.fromkeys(heads)), ["Add search", "Tidy menus", "Add filters", "Fix footer"],
+                         "the head kept its place while main moved under it")
+        for number, head in self.landed()[1:]:
+            self.assertTrue(self.forge.contains("o/r", head, f"o{number - 1}"), "each landed on the main it was checked on")
+
+
 class PreReadyOnTheRealTip(Line):
     """B's part, on or off: the pre-ready checks' last run counts only on the base's newest commit read from the branch,
     never on a pull request's baseRefOid, which GitHub refreshes only later (#1005 merged on one three merges old)."""
@@ -547,6 +673,37 @@ class RebaseHere(unittest.TestCase):
         self.assertEqual(self.git(self.wt, "rev-parse", "HEAD~1"), tip, "on main's newest, its own commit on top")
         self.assertEqual((self.t["pushed"]["sha"], self.t["head"]), (new, new), "the merge is pinned to it")
         self.assertEqual(self.t["moved_heads"][-1]["from"], self.head, "its review round carries over")
+
+    def on_disk(self):
+        """The task list on disk (store.Store): the rebase runs with its lock let go (released()), and the list is read
+        again after it, as on a live machine. The in-memory S above never lets go."""
+        from shepherdr_task import store
+        for p in (mock.patch.object(store, "STORE", os.path.join(self.root, "tasks")),
+                  mock.patch.object(github, "mid_turn", lambda s, t: False)):   # nobody at work in its folder
+            p.start()
+            self.addCleanup(p.stop)
+        loc = {"folder": self.main, "kind": "repo", "name": "proj", "common": os.path.join(self.main, ".git")}
+        with store.Store(loc) as s:
+            s.data["tasks"] = [dict(self.t, id=2)]
+            s.dirty = True
+        return store, loc
+
+    def test_a_clean_rebase_goes_out_from_the_list_on_disk(self):
+        """dmalis/shepherdr#1136: "Bell shows open work first" was refused five times as behind main with "its pushed
+        branch is not the one rebased": Herdr's rebase ran with the list let go, the list was read again, the task's
+        pull request record came back a new object, and the push was skipped without a word. Its worker pushed by
+        hand each time, its checks ran again, and main moved before they ended."""
+        store, loc = self.on_disk()
+        tip = self.main_moves("one\nTWO\nthree\n")
+        with store.Store(loc) as s:
+            t = s.find("2")
+            held = land_line.bring_up(s, t, self.head, "main", tip)
+            new = self.git(self.wt, "rev-parse", "HEAD")
+            self.assertTrue(held.startswith(land_line.UPDATED), held)
+            self.assertEqual(self.git(self.remote, "rev-parse", "task/b"), new, "pushed: GitHub's checks run on it")
+            self.assertEqual(t["pushed"]["sha"], new)
+        with store.Store(loc, write=False) as s:
+            self.assertEqual(s.find("2")["pushed"]["sha"], new, "the merge is pinned to it, saved")
 
     def test_a_conflict_is_left_as_it_was_for_its_worker(self):
         self.write(self.wt, "app.txt", "one\nmine\nthree\n")
