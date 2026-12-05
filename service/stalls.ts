@@ -1,6 +1,7 @@
 // The quiet stall view (plugin stalls, dmalis/shepherdr#488; docs/specs/never-stalls.md, "What we build now", step 3).
 // It shows only what Shepherdr already recorded, in this order:
-// - an install already recorded as held: the sync's held records (tools/sync/state.py), on the machine that serves;
+// - an install already recorded as held: the sync's held records (tools/sync/state.py), on the machine that serves,
+//   less those a newer install superseded (heldCommit, superseded below: however it was installed);
 // - then the stalls shepherdr-task's news already found (stall_of(), kept by shepherdr_task/stalls.py), on this machine and
 //   on each linked one;
 // - and, in the same file, the overdue waits (dmalis/shepherdr#597, shepherdr_task/overdue.py): each wait shepherdr-task
@@ -15,6 +16,7 @@
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { SH } from "../core/paths.js";
+import { capture } from "./spawn.ts";
 import { HOME, where } from "./paths.ts";
 import type { Snapshot, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
 import { lateWait, stallCauseOf, withShepherdr } from "../web/shared/view.ts";
@@ -130,8 +132,49 @@ export function heldWords(rec: any): string {
 
 const stampMs = (s: unknown) => (typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) ? Date.parse(s) : NaN);
 
-/** the sync's state.json text as its held records, oldest first, each with the run that held it ({key, folder}) */
-export function heldOf(text: string): { id: string; what: string; since: number; run: { key: string; folder: string } | null }[] {
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/** the commit a held record holds, or null: main's tip for a hold of Installing our own merges (its head; its release
+ *  is only the upstream release main is on), else the release's own commit */
+export function heldCommit(rec: any): string | null {
+  const c = String(rec?.blocker ?? "").startsWith("main-") ? rec?.head : rec?.release?.sha;
+  return typeof c === "string" && FULL_SHA.test(c) ? c : null;
+}
+
+/** what is installed here, as the install records it (bin/shepherdr's installed.json): its commit and the checkout it
+ *  came from, or null when either is missing */
+export function installedOf(text: string): { build: string; source: string } | null {
+  let rec: any;
+  try { rec = JSON.parse(text); } catch { return null; }
+  const build = rec?.build, source = rec?.source;
+  return typeof build === "string" && FULL_SHA.test(build) && typeof source === "string" && source.startsWith("/") ? { build, source } : null;
+}
+
+/** whether `older` is an ancestor of `newer` in the checkout `repo`: true, false, or null when git can't say */
+export type Contains = (repo: string, older: string, newer: string) => Promise<boolean | null>;
+const gitContains: Contains = async (repo, older, newer) => {
+  const r = await capture(["git", "-C", repo, "merge-base", "--is-ancestor", older, newer]);
+  return r.code === 0 ? true : r.code === 1 ? false : null;
+};
+
+/** #1089: a held record is over once a newer install carries its commit, however that install was done
+ *  (the install step's own run, `shepherdr update`, an Assistant's install): its commit is a strict ancestor of the
+ *  installed one. One on the installed commit itself, or newer, still holds; one git can't place is kept. Chosen
+ *  here, the one reader, over a writer in tools/sync that `shepherdr update` (shipped) can't call; the install step's
+ *  own healthy install still clears its records in the state file (tools/sync/install.py passed). */
+export async function superseded(commits: string[], installed: { build: string; source: string } | null, contains: Contains): Promise<Set<string>> {
+  const out = new Set<string>();
+  if (!installed) return out;
+  for (const c of new Set(commits)) {
+    if (c === installed.build) continue;
+    if ((await contains(installed.source, c, installed.build).catch(() => null)) === true) out.add(c);
+  }
+  return out;
+}
+
+/** the sync's state.json text as its held records, oldest first, each with the run that held it ({key, folder}) and
+ *  the commit it holds when it names one */
+export function heldOf(text: string): { id: string; what: string; since: number; run: { key: string; folder: string } | null; commit?: string }[] {
   if (!text || text.length > SYNC_MAX) return [];
   let st: any;
   try { st = JSON.parse(text); } catch { return []; }
@@ -144,7 +187,8 @@ export function heldOf(text: string): { id: string; what: string; since: number;
     const own = rec.run && typeof rec.run === "object" ? rec.run : null;
     const by = own ?? (r && r.held?.blocker === rec.blocker ? r : null);
     const run = by && typeof by.key === "string" && typeof by.folder === "string" ? { key: by.key, folder: by.folder } : null;
-    return [{ id: String(rec.blocker).slice(0, 80), what: heldWords(rec).slice(0, 240), since, run }];
+    const commit = heldCommit(rec);
+    return [{ id: String(rec.blocker).slice(0, 80), what: heldWords(rec).slice(0, 240), since, run, ...(commit ? { commit } : {}) }];
   }).sort((a: { since: number }, b: { since: number }) => a.since - b.since);
 }
 
@@ -195,7 +239,11 @@ export class Stalls {
     public machines: () => Promise<{ name: string; state?: string; temporary?: boolean }[]> = async () => [],
     private store: () => string = () => process.env.SHEPHERDR_TASK_STORE || where().tasks,
     private syncState: () => string = () => join(HOME, ".local", "state", "shepherdr-fork", "sync", "state.json"),
+    private installed: () => string = () => join(process.env.SHEPHERDR_SHARE || join(import.meta.dir, ".."), "installed.json"),
+    private contains: Contains = gitContains,
   ) {}
+  /** ancestry answers already had, by "<held> <installed>": a commit's history never changes, so git runs once each */
+  private known = new Map<string, boolean>();
 
   start() {
     this.timer ??= setInterval(() => void this.read(), EVERY_MS);
@@ -227,7 +275,20 @@ export class Stalls {
     ]);
     const s = stallsOf(stalls, now);
     this.here = s ? { stalls: s, waits: waitsOf(stalls, now), at: fileAt(stalls) } : null;
-    const h = heldOf(sync);
+    let h = heldOf(sync);
+    const commits = h.flatMap((x) => (x.commit ? [x.commit] : []));
+    if (commits.length) {
+      const inst = installedOf(await withDeadline(readBounded(this.installed(), SYNC_MAX), this.deadlineMs).catch(() => ""));
+      const ask: Contains = async (repo, older, newer) => {
+        const k = `${older} ${newer}`;
+        if (this.known.has(k)) return this.known.get(k)!;
+        const v = await withDeadline(this.contains(repo, older, newer), this.deadlineMs).catch(() => null);
+        if (v !== null) this.known.set(k, v);
+        return v;
+      };
+      const over = await superseded(commits, inst, ask);
+      h = h.filter((x) => !(x.commit && over.has(x.commit)));
+    }
     this.held = h.length ? { list: h, at: now } : null;
   }
 

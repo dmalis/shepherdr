@@ -4,6 +4,7 @@
 // snapshot reads no file and waits on nothing: only read() reads, on its own clock.
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, WAITS_KEPT, waitsOf, type Exec } from "./stalls.ts";
@@ -139,6 +140,52 @@ test("what it read goes stale: a read older than STALE_MS is no line", async () 
   const st = make(s);
   await st.read();
   expect(st.apply(snapOf(), ROWS, Date.now() + STALE_MS + MIN)).toEqual(snapOf());
+});
+
+// #1089: an install done any way (the install step, `shepherdr update`, an Assistant's) supersedes the held records whose
+// commit it already carries: they no longer show. A real throwaway git repo: older -> installed -> newer.
+const commits = () => {
+  const repo = mkdtempSync(join(tmpdir(), "stalls-git-"));
+  const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], {
+    encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid",
+      GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid", GIT_CONFIG_GLOBAL: "/dev/null" } }).trim();
+  git("init", "-q");
+  const at = (m: string) => { git("commit", "-q", "--allow-empty", "-m", m); return git("rev-parse", "HEAD"); };
+  return { repo, older: at("older"), installed: at("installed"), newer: at("newer") };
+};
+const mainHold = (blocker: string, head: string, kind = "gate") =>
+  ({ blocker, kind, head, release: { tag: "v3.2.31", sha: "a".repeat(40) }, first_seen: stamp(NOW - 60 * MIN) });
+const withInstall = (s: ReturnType<typeof scratch>, install: Record<string, unknown> | null) => {
+  const f = join(s.store, "..", "installed.json");
+  if (install) writeFileSync(f, JSON.stringify(install));
+  return new Stalls(() => true, () => true, null, async () => [], () => s.store, () => s.sync, () => f);
+};
+
+test("a held record whose commit a newer install carries no longer shows; one on the installed commit or newer stays", async () => {
+  const c = commits();
+  const s = scratch();
+  writeFileSync(s.sync, JSON.stringify({ held: [
+    mainHold("main-permission", c.older, "permission"),
+    mainHold("main-hooks", c.installed, "hooks"),
+    mainHold("main-checks", c.newer),
+    // a release's hold: its own commit is what an install carries
+    { blocker: "12", kind: "gate", release: { tag: "v3.2.32", sha: c.older }, first_seen: stamp(NOW - 50 * MIN) },
+    // one git can't place in the checkout stays shown
+    mainHold("main-trial", "b".repeat(40)),
+  ] }));
+  const st = withInstall(s, { version: "3.2.31", build: c.installed, source: c.repo });
+  expect((await shown(st)).stalls.held.map((h: any) => h.id)).toEqual(["main-hooks", "main-checks", "main-trial"]);
+  // the developer's case: the next install, done outside the install step, carries the rest
+  writeFileSync(join(s.store, "..", "installed.json"), JSON.stringify({ version: "3.2.31", build: c.newer, source: c.repo }));
+  expect((await shown(st)).stalls.held.map((h: any) => h.id)).toEqual(["main-checks", "main-trial"]);
+});
+
+test("without a readable install record every held record still shows", async () => {
+  const c = commits();
+  const s = scratch();
+  writeFileSync(s.sync, JSON.stringify({ held: [mainHold("main-permission", c.older, "permission")] }));
+  for (const install of [null, { build: c.newer }, { build: "nope", source: c.repo }])
+    expect((await shown(withInstall(s, install))).stalls.held.map((h: any) => h.id)).toEqual(["main-permission"]);
 });
 
 test("a held install links its run while that run's task is in the snapshot", async () => {

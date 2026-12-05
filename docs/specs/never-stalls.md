@@ -48,7 +48,9 @@ their own, and an independent Codex read ("Cut it down"), the person decided wha
      The design: [typed-asks.md](typed-asks.md).
 3. **One quiet, read-only stall view.**
    - **What it shows,** in this order:
-     - an install already recorded as held, with its reason, its age and a link to the run;
+     - an install already recorded as held, with its reason, its age and a link to the run; not one a newer install
+       superseded, however it was installed (#1089: its commit is an ancestor of installed.json's, so the install
+       step's run, `shepherdr update` and an Assistant's install all count; one on the installed commit still shows);
      - then the stall signal Shepherdr already computes (`stall_of()`).
    - **Its switch:** a plugin, `stalls`, in Settings › Plugins (docs/plugins.md). It is on by default, since it is
      quiet only: never counted, never pushed.
