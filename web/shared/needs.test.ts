@@ -633,6 +633,11 @@ describe('Statements never ask: words that ask nothing are no one\'s wait (the s
     })
   }
 
+  test('its stall dates from its words, not from an earlier question of the same run of waits (One wait, one since)', () => {
+    const s = snapOf({ tasks: [build({ wait: wait('ws', { kind: 'reply', began: T0 - 30 * MIN, deadline: T0 + 5 * MIN, statement: true }) })], needs: [inferred('W')] })
+    expect(taskLine(row(s, LATER))).toBe(`Stalled since ${day(T0)} · Its agent stopped after saying “${SAID}”`)
+  })
+
   test('its Assistant\'s own word still counts: a hand-up is the person\'s, whose step it is keeps its dependency', () => {
     const up = snapOf({ tasks: [build({ wait: wait('ws', { kind: 'reply', deadline: T0 + 5 * MIN, statement: true, up: { at: T0 + MIN, what: 'Deploy with which credentials?', lead: 'ws' } }) })], needs: [inferred('W')] })
     expect(needsYou(up, {}, LATER).map((n) => [n.id, n.source, n.why])).toEqual([['wait:ws', 'hand-up', 'Deploy with which credentials?']])

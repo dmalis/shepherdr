@@ -388,7 +388,8 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // Turned down: making it the person's when no Shepherdr runs, which made a progress sentence a question.
     if (rec?.statement && !ask && !on && !t.stopped) {
       const said = now >= rec.deadline
-      add({ id, owner: 'shepherdr', kind: 'wait', what: said ? statementStall(waitWhat(t, n)) : waitWhat(t, n), since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
+      // since its words, not since an earlier wait of the same run ("One wait, one since"'s began): it stopped after them
+      add({ id, owner: 'shepherdr', kind: 'wait', what: said ? statementStall(waitWhat(t, n)) : waitWhat(t, n), since: rec.first, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
         card: null, ...(n ? { need: n } : {}), gen: rec.gen, ...(said ? {} : { deadline: rec.deadline }), statement: said ? 'stalled' : 'working', ...(stale ? { stale } : {}) })
       continue
     }
