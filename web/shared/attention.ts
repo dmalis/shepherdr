@@ -70,6 +70,10 @@ export interface Action {
    *  held behind someone's unsent words in its message box): a stall, shown with its cause, still Shepherdr's and never
    *  counted. What its delivery check found (shepherdr_task/delivery_check.py) */
   stalled?: DeliveryCheck
+  /** Statements never ask: a reply wait read from its worker's words that ask nothing (WaitRecord.statement). Nobody's:
+   *  never Needs you, never Waiting on anyone, never late. 'working' while within its limit (its deadline, only so the
+   *  service wakes when it passes); 'stalled' once its agent stayed idle past it: a stall that is nobody's turn */
+  statement?: 'working' | 'stalled'
   /** fork "Needs you 6b": one question over several tasks: every task it holds (task is the first) */
   tasks?: string[]
   /** fork "Needs you 6b": the hand-up it is, its words and choices for its card */
@@ -95,7 +99,7 @@ export interface Action {
 
 /** what a task's own row, header and status say: its lead action (its oldest of yours that isn't a queued question,
  *  else Shepherdr's wait) */
-export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stalled' | 'stale' | 'on'>>
+export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stalled' | 'stale' | 'on' | 'statement'>>
 
 export interface Attention {
   /** when it was worked out (ms) */
@@ -175,6 +179,9 @@ export const needId = (n: Pick<Need, 'chat' | 'id'>) => `need:${n.chat}:${n.id}`
 const needWhat = (n: Need) => n.question?.title || (n.secret ? `Asks for ${n.secret.name}` : '') || n.text || 'Waits for you'
 
 /** a task's wait as words: why it stopped, its own last line, else what it waits for */
+/** Statements never ask: a statement wait past its limit, its agent idle since: what stopped, in its own words */
+export const statementStall = (words: string) => `Its agent stopped after saying “${words}”`
+
 function waitWhat(t: Task, n?: Need): string {
   if (t.stopped) return t.stopped.why || (t.stopped.by === 'limit' ? "It hit its plan's limit" : 'Its agent stopped')
   return t.report?.msg || n?.text || 'Waits for a reply'
@@ -373,6 +380,19 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const id = ask ? `wait:${ask.lead}` : rec ? `wait:${rec.id}` : `wait:${t.id}:${since}`
     const had = out.get(id)
     if (had) { had.tasks = [...(had.tasks ?? [had.task!]), t.id]; continue }
+    // Statements never ask (watchremote's "Then I'll hand in", under Needs for over 1.5 h): a worker's words that ask
+    // nothing wait on no one, with or without a Shepherdr in its space: its task reads Working, never Needs you, never
+    // Waiting on anyone, never late. Past its limit (its Late after) with its agent still idle, it is a stall that is
+    // nobody's turn ("its agent stopped after saying …", since its words), so it is never silent (VISION promise 1). Only
+    // its Assistant's own word makes it a wait again: a hand-up standing (the person's) or whose step it is (`on`).
+    // Turned down: making it the person's when no Shepherdr runs, which made a progress sentence a question.
+    if (rec?.statement && !ask && !on && !t.stopped) {
+      const said = now >= rec.deadline
+      // since its words, not since an earlier wait of the same run ("One wait, one since"'s began): it stopped after them
+      add({ id, owner: 'shepherdr', kind: 'wait', what: said ? statementStall(waitWhat(t, n)) : waitWhat(t, n), since: rec.first, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
+        card: null, ...(n ? { need: n } : {}), gen: rec.gen, ...(said ? {} : { deadline: rec.deadline }), statement: said ? 'stalled' : 'working', ...(stale ? { stale } : {}) })
+      continue
+    }
     // with no Shepherdr running, the need says so first: nobody else will settle it (VISION promise 6). #883: its words
     // are the question it waits on (the hand-up's, else its typed ask's: a landing decision's), never only the worker's
     // own "Waiting for Shepherdr's decision", so a row never says one thing while counted as another
@@ -495,7 +515,7 @@ export function withActions<S extends AttentionSnap>(snap: S, attention: Attenti
     const a = leadOf(attention, t.id)
     const { action: _old, ...rest } = t
     if (!a) return rest as Task
-    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stalled ? { stalled: a.stalled } : {}), ...(a.stale ? { stale: a.stale } : {}), ...(a.on ? { on: a.on } : {}) }
+    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stalled ? { stalled: a.stalled } : {}), ...(a.stale ? { stale: a.stale } : {}), ...(a.on ? { on: a.on } : {}), ...(a.statement ? { statement: a.statement } : {}) }
     return { ...rest, action } as Task
   })
   return { ...snap, tasks, attention }
