@@ -282,11 +282,91 @@ WAITS_ON_WORDS = {"developer": "the developer", "task": "another task", "project
                   "parked": "the developer's resume (parked by them)"}
 
 
-def waits_on(w, whose, what, at=None):
-    """Record whose step this open wait waits on now, and what it is, in a few words."""
+def waits_on(w, whose, what, at=None, until=None):
+    """Record whose step this open wait waits on now, and what it is, in a few words; until: a condition Shepherdr
+    re-checks (parse_until), kept as `on.until`."""
     if whose not in WAITS_ON:
         raise ValueError(whose)
-    w["on"] = {"whose": whose, "what": " ".join(str(what or "").split())[:300], "at": at or now()}
+    at = at or now()
+    w["on"] = {"whose": whose, "what": " ".join(str(what or "").split())[:300] or until_words(until), "at": at}
+    if until:
+        if UNTIL_KINDS[until["kind"]] != whose:
+            raise ValueError(f"{until['kind']} waits on {UNTIL_KINDS[until['kind']]}, not {whose}")
+        w["on"]["until"] = {"id": secrets.token_hex(8), "kind": until["kind"], "ref": until["ref"], "at": at,
+                            "deadline": at + UNTIL_LATE_MS, **({"by": until["by"]} if until.get("by") else {})}
+
+
+# Waits wake when they clear (dmalis/shepherdr#1121): a typed condition on an open wait, `on.until`, which Shepherdr
+# re-checks each news pass (wait_until.py) and on its matching event (an install, a task done, a request answered),
+# and which wakes the waiting agent once, with what changed, when it holds:
+#
+#     "until": {"id": "<16 hex>", "kind": "install" | "task" | "request", "ref": "<commit>" | "<task key>" | "<space>/<id>",
+#               "by": "assistant" | "worker", "at": <ms>, "deadline": <ms: late from then, re-checked first>,
+#               "checked": <ms, its last check>, "seen": "<what that check found>",
+#               "cleared": {"at": <ms>, "what": "<what changed>", "token": "<its held wake's>"}}  # once it held
+#
+# Its owner is whose step it is (UNTIL_KINDS: Shepherdr's install, another task, another project) and its age is from
+# `at`. It is the wait's, and moves to the next wait of the same task while it is open (carry_until): a worker told to
+# wait rests again, which makes a new wait, and the condition must not be lost with the old one (the stall sweep's
+# "Fix the uninstall call flood": its wait lived only in chat). Turned down: a record of its own on the task (a
+# second record of what a task waits on beside its wait's `on`).
+UNTIL_KINDS = {"install": "shepherdr", "task": "task", "request": "project"}
+UNTIL_LATE_MS = 60 * 60_000   # an open condition's late ping: an hour after it was recorded (an install can take that)
+COMMIT = re.compile(r"[0-9a-fA-F]{7,40}")
+TASK_KEY = re.compile(r"[A-Za-z]+[0-9]*-[0-9]+")
+REQUEST_REF = re.compile(r"([\w.~-]+(?:/[\w.~-]+)?)/([\w.-]{1,64})")
+UNTIL_REFS = {"install": (COMMIT, str.lower), "task": (TASK_KEY, str.upper), "request": (REQUEST_REF, str)}
+UNTIL_WORDS = {"install": lambda ref: f"Shepherdr at or after {ref[:12]} installed",
+               "task": lambda ref: f"task {ref} done",
+               "request": lambda ref: f"project {ref.rpartition('/')[0]} answers request {ref.rpartition('/')[2]}"}
+
+
+def parse_until(text, by=None):
+    """`install:<commit>`, `task:<key>` or `request:<space>/<id>` -> {"kind", "ref"(, "by")}; else ValueError, its words
+    saying what is wrong."""
+    kind, _, ref = str(text or "").strip().partition(":")
+    kind, ref = kind.strip().lower(), ref.strip()
+    shape, norm = UNTIL_REFS.get(kind, (None, None))
+    if shape and shape.fullmatch(ref):
+        ref = norm(ref)
+    else:
+        raise ValueError("--until is install:<commit> (Shepherdr at or after it installed), task:<key> (that task done) or "
+                         "request:<space>/<id> (that project answers that request)")
+    return {"kind": kind, "ref": ref, **({"by": by} if by else {})}
+
+
+def until_words(u):
+    """The condition in a few words."""
+    return UNTIL_WORDS[u["kind"]](u["ref"]) if u else ""
+
+
+def open_until(w):
+    """The open wait's condition still waiting to hold, else None."""
+    u = ((w or {}).get("on") or {}).get("until") if isinstance((w or {}).get("on"), dict) else None
+    return u if isinstance(u, dict) and u.get("kind") in UNTIL_KINDS and not u.get("cleared") else None
+
+
+def carry_until(w):
+    """The `on` a new wait takes from the wait it replaces: its condition while it is still open, else None."""
+    return dict(w["on"], until=dict(w["on"]["until"])) if open_until(w) else None
+
+
+def clear_until(w, at, what, token):
+    """The condition held: kept as cleared, with what changed and its wake's token (answer_first.answers_to)."""
+    w["on"]["until"]["cleared"] = {"at": at, "what": " ".join(str(what or "").split())[:300], "token": token}
+
+
+def until_answers(t, w, at, token):
+    """dmalis/shepherdr#1121, wait_until.wake: a condition that held answers its wait when nothing had (a worker's own
+    `ask --until`), as `shepherdr-task answer` would, so the wait and its ask are no longer pending once its worker is
+    woken. Turned down: through the answer command and settle (settlement.py), which decide an agent's or the
+    person's answer; this one is Shepherdr's own fact, recorded by the wait's own module."""
+    if w.get("kind") != REPLY or answered(w):
+        return
+    settle_answered(w, "answered", at, token)
+    a = t.get("ask") if isinstance(t.get("ask"), dict) else None
+    if a and a.get("id") == w["id"] and not a.get("outcome"):
+        a["outcome"] = {"how": "answered", "at": at, "token": token}
 
 
 def settle_answered(w, how="answered", at=None, token=None):
@@ -517,4 +597,9 @@ def _track(t, v, live, settings, began, wrote, asked):
                  **({"statement": True} if kind == "reply" and not typed and statement(mark, asked) else {}),
                  # the one before and how it ended, so a late tap on it can say so
                  **({"prev": prev_of(w, at)} if w and w.get("id") else {})}
+    # dmalis/shepherdr#1121: its worker rests again while what it waits for hasn't happened: the same condition, kept
+    # (a new question, typed, or a wait of another kind, is about something else)
+    carried = carry_until(w) if w and kind == REPLY and not typed else None
+    if carried:
+        t["wait"]["on"] = carried
     return True, superseded

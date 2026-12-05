@@ -134,6 +134,20 @@ def stage(held, addr, key, wait, line, notice, token):
             break
 
 
+def stage_wake(held, addr, key, wait, line, token):
+    """dmalis/shepherdr#1121: the wake of task `key`'s wait `wait` whose condition held (wait_until.wake), one held
+    answer at `addr`, gated as `answer`'s is: it goes only once the task list holds the clearing with this token
+    (unsaved), so a lost save never sends it and the next pass stages it again; an earlier try's entry for the same
+    clearing is taken back first. An answer of the Assistant's still held for that wait stays as it is."""
+    _take(held, lambda x: x.get("task") == key and x.get("gate") == wait and x.get("wake"))
+    from . import news
+    news.hold(addr, line, "news", task=key)
+    for x in reversed(held.get(addr) or []):
+        if x.get("text") == line and not x.get("gate"):
+            x.update(gate=wait, token=token, wake=True)
+            break
+
+
 def _task(key):
     """Task `key` (slug#id) read from its list on disk, else None."""
     from .store import read_list, store_files
@@ -174,6 +188,9 @@ def answers_to(t, wid):
         return x if isinstance(x, dict) else {}
     w, a = rec(t.get("wait")), rec(t.get("ask"))
     out = [r["answer"] for r in (w, rec(w.get("prev"))) if r.get("id") == wid and wait_record.answered(r)]
+    # dmalis/shepherdr#1121: a condition that cleared on it (wait_until.wake): its wake's token
+    out += [r["on"]["until"]["cleared"] for r in (w, rec(w.get("prev"))) if r.get("id") == wid
+            and isinstance((rec(rec(r.get("on")).get("until"))).get("cleared"), dict)]
     for r in (a, rec(a.get("prev"))):
         if r.get("id") == wid and isinstance(r.get("outcome"), dict) and r["outcome"].get("how") in ("answered", "settled"):
             out.append(r["outcome"])

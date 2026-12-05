@@ -46,3 +46,50 @@ def step(w, now_found, idle, queued, at, retold=None):
     if again:
         chk["retry"] = at
     return chk, again
+
+
+# dmalis/shepherdr#1121: any late wait's ping, not only a typed ask's. The stall sweep saw late pings land on
+# Assistants that then did nothing (6 or more across 4 tasks), each told once and never looked at again. The ping's
+# owner is the Assistant it went to; once it went (no longer queued) and the wait is still late a Late after later,
+# with that Assistant resting at its prompt or no longer running, the same line goes once more under the same mark
+# (`late-wait:<id>:<gen>`), and the wait keeps what was found (`late`): {"mark", "told", "owner", "since", "retry"}.
+# Turned down: a ping every Late after (the generic repeats the sweep counted), or none (the wait stays where it was).
+OWNER_WORKING, OWNER_IDLE, OWNER_GONE, OWNER_TYPING = "working", "idle", "gone", "developer-typing"
+RESENT = (" (sent again, once: its first late notice went {ago} ago and its Assistant {owner} since; this is the same "
+          "wait)")
+
+
+def owner_of(k, typing_why, resting):
+    """The late ping's owner as found now: k its Assistant's hc get (None: none); typing_why news.typing's; resting:
+    it rests at its prompt."""
+    if not k or k.get("state") != "live":
+        return OWNER_GONE
+    if typing_why in TYPING:
+        return OWNER_TYPING
+    return OWNER_IDLE if resting else OWNER_WORKING
+
+
+def late_told(w, mark, at):
+    """Its late line was queued now: kept on the wait, once per mark. Returns whether it changed."""
+    rec = w.get("late") if isinstance(w.get("late"), dict) else {}
+    if rec.get("mark") == mark:
+        return False
+    w["late"] = {"mark": mark, "told": at}
+    return True
+
+
+def late_step(w, mark, owner, queued, at, after_ms):
+    """(changed, again): whether the wait's `late` record changed, and whether to send its late line once more now."""
+    rec = w.get("late") if isinstance(w.get("late"), dict) else None
+    if not rec or rec.get("mark") != mark:
+        return late_told(w, mark, at), False   # a record from before this (or lost): counted from now
+    changed = False
+    if rec.get("owner") != owner:
+        rec["owner"], rec["since"] = owner, at
+        changed = True
+    again = (not rec.get("retry") and not queued and owner in (OWNER_IDLE, OWNER_GONE)
+             and at - (rec.get("told") or at) >= max(after_ms, 60_000))
+    if again:
+        rec["retry"] = at
+        changed = True
+    return changed, again

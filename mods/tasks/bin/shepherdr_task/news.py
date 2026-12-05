@@ -242,11 +242,23 @@ LATE_WAIT = ("is late: its wait is past its Late after time. Settle it, or hand 
 
 
 def late_wait(t):
-    """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None."""
+    """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None.
+    dmalis/shepherdr#1121: a wait on a condition says what it waits for, whose step that is, since when, and what the
+    last check found (the news pass re-checked it just before), never only the generic words."""
     w = wait_record.open_wait(t) or {}
     up = w.get("up")
     handed = isinstance(up, dict) and up and not up.get("settled")
-    return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
+    if handed or not assistant_wait.late(t):
+        return None
+    mark = f"late-wait:{w['id']}:{w.get('gen', 1)}"
+    u = wait_record.open_until(w)
+    if not u:
+        return mark, LATE_WAIT
+    from .wait_until import owner_words
+    return mark, (f"is late: it waits until {wait_record.until_words(u)}, {owner_words(u)}'s step, for "
+                  f"{minutes(max(0, now() - (u.get('at') or 0)) // 60_000)}; Shepherdr checked it just now: "
+                  f"{u.get('seen') or 'not yet known'}. It wakes its worker on its own once that holds: see whether "
+                  "it is stuck, and tell its worker if it can go on without it")
 
 
 # #965: the developer's own words, typed into an Assistant's message box and never sent, held every message to it for
@@ -331,6 +343,31 @@ def delivery_checked(s, t, ask, space, outbox):
     return again
 
 
+def late_resend(s, t, mark, space, outbox, key):
+    """dmalis/shepherdr#1121: its late line's owner (its space's Assistant) checked and kept on the wait (`late`,
+    delivery_check.late_step); the words to add to the line sent once more now, else None."""
+    from . import delivery_check as dc
+    from .agent_word import RESTING
+    from .launch import real_space
+    w = wait_record.open_wait(t)
+    if not w:
+        return None
+    to = coordinator_in(space) if real_space(space) else None
+    k = hc_json("get", to) if to else None
+    live = bool(k) and k.get("state") == "live"
+    owner = dc.owner_of(k, typing(to, k) if live else None, live and agent_state(k).state is RESTING)
+    queued = any(x.get("key") == key and x.get("stall") == mark for x in outbox)
+    at = now()
+    changed, again = dc.late_step(w, mark, owner, queued, at,
+                                  wait_record.ask_after_ms(settings_for(s, t.get("space"))))
+    s.dirty = changed or s.dirty
+    if not again:
+        return None
+    told = (w.get("late") or {}).get("told") or at
+    return dc.RESENT.format(ago=minutes(max(0, at - told) // 60_000),
+                            owner="was idle at its prompt" if owner == dc.OWNER_IDLE else "was not running")
+
+
 def news_pass(report, folder=None):
     """Notes each task's status; queues a line for each change worth telling, and sends the lines
     that settled, one message per Assistant. Runs inside the tick lock (scheduler, tick)."""
@@ -353,6 +390,8 @@ def news_pass(report, folder=None):
     looked = {}  # dmalis/shepherdr#536: what this pass read of each task, for how a stall of it ended (stall_history.py)
     from .overdue import Found
     overdue = Found(full=not folder)  # dmalis/shepherdr#597: every wait this pass read, for the app's overdue list
+    from . import wait_until
+    facts = wait_until.Facts()  # dmalis/shepherdr#1121: each wait condition's source read once a pass
     for path in store_files(folder):
         d = read_list(path)
         if not d or not os.path.isdir(d.get("folder") or ""):
@@ -387,6 +426,13 @@ def news_pass(report, folder=None):
                 workers, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])
                 live = [k for k in workers if agent_running(k)]
                 helpers = [k for k in helpers if agent_running(k)]
+                # dmalis/shepherdr#1121: what its wait waits for re-checked first: once it holds, its worker is woken
+                # (one held answer, gated on this save) and nothing about it is late
+                if s.write:
+                    try:
+                        s.dirty = wait_until.step(s, t, facts) or s.dirty
+                    except Exception:  # never stops the news: checked again next pass
+                        pass
                 v, event, stall = news_state(s, t, live, helpers)
                 # dmalis/shepherdr "Needs you 6a": its inferred wait kept here, with its id, generation, first and deadline
                 # (wait_record.py); a new question in the same status is a new wait. Not while herdr-core can't be read.
@@ -560,8 +606,20 @@ def news_pass(report, folder=None):
                         and delivery_checked(s, t, ask, told_in(bare(t["space"])), outbox):
                     retry = ask_line(s, t)  # its outbox line says so (retry), and its delivery is kept apart
                     lines.append(("waiting", retry))
+                late_again = None
                 if stall and stall[0] != (prev or {}).get("stall"):
                     lines.append(("stalled", news_line(s, t, v, "stalled", stall[1])))
+                    if s.write and str(stall[0]).startswith("late-wait:") and wait_record.open_wait(t):
+                        from .delivery_check import late_told
+                        s.dirty = late_told(wait_record.open_wait(t), stall[0], now()) or s.dirty
+                elif s.write and stall and str(stall[0]).startswith("late-wait:") and retry is None \
+                        and not (ask and wait == ask["id"]) and not t.get("quiet"):
+                    # dmalis/shepherdr#1121: told already; its Assistant idle or gone a Late after later: once more,
+                    # the same line under the same mark (#965 does this for a typed ask, above)
+                    again = late_resend(s, t, stall[0], told_in(bare(t["space"])), outbox, key)
+                    if again:
+                        late_again = news_line(s, t, v, "stalled", stall[1] + again)
+                        lines.append(("stalled", late_again))
                 # dmalis/shepherdr#45: a prompt herdr-core told its Assistant about, answered (answered.py)
                 answered = prompt_answered(t, v, live)
                 if answered:
@@ -593,7 +651,8 @@ def news_pass(report, folder=None):
                                                            and ask_of(x) in ((mark,) if text is apart else (None, mark)))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), "urgent": marks[key],
-                                   **({"retry": True} if retry is not None and text is retry else {}),
+                                   **({"retry": True} if (retry is not None and text is retry)
+                                      or (late_again is not None and text is late_again) else {}),
                                    **({"ask": mark, "wait": mark} if mark else
                                       {"wait": wait} if wait and ev in ("waiting", "failed") else {})})
             ids = {str(t["id"]) for t in s.data["tasks"]}
