@@ -2129,6 +2129,8 @@ export interface LevelConfig {
   dailyNote?: boolean
   /** dmalis/shepherdr#794, Working: Build to last (tasks.build_to_last), on unless set off; advice */
   buildToLast?: boolean
+  /** dmalis/shepherdr#1118, Working: Recover stopped tasks (tasks.recover_stopped), on unless set off */
+  recoverStopped?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2137,10 +2139,10 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 /** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
  *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start, when it was queued
  *  (its agent's start command), when its worktree is made (a base no one set: the folder's branch then) */
-export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge' | 'daily'
+export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge' | 'daily' | 'stopped'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last' | 'recover_stopped'
   label: string
   value: string
   from: AppliesFrom

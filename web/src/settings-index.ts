@@ -71,6 +71,7 @@ export const INDEX: Entry[] = [
   d('tasks.vision', 'Tasks', { words: 'vision.md direction file', k: 'vision' }),
   d('tasks.proof', 'Tasks', { words: 'evidence screenshot artifact', k: 'proof' }),
   d('tasks.build_to_last', 'Tasks', { words: 'quality maintainable next change', k: 'build_to_last' }),
+  d('tasks.recover_stopped', 'Tasks', { words: 'restart resume network dns crash stopped retry', k: 'recover_stopped' }),
   d('tasks.daily_note', 'Tasks', { words: 'summary digest morning landed', k: 'daily_note' }),
   { label: 'Late after', sec: 'Tasks', words: 'wait waiting stall minutes', k: 'ask_after', project: true },
   // Review

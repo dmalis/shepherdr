@@ -20,7 +20,7 @@ export const groupTitle = (g: TaskGroup) => GROUPS.find(([x]) => x === g)![1]
  *  for a task started before slice 2 that still keeps it (taskApplies) */
 export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
   ['starting', ['agent', 'checkout', 'base', 'vision']],
-  ['working', ['decides', 'proof', 'build_to_last']],
+  ['working', ['decides', 'proof', 'build_to_last', 'recover_stopped']],
   ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green']],
   ['landing', ['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes']],
   ['telling', ['ask_after', 'daily_note']],
@@ -79,6 +79,16 @@ export const BUILD_TO_LAST_LABEL = 'Build to last'
 export const BUILD_TO_LAST_HINT = 'Tasks change the code that already does a thing instead of adding a second way, in the project’s own names. Reviewers look for it, and your Assistant plans tasks around it.'
 export const BUILD_TO_LAST_ADVICE = 'Advice: agents read it in their prompts; Shepherdr doesn’t check it was followed.'
 export const buildToLastOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
+
+// ---- Recover stopped tasks -----------------------------------------------------------------------------------------
+
+/** dmalis/shepherdr#1118: tasks.recover_stopped, on unless set off. Enforced: shepherdr-task's tick starts a task its
+ *  infrastructure stopped again once the cause is gone (agent_state.py, start_gate.recover_pass) */
+export const RECOVER_KEY = 'recover_stopped'
+export const RECOVER_DEFAULT = true
+export const RECOVER_LABEL = 'Recover stopped tasks'
+export const RECOVER_HINT = 'A task stopped by a name lookup, network, core link, service restart or sandbox error starts again in its own worktree once the cause is gone: up to 3 tries, each listed on the task. Your Stop, a plan limit, a sign-in or an agent’s own crash always waits for you.'
+export const recoverOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 
 // ---- Starting ------------------------------------------------------------------------------------------------------
 

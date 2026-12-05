@@ -360,6 +360,17 @@ DATA = json.loads(r'''{
    "enforced": false
   },
   {
+   "key": "tasks.recover_stopped",
+   "label": "Recover stopped tasks",
+   "group": "working",
+   "type": "bool",
+   "default": true,
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
+  {
    "key": "tasks.review_rounds",
    "label": "Review rounds",
    "group": "review",

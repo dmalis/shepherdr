@@ -6,7 +6,7 @@ import re
 
 from . import brief_rounds, launch_claim, sandbox, triage_fix, urgent
 from .agent_state import back_to_work
-from .agents import agent_running, clear_stopped, detail, live_agents, STATUSES
+from .agents import agent_running, clear_stopped, detail, fit, live_agents, STATUSES
 from .archive import unarchive
 from .base import Fail, git, now, run, stop_note
 from .launch import (
@@ -886,3 +886,119 @@ def cmd_switch(args):
         ended.append(old["address"])
     say(args, {**v, "terminal": a["address"], "space": space, "parent": a.get("parent"), "resumed": resumed, "ended": ended},
         f"{s.name(t)}: {a['agent']} {a['address']} {'resumed its session' if resumed else 'took over'}" + (f", {old['address']} ended" if ended else ""))
+
+
+# ---- Recover stopped tasks (dmalis/shepherdr#1118) ----------------------------------------------------------------
+# A task its infrastructure stopped (agent_state.infra_cause) starts again here, on its own session in its recorded
+# worktree, once the same-environment health check passes: the one start_again, as the person's Resume, but never as
+# the person (by=None), so the launch gate's provider stop and the recovery hold still refuse it. Its tries are
+# agent_state's (at most TRIES per run of stops, with backoff); each is listed on the task. Off: Recover stopped tasks.
+API_HOSTS = {"claude": "api.anthropic.com", "codex": "api.openai.com"}
+RECOVER_NUDGE = ("Shepherdr started your session again: an infrastructure error stopped it ({why}), and that cause is "
+                 "gone now. Carry on where you left off: check what is already done with `shepherdr-task show` and git, "
+                 "then keep going with the task.")
+
+
+def health(kind):
+    """The same-environment health check for an agent of kind: (ok, said). Its provider's name is looked up here,
+    herdr-core answers, and where this machine requires the execution boundary its own proof holds now (the canaries and
+    a name lookup inside the wall, launch.proof_verdict), so a new wall gets what a stopped one lacked."""
+    import socket
+    from .base import hc_json
+    host = API_HOSTS.get(kind) or "github.com"
+    try:
+        socket.getaddrinfo(host, 443)
+    except (OSError, UnicodeError) as e:
+        return False, f"{host} can't be looked up here yet ({e})"
+    if hc_json("ls") is None:
+        return False, "herdr-core doesn't answer yet"
+    from .launch import boundary_runner, proof_verdict, wall_policy
+    pol, again, required = wall_policy()
+    if required and not again:
+        try:
+            got = proof_verdict(pol, boundary_runner(pol))
+        except Fail as e:
+            return False, str(e)
+        if not got.get("ok"):
+            from . import boundary
+            return False, " ".join(boundary.words(got).split())[:300]
+    return True, ""
+
+
+def recover(s, t, cause, n, check=health):
+    """One try at recovering stopped task t (agent_state.recover_next said try n): the health check first (nothing
+    changes while it fails: its words are kept as what the recovery waits for); then its agents still at work end,
+    and start_again resumes its session in its own worktree. -> the try's entry on the task, or None (not healthy)."""
+    from . import agent_state
+    from .provider_stop import task_agent
+    ok, said = check(task_agent(t))
+    rec = t.setdefault("recover", {})
+    if not ok:
+        if rec.get("waiting") != said:
+            rec["waiting"] = said
+            s.dirty = True
+        return None
+    rec.pop("waiting", None)
+    why, at = t.get("stopped_why") or "", now()
+    space = t.get("space") or default_space()
+    entry = {"at": at, "cause": cause, "why": why, "try": n, "of": agent_state.TRIES}
+    old = [k for k in map(detail, live_agents(s.key(t))) if (k.get("labels") or {}).get("shepherdr.role") != "reviewer"]
+    stop = {k: t[k] for k in ("stopped_by", "stopped_why", "stopped_at") if k in t}
+    try:
+        for k in old:
+            if agent_running(k):   # a stuck agent keeps its broken environment: it ends before its session starts again
+                stop_note("recover-end", task=s.ref(t), terminal=k["address"], by="recover")
+                run(["hc", "kill", k["address"]])
+        from .ask_closed import marked
+        a, resumed = start_again(s, t, space, message=marked(RECOVER_NUDGE.format(why=why)))
+        entry.update(result="resumed its session" if resumed else "started again with a handoff", terminal=a["address"])
+        for k in old:   # the shells its agents left, as Resume ends them (#1022)
+            if not agent_running(k) and k["address"] != a["address"]:
+                run(["hc", "kill", k["address"]])
+        t["progress"] = {"text": fit(f"Recovered: try {n} of {agent_state.TRIES}"),
+                         "at": at, "set": at, "by": "shepherdr"}
+    except Exception as e:  # noqa: BLE001: the try is listed whatever stopped it
+        entry["result"] = "didn't start: " + " ".join(str(e).split())[:200]
+        t.update(stop)   # still Stopped by its infrastructure (start_again took the marks off first): its next try waits
+    agent_state.recovered(t, entry)
+    s.dirty = True
+    return entry
+
+
+def recover_pass(report, check=health):
+    """Each stopped task here its infrastructure stopped, recovered when its switch is on, its backoff is over and the
+    health check passes (one check per kind of agent per pass). Runs right after tick.stopped_pass."""
+    from . import agent_state, logs
+    from .store import read_list, store_files
+    report.setdefault("recovered", [])
+    seen = {}
+
+    def once(kind):
+        if kind not in seen:
+            seen[kind] = check(kind)
+        return seen[kind]
+    for path in store_files():
+        d = read_list(path)
+        if not d or not os.path.isdir(d.get("folder") or ""):
+            continue
+        if not any(t.get("state") == "running" and agent_state.infra_cause(t.get("stopped_by"), t.get("stopped_why"))
+                   for t in d.get("tasks") or []):
+            continue
+        with Store(locate(d["folder"])) as s:
+            for t in s.data["tasks"]:
+                next_ = agent_state.recover_next(t, now())
+                if not next_ or "wait" in next_ or not agent_state.recover_on(s, t):
+                    continue
+                if "gave_up" in next_:
+                    rec = t.setdefault("recover", {})
+                    if rec.get("gave_up") != t.get("stopped_at"):   # listed once per run of stops
+                        rec["gave_up"] = t.get("stopped_at")
+                        cause = agent_state.infra_cause(t.get("stopped_by"), t.get("stopped_why"))
+                        t["recoveries"] = ((t.get("recoveries") or []) + [{"at": now(), "cause": cause, "result": "gave_up",
+                                                                          "try": next_["gave_up"]}])[-agent_state.KEEP:]
+                        s.dirty = True
+                    continue
+                entry = recover(s, t, next_["cause"], next_["try"], once)
+                if entry:
+                    report["recovered"].append({"task": s.ref(t), **entry})
+                    logs.info("task recovered", task=s.ref(t), cause=f"{entry['cause']}: {entry['result']}")
