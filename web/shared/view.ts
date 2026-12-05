@@ -167,6 +167,8 @@ export function tstate(t: Task): TaskState {
   if (t.status === 'done') return 'done'
   if (t.status === 'merging' || t.accepting) return 'working'
   if (t.status === 'ready') return 'ready'
+  // Statements never ask: a wait on words that ask nothing is its agent's own work, never a wait (attention.ts)
+  if (t.status === 'need' && t.action?.statement) return 'working'
   if (t.status === 'need' || t.stopped) return 'ask'
   if (t.status === 'work') return 'working'
   return 'next'
@@ -189,7 +191,12 @@ export const parked = (t: Task) => !!t.action?.on && t.action.on in PARKED
 const PARKED = { parked: true } as const
 
 /** fork Needs you 5/6: its wait is one the space's Shepherdr handles first: quiet, never counted */
-export const withShepherdr = (t: Task) => t.action?.owner === 'shepherdr'
+export const withShepherdr = (t: Task) => t.action?.owner === 'shepherdr' && !t.action.statement
+
+/** Statements never ask: its agent stayed idle past its limit after words that asked nothing: a stall that is nobody's
+ *  turn, said in amber with since when and its words ("Stalled since 14:02 · Its agent stopped after saying …") */
+export const statementStalled = (t: Task) => t.action?.statement === 'stalled'
+const statementLine = (t: Task) => `${STALLED} since ${day(t.action!.since)} · ${t.action!.what}`
 
 /** #883: Shepherdr's own wait past its Late after: a stall, said in amber (waiting, docs/design.md), never Needs you's
  *  red. "Waiting for Shepherdr since 14:02", since the wait began */
@@ -229,7 +236,7 @@ export function statusWord(t: Task): { word: string; tone: Tone } {
   if (paused(t)) return { word: NEUTRAL_WORDS.paused, tone: 'mute' }
   // Tasks grouped by who's up: its Assistant said the step is another task's, project's or a Shepherdr fix's
   if (t.action?.on) return { word: WAITS_ON_WORDS[t.action.on], tone: 'mute' }
-  if (stalledWait(t)) return { word: STALLED, tone: 'warn' }
+  if (stalledWait(t) || statementStalled(t)) return { word: STALLED, tone: 'warn' }
   if (lateWait(t)) return { word: lateLine(t), tone: 'warn' }
   if (s === 'ask' && withShepherdr(t)) return { word: WAITING_ON, tone: 'mute' }
   if (t.stopped) return { word: 'Stopped', tone: stoppedTone(t) }
@@ -279,6 +286,7 @@ function rowLine(t: Task): string {
   if (t.action?.on) return `${WAITS_ON_WORDS[t.action.on]} · ${t.action.what}`
   // #883: late, with its cause after it unless the cause only says the same ("Waiting for Shepherdr's decision")
   if (stalledWait(t)) return stalledLine(t)
+  if (statementStalled(t)) return statementLine(t)
   // #965: whom it waits on and since when, late (amber) or not (quiet)
   if (lateWait(t) || (s === 'ask' && withShepherdr(t))) return waitingOnLine(t)
   // #883: a wait that is the person's (handed up, or no Shepherdr runs to settle it: its need says so first) names
@@ -402,7 +410,7 @@ export function ringOf(t: Task): Ring {
   const done = pct === null ? '' : `, ${pct}% done`
   if (paused(t)) return { kind: 'ring', tone: 'mute', pct, mark: 'stop', label: `${NEUTRAL_WORDS.paused}${done}` }
   // a wait Shepherdr handles: a still dot, as a pending one, never the tinted ring of Needs you; amber once late (#883)
-  if (stalledWait(t) && !t.stopped) return { kind: 'pending', tone: 'warn', pct, label: STALLED }
+  if ((stalledWait(t) || statementStalled(t)) && !t.stopped) return { kind: 'pending', tone: 'warn', pct, label: STALLED }
   if (lateWait(t) && !t.stopped) return { kind: 'pending', tone: 'warn', pct, label: lateLine(t) }
   if (s === 'ask' && withShepherdr(t)) return t.stopped ? { kind: 'ring', tone: 'mute', pct, mark: 'stop', label: `${tierLabel('shepherdr', 'Stopped')}${done}` } : { kind: 'pending', tone: 'mute', pct, label: WAITING_ON }
   if (t.stopped) return { kind: 'ring', tone: stoppedTone(t), pct, mark: 'stop', label: `Stopped${done}` }
