@@ -40,6 +40,61 @@ def sandboxed(argv):
     return not any(argv[i] in ("-s", "--sandbox") and argv[i + 1:i + 2] == ["danger-full-access"] for i in range(len(argv)))
 
 
+# dmalis/shepherdr#1069: inside Shepherdr's execution boundary (boundary.py) Codex's own bubblewrap can't start (a
+# sandbox inside a sandbox: "bwrap: No permissions to create a new namespace"), so every command it runs fails and a
+# reviewer reads nothing. There the wall is its sandbox: Codex runs with --sandbox danger-full-access, the mode Codex's
+# docs give a process already sandboxed outside (a container). Turned down: features.use_legacy_landlock, which
+# Codex marks deprecated and refuses for any read-only filesystem ("requires bubblewrap", seen with 0.174.0).
+WALL_MODE = ["--sandbox", "danger-full-access"]
+_SANDBOX_C = ("sandbox_mode=", "default_permissions=", "permissions.", "features.network_proxy=")
+
+
+def walled(argv):
+    """(argv, read_only) for a Codex started inside the execution boundary: its own sandbox words (--sandbox, -s, a
+    permission profile, sandbox_mode) replaced by WALL_MODE. read_only: it was read-only (--sandbox read-only, or
+    the reviewer's profile, review_sandbox.PROFILE), so the wall must give it a read-only view (launch.bounded).
+    Anything that isn't Codex, or Codex already unsandboxed (--dangerously-bypass…), is left as it is."""
+    argv = list(argv or [])
+    i = next((n for n, a in enumerate(argv) if os.path.basename(str(a)) == "codex"), None)
+    # only env and its NAME=value words before it: a command that merely names codex later is no Codex start
+    if i is None or any(a != "env" and not os.path.basename(str(a)) == "env" and "=" not in str(a) for a in argv[:i]):
+        return argv, False
+    if not sandboxed(argv[i:]) or "--yolo" in argv[i:]:
+        return argv, False
+    head, rest, out, read_only = argv[:i + 1], argv[i + 1:], [], False
+    k = 0
+    while k < len(rest):
+        a = str(rest[k])
+        if a in ("-s", "--sandbox") and k + 1 < len(rest):
+            read_only = read_only or rest[k + 1] == "read-only"
+            k += 2
+            continue
+        if a in ("--approve-for-me", "--not-so-yolo"):
+            # Approve for me is workspace-write with its asks answered by Codex's own review, and Codex refuses it beside
+            # --sandbox: inside the wall there is nothing left to escalate, so its asks stay on-request
+            out += ["--ask-for-approval", "on-request"]
+            k += 1
+            continue
+        if a.startswith("--sandbox="):
+            read_only = read_only or a.partition("=")[2] == "read-only"
+            k += 1
+            continue
+        if a in ("-c", "--config") and k + 1 < len(rest) and str(rest[k + 1]).startswith(_SANDBOX_C):
+            v = str(rest[k + 1])
+            read_only = read_only or v.replace(" ", "") in ('sandbox_mode="read-only"', "sandbox_mode='read-only'") \
+                or v.startswith(f"permissions.{_reviewer_profile()}.")
+            k += 2
+            continue
+        out.append(rest[k])
+        k += 1
+    return head + WALL_MODE + out, read_only
+
+
+def _reviewer_profile():
+    from .review_sandbox import PROFILE as p
+    return p
+
+
 def _read(path):
     try:
         with open(path) as f:

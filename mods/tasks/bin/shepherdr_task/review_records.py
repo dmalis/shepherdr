@@ -359,7 +359,7 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
                      "level. " + (asked + " Herdr reads it: an item named, or no such line, waits for the person before "
                                   "an automatic merge. " if asked else "") + "Then, last, the verdict line: the word "
                      "Verdict and a colon, then must fix when any finding is at or above the Must fix level, else "
-                     "nothing to fix. Herdr records that message as this round, word for word.")
+                     "nothing to fix. " + COULDNT_RUN_ASK + "Herdr records that message as this round, word for word.")
         return "\n\n".join(parts)
     parts.append("Your findings are your last message: must-fix apart from follow-up, each with its proof and its level. End "
                  "that message with two lines of their own, in this order. First the risk line: the words Risky change and a "
@@ -367,8 +367,8 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
                  "corrupt people's data, money or accounts, change security, sign-in, permissions or payments, migrate or "
                  "delete stored data, or be hard to undo; else just no, with nothing after it. Herdr reads it: a yes, anything but a plain no, or no such line, waits for the person before an "
                  "automatic merge. Then, last, the verdict line: the word Verdict and a colon, then must fix when any finding "
-                 "is at or above the Must fix level, else nothing to fix. Herdr records that message as this round, word for "
-                 "word.")
+                 "is at or above the Must fix level, else nothing to fix. " + COULDNT_RUN_ASK + "Herdr records that message as "
+                 "this round, word for word.")
     return "\n\n".join(parts)
 
 
@@ -423,6 +423,10 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     argv = expand(rv["command"])
     from . import codex_trust  # dmalis/shepherdr#784: Trust task folders, the task's own worktree only
     argv = codex_trust.trusted(s, t, argv, wt, t.get("space"))
+    from .launch import bounded, walled
+    # dmalis/shepherdr#1069: inside the execution boundary its Codex runs without its own sandbox (which can't start
+    # there), and the wall gives it a read-only view of its task instead; elsewhere as it is
+    argv, view = walled(argv, agent)
     keep = None
     tmp = t.get("tmp")
     if tmp and os.path.isdir(tmp):
@@ -433,7 +437,6 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
         except OSError:
             keep = None
     me = os.environ.get("HC_TERMINAL_ID")
-    from .launch import bounded
     # dmalis/shepherdr#544: it outlives its worker, so a restart (switch, resume) leaves its round running for the next
     # worker (start_again tells it); the task's end ends it (end_orphans)
     hc_argv = ["hc", "run", "--bg", "--json", "--name", name, "--cwd", wt, *(["--parent", me, "--outlive-parent"] if me else []),
@@ -443,7 +446,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                *(["--label", f"shepherdr.review.design={design[3]}"] if design and len(design) > 3 else []), "--",
                # inside the execution boundary where the machine requires it (docs/boundary.md): herdr-core starts it,
                # outside its worker's own sandbox
-               *bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"))]
+               *bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"), view=view)]
     from .launch_gate import task_start  # dmalis/shepherdr#754: a provider's stop on its task or schedule, read now
     try:
         r = task_start(s, t, hc_argv[1:], run_with=run, timeout=HC_S)
@@ -696,6 +699,17 @@ def collect(s, t, row, note=None):
         if live and (at_rest(k) or error):
             end(row, k)   # no round of its own; one at work on a turn someone typed is left alone
         return None, why, k
+    if review_log.verdict(words) == "couldnt_run":
+        # dmalis/shepherdr#1069: it read nothing (its sandbox failed to start, say), as its own verdict line says: no
+        # verdict on the change and no round used, a failed launch like one that never answered (review_ledger counts
+        # it under could not run); its words stay on its launch for the card
+        row["state"], row["why"] = "failed", COULDNT_RUN
+        row["exit"] = {**exit_of(row, k, log), **({"tail": review_log.couldnt_run_why(words)}
+                                                   if review_log.couldnt_run_why(words) else {})}
+        s.dirty = True
+        if live and at_rest(k):
+            end(row, k)
+        return None, COULDNT_RUN, k
     rec = {"round": None, "result": "report", "text": review_log.kept(words), "head": row["sha"], "launch": row["id"],
            "verdict": review_log.verdict(words), "log": log, "at": now(), "by": row.get("address"),
            # dmalis/shepherdr#730: one of several reviewers: its whole answer, for its slot (review_slots.whole)
@@ -722,7 +736,11 @@ def verdict_word(rec):
     return {"must_fix": "must fix", "clear": "nothing to fix"}.get(rec.get("verdict"), "none (it gave no Verdict line)")
 
 
-WHY = {"cut off": "its turn was cut off", "an error": "it ended in an error", "no words": "it ended with no words",
+COULDNT_RUN = "couldn't run"
+# dmalis/shepherdr#1069: a reviewer that read nothing says so, never a must-fix "review incomplete": no round is used
+COULDNT_RUN_ASK = ("If you couldn't run a single command to read the change (your sandbox failed to start, say), give no "
+                   "findings: your verdict is couldn't run, then a dash and what failed. ")
+WHY = {"cut off": "its turn was cut off", COULDNT_RUN: "it couldn't run here (its verdict says it read nothing)", "an error": "it ended in an error", "no words": "it ended with no words",
        "not this launch": "its log is another run's", "no log": "Herdr found no log of it",
        "no answer yet": "it ended before its answer",
        "restarted": "it ended with the agent it belonged to (a restart)",   # #544
@@ -951,9 +969,10 @@ def cmd_reviewed(args):
                         f"question tool, saying what failed. {REFUSED_CHOICES.format(again=again[:-1])}")
                 out.update(failed=why, refused=True)
             else:
+                said = (row.get("exit") or {}).get("tail") if why == COULDNT_RUN else None
                 text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
-                        f"{WHY.get(why, why)}. It is no review round. Run {again} to start it once more; if that one fails "
-                        "too, ask the person with your question tool, saying what failed.")
+                        f"{WHY.get(why, why)}{f' ({said})' if said else ''}. It is no review round. Run {again} to start it "
+                        "once more; if that one fails too, ask the person with your question tool, saying what failed.")
                 out.update(failed=why)
             v = view(s, t)
         else:
