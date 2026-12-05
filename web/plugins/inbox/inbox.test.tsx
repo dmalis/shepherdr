@@ -8,7 +8,7 @@ import { deviceState } from '@shared/alerts.ts'
 import { registry } from '@client/kernel.ts'
 import { putBack } from '@client/mock-module.ts'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { agoWords, byDay, stateOf } from './words.ts'
+import { agoWords, byDay, openCount, openSections, quiet, stateOf, turnWords } from './words.ts'
 import { advice, deviceName, deviceOf, lastWords } from './device-words.ts'
 import { kindGivesWay } from './fit.ts'
 
@@ -154,7 +154,7 @@ const FLEX = ['knd', 'inbx-m']
 const words = (n: Node | string): string => {
   if (typeof n === 'string') return n
   if (n.attrs['aria-hidden'] === 'true') return ''
-  const lead = n.attrs.class === 'inbx-a' ? ', ' : ''
+  const lead = n.attrs.class === 'inbx-a' || n.attrs.class?.startsWith('inbx-st inbx-turn') ? ', ' : ''
   return lead + n.kids.map(words).join(FLEX.includes(n.attrs.class) ? ' ' : '')
 }
 const by = (root: Node, ids = '') => ids.split(' ').filter(Boolean).map((id) => words(find(root, id)!).replace(/\s+/g, ' ').trim()).join(' ')
@@ -183,6 +183,52 @@ test('an alert reads whole: its title is its name, its body, place, time and sta
   expect(css).toContain('.inbx-it{--press:var(--control)}@media(hover:hover){.inbx-it:hover:not(:active){background:var(--control)}}')
   // an Assistant's alert has no task kind: its title as it is
   expect(row('msg:p:mac-mini:blog:9').name).toBe('#blog Assistant · New message')
+})
+
+test("Open lists what still waits, the person's first, then Shepherdr's, each oldest first; no empty section", () => {
+  const a = (id: string, owner: 'you' | 'shepherdr') => ({ id, owner })
+  expect(openSections([a('w1', 'shepherdr'), a('n1', 'you'), a('w2', 'shepherdr'), a('n2', 'you')]).map((g) => [g.name, g.items.map((x) => x.id)]))
+    .toEqual([['Needs you', ['n1', 'n2']], ['Waiting on Shepherdr', ['w1', 'w2']]])
+  expect(openSections([a('w1', 'shepherdr')]).map((g) => g.name)).toEqual(['Waiting on Shepherdr'])
+  expect(openSections([])).toEqual([])
+  expect(openCount([a('n1', 'you'), a('n2', 'you'), a('w1', 'shepherdr')])).toBe('2 need you · 1 waiting on Shepherdr')
+  expect(openCount([a('n1', 'you')])).toBe('1 needs you')
+  expect(openCount([a('w1', 'shepherdr')])).toBe('1 waiting on Shepherdr')
+  expect(openCount([])).toBe('')
+})
+
+test("an open row says whose turn it is and since when, as its task's row does", () => {
+  const now = new Date(2026, 11, 5, 18, 0).getTime()
+  const since = new Date(2026, 11, 5, 14, 2).getTime()
+  expect(turnWords({ owner: 'you', since }, now)).toEqual({ text: 'Needs you since 14:02', tone: 'you' })
+  expect(turnWords({ owner: 'shepherdr', since }, now)).toEqual({ text: 'Waiting on Shepherdr since 14:02', tone: 'quiet' })
+  expect(turnWords({ owner: 'shepherdr', since, late: true }, now)).toEqual({ text: 'Waiting on Shepherdr since 14:02', tone: 'late' })
+  expect(turnWords({ owner: 'shepherdr', since, late: true, stalled: { found: 'typed', since } as any }, now).text).toBe('Stalled since 14:02')
+  expect(turnWords({ owner: 'you', since, stale: 'Mac mini' }, now).text).toBe("Needs you since 14:02 · Can't check Mac mini right now")
+})
+
+test('done and merged news, and a wait since resolved, are faded; what still waits and the rest are not', () => {
+  expect(quiet({ topic: 'done' })).toBe(true)
+  expect(quiet({ topic: 'needs', waits: true, closed: 5 })).toBe(true)
+  expect(quiet({ topic: 'needs', waits: true })).toBe(false)
+  expect(quiet({ topic: 'ready' })).toBe(false)
+  expect(quiet({ topic: 'assistant' })).toBe(false)
+})
+
+test('an open row reads whole: what is blocked, what it waits for, where and whose turn; a tap opens its card', async () => {
+  const { OpenItem } = await import('./client.tsx')
+  const { snapshot } = await import('../../demo/data.ts')
+  const { attentionOf } = await import('@shared/attention.ts')
+  const snap = snapshot('normal')
+  const actions = attentionOf(snap).actions
+  const mine = actions.find((x) => x.owner === 'you' && x.task)!
+  expect(mine).toBeDefined()
+  const t = snap.tasks.find((x) => x.id === mine.task)!
+  const root = parse(renderToStaticMarkup(<OpenItem a={mine} snap={snap} close={() => {}} now={mine.since + 60_000} />))
+  const button = root.kids.find((k): k is Node => typeof k !== 'string' && k.tag === 'button')!
+  expect(by(root, button.attrs['aria-labelledby'])).toBe(`Task ${t.name}`)
+  const d = new Date(mine.since)
+  expect(by(root, button.attrs['aria-describedby'])).toBe(`${mine.what} #shop, Needs you since ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`)
 })
 
 test("a row's time in words for a screen reader, the short form on screen", () => {

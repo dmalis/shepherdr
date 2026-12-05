@@ -1129,8 +1129,10 @@
  },
  "web/plugins/inbox/client.tsx": {
   "iconOf: x.topic === 'assistant'": 1,
-  "iconOf: x.topic === 'done'": 1,
   "iconOf: x.topic === 'ready'": 1
+ },
+ "web/plugins/inbox/words.ts": {
+  "doneNews: x.topic === 'done'": 1
  },
  "web/plugins/installed/launch.ts": {
   "wantsNewTask: param(href, 'new') === 'task'": 1

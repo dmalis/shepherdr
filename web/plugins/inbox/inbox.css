@@ -25,6 +25,9 @@
 .inbx-m{display:flex;flex-wrap:wrap;column-gap:8px;margin-top:2px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);font-variant-numeric:tabular-nums}
 /* UI 16: where, then when, read with a pause (the dot's words for a screen reader are a comma) */
 .inbx-w+.inbx-a::before{content:"·" / ", ";margin-inline:4px}
+.inbx-w+.inbx-turn::before{content:"·" / ", ";margin-inline:4px;color:var(--muted);font-weight:400}
+/* done news never outweighs what still waits: faded, as Linear's inbox fades done items (its unread dot stays) */
+.inbx-it.fade .inbx-t,.inbx-it.fade .inbx-b{color:var(--muted)}
 /* UI 16: the kind gives way whole before the task's name is cut (fit.ts); a screen reader still reads it */
 .inbx-t>.knd.tight>.kd{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .inbx-st{color:var(--muted)}.inbx-st.wait{color:var(--amber);font-weight:500}
