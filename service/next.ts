@@ -1017,7 +1017,8 @@ export function schedulesOf(list: any[], spaces: any[], everything: string | und
     const once = a.every?.kind === "once";
     const lastCheck = lastCheckOf(a);
     const runs =(Array.isArray(a.runs) ? a.runs : []).map((r: any) => ({ at: Number(r.at) || 0, ...(r.task ? { task: machine ? `${machine}:${r.task}` : String(r.task) } : {}), ...(r.error ? { error: String(r.error).slice(0, 200) } : {}),
-      ...(r.nothing === "check" ? { checked: true } : {}), ...(r.check_failed ? { checkFailed: String(r.check_failed).slice(0, 200) } : {}) }));
+      ...(r.nothing === "check" ? { checked: true } : {}), ...(r.check_failed ? { checkFailed: String(r.check_failed).slice(0, 200) } : {}),
+      ...(r.nothing === "lifted" ? { lifted: String(r.said ?? "").slice(0, 300) } : {}) }));  // dmalis/shepherdr#1119: its space's stop lifted by itself
     const overrides = a.set ?? {};
     const base = defaults?.(a.folder, machine);
     const agent = a.agent && typeof a.agent === "object" && a.agent.agent ? a.agent
@@ -1062,7 +1063,8 @@ export function pauseOf(a: any, spaceOpen = false): { pause?: SchedulePause } {
     if (own.by === "you" || own.by === "agent") return { pause: { by: own.by, ...(ms(own.at) ? { at: own.at } : {}) } };
     return { pause: { by: "unknown" } };
   }
-  if (a.space_paused) return { pause: { by: "space", ...(ms(a.space_pause_at) ? { at: a.space_pause_at } : {}), ...(spaceOpen ? { spaceOpen: true } : {}) } };
+  if (a.space_paused) return { pause: { by: "space", ...(ms(a.space_pause_at) ? { at: a.space_pause_at } : {}), ...(spaceOpen ? { spaceOpen: true } : {}),
+    ...(a.space_pause_by === "hand" ? { hand: true } : {}) } };  // dmalis/shepherdr#1119: only a hand stop never lifts by itself
   return {};
 }
 
