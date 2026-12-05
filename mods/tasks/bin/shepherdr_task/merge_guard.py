@@ -201,6 +201,9 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
         from . import landing
         landing.expire(t)
         return False, landing.base_held(t, moved(err), into), True
+    if ok and s is not None:
+        from .land_line import landed
+        landed(s, t)   # out of the line to land (merged, or in GitHub's queue): the rows behind it say their new place
     return ok, err, False
 
 

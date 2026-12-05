@@ -438,6 +438,20 @@ console.log(JSON.stringify(out));"""
                 bad.append(f"{f}: queue_hold (merge_guard.hold asks it)")
         self.assertEqual(bad, [])
 
+    def test_the_line_to_land_has_one_owner(self):
+        """The landing queue that circled (2026-12-05): each task once worked out its place itself, and a head cleared
+        to land rejoined at the end, so a repo's tasks each waited "after" the next for hours. The line's record (the
+        task's land_line) is read and written only in land_line.py, whose line() is the one order of a base."""
+        folder = J("mods", "tasks", "bin", "shepherdr_task")
+        bad = []
+        for f in sorted(os.listdir(folder)):
+            if f.endswith(".py") and f != "land_line.py":
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    src = fh.read()
+                if re.search(r"""["']land_line["']|land_line\.KEY|\bimport\b[^\n]*\bKEY\b[^\n]*land_line|from \.land_line import[^\n]*\bKEY\b""", src):
+                    bad.append(f"{f}: reads or writes the line's record (ask land_line: hold, line, landed)")
+        self.assertEqual(bad, [])
+
     def test_every_merge_path_checks_the_accept_in_one_place(self):
         """dmalis/shepherdr#923: the person's Accept binds one head and one destination, and six merge paths once each
         compared them their own way, or not at all. Only landing.py reads what the Accept was for (landing_accepted's
