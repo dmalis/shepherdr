@@ -3,7 +3,7 @@
 // values for everything and each space, the picker's lists read from each agent's own catalog, the plans' use and
 // the warnings line. And the app's own actions on them. The service only says what is so; behaviour stays words the
 // agents read (shepherdr-task turns Settings into lines of a brief).
-import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
+import type { Automation, SchedulePause, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
 import { HOME, WORK_HOME } from "./paths.ts";
 import { moreWarnings } from "../web/shared/machine-facts.ts";
 import { settingsWarnings } from "./settings-keeper.ts";
@@ -885,7 +885,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   });
   const automations = f.schedules ? schedulesOf(f.schedules, f.spaces, everything,
     (ref, machine) => snap.tasks.find((t) => t.id === (machine ? `${machine}:${ref}` : ref)),
-    (folder, machine) => defaultsForTask(f.config, folder, machine)) : {};
+    (folder, machine) => defaultsForTask(f.config, folder, machine), f.archived) : {};
   const plans = f.config.plans;
   // a machine is named by its own name, this one too (never "This computer": the app is opened from other devices)
   const machines = snap.machines.map((m) => (m.here && (m.name === "This computer" || !m.name) ? { ...m, name: f.hostName || m.machine } : m));
@@ -1005,7 +1005,7 @@ export function scheduleAgentArgs(value: any): string[] {
 
 /** Every schedule under its space: the one it was made for, else the one in its list's folder, else Everything. */
 export function schedulesOf(list: any[], spaces: any[], everything: string | undefined, taskOf: (ref: string, machine: string | null) => Task | undefined,
-  defaults?: (folder: string, machine: string | null) => AgentPick): Record<string, Automation[]> {
+  defaults?: (folder: string, machine: string | null) => AgentPick, archived: string[] = []): Record<string, Automation[]> {
   const out: Record<string, Automation[]> = {};
   for (const a of list) {
     const machine = a.machine ?? null;
@@ -1027,6 +1027,8 @@ export function schedulesOf(list: any[], spaces: any[], everything: string | und
       ...(lastWords(a) ? { last: lastWords(a) } : {}), ...(once ? { once: true } : {}), ...(runs.length ? { runs } : {}), ...(agent ? { agent } : {}),
       ...(a.last_error ? { error: String(a.last_error.message ?? "") } : {}), machine,
       ...(a.check ? { checks: true } : {}), ...(lastCheck ? { lastCheck } : {}), ...providerStopOf(a),
+      // dmalis/shepherdr#1098: who paused it and since when; a space it was stopped with that is open here now
+      ...pauseOf(a, Boolean(named) && !archived.includes(named.id)),
     });
     void taskOf;
   }
@@ -1037,6 +1039,31 @@ const STOP_AGENTS: Record<string, string> = { claude: "Claude Code", codex: "Cod
 
 /** dmalis/shepherdr#754: a provider's stop of its runs (provider_stop.py), kept until the person's Resume; an older
  *  list's marker alone (paused, last error of kind provider) counts too. */
+/** dmalis/shepherdr#1098: why a schedule doesn't fire on its own, in schedule_pause.cause's order (the one rule; this
+ *  reads the same record fields): its provider's stop, the recovery hold, Triage's pause, its own pause (you, an agent,
+ *  else cause unknown), then its space's. spaceOpen: the space it was stopped with is live and not archived here. */
+export function pauseOf(a: any, spaceOpen = false): { pause?: SchedulePause } {
+  const ms = (x: unknown) => (typeof x === "number" && x > 0 ? x : undefined);
+  const p = a.provider_stop && typeof a.provider_stop === "object" ? a.provider_stop : null;
+  if (p || (a.paused && a.last_error?.kind === "provider")) {
+    const by = p ? (p.last_by ?? p.by) : null;
+    const limit = by === "limit" || (by == null && /Out of allowance/.test(String((p ? p.why : a.last_error?.message) ?? "")));
+    const still = p?.still && typeof p.still === "object" ? { ...(p.still.title ? { title: String(p.still.title).slice(0, 120) } : {}), ...(ms(p.still.at) ? { at: p.still.at } : {}) } : undefined;
+    return { pause: { by: limit ? "limit" : "provider", ...(ms(p ? p.at : a.last_error.at) ? { at: p ? p.at : a.last_error.at } : {}),
+      ...(limit && ms(p?.reset) ? { reset: p.reset } : {}), ...(limit && still ? { still } : {}) } };
+  }
+  if (a.paused && a.recovery_paused) return { pause: { by: "recovery" } };
+  if (a.paused) {
+    const tri = a.triage?.paused_by;
+    if (tri === "level" || tri === "quota") return { pause: { by: "triage", triage: tri } };
+    const own = a.paused_by && typeof a.paused_by === "object" ? a.paused_by : {};
+    if (own.by === "you" || own.by === "agent") return { pause: { by: own.by, ...(ms(own.at) ? { at: own.at } : {}) } };
+    return { pause: { by: "unknown" } };
+  }
+  if (a.space_paused) return { pause: { by: "space", ...(ms(a.space_pause_at) ? { at: a.space_pause_at } : {}), ...(spaceOpen ? { spaceOpen: true } : {}) } };
+  return {};
+}
+
 function providerStopOf(a: any): { stop?: NonNullable<Automation["stop"]> } {
   const p = a.provider_stop && typeof a.provider_stop === "object" ? a.provider_stop : null;
   if (!p && !(a.paused && a.last_error?.kind === "provider")) return {};

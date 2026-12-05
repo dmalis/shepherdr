@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Automation, Snapshot, Task } from './types.ts'
 import { withAttention } from './attention.ts'
-import { artifactsIn, checkLine, scheduleLine, doneWords, isEverything, isHomeSpace, tasksIn, etaOf, folderName, folderOf, headerWhere, leftShort, leftWords, listOf, needsCount, placeOf, ringOf, nowGroups, spaceLabel, spaceName, spacesOf, statusWord, headLine, taskGroup, taskLine, taskWhen, tstate } from './view.ts'
+import { artifactsIn, checkLine, pauseLine, scheduleLine, doneWords, isEverything, isHomeSpace, tasksIn, etaOf, folderName, folderOf, headerWhere, leftShort, leftWords, listOf, needsCount, placeOf, ringOf, nowGroups, spaceLabel, spaceName, spacesOf, statusWord, headLine, taskGroup, taskLine, taskWhen, tstate } from './view.ts'
 
 const task = (x: Partial<Task>): Task => ({ id: 'T-1', name: 'A task', place: 'shop', status: 'work', state: 'work', on: 'mini', created: '', age: '', ...x })
 
@@ -284,6 +284,31 @@ test("a schedule its provider stopped says so on its row", () => {
   // the stop holds whatever else is set: a Run now meanwhile doesn't turn it back into its trigger's words
   expect(scheduleLine(row({ on: true, nextWords: 'in 9h', stop: { at, agent: 'Claude Code', limit: true } }), now)).toBe("Stopped by Claude Code's plan limit since today 14:02")
   expect(scheduleLine(row({}), now)).toBe('Paused')
+})
+
+// dmalis/shepherdr#1098: a paused schedule says who paused it, since when and what resumes it
+test('a paused schedule says who paused it, since when and what resumes it', () => {
+  const now = new Date(2026, 11, 5, 18, 0).getTime(), at = new Date(2026, 11, 4, 9, 30).getTime()
+  const row = (pause: Automation['pause'], x: Partial<Automation> = {}): Automation => ({ name: 'Install each merge', when: 'Hourly', what: '', on: false, next: [], pause, ...x })
+  const line = (a: Automation) => { const p = pauseLine(a, now)!; return [p.word + p.rest, p.resumes, Boolean(p.warn)] }
+  expect(line(row({ by: 'you', at }))).toEqual(['Paused by you since yesterday 9:30', 'Resume runs it again', false])
+  expect(line(row({ by: 'agent', at }))).toEqual(['Paused by an agent since yesterday 9:30', 'Resume runs it again', false])
+  expect(line(row({ by: 'unknown' }))).toEqual(['Paused · cause unknown', 'Resume runs it again', false])
+  // the audit's case: stopped with its space while the space is open and working
+  expect(line(row({ by: 'space', at, spaceOpen: true }))).toEqual(['Stopped with its space since yesterday 9:30, but the space is open',
+    'Resume checks the space and runs it again; its Assistant can do it too', true])
+  expect(line(row({ by: 'space', at }))).toEqual(['Stopped with its space since yesterday 9:30', 'Unarchive its space to run it again', false])
+  // a plan limit: when it resets, and once past it, that it resumes by itself or what still blocks it
+  const stop = { at: new Date(2026, 10, 29, 10, 0).getTime(), agent: 'Claude Code', limit: true }
+  const reset = new Date(2026, 11, 6, 0, 0).getTime()
+  expect(line(row({ by: 'limit', at: stop.at, reset }, { stop }))).toEqual(["Stopped by Claude Code's plan limit since Sunday 10:00", 'Resumes by itself after 6 Dec 0:00, or Resume', true])
+  expect(line(row({ by: 'limit', at: stop.at }, { stop }))[1]).toBe('No reset time was given: Resume when the limit is over')
+  expect(line(row({ by: 'limit', at: stop.at, reset: at, still: { title: 'Other work', at: now - 3600000 } }, { stop }))[1]).toBe("Still blocked: the limit stopped Other work again today 17:00. Resume, or it's rechecked")
+  expect(line(row({ by: 'provider', at: stop.at }, { stop: { ...stop, limit: false, why: 'Signed out: login' } })))
+    .toEqual(["Stopped by Claude Code's provider since Sunday 10:00 (Signed out)", 'Resume once its provider works again', true])
+  expect(line(row({ by: 'recovery' }))).toEqual(['Held by the recovery hold', 'Jobs on resumes it', false])
+  expect(scheduleLine(row({ by: 'you', at }), now)).toBe('Paused by you since yesterday 9:30')
+  expect(pauseLine(row(undefined, { on: true }), now)).toBeNull()
 })
 
 // layer 3d (docs/specs/layers/3d-start-intent.md): a task added for later says so, and who added it; nothing starts it

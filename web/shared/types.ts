@@ -619,6 +619,15 @@ export interface LastCheck {
   said?: string
 }
 
+export interface SchedulePause {
+  by: 'limit' | 'provider' | 'recovery' | 'triage' | 'you' | 'agent' | 'space' | 'unknown'
+  at?: number
+  reset?: number
+  still?: { title?: string; at?: number }
+  triage?: 'level' | 'quota'
+  spaceOpen?: boolean
+}
+
 export interface Automation {
   /** 3.2: its id within its space's list, and the space it runs in */
   id?: string
@@ -658,6 +667,11 @@ export interface Automation {
   /** dmalis/shepherdr#754: its provider stopped a run (its plan's limit, or a rate limit, sign-out or refusal): since
    *  when (ms), whose (the agent's name), and why. It starts nothing, new or queued, until the person resumes it. */
   stop?: { at: number; agent?: string; limit: boolean; why?: string }
+  /** dmalis/shepherdr#1098: why it doesn't fire on its own (shepherdr_task/schedule_pause.py, the one rule): its
+   *  provider's plan limit or another provider stop, the recovery hold, Triage, you or an agent, or its space; since
+   *  when (ms), a plan limit's reset time and the newer limit stop that still blocks it, and whether the space it was
+   *  stopped with is open now (its Assistant's to reconcile with Resume). "unknown": a pause from before causes were kept. */
+  pause?: SchedulePause
   /** when it runs next (ms): none while paused or failed */
   nextAt?: number
   /** the task it added last (its id): a tap on its row opens it */

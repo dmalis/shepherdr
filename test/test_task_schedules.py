@@ -6597,3 +6597,132 @@ class AssistantWaitWords(unittest.TestCase):
         self.assertEqual(list(inspect.signature(wr.inferred).parameters), ["v"])
         self.assertEqual(list(inspect.signature(wr.open_wait).parameters), ["t"])
         self.assertIn('word = v.get("status_text") or v["state"]', inspect.getsource(output.line))
+
+
+class PausedSaysWhy(unittest.TestCase):
+    """dmalis/shepherdr#1098: a paused schedule says who paused it (you, an agent, its space, a provider's limit or
+    failure), since when and what resumes it; a plan limit's stop past its reset is rechecked by the scheduler and lifts
+    by itself unless a newer limit stop blocks it, which it then names. ProviderStopKept's store, agents and clock."""
+    setUp, schedule, stored, said = ProviderStopKept.setUp, ProviderStopKept.schedule, ProviderStopKept.stored, ProviderStopKept.said
+    run_cmd, tick_at, task = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task
+    agent, stopped_pass, cut, change = Next32.agent, Next32.stopped_pass, Next32.cut, Next32.change
+    auto, round = Schedules32.auto, Schedules32.round
+    LIMIT, HOUR, T0 = ProviderStopKept.LIMIT, ProviderStopKept.HOUR, ProviderStopKept.T0
+    MIN = 60000
+
+    def three_pm_after(self, ms):
+        """The plan's own words say "resets 3pm": the next 15:00 on this machine's clock after the stop."""
+        d = datetime.datetime.fromtimestamp(ms / 1000).replace(hour=15, minute=0, second=0, microsecond=0)
+        if d.timestamp() * 1000 <= ms:
+            d += datetime.timedelta(days=1)
+        return int(d.timestamp() * 1000)
+
+    def limited(self, paused_first=False):
+        """A two-hourly schedule whose run (APP-1) hits Claude Code's plan limit at T0."""
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])
+        if paused_first:
+            self.auto("pause", id=a["ref"])
+        self.agent("idle")
+        self.stopped_pass(self.cut(self.LIMIT))
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+        return a
+
+    def test_a_plan_limit_lifts_by_itself_after_its_reset_and_runs_again(self):
+        a = self.limited()
+        reset = self.three_pm_after(self.T0)
+        v = self.auto("show", id=a["ref"])
+        self.assertEqual((v["pause"]["by"], v["pause"]["reset"]), ("limit", reset))
+        clock = datetime.datetime.fromtimestamp(reset / 1000).strftime("%a %b %d %H:%M")
+        self.assertIn(f"Resumes by itself after {clock}", self.said("show", id=a["ref"]))
+        self.assertEqual(self.round(reset - self.MIN), [], "it ran before its plan's limit reset")
+        self.assertTrue(self.stored().get("provider_stop"))
+        self.round(reset + self.MIN)  # the scheduler's recheck after the reset
+        stored = self.stored()
+        self.assertNotIn("provider_stop", stored)
+        self.assertFalse(stored["paused"])
+        self.assertEqual(stored["resumed"]["reset"], reset)
+        self.assertIn("Resumed: by itself", self.said("show", id=a["ref"]))
+        self.assertIsNone(self.auto("show", id=a["ref"])["pause"])
+        self.round(stored["next_run"] + 1)
+        self.assertEqual(self.started, ["APP-1", "APP-2"], "it didn't run again after its limit reset")
+
+    def test_a_newer_limit_stop_after_the_reset_keeps_it_and_says_so(self):
+        a = self.limited()
+        reset = self.three_pm_after(self.T0)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:  # another task on Claude Code hit it again
+            s.data["tasks"].append({"id": 9, "title": "Other work", "state": "running", "stopped_by": "limit",
+                                    "stopped_why": "Out of allowance", "stopped_at": reset + 5 * self.MIN,
+                                    "agents": [{"agent": "claude"}]})
+            s.dirty = True
+        self.assertEqual(self.round(reset + 10 * self.MIN), [])
+        self.assertTrue(self.stored().get("provider_stop"))
+        self.assertTrue(self.stored()["paused"])
+        pause = self.auto("show", id=a["ref"])["pause"]
+        self.assertEqual(pause["still"]["title"], "Other work")
+        self.assertIn("Still blocked: Claude Code's limit stopped Other work again", pause["resumes"])
+
+    def test_a_pause_of_yours_from_before_the_limit_stays_after_its_reset(self):
+        import shepherdr_task.launch_gate as lg
+        with self.mock.patch.object(lg, "person", lambda args=None: True):
+            a = self.limited(paused_first=True)
+        reset = self.three_pm_after(self.T0)
+        self.round(reset + self.MIN)
+        stored = self.stored()
+        self.assertNotIn("provider_stop", stored)
+        self.assertTrue(stored["paused"], "the reset lifted the person's own pause")
+        pause = self.auto("show", id=a["ref"])["pause"]
+        when = datetime.datetime.fromtimestamp(self.T0 / 1000).strftime("%a %b %d %H:%M")
+        self.assertEqual((pause["by"], pause["words"]), ("you", f"Paused by you since {when}"))
+
+    def test_a_sign_out_never_lifts_by_itself(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.schedule(paused=True, provider_stop={"at": self.T0, "by": "error", "why": "Signed out", "agent": "claude"})
+        self.round(self.T0 + 30 * 24 * self.HOUR)
+        self.assertTrue(self.stored().get("provider_stop"))
+        pause = self.auto("show", id=a["ref"])["pause"]
+        self.assertEqual((pause["by"], pause["resumes"]), ("provider", "Resume once its provider works again"))
+
+    def test_an_older_lists_limit_marker_lifts_after_the_date_it_named(self):
+        """As the audit found: paused Nov 29 by a limit that reset Dec 1, an older version's marker only."""
+        a = self.auto("add", title="Validate", prompt="x", when="every 2 hours")
+        nov29 = int(datetime.datetime(2026, 11, 29, 10, 0).timestamp() * 1000)
+        self.schedule(paused=True, last_error={"at": nov29, "kind": "provider",
+                                               "message": "Paused after the provider stopped a run. Out of allowance until Dec 1"})
+        dec1 = int(datetime.datetime(2026, 12, 1).timestamp() * 1000)
+        self.assertEqual(self.auto("show", id=a["ref"])["pause"]["reset"], dec1)
+        self.round(dec1 - self.MIN)
+        self.assertTrue(self.stored()["paused"])
+        self.round(dec1 + 4 * 24 * self.HOUR)
+        self.assertFalse(self.stored()["paused"])
+        self.assertNotIn("last_error", self.stored())
+
+    def test_who_paused_it_and_since_when(self):
+        import shepherdr_task.launch_gate as lg
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        when = datetime.datetime.fromtimestamp(self.T0 / 1000).strftime("%a %b %d %H:%M")
+        self.clock = self.T0
+        with self.mock.patch.object(lg, "person", lambda args=None: False):
+            self.auto("pause", id=a["ref"])
+        self.assertIn(f"Paused by an agent since {when}", self.said("show", id=a["ref"]))
+        with self.mock.patch.object(lg, "person", lambda args=None: True):
+            self.auto("pause", id=a["ref"])
+        self.assertEqual(self.auto("show", id=a["ref"])["pause"]["words"], f"Paused by you since {when}")
+        self.schedule(paused_by=None)  # a pause from before causes were kept
+        self.assertEqual(self.auto("show", id=a["ref"])["pause"]["by"], "unknown")
+        self.assertIn("cause unknown", self.said("list", all=False))
+        self.schedule(paused=False, space_paused=True, space_pause_at=self.T0)
+        pause = self.auto("show", id=a["ref"])["pause"]
+        self.assertEqual((pause["by"], pause["words"]), ("space", f"Stopped with its space since {when}"))
+        self.assertIn("if the space is open, Resume checks it", pause["resumes"])
+
+    def test_reset_words_read_as_times(self):
+        from shepherdr_task.provider_stop import reset_at
+        at = int(datetime.datetime(2026, 11, 29, 10, 0).timestamp() * 1000)
+        ms = lambda *d: int(datetime.datetime(*d).timestamp() * 1000)
+        for words, want in (("Out of allowance until 4pm", ms(2026, 11, 29, 16)), ("Out of allowance until 9am", ms(2026, 11, 30, 9)),
+                            ("Out of allowance until Dec 1", ms(2026, 12, 1)), ("Out of allowance until 1 Dec 5:30am", ms(2026, 12, 1, 5, 30)),
+                            ("Out of allowance until Monday 9:00", ms(2026, 11, 30, 9)), ("Out of allowance until Jan 2", ms(2027, 1, 2)),
+                            ("Out of allowance until 12am", ms(2026, 11, 30)), ("Out of allowance", None), ("Out of allowance until soon", None)):
+            self.assertEqual(reset_at(words, at), want, words)

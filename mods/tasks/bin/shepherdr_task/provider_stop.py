@@ -19,6 +19,7 @@ An older list's upstream marker alone (paused, `last_error` of kind "provider") 
 """
 
 import datetime
+import re
 
 RESTRICTED = ("Rate limited", "Signed out", "Provider refused it")  # provider.provider_error's reasons that bar a retry
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
@@ -43,15 +44,21 @@ def record(s, task, by, why, at):
     ref = s.ref(task) if task.get("id") else None
     stop = a.get("provider_stop")
     if not isinstance(stop, dict):
-        agent = next((x.get("agent") for x in reversed(task.get("agents") or []) if x.get("agent")), None) or task.get("agent")
+        agent = task_agent(task)
+        # dmalis/shepherdr#1098: a pause of its own from before (yours, an agent's) stays once the stop resets by itself
+        before = bool(a.get("paused")) and not a.get("recovery_paused")
         a["provider_stop"] = {"at": at, "by": by, "why": why, "id": f"{ref or 'run'}@{at}", **({"task": ref, "last": ref} if ref else {}),
-                              **({"agent": agent} if agent else {})}
+                              **({"agent": agent} if agent else {}), **({"paused_before": True} if before else {}),
+                              **({"reset": reset_at(why, at)} if by == "limit" else {})}
     else:
         # another stop, another run's or the same run's again: a Run now from before it waits again (held)
         stop["n"] = int(stop.get("n") or 1) + 1  # counted: never an earlier stop's id, in the same millisecond too
         stop["id"] = f"{ref or 'run'}@{at}#{stop['n']}"
         if ref:
             stop["last"] = ref
+        # dmalis/shepherdr#1098: the newest stop's reset is the one to wait for; what blocked a recheck is now this
+        stop.update(last_at=at, last_by=by, last_why=why, reset=reset_at(why, at) if by == "limit" else None)
+        stop.pop("still", None)
     a["paused"] = True
     a["last_error"] = {"at": at, "message": f"Paused after the provider stopped a run. {why}", "kind": "provider"}
     s.dirty = True
@@ -178,3 +185,114 @@ def carry(s, a, at):
 def holds(s, a, t):
     """Whether queued run t of schedule a waits for the person's Resume (held, for the Run now it may be)."""
     return bool(a) and held(a, pressed_on(s, a, t))
+
+
+# ---- a plan limit's reset (dmalis/shepherdr#1098) ---------------------------------------------------------------------
+# A plan's limit names when it resets ("Out of allowance until 4pm", "... until Dec 1"): provider.provider_error keeps
+# the provider's own words. Once that time has passed, the scheduler rechecks the stop (back()): with no later limit
+# stop of the same agent in the list, the stop lifts by itself, as the provider's own "wait for the limit to reset"
+# does; else it says what still blocks it. Only a plan limit: a sign-out, a refusal or a rate limit still waits for the
+# person's Resume, and so does a limit with no reset time that can be read.
+
+MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+DAYS = {d: i for i, d in enumerate(("mon", "tue", "wed", "thu", "fri", "sat", "sun"))}
+_MONTH = r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+_DATE = re.compile(rf"\b{_MONTH}\s+(\d{{1,2}})\b|\b(\d{{1,2}})\s+{_MONTH}", re.I)
+_WEEKDAY = re.compile(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b", re.I)
+_CLOCK = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(\d{1,2}):(\d{2})\b", re.I)
+
+
+def task_agent(task):
+    """The agent a task runs on (its newest agent's), or None."""
+    return next((x.get("agent") for x in reversed(task.get("agents") or []) if x.get("agent")), None) or task.get("agent")
+
+
+def reset_at(why, at):
+    """When a plan limit resets (ms, this machine's clock), read from its words ("Out of allowance until 4pm",
+    "until Dec 1", "until Monday 9:00") as the next such time after the stop (`at`, ms); None when they name none."""
+    m = re.search(r"\buntil\s+(.+)$", str(why or ""), re.I)
+    if not m or not isinstance(at, (int, float)) or at <= 0:
+        return None
+    words = m.group(1).rstrip("…").strip()
+    base = datetime.datetime.fromtimestamp(at / 1000)
+    clock = _CLOCK.search(_DATE.sub(" ", words))
+    hour = minute = 0
+    if clock:
+        if clock.group(3):
+            hour, minute = int(clock.group(1)) % 12 + (12 if clock.group(3).lower() == "pm" else 0), int(clock.group(2) or 0)
+        else:
+            hour, minute = int(clock.group(4)), int(clock.group(5))
+        if hour > 23 or minute > 59:
+            return None
+    date, day = _DATE.search(words), _WEEKDAY.search(_DATE.sub(" ", words))
+    try:
+        if date:
+            month = MONTHS[(date.group(1) or date.group(4)).lower()[:3]]
+            dom = int(date.group(2) or date.group(3))
+            when = base.replace(month=month, day=dom, hour=hour, minute=minute, second=0, microsecond=0)
+            if when < base - datetime.timedelta(days=1):  # "Jan 2" said in late December: next year's
+                when = when.replace(year=base.year + 1)
+        elif day:
+            when = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            when += datetime.timedelta(days=(DAYS[day.group(1).lower()] - when.weekday()) % 7)
+            if when <= base:
+                when += datetime.timedelta(days=7)
+        elif clock:
+            when = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if when <= base:
+                when += datetime.timedelta(days=1)
+        else:
+            return None
+    except ValueError:  # "Feb 30"
+        return None
+    return int(when.timestamp() * 1000)
+
+
+def is_limit(stop):
+    """Whether a stop is a plan's limit (the newest of it): an older list's marker says so in its words."""
+    by = (stop or {}).get("last_by") or (stop or {}).get("by")
+    return by == "limit" or (by is None and "Out of allowance" in str((stop or {}).get("why") or ""))
+
+
+def reset_of(a):
+    """When schedule a's plan-limit stop resets (ms), or None: no limit stop, or its words name no time."""
+    stop = of(a)
+    if not stop or not is_limit(stop):
+        return None
+    if "reset" in stop:
+        return stop["reset"]
+    return reset_at(stop.get("last_why") or stop.get("why"), stop.get("last_at") or stop.get("at"))
+
+
+def back(s, a, at):
+    """The scheduler's recheck of a plan-limit stop past its reset time: True when it lifted by itself (the stop goes as
+    on the person's Resume, and the schedule runs again unless it was paused before the stop); else False, and when a
+    later limit stop of the same agent blocks it, that stays on the stop as `still` ({task, at}) for its row to say."""
+    stop = of(a)
+    if not stop or not is_limit(stop):
+        return False
+    if not isinstance(a.get("provider_stop"), dict) or "reset" not in a["provider_stop"]:
+        adopt(a)  # an older list's marker becomes a stop of its own, its reset worked out once
+        a["provider_stop"]["reset"] = reset_of(a)
+        s.dirty = True
+    stop = a["provider_stop"]
+    reset = stop.get("reset")
+    if not reset or at < reset:
+        return False
+    agent = stop.get("agent")
+    later = [t for t in s.data.get("tasks") or [] if t.get("stopped_by") == "limit" and (t.get("stopped_at") or 0) >= reset
+             and (not agent or task_agent(t) in (None, agent))]
+    if later:
+        t = max(later, key=lambda t: t.get("stopped_at") or 0)
+        still = {"task": s.ref(t), "title": t.get("title"), "at": t.get("stopped_at")}
+        if stop.get("still") != still:
+            stop["still"] = still
+            s.dirty = True
+        return False
+    before = bool(stop.get("paused_before"))
+    clear(a, at)
+    a["resumed"] = {"at": at, "reset": reset, "agent": agent}
+    if not before and not a.get("recovery_paused"):
+        a["paused"] = False
+    s.dirty = True
+    return True

@@ -55,6 +55,31 @@ test("a schedule its provider stopped carries the stop, whose agent and since wh
   ]);
 });
 
+// dmalis/shepherdr#1098: who paused a schedule and since when reaches its row from the list, as schedule_pause.py reads it
+test("a paused schedule's row says who paused it, since when, and whether its space is open", () => {
+  const spaces = [{ id: "sp1", folder: "/a", machine: null }, { id: "sp2", folder: "/b", machine: null }];
+  const rows = schedulesOf([
+    { id: 1, title: "Hand", folder: "/a", space: "sp1", paused: true, paused_by: { by: "you", at: 5 } },
+    { id: 2, title: "Agent", folder: "/a", space: "sp1", paused: true, paused_by: { by: "agent", at: 6 } },
+    { id: 3, title: "Old", folder: "/a", space: "sp1", paused: true },
+    { id: 4, title: "Install", folder: "/a", space: "sp1", space_paused: true, space_pause_at: 7 },
+    { id: 5, title: "Archived", folder: "/b", space: "sp2", space_paused: true, space_pause_at: 8 },
+    { id: 6, title: "Limit", folder: "/a", space: "sp1", paused: true, provider_stop: { at: 9, by: "limit", why: "Out of allowance until Dec 1", reset: 99, agent: "claude", still: { task: "A-9", title: "Other", at: 120 } } },
+    { id: 7, title: "Older", folder: "/a", space: "sp1", paused: true, last_error: { at: 10, kind: "provider", message: "Paused after the provider stopped a run. Out of allowance until Dec 1" } },
+    { id: 8, title: "Signed out", folder: "/a", space: "sp1", paused: true, provider_stop: { at: 11, by: "error", why: "Signed out" } },
+    { id: 9, title: "Jobs off", folder: "/a", space: "sp1", paused: true, recovery_paused: "p1" },
+    { id: 10, title: "Triage", folder: "/a", space: "sp1", paused: true, triage: { paused_by: "level" } },
+    { id: 11, title: "Runs", folder: "/a", space: "sp1", paused: false },
+  ], spaces, "home", () => undefined, undefined, ["sp2"]);
+  expect([...rows.sp1!, ...rows.sp2!].map((a) => [a.name, a.pause])).toEqual([
+    ["Hand", { by: "you", at: 5 }], ["Agent", { by: "agent", at: 6 }], ["Old", { by: "unknown" }],
+    ["Install", { by: "space", at: 7, spaceOpen: true }],
+    ["Limit", { by: "limit", at: 9, reset: 99, still: { title: "Other", at: 120 } }], ["Older", { by: "limit", at: 10 }],
+    ["Signed out", { by: "provider", at: 11 }], ["Jobs off", { by: "recovery" }], ["Triage", { by: "triage", triage: "level" }],
+    ["Runs", undefined], ["Archived", { by: "space", at: 8 }],
+  ]);
+});
+
 test("a schedule's tier is read from the settings its runs inherit, and Standard clears a faster tier", () => {
   const [schedule] = schedulesOf([
     { id: 1, folder: "/repo", agent: "claude", set: { agent: "codex", model: "gpt-6.2-sol", effort: "high", speed: "ultrafast" } },
