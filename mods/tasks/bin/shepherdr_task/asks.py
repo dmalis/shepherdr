@@ -18,6 +18,7 @@ from .output import say
 from .store import Busy, open_store
 from .kept_writes import Missed, turn_wait
 from . import wait_record
+from .wait_record import WAITS_ON_WORDS
 
 ASK_MAX = 300
 # #833 (Feedback 60): a decision's context (its numbers, each option's cost) beside the one-line question, which stays
@@ -255,6 +256,11 @@ def cmd_answer(args):
     if decided and settled:
         raise Fail(f"--{'follow-up' if follow is not None else 'review-more' if more else 'land' if land else 'final-check'} is an answer of "
                    "its own: give it alone or with your words, not with --settled.")
+    # Tasks grouped by who's up: whose step it waits on now, with words saying what (wait_record.waits_on)
+    on = getattr(args, "waits_on", None)
+    if on is not None and (decided or settled or not text):
+        raise Fail(f"--waits-on {on} goes alone, with words saying what it waits on: answer <task> --wait <id> "
+                   f"--waits-on {on} \"<what>\". Nothing was answered.")
     if bool(text) == settled and not decided:
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
     me = caller()
@@ -302,6 +308,14 @@ def cmd_answer(args):
                 if w.get("kind") != "reply":
                     fix = "shepherdr-task fix" if w.get("kind") == "attention" else "a restart (shepherdr-task resume)"
                     raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
+                if wait_record.answered(w) and on is not None:
+                    # an answered wait may still say whose step it waits on now: recorded, nothing sent again
+                    wait_record.waits_on(w, on, text)
+                    s.dirty = True
+                    say(args, {"wait": args.wait, "waits_on": on, "sent": False},
+                        f"{name}: wait {args.wait} now waits on {WAITS_ON_WORDS[on]}. It was answered already: "
+                        "nothing was sent again.")
+                    return
                 if wait_record.answered(w):
                     raise Fail(f"That wait on {name} is answered already: nothing sent again.")
             if settling:
@@ -328,6 +342,9 @@ def cmd_answer(args):
                 text = land_answer(s, t, args.wait, land, text,
                                    "assistant" if me.get("shepherdr.role") == "coordinator" else
                                    "person" if by_person(args) else "agent")
+            if on_hidden and on is not None:
+                raise Fail(f"Wait {args.wait} on {name} is a question another wait covers now: --waits-on says whose "
+                           "step the task's own wait is. Nothing was answered.")
             if on_hidden:
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is
@@ -343,6 +360,8 @@ def cmd_answer(args):
                     from .review_decide import follow_up
                     text = follow_up(s, t, follow, text, "assistant" if me.get("shepherdr.role") == "coordinator" else "person")
                 wait_record.settle_answered(w, how, at, token)
+                if on is not None:
+                    wait_record.waits_on(w, on, text, at)
                 typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
             if typed and not a.get("outcome"):
                 a["outcome"] = {"how": how, "at": at, "token": token}

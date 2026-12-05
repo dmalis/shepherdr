@@ -25,6 +25,7 @@ from .flags import cmd_flags
 from .home import cmd_home
 from .assistant_settings import cmd_session_note
 from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
+from .wait_record import WAITS_ON
 from .sandbox import cmd_sandbox
 from .after_merge import cmd_follow_up
 from .queue_owed import cmd_queue_checked
@@ -715,6 +716,11 @@ def main():
                         "round's notice right after it, in one message")
     c.add_argument("--final-check", dest="final_check", choices=("on", "off"),
                    help="turns the task's Final check on or off (as edit --set final_check=…) with this answer, which says so")
+    c.add_argument("--waits-on", dest="waits_on", choices=WAITS_ON,
+                   help="whose step the task now waits on, the words saying what: developer (a step only the person can "
+                        "take: it is theirs, under Needs you), task or project (another task's or project's change), or "
+                        "shepherdr (a Shepherdr fix being installed), or parked (the person parked it on purpose: the words say "
+                        "what resumes it). Tasks › Now groups it so; the words go to its worker")
     c.add_argument("--land", choices=("merge", "follow-up", "fix", "hold"),
                    help="decides a handed-in task's landing when review isn't fully green (its decision wait): merge it; "
                         "merge it and file a follow-up (the words: the finding); one targeted fix (the words: the fix); "

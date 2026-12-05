@@ -3,7 +3,7 @@
 // row's words and time, a space's "needs you" count. The app, the alerts and the voice all read it from here.
 import type { Artifact, Automation, Machine, Place, Section, Snapshot, Task } from './types.ts'
 import { yours } from './attention.ts'
-import { lateWords, stallCause, stalledWords, tierLabel, NEUTRAL_WORDS, STALLED, WAITING_ON } from './needs-words.ts'
+import { lateWords, stallCause, stalledWords, tierLabel, NEUTRAL_WORDS, STALLED, WAITING_ON, WAITS_ON_WORDS } from './needs-words.ts'
 import { afterMergeNote } from './after-merge.ts'
 import { inSlots, type Slotted } from './group-slots.ts'
 import { answeredWords } from './answered.ts'
@@ -183,6 +183,11 @@ export const onBranch = (t: Task) => t.repo === 'branch' || (t.repo === undefine
  *  (web/shared/attention.ts; dmalis/shepherdr#756) */
 export const paused = (t: Task) => tstate(t) === 'ask' && t.stopped?.by === 'you' && t.action?.owner !== 'you'
 
+/** Tasks grouped by who's up: the developer parked it on purpose (its Assistant's answer --waits-on parked): Paused's
+ *  group, never Working's, Needs you's or overdue, and its chat offers no reply bubbles */
+export const parked = (t: Task) => !!t.action?.on && t.action.on in PARKED
+const PARKED = { parked: true } as const
+
 /** fork Needs you 5/6: its wait is one the space's Shepherdr handles first: quiet, never counted */
 export const withShepherdr = (t: Task) => t.action?.owner === 'shepherdr'
 
@@ -222,6 +227,8 @@ export function statusWord(t: Task): { word: string; tone: Tone } {
   if (s === 'ready') return { word: 'Ready for review', tone: 'ready' }
   // fork Needs you 5/6: stopped by the person is Paused, no one's; a wait Shepherdr handles first is quiet
   if (paused(t)) return { word: NEUTRAL_WORDS.paused, tone: 'mute' }
+  // Tasks grouped by who's up: its Assistant said the step is another task's, project's or a Shepherdr fix's
+  if (t.action?.on) return { word: WAITS_ON_WORDS[t.action.on], tone: 'mute' }
   if (stalledWait(t)) return { word: STALLED, tone: 'warn' }
   if (lateWait(t)) return { word: lateLine(t), tone: 'warn' }
   if (s === 'ask' && withShepherdr(t)) return { word: WAITING_ON, tone: 'mute' }
@@ -267,6 +274,9 @@ function rowLine(t: Task): string {
   if (s === 'ready') return 'Ready for review'
   // dmalis/shepherdr#756: since when, and what it keeps for its resume (its base moved), as a stopped row says why
   if (paused(t)) return [t.stopped?.at ? `${NEUTRAL_WORDS.paused} since ${day(t.stopped.at)}` : NEUTRAL_WORDS.paused, ...(t.stopped?.kept?.length ? [t.stopped.kept.join(", ")] : [])].join(" · ")
+  // Tasks grouped by who's up: whom it waits on, then what, as its Assistant said it (shepherdr-task answer --waits-on)
+  if (parked(t)) return `${WAITS_ON_WORDS.parked} since ${day(t.action!.since)} · ${t.action!.what}`
+  if (t.action?.on) return `${WAITS_ON_WORDS[t.action.on]} · ${t.action.what}`
   // #883: late, with its cause after it unless the cause only says the same ("Waiting for Shepherdr's decision")
   if (stalledWait(t)) return stalledLine(t)
   // #965: whom it waits on and since when, late (amber) or not (quiet)
@@ -474,19 +484,42 @@ export const spaceOnFolder = (snap: Snapshot, r: Pick<Repo, 'folder' | 'machine'
 /** "Asked in #root": the space that asked for a task, in words */
 export const askedWords = (snap: Snapshot, t: Task) => (t.asked && snap.places.some((p) => p.id === t.asked) ? `Asked in ${spaceLabel(snap, t.asked)}` : '')
 
-/** Tasks › Now, grouped by what each task needs. Done newest first. fork Needs you 5/6: Needs you holds the tasks with
- *  an open action of yours (task.action, web/shared/attention.ts); alerting, as before, also puts a task whose agent's
- *  alert stands there (a snapshot without the projection) */
-export function nowGroups(tasks: Task[], alerting?: { has(id: string): boolean }): { name: 'Needs you' | 'Working' | 'Paused' | 'Up next' | 'Done' | 'Archived'; tasks: Task[] }[] {
+/** Tasks grouped by who's up: whom a Working or queued task waits on, when not on its own agent. Whose turn is the
+ *  Needs module's answer (web/shared/attention.ts: its lead action's owner, and `on` when its Assistant said the step
+ *  is another task's, project's or a Shepherdr fix's); the rest are typed facts: behind another task in its landing
+ *  line, its base branch red, a queued task's --after. Never read from a row's words. */
+export function waitsOn(t: Task): 'assistant' | 'elsewhere' | null {
+  if (parked(t)) return null
+  if (withShepherdr(t)) return t.action!.on ? 'elsewhere' : 'assistant'
+  if (t.action?.owner === 'you') return null
+  if (t.landsAfter || t.baseWait || t.checksWait?.held) return 'elsewhere'
+  if (t.status === 'queued' && t.afterTitle) return 'elsewhere'
+  return null
+}
+
+/** the headings of Tasks › Now, in their order: whose turn first (Linear's grouped views, GitHub's review requests) */
+export const NOW_GROUPS = ['Needs you', 'Waiting on an Assistant', 'Waiting on another task or project', 'Working', 'Paused', 'Up next', 'Done', 'Archived'] as const
+export type NowGroup = (typeof NOW_GROUPS)[number]
+
+/** Tasks › Now, grouped by whom each task waits on. Done newest first. fork Needs you 5/6: Needs you holds the tasks
+ *  with an open action of yours (task.action, web/shared/attention.ts); alerting, as before, also puts a task whose
+ *  agent's alert stands there (a snapshot without the projection). Tasks grouped by who's up: then a wait its
+ *  Assistant settles, then one on another task, project or a Shepherdr fix (waitsOn), then what an agent works on */
+export function nowGroups(tasks: Task[], alerting?: { has(id: string): boolean }): { name: NowGroup; tasks: Task[] }[] {
   const st = (t: Task): TaskState => { const s = taskGroup(t); return alerting?.has(t.id) && (s === 'working' || s === 'next') ? 'ask' : s }
   const by = (s: TaskState[]) => tasks.filter((t) => s.includes(st(t)))
   const newest = (a: Task, b: Task) => (b.doneAt ?? b.at ?? 0) - (a.doneAt ?? a.at ?? 0)
+  // dmalis/shepherdr#756: stopped by the person: a group of its own, never Working's nor Needs you's
+  const working = by(['working']).filter((t) => !paused(t) && !parked(t))
+  const on: Record<NonNullable<ReturnType<typeof waitsOn>>, Task[]> = { assistant: [], elsewhere: [] }
+  for (const t of [...working, ...by(['next'])]) { const w = waitsOn(t); if (w) on[w].push(t) }
   return [
     { name: 'Needs you' as const, tasks: by(['ask', 'ready']) },
-    // dmalis/shepherdr#756: stopped by the person: a group of its own, never Working's nor Needs you's
-    { name: 'Working' as const, tasks: by(['working']).filter((t) => !paused(t)) },
-    { name: 'Paused' as const, tasks: by(['working']).filter(paused) },
-    { name: 'Up next' as const, tasks: by(['next']) },
+    { name: 'Waiting on an Assistant' as const, tasks: on.assistant },
+    { name: 'Waiting on another task or project' as const, tasks: on.elsewhere },
+    { name: 'Working' as const, tasks: working.filter((t) => !waitsOn(t)) },
+    { name: 'Paused' as const, tasks: by(['working']).filter((t) => paused(t) || parked(t)) },
+    { name: 'Up next' as const, tasks: by(['next']).filter((t) => !waitsOn(t)) },
     { name: 'Done' as const, tasks: by(['done']).sort(newest) },
     { name: 'Archived' as const, tasks: by(['archived']).sort(newest) },
   ]

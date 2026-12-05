@@ -135,3 +135,14 @@ test("#965: a late typed ask's delivery check comes through as shepherdr-task ke
   expect(waitRecordOf({ ...w, check: { found: "developer-typing", since: NOW - 3 * min } }, "reply")?.check).toEqual({ found: "developer-typing", since: NOW - 3 * min });
   for (const bad of [{ found: "lost", since: NOW }, { found: "typed" }, "typed", null]) expect(waitRecordOf({ ...w, check: bad }, "reply")?.check).toBeUndefined();
 });
+
+// Tasks grouped by who's up: whose step an answered wait waits on (shepherdr-task answer --waits-on) reaches the page as
+// shepherdr-task wrote it; anything else is left out, never guessed
+test("a wait's waits-on is passed on checked: its four values with words, else none", () => {
+  const raw = { ...rec("w1", 1, NOW - 10 * min), on: { whose: "developer", what: "Make a new Cloudflare token", at: NOW - 9 * min } };
+  expect(waitRecordOf(raw, "reply")?.on).toEqual({ whose: "developer", what: "Make a new Cloudflare token", at: NOW - 9 * min });
+  for (const whose of ["task", "project", "shepherdr"]) expect(waitRecordOf({ ...raw, on: { ...raw.on, whose } }, "reply")?.on?.whose).toBe(whose as never);
+  expect(waitRecordOf({ ...raw, on: { ...raw.on, whose: "owner" } }, "reply")?.on).toBeUndefined();
+  expect(waitRecordOf({ ...raw, on: { ...raw.on, what: "  " } }, "reply")?.on).toBeUndefined();
+  expect(waitRecordOf({ ...raw, on: "developer" }, "reply")?.on).toBeUndefined();
+});

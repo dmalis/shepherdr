@@ -6,7 +6,7 @@ import { barItems, openQuestions } from '../shared/open-questions.ts'
 import { needsCount } from '../shared/view.ts'
 
 const DAYS = ['normal', 'more', 'long', 'handup', 'triage', 'drafts', 'cards', 'asks', 'stalls', 'law', 'pins', 'pinstop', 'personask',
-  'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'late', 'latestop', 'waitingon', 'marks', 'settingask', 'held'] as const
+  'handupsent', 'mainred', 'mainfix', 'landing', 'landingup', 'landinggroup', 'late', 'latestop', 'waitingon', 'whosup', 'marks', 'settingask', 'held'] as const
 
 test.each(DAYS)('?case=%s: each space bar counts what its red count counts, and holds every open question', (day) => {
   const s = snapshot(day)

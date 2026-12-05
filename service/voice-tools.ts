@@ -89,6 +89,8 @@ export type Ack = { ok: boolean; why?: string | null; where?: Record<string, unk
 
 const MAX = 3500;
 const cut = (s: unknown, n: number) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t; };
+/** Tasks grouped by who's up: a Tasks › Now heading as voice says it (it names the Assistant Shepherdr, as its words always have) */
+const VOICE_GROUP: Partial<Record<string, string>> = { "Waiting on an Assistant": "Waiting on Shepherdr" };
 const norm = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "");
 const words = (s: unknown) => String(s ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const HERE = new Set(["", "here", "this", "that", "it", "current", "thisone", "thatone", "thistask", "thisspace", "thischat", "me"]);
@@ -447,9 +449,10 @@ function lookTasks(snap: Snapshot, where: Where, id: unknown, query: string, cou
   else if (query) { const ws = words(query); ts = ts.filter((t) => !t.archived && ws.every((w) => `${t.name} ${t.sub ?? ""} ${t.summary ?? ""}`.toLowerCase().includes(w))); }
   else ts = ts.filter((t) => !["done", "archived"].includes(tstate(t)));
   if (!ts.length) return done(`No tasks${st ? ` ${FILTER_WORDS[st]}` : ""}${scope}${query && !st ? ` matching "${cut(query, 60)}"` : ""}.`);
-  // in the order of Tasks › Now: Needs you, Working, Paused, Up next, Done
+  // in the order of Tasks › Now: Needs you, Waiting on Shepherdr, Waiting on another task or project, Working, Paused, Up next, Done
+  // Tasks grouped by who's up: voice names the Assistant as it always has, Shepherdr
   const groups = nowGroups(ts).filter((g) => g.tasks.length);
-  const counts = groups.map((g) => `${g.tasks.length} ${g.name === "Needs you" ? (g.tasks.length === 1 ? "needs you" : "need you") : g.name.toLowerCase()}`).join(", ");
+  const counts = groups.map((g) => `${g.tasks.length} ${g.name === "Needs you" ? (g.tasks.length === 1 ? "needs you" : "need you") : (VOICE_GROUP[g.name] ?? g.name).toLowerCase()}`).join(", ");
   return done(`${ts.length} task${ts.length === 1 ? "" : "s"}${scope}: ${counts}.\n${list(groups.flatMap((g) => g.tasks).map((t) => taskSaid(snap, t, !scope)), count, "tasks")}`);
 }
 

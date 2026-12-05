@@ -251,6 +251,24 @@ def answered(w):
     return a if isinstance(a, dict) and a.get("at") else None
 
 
+# Tasks grouped by who's up: whose step an answered wait now waits on (`shepherdr-task answer --waits-on`), kept on the
+# record as {"on": {"whose", "what", "at"}} until its worker moves on. The words are layer 13's hold.whose
+# (protocol/schemas/common.schema.json) where they meet: developer, a step only the person can take (theirs: Needs you,
+# as a hand-up, web/shared/attention.ts); task or project, another task's or project's change; shepherdr, a Shepherdr
+# fix being installed; parked, the developer parked it on purpose (the words: what resumes it), quiet until they do.
+# Turned down: reading it from the worker's own words ("Parked: waits on owner"), a guess.
+WAITS_ON = ("developer", "task", "project", "shepherdr", "parked")
+WAITS_ON_WORDS = {"developer": "the developer", "task": "another task", "project": "another project", "shepherdr": "a Shepherdr fix",
+                  "parked": "the developer's resume (parked by them)"}
+
+
+def waits_on(w, whose, what, at=None):
+    """Record whose step this open wait waits on now, and what it is, in a few words."""
+    if whose not in WAITS_ON:
+        raise ValueError(whose)
+    w["on"] = {"whose": whose, "what": " ".join(str(what or "").split())[:300], "at": at or now()}
+
+
 def settle_answered(w, how="answered", at=None, token=None):
     """`shepherdr-task answer`: the wait is Shepherdr's, quiet, with no deadline left (a settled hand-up, as `alert
     --settled` leaves one: web/shared/attention.ts reads it so), and its answer is recorded (answered(): one per wait).

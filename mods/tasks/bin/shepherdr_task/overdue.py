@@ -79,6 +79,9 @@ def of_task(s, t, v):
         return [row(f"stopped:{key}:{at or ''}", "stopped", at, title, t.get("stopped_why"), key, space, s.slug)]
     from .wait_record import answered, open_wait, STOCK
     w = open_wait(t)
+    # Tasks grouped by who's up: parked by the person on purpose (wait_record.waits_on): no one's overdue wait
+    if w and ((w.get("on") or {}).get("whose")) == "parked":
+        return []
     # answered or settled (`answer`, `alert --settled`: a settled hand-up) it is Shepherdr's, quiet, until its agent is
     # seen past it: no overdue row meanwhile. A hand-up still standing on it is the person's, and keeps its row
     up = w.get("up") if w and isinstance(w.get("up"), dict) else None

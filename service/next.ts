@@ -875,6 +875,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.idle && t.status === "work" ? { agentIdle: true, ...(x.idle === "none" ? { agentGone: true } : {}) } : {}),
       // a Ready task waiting on its pull request's checks: their state, for its row, header and checks card (dmalis/shepherdr#42)
       ...(x.checks_wait && t.status === "work" ? { checksWait: x.checks_wait } : {}),
+      // Tasks grouped by who's up: its merge waits behind another task in its landing line (core landsAfterAnother)
+      ...(x.land_after && t.status === "work" ? { landsAfter: true as const } : {}),
       ...(after ? { afterTitle: after, ...(waits.length > 1 ? { afterMore: waits.length - 1 } : {}) } : {}),
       // layer 3d (its switch start-intent): added for later, by whom (null: an older task's, unknown)
       ...(t.status === "todo" && !t.started && pluginOn("start-intent") ? { addedBy: x.added_by ?? null } : {}),
