@@ -215,6 +215,16 @@ const TASK_KINDS = new Set<WaitKind>(["stopped", "waiting", "after", "quiet", "l
  *  one late under a shorter */
 const SETTLES = new Set<WaitKind>(["waiting"]);
 
+/** a kept `waiting` row (shepherdr_task/overdue.py, `wait:<id>`) stands only while its task still waits on that very
+ *  wait, as the snapshot says now: its open record is this one and nobody settled it (an answer or `alert --settled`
+ *  leaves `up.settled`), or, with no record carried, the task still waits (under Needs you, or an action open). An
+ *  answered wait whose agent moved on, a newer generation, or a task back at work is no row: the tick's kept row can
+ *  lag the task by minutes, and its record stays open until the agent is seen past it. The task page keeps the history. */
+function stillWaits(t: Snapshot["tasks"][number], id: string): boolean {
+  if (t.wait) return `wait:${t.wait.id}` === id && !t.wait.up?.settled;
+  return t.status === "need" || !!t.action;
+}
+
 export class Stalls {
   /** the last read's stamp: what changed since is told (changed()) */
   private last: string | null = null;
@@ -349,6 +359,7 @@ export class Stalls {
         if (TASK_KINDS.has(w.kind)) {
           // a task's own wait needs its task in the snapshot: one removed, done or archived waits on nothing
           if (!t || t.archived || t.status === "done") continue;
+          if (w.kind === "waiting" && !stillWaits(t, w.id)) continue;
           if ((w.kind === "quiet" || w.kind === "late") && (!t || t.status !== "work" || t.action || t.stopped || t.accepting)) continue;
           const k = `${m ?? ""}|${w.kind === "after" ? w.id : w.task}`;
           if (one.has(k)) continue;

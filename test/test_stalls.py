@@ -580,6 +580,26 @@ class Overdue(unittest.TestCase):
         self.assertEqual(self.rows(t), [])
         self.assertEqual(self.rows({**t, "archived": True, "wait": {"id": "x", "kind": "reply", "first": 1}}), [])
 
+    def test_an_answered_or_settled_wait_is_no_row_and_a_newer_unanswered_one_is_its_own(self):
+        from shepherdr_task.wait_record import settle_answered
+        t = {"id": 7, "title": "Group the tasks", "state": "running",
+             "wait": {"id": "w1", "gen": 1, "kind": "reply", "first": 7000, "why": "Which order?"}}
+        self.assertEqual([r["id"] for r in self.rows(t)], ["wait:w1"])
+        # its Assistant answers it (shepherdr-task answer): the record stays open until its agent is seen past it
+        settle_answered(t["wait"], at=9000)
+        self.assertIsNone(t["wait"].get("outcome"))
+        self.assertEqual(self.rows(t), [])
+        # settled with no answer (alert --settled) is quiet too
+        t2 = {**t, "wait": {"id": "w2", "gen": 1, "kind": "reply", "first": 7000, "up": {"at": 8000, "what": "x", "lead": "w2", "settled": 8000}}}
+        self.assertEqual(self.rows(t2), [])
+        # a hand-up still standing on it is the person's card: its row stays
+        t3 = {**t, "wait": {"id": "w3", "gen": 1, "kind": "reply", "first": 7000, "up": {"at": 8000, "what": "Pick one", "lead": "w3"}}}
+        settle_answered(t3["wait"], at=9000)
+        self.assertEqual([r["id"] for r in self.rows(t3)], ["wait:w3"])
+        # a newer question, unanswered, is a wait of its own
+        t["wait"] = {"id": "w4", "gen": 2, "kind": "reply", "first": 10000, "why": "And the colours?"}
+        self.assertEqual([(r["id"], r["since"]) for r in self.rows(t)], [("wait:w4", 10000)])
+
     def test_a_task_waiting_on_another_projects_task_names_it(self):
         t = {"id": 6, "title": "Ship it", "state": "queued", "after_ext": [
             {"ref": "API-3", "machine": "vm", "title": "Add the API route", "state": "running", "since": 900},
