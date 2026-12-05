@@ -313,6 +313,9 @@ def respace(s, t, key, outbox, told_in):
     return changed
 
 
+LANDING_AGAIN_MS = 5 * 60_000   # a landing request's retries, at the least this far apart (Late after "right away" too)
+
+
 def delivery_checked(s, t, ask, space, outbox):
     """#965: the late typed ask's delivery checked (delivery_check.py), kept on its wait as `check`. True: send its line
     again now (until one retry is typed in: ask_wait.retold)."""
@@ -327,7 +330,10 @@ def delivery_checked(s, t, ask, space, outbox):
     queued = any(ask_of(x) == ask["id"] and real_space(x.get("space")) for x in outbox)
     idle = bool(k) and agent_state(k).state is RESTING
     w = wait_record.open_wait(t)
-    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]))
+    every = None
+    if ask.get("landing"):   # #1116: its Assistant's to answer: asked again each Late after, never only once
+        every = max(wait_record.ask_after_ms(settings_for(s, bare(t["space"]))), LANDING_AGAIN_MS)
+    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]), every)
     if w.get("check") != chk:
         w["check"] = chk
         s.dirty = True
