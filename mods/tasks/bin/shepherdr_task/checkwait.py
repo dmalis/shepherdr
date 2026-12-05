@@ -34,10 +34,15 @@ def _ms(stamp):
     return t if t > 0 else 0
 
 
+def _red(c):
+    """GitHub says this check failed (any of its ways of saying so)."""
+    return (c.get("conclusion") or "").upper() in BAD or (c.get("status") or c.get("state") or "").upper() in ("FAILURE", "ERROR")
+
+
 def _state(c):
     word = (c.get("conclusion") or "").upper()
     st = (c.get("status") or c.get("state") or "").upper()
-    if word in BAD or st in ("FAILURE", "ERROR"):
+    if _red(c):
         return "failed"
     if word == "SKIPPED":
         return "skipped"
@@ -122,7 +127,7 @@ def keep(s, task, v, missing=False, held=False):
     if left_out:
         v = {**v, "statusCheckRollup": (v.get("statusCheckRollup") or []) + [
             c for c in v.get("all_checks") or [] if isinstance(c, dict) and (c.get("name") or c.get("context")) in left_out
-            and _state(c) != "failed"]}
+            and not _red(c)]}
     runs, cut = runs_of(v)
     seen = {r.get("n"): r.get("at") for r in pr.get("runs") or [] if isinstance(r, dict) and r.get("s") == "queued"}
     for r in runs:
