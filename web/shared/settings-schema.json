@@ -93,7 +93,7 @@
     {"key": "tasks.branch", "label": "Branch names", "group": "advanced", "type": "text", "default": "", "scopes": ["everywhere", "repo"], "shown": "set"},
     {"key": "tasks.worktree_root", "label": "Worktree folder", "group": "advanced", "type": "path", "default": "", "scopes": ["everywhere", "repo"], "shown": "set"},
     {"key": "tasks.accept_command", "label": "Accept command", "group": "advanced", "type": "text", "default": "", "scopes": ["everywhere", "repo"], "shown": "set"},
-    {"key": "tasks.archive_after", "label": "Archive after (days)", "group": "advanced", "type": "int", "default": 7, "scopes": ["everywhere", "repo"]},
+    {"key": "tasks.archive_after", "label": "Archive after (days)", "group": "advanced", "type": "int", "default": 3, "scopes": ["everywhere", "repo"]},
     {"key": "tasks.claude_flags", "label": "Claude Code flags", "group": "advanced", "type": "list", "default": [], "scopes": ["everywhere", "repo"], "shown": "set"},
     {"key": "tasks.codex_flags", "label": "Codex flags", "group": "advanced", "type": "list", "default": [], "scopes": ["everywhere", "repo"], "shown": "set"},
     {"key": "tasks.review_records", "label": "Review records", "group": "advanced", "type": "bool", "default": false, "scopes": ["everywhere", "repo"]},

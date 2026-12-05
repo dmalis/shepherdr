@@ -1047,11 +1047,40 @@ class Store:
         return len(self.archived_tasks())
 
     def bound(self, text):
-        """The size bound: a list past LIST_BOUND says so (saved all the same: never refused)."""
-        if len(text) > LIST_BOUND:
-            print(f"The task list for {self.loc['name']} is {len(text) / 1048576:.1f} MB, past its "
-                  f"{LIST_BOUND / 1048576:g} MB bound: Settings › Plugins › Task archive sets its archived Done tasks "
-                  "aside.", file=sys.stderr)
+        """The size bound: a list past LIST_BOUND says so (saved all the same: never refused), with what fills it and
+        what happens to it: its archived tasks (held in the list until the archive opens, else set aside a day after),
+        and its Done tasks, archived by the archive pass (archive.py) after the folder's Archive after (days),
+        tasks.archive_after, the same settings_for read. It names that setting by its words and key, changed through
+        the Assistant: the web app's Settings has no row for it yet, and the Task archive switch is in no Settings page
+        (Auto-archive Done tasks; turned down: pointing at either)."""
+        if len(text) <= LIST_BOUND:
+            return
+        from .archive import archive_after_ms
+        from .settings import settings_for
+        tasks = [t for t in self.data["tasks"] if isinstance(t, dict)]
+        archived = sum(1 for t in tasks if t.get("archived"))
+        waiting = [t for t in tasks if t.get("state") == TaskState.DONE and not t.get("archived")]
+        days = (archive_after_ms(settings_for(self)["tasks"].get("archive_after")) or 0) // 86400000
+        opened = archive_on()
+        setting = "Archive after (days), tasks.archive_after: your Assistant changes it"
+        said = [f"The task list for {self.loc['name']} is {len(text) / 1048576:.1f} MB, past its "
+                f"{LIST_BOUND / 1048576:g} MB bound."]
+        if archived and not opened:
+            said.append(f"Its {archived} archived task{'s stay' if archived != 1 else ' stays'} in it until the task "
+                        "archive opens.")
+        if waiting:
+            n = f"{len(waiting)} Done task{'s are' if len(waiting) != 1 else ' is'}"
+            if days:
+                first = min(max(t.get("done_at") or 0, t.get("unarchived") or 0) for t in waiting) + days * 86400000
+                lt = time.localtime(first / 1000)
+                when = f"on {lt.tm_mday} {time.strftime('%b', lt)}" if first > now() else "due now"
+                said.append(f"{n} archived {days} day{'s' if days != 1 else ''} after they're done, the first {when} "
+                            f"({setting}).")
+            else:
+                said.append(f"{n} never archived: Archive after is off ({setting}).")
+        if opened:
+            said.append("Its archived tasks leave the list a day after they're archived.")
+        print(" ".join(said), file=sys.stderr)
 
     @contextmanager
     def released(self):

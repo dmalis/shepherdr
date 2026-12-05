@@ -102,6 +102,15 @@ aside, over both adapters); the store's own words are in `store.py`'s section co
   switch's precondition.
 - **The bound:** `LIST_BOUND`, 4 MiB (half herdr-core's 8 MiB cut, #820): a save past it says so on stderr, and is
   never refused. A 200-task list of over 8 MiB reads in well under 2 s (`SizeBound`).
+- **What the bound's warning says** (Auto-archive Done tasks): what fills the list and what will happen to it, never
+  a switch the person can't see. Its archived tasks: "stay in it until the task archive opens" while `archive_on()`
+  is false, else "leave the list a day after they're archived". Its Done tasks not yet archived: how many, the
+  folder's **Archive after (days)** (`tasks.archive_after`, read with `settings_for`, as the archive pass reads it)
+  and the day the first is due, or "never archived: Archive after is off". It names the setting by its words and key,
+  changed through the Assistant: the web app's Settings has no row for it yet. Turned down: pointing at Settings ›
+  Plugins › Task archive (hidden, and held shut by `ARCHIVE_READY`), and a second archiving rule in the store (the
+  archive pass, `archive.py`, stays the one place Done tasks are archived).
+- **Archive after (days)'s default is 3** (was 7): at this repo's pace a week's Done tasks alone filled the list.
 
 **Keys** (store.py, "keys"):
 - **Picked under one lock across lists:** `pick_prefix(claim=True)` under `.task-keys`'s lock, kept in

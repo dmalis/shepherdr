@@ -15,7 +15,7 @@ from .task_store import set_archived
 # tasks.archive_after, in days; 0 or "off": never). Metadata only: an archived task keeps its
 # record, chat and summary, and leaves every list and count (the Tasks panel's Archived row shows
 # it, `list --archived` lists it). Its agent at work again (someone wrote to it), or a command that
-# puts the task back to work, brings it back; its week then starts again.
+# puts the task back to work, brings it back; its wait then starts again. Default 3 days (Auto-archive Done tasks).
 
 def archive_after_ms(value):
     """Archive Done after as ms; None when off (0, "off", or not a number of days)."""

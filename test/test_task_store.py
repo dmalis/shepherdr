@@ -19,7 +19,7 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import durable, store, task_store  # noqa: E402
+from shepherdr_task import durable, settings, store, task_store  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 from memory_ports import MemoryLists  # noqa: E402
 
@@ -636,6 +636,49 @@ class SizeBound(Scratch):
         self.assertIn("past its", err.getvalue())
         self.assertIn("shop", err.getvalue())
         self.assertEqual(task_store.find("SHOP-1")["prompt"], "z" * 2000, "saved all the same: never refused")
+
+    # Auto-archive Done tasks: the warning says what fills the list and what happens to it, and names only a setting
+    # the person can change (Archive after, through their Assistant), never the hidden Task archive switch.
+    DEC_6_NOON = int(time.mktime((2026, 12, 6, 12, 0, 0, 0, 0, -1)) * 1000)
+
+    def warning(self, chosen, archive_ready=False):
+        tasks = [done(1, archived=self.DEC_6_NOON - 86400000), done(2, archived=self.DEC_6_NOON - 86400000),
+                 done(3, at=self.DEC_6_NOON - 3600000, archived=None),
+                 done(4, at=self.DEC_6_NOON, archived=None),
+                 {"id": 5, "title": "Open", "state": "todo"}]
+        shop = seed(self.root, "shop", tasks)
+        path = os.path.join(self.root, "settings.json")
+        with open(path, "w") as f:
+            json.dump(chosen, f)
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}), mock.patch.object(settings, "SETTINGS", path), \
+                mock.patch.object(store, "ARCHIVE_READY", archive_ready), \
+                mock.patch.object(store, "now", lambda: self.DEC_6_NOON + 60000), \
+                mock.patch.object(store, "LIST_BOUND", 1000), mock.patch("sys.stderr", err):
+            self.save(shop, lambda s: s.data["tasks"][4].update(prompt="z" * 2000))
+        return err.getvalue()
+
+    def test_past_its_bound_it_says_what_fills_it_and_when_done_tasks_are_archived(self):
+        said = self.warning({})
+        self.assertIn("2 archived tasks", said)
+        self.assertIn("stay in it until the task archive opens", said)
+        self.assertIn("2 Done tasks are archived 3 days after they're done, the first on 9 Dec", said)
+        self.assertIn("(Archive after (days), tasks.archive_after: your Assistant changes it)", said)
+        self.assertNotIn("Plugins", said, "the Task archive switch is in no Settings page")
+
+    def test_the_repos_archive_after_is_the_one_it_names(self):
+        said = self.warning({"everywhere": {"tasks": {"archive_after": 1}}})
+        self.assertIn("2 Done tasks are archived 1 day after they're done, the first on 7 Dec", said)
+
+    def test_with_archive_after_off_it_says_done_tasks_stay(self):
+        said = self.warning({"everywhere": {"tasks": {"archive_after": 0}}})
+        self.assertIn("2 Done tasks are never archived: Archive after is off", said)
+
+    def test_with_the_archive_open_archived_tasks_leave_a_day_after(self):
+        said = self.warning({"everywhere": {"plugins_on": ["task-archive"]}}, archive_ready=True)
+        self.assertNotIn("stay in it", said, "the two archived a day ago were set aside by this save")
+        self.assertIn("2 Done tasks are archived 3 days after they're done", said)
+        self.assertIn("archived tasks leave the list a day after they're archived", said)
 
 
 class OneLockOneWrite(unittest.TestCase):
