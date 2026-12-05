@@ -49,7 +49,7 @@ import { needsCount } from '@shared/view.ts'
 import { moreActions, needsWords } from '@shared/needs-open.ts'
 import { cantCheck, tierLabel } from '@shared/needs-words.ts'
 import { AskRow, listNeeds, needsAsks } from '@client/needs-count.tsx'
-import { chipsOf, choices, clean, filterCount, filterOn, filterTasks, GROUPS, groupNarrows, NO_FILTER, pickView, toggle, type GroupKey, type TaskFilter, type View } from '@shared/task-filter.ts'
+import { chipsOf, choices, clean, filterCount, filterOn, filterTasks, GROUPS, groupNarrows, hereOn, NO_FILTER, pickView, scopeLabel, toggle, type GroupKey, type TaskFilter, type View } from '@shared/task-filter.ts'
 import { Views } from './views.tsx'
 import './chat-line.css'
 
@@ -60,7 +60,7 @@ export { StatusIcon }
 /** a repo's or folder's tasks: the Tasks panel with its filter on that repo (SHEP-331: one filter; its other picks
  *  stay, but not a space, which would hide the rest of the repo) */
 export function showRepo(key: string) {
-  setUI((ui) => ({ pane: 'tasks', task: null, tab: 'Now', tf: { ...clean(ui.tf), repo: [key], space: [], here: false }, drawer: false, search: false, settings: null }))
+  setUI((ui) => ({ pane: 'tasks', task: null, tab: 'Now', tf: { ...clean(ui.tf), repo: [key], space: [], allSpaces: true }, drawer: false, search: false, settings: null }))
 }
 
 /* ---------- its branch and pull request (SHEP-348) ---------- */
@@ -885,6 +885,9 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
         {top}
         {f.view && !filterOn(snap, f, place) ? (
           <Empty title={EMPTY_VIEW[f.view]} act={{ label: 'Show all tasks', run: () => setTF((x) => pickView(x, undefined)) }}>This view shows only some tasks.</Empty>
+        ) : !filterOn(snap, f, place) && hereOn(snap, f, place) ? (
+          // "Tasks follows the open space": nothing here yet, other spaces have some: one tap shows them
+          <Empty title={`No tasks in ${scopeLabel(snap, f, place)}`} act={{ label: 'Show all spaces', run: () => setTF((x) => ({ ...x, allSpaces: true })) }}>Ask in this chat to add one.</Empty>
         ) : (
           <Empty title="No tasks match" act={{ label: 'Clear filter', run: () => setUI({ tf: NO_FILTER }) }}>Clear the filter to see every task here.</Empty>
         )}
@@ -995,7 +998,8 @@ function FilterMenu() {
         {/* fork UI 13: Project first, then Space (where it was asked), then Machine and State; the quick choices last */}
         {GROUPS.map((g) => group(g.key, g.name))}
         <MenuGroup>
-          {inSpace && check('here', `${spaceLabel(snap, at)} only`, f.here, () => setTF((x) => ({ ...x, here: !x.here })), undefined, 'Asked there or working in its folder')}
+          {/* "Tasks follows the open space": the list is this space's; this shows every space's until you go to another */}
+          {inSpace && check('allSpaces', 'All spaces', f.allSpaces, () => setTF((x) => ({ ...x, allSpaces: !x.allSpaces })), undefined, 'Every space’s tasks, until you go to another space')}
           {check('hideDone', 'Hide done', f.hideDone, () => setTF((x) => ({ ...x, hideDone: !x.hideDone, state: x.hideDone ? x.state : x.state.filter((s) => s !== 'done' && s !== 'archived') })))}
         </MenuGroup>
       </div>
@@ -1050,8 +1054,9 @@ function TasksPane() {
   const Scheduled = has('schedules') ? registry.views.scheduled : undefined
   const tab = Scheduled ? ui.tab : 'Now'
   const now = tab === 'Now' || !Scheduled
-  // the schedules keep their space's own; the filter is Now's
-  const inSp = now || isEverything(snap, ui.at) ? '' : ` in ${spaceLabel(snap, ui.at)}`
+  // "Tasks follows the open space": the heading always names whose tasks these are (Linear, Slack); the schedules keep
+  // their space's own, the filter is Now's
+  const inSp = now ? ` in ${scopeLabel(snap, ui.tf, ui.at)}` : isEverything(snap, ui.at) ? '' : ` in ${spaceLabel(snap, ui.at)}`
   return (
     <PaneFrame
       head={(sc) => (

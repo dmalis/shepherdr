@@ -7,7 +7,7 @@ import type { Stamp } from '@shared/build-stamp.ts'
 import { afterLoad, mayRetry, OWN_VERSION, readMark, safeNow, writeMark, type Now } from './update.ts'
 import type { Action, Chat, Message, ReplyQuote, ServerEvent, Snapshot, Task, UpdateStatus } from '@shared/types.ts'
 import { everything, placeOf, taskChat, taskOf, type ListFilter, type Space } from '@shared/view.ts'
-import { clean, NO_FILTER, type TaskFilter } from '@shared/task-filter.ts'
+import { clean, leaveSpace, NO_FILTER, type TaskFilter } from '@shared/task-filter.ts'
 import { apply, chatApply, follow } from '@shared/patch.ts'
 import type { IconName } from './icons.ts'
 import { catchLink } from './applink.ts'
@@ -293,8 +293,11 @@ export interface UI {
   shut: Record<string, boolean>
   /** how many Done tasks show */
   doneShown: number
-  /** the Tasks panel's filter (SHEP-331): nothing picked shows every task everywhere; kept on this device */
+  /** the Tasks panel's filter (SHEP-331): nothing picked shows the open space's tasks (Everything: all); kept on this
+   *  device, for the space it was picked in */
   tf: TaskFilter
+  /** "Tasks follows the open space": the space the filter was picked in; in another one it starts over (leaveSpace) */
+  tfAt: string
   /** a voice call is on */
   call: boolean
   callMuted: boolean
@@ -361,7 +364,7 @@ function store(key: string, v: unknown) {
 }
 
 /** kept on this device across visits */
-const KEPT: (keyof UI)[] = ['sideOff', 'shown', 'shut', 'banner', 'term', 'tf']
+const KEPT: (keyof UI)[] = ['sideOff', 'shown', 'shut', 'banner', 'term', 'tf', 'tfAt']
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search)
 export const launchHref = typeof location === 'undefined' ? '' : location.href
 
@@ -406,6 +409,7 @@ let state: State = {
     shut: {},
     doneShown: 20,
     tf: NO_FILTER,
+    tfAt: '',
     call: false,
     callMuted: false,
     // a draft is never lost (draft.ts, fork #149): each box's files and the message it replies to come back after a reload
@@ -421,8 +425,10 @@ let state: State = {
     ...stored<Partial<UI>>('shepherdr.ui', {}),
   },
 }
-// a filter kept from an older build, or left half-written: whatever is off counts as nothing picked
+// a filter kept from an older build, or left half-written: whatever is off counts as nothing picked; one picked in
+// another space than the one this visit opens at starts over
 state.ui.tf = clean(state.ui.tf)
+state.ui = { ...state.ui, ...filterFor(state.ui, {}) }
 
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
@@ -437,11 +443,20 @@ export const getState = () => state
 const ART_ROUTE = ['at', 'pane', 'task', 'art', 'max'] as const
 const STEPS: (keyof UI)[] = ['at', 'pane', 'task', 'art', 'max', 'artWide', 'scrFull', 'settings', 'drawer', 'search', 'page']
 
+/** "Tasks follows the open space": a filter set now is the space's you'll be in; going to another space without
+ *  setting one leaves the old one's picks behind (task-filter.ts, leaveSpace) */
+function filterFor(ui: UI, p: Partial<UI>): Partial<UI> {
+  const at = p.at ?? ui.at
+  if ('tf' in p) return at === ui.tfAt ? {} : { tfAt: at }
+  return at === ui.tfAt ? {} : { tf: leaveSpace(ui.tf), tfAt: at }
+}
+
 export function setUI(patch: Partial<UI> | ((ui: UI) => Partial<UI>)) {
   const ui = state.ui
   const change = typeof patch === 'function' ? patch(ui) : patch
   const leftArtifact = ui.artBack && !('artBack' in change) && ART_ROUTE.some((k) => k in change && change[k] !== ui[k])
-  const p = leftArtifact ? { ...change, artBack: null } : change
+  const p0 = leftArtifact ? { ...change, artBack: null } : change
+  const p = { ...p0, ...filterFor(ui, p0) }
   const keys = Object.keys(p) as (keyof UI)[]
   if (keys.every((k) => Object.is(p[k], state.ui[k]))) return
   state = { ...state, ui: { ...state.ui, ...p } }
@@ -1005,7 +1020,8 @@ function stayOnShown() {
   const task = gone(ui.task) ? null : ui.task
   const max = gone(ui.max) ? null : ui.max
   if (at === ui.at && task === ui.task && max === ui.max) return
-  state = { ...state, ui: { ...ui, at, task, max, artBack: at === ui.at ? ui.artBack : null } }
+  const moved = { ...ui, at, task, max, artBack: at === ui.at ? ui.artBack : null }
+  state = { ...state, ui: { ...moved, ...filterFor(ui, { at }) } }
   writeUrl(true)
 }
 

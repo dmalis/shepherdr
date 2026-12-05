@@ -6,13 +6,13 @@ import { EV, snapshot } from '../../demo/data.ts'
 import { mockModule } from '@client/mock-module.ts'
 
 // dmalis/shepherdr#131: a task started by a space to work in another folder names that space on its row and over its
-// title ("team-handbook · from #shop"), so "#shop only" listing it reads right. A task in its space's own folder reads
+// title ("team-handbook · from #shop"), so #shop's Tasks listing it reads right. A task in its space's own folder reads
 // as before.
 
 await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const { TaskWhere, fromSpace } = await import('./where.tsx')
 const { RepoLine } = await import('./client.tsx')
-const { chipsOf, filterTasks, NO_FILTER } = await import('@shared/task-filter.ts')
+const { filterTasks, NO_FILTER, scopeLabel } = await import('@shared/task-filter.ts')
 
 const all = snapshot()
 const one: Snapshot = { ...all, machines: [all.machines[0]!] }
@@ -74,12 +74,11 @@ test('the demo has one: #shop\'s task in team-handbook', () => {
   expect(text(row(all, t))).toContain('team-handbook· from #shop')
 })
 
-test('the seam it explains: "#shop only" keeps the tasks #shop started, in any folder, and its chip says "#shop only"', () => {
+test('the seam it explains: #shop\'s Tasks keeps the tasks #shop started, in any folder, and its heading says "#shop"', () => {
   const t = { ...base, id: 'X-1', work: handbook }
   const snap = { ...all, tasks: [t] }
-  const f = { ...NO_FILTER, here: true }
-  expect(filterTasks(snap, f, SHOP).map((x) => x.id)).toEqual(['X-1'])
-  expect(chipsOf(snap, f, SHOP)[0]!.label).toBe(`${fromSpace(snap, t)} only`)
+  expect(filterTasks(snap, NO_FILTER, SHOP).map((x) => x.id)).toEqual(['X-1'])
+  expect(scopeLabel(snap, NO_FILTER, SHOP)).toBe(fromSpace(snap, t))
 })
 
 test('on a narrow line the machine gives way first, then the space (its own …), the folder last', () => {
