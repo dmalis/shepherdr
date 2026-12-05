@@ -13,7 +13,8 @@ The holds that are the person's, whatever the switches, in this order:
 1. a reviewer its provider refused, or one skipped on the person's word, or a hand-in without review (#548, #730);
 2. Ask me first: a reviewer names one of `tasks.ask_first_for`'s items (or the built-in one: anything that could get an
    agent or provider account banned) on its `Ask me first:` line, or gave no such line; or that list is set and no
-   reviewer verdict speaks for the commit;
+   reviewer verdict speaks for the commit. With no items of the person's own, whatever a reviewer names is its reading
+   of the built-in item, which Ban risk gives to the Assistant (decides) or the person (ask) (is_ban);
 3. the vision file (vision_hold.py); 4. missing required proof (proof_hold.py); 5. Merge = Ask me first.
 
 Then the review result: passed lands. Not fully green (the rounds are used and a must-fix is left, or the last fix
@@ -326,15 +327,19 @@ def plain(x):
 
 def is_ban(s, t, item):
     """A reviewer's Ask me first item is the built-in ban-risk one: it says an account banned or ban risk (BAN_RE), or
-    is BUILT_IN itself, and names none of the person's own items (in quotes or not). An item it can't tell is the
-    person's: it holds for them."""
+    is BUILT_IN itself, and names none of the person's own items (in quotes or not). With items of the person's, an
+    item it can't tell is theirs: it holds for them. With none, the reviewer was asked about the built-in item alone,
+    so whatever it names is its reading of that one ("session tokens" for a repo whose rules want such a change
+    reviewed): Ban risk says whose it is, never a hold of the person's they never listed ("Fix the uninstall call
+    flood" sat 1 h 39 min on one)."""
     x = plain(item)
     if not x:
         return False
+    own = [plain(i) for i in ask_first(s, t)[0] if plain(i)]
     # (?<!\w)…(?!\w), not \b: a phrase that starts or ends in punctuation ("ban risk (provider accounts)") still matches
-    if any(re.search(r"(?<!\w)" + re.escape(plain(i)) + r"(?!\w)", x) for i in ask_first(s, t)[0] if plain(i)):
+    if any(re.search(r"(?<!\w)" + re.escape(i) + r"(?!\w)", x) for i in own):
         return False
-    return x == plain(BUILT_IN) or bool(BAN_RE.search(x))
+    return x == plain(BUILT_IN) or bool(BAN_RE.search(x)) or not own
 
 
 def ban_flags(s, t):
@@ -399,8 +404,11 @@ def ban_held(s, t, head):
 
 BAN_HOLD_WHEN = ("--land hold when the change makes Shepherdr touch an agent's sign-in, tokens, config files, screens "
                  "or plan usage")
-BAN_UNBOUND = ("Waits for your Accept: its reviewer flagged a possible ban risk, and no landing decision of its "
-               "Assistant speaks for this commit")
+# ASSISTANT_LANDS starts every wait that is its Assistant's landing decision: the app reads it so (web/shared/applies.ts
+# assistantLands): "Waiting on Shepherdr", never the developer's Accept ("Fix the uninstall call flood" read as theirs)
+ASSISTANT_LANDS = "Waits for its Assistant's landing decision"
+BAN_UNBOUND = (ASSISTANT_LANDS + ": its reviewer flagged a possible ban risk (Ban risk: My Assistant decides), and no "
+               "decision of its speaks for this commit")
 BAN_LANDED = "landed on the Assistant's decision"
 
 
@@ -670,7 +678,7 @@ HANDED = "merge_handed"
 # the answers that land a task (merge it), as keep_decision stores them: one set, read everywhere
 LANDS = frozenset(("merge", "follow_up"))
 
-MERGE_UNBOUND = ("Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its "
+MERGE_UNBOUND = (ASSISTANT_LANDS + ": Merge is Your Assistant decides, and no decision of its "
                  "speaks for this commit and its base")
 
 
@@ -907,6 +915,48 @@ def at_ready(s, t, head, carried=None, rounds_left=False):
             "Set your status line to \"Waiting for Shepherdr's decision\" and end your turn; don't ask for a round.")
 
 
+# Its settings leave this landing to the Assistant: said plainly in every request, so it is never turned into a
+# question to the developer ("Fix the uninstall call flood" waited 1 h 39 min on "can I merge it?" in chat). Only
+# --land hold brings it to them, On hold on its card; `alert --task --wait` on it is refused (alert_refused).
+YOURS = ("This decision is yours: its settings leave its landing to you, and the developer's Accept is not needed. "
+         "Don't ask them in chat or hand it up with shepherdr-task alert; answer with --land (--land hold puts it On "
+         "hold for them when only they can decide).")
+ALERT_REFUSED = ("Not handed up: wait {wid} on {ref} is its landing decision, and its settings leave that to you, its "
+                 "Assistant; the developer's Accept is not needed. Answer it: shepherdr-task answer {ref} --wait {wid} "
+                 "--land merge | follow-up \"<finding>\" | fix \"<the one fix>\" | hold \"<why only they can decide>\" "
+                 "(hold puts it On hold on their card). Nothing was sent.")
+
+
+def alert_refused(t, ref, wait=None):
+    """`shepherdr-task alert --task <ref> [--wait <id>]` on a task whose open wait is a landing decision request (its
+    settings leave its landing to its Assistant: only a request of request()/red_request() is one): the refusal's
+    words, else None. The holds that are the developer's are never such a request (person_hold, the `ask` card), so
+    they still go to them."""
+    from . import hand_up, wait_record
+    w, a = wait_record.open_wait(t), t.get("ask") if isinstance(t.get("ask"), dict) else None
+    if not (w and a and a.get("landing") and w.get("id") == a.get("id")
+            and not a.get("outcome")):
+        return None
+    if wait and w["id"] not in hand_up.waits_of(wait):
+        return None   # it names another wait: late, as hand_up says
+    return ALERT_REFUSED.format(wid=w["id"], ref=ref)
+
+
+LATE = ("is late: its landing decision (wait {wid}) is yours and still unanswered past its Late after time; the "
+        "developer's Accept is not needed. Answer it now: shepherdr-task answer {ref} --wait {wid} --land <merge | "
+        "follow-up | fix | hold>")
+
+
+def late_words(t, ref=None):
+    """news' late line (news.late_wait) for a task whose open wait is its landing decision request: it says the
+    decision is the Assistant's and how to answer, never "hand it up"; else None (news' own words)."""
+    no = alert_refused(t, ref or "")
+    if not no:
+        return None
+    from . import wait_record
+    return LATE.format(wid=wait_record.open_wait(t)["id"], ref=ref or "<task>")
+
+
 def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks=None, checks_word=None):
     """The one decision request for head, to the task's Assistant as its typed wait (wait_record): its brief, the diff
     by commit, the review result, the proof, the findings, the fixes since and the checks. Opened once per commit; the
@@ -961,7 +1011,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
     else:
         middle = f"{'Review' if ban else 'review'} isn't fully green on {head[:7]} ({why}). "
     told = review_slots.ask_words(t)
-    q = (first + middle + (f"{told} " if told else "") +
+    q = (first + middle + (f"{told} " if told else "") + YOURS + " " +
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
          f"the finding is filed through Feedback), " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, " +

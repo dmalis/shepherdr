@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BUILT_IN, SLOW_NONE_MIN, SLOW_OVER_MIN, argvPick, mergeHold, repoApplies, taskApplies } from './applies.ts'
+import { BUILT_IN, SLOW_NONE_MIN, SLOW_OVER_MIN, argvPick, assistantLands, mergeDecides, mergeHold, repoApplies, taskApplies } from './applies.ts'
 import { ASK_AFTER_DEFAULT } from './ask-after.ts'
 import { GROUP_ROWS } from './task-groups.ts'
 import type { TaskSettingFacts } from './types.ts'
@@ -246,6 +246,11 @@ test('final check: the source a saved line names, its own speed, and timings the
   // dmalis/shepherdr#882: waiting on its Assistant's landing decision (landing.py MERGE_UNBOUND) is Your Assistant decides
   const unbound = said("Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base.", repoApplies(layers()))
   expect([unbound.value, unbound.from, unbound.kept]).toEqual(['Your Assistant decides', 'unknown', true])
+  // a ban-risk flag its Assistant decides (landing.py BAN_UNBOUND, "Fix the uninstall call flood"): its Assistant's
+  // wait, never the developer's Accept, and it says nothing of Merge, which stays as it was set
+  const ban = "Waits for its Assistant's landing decision: its reviewer flagged a possible ban risk (Ban risk: My Assistant decides), and no decision of its speaks for this commit."
+  expect([assistantLands(ban), mergeDecides(ban), mergeDecides("Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base.")]).toEqual([true, false, true])
+  expect(said(ban, repoApplies(layers())).value).not.toBe('Your Assistant decides')
   // and waiting for its checks first (landing.py WAITING_FOR_CHECKS)
   expect(said('Waiting for checks: its Assistant decides its landing once they finish.', repoApplies(layers())).value).toBe('Your Assistant decides')
   expect(said('Waits for you to merge it: this task was set to merge only when you say so.').from).toBe('task')
