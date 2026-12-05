@@ -518,11 +518,54 @@ export function schedulesOf(snap: Snapshot, placeId?: string): Schedule[] {
   return out
 }
 
-/** a schedule row's second line: when it runs and when next, or Paused, or its provider's stop (stopWords) */
+/** a schedule row's second line: when it runs and when next, or why it is paused and since when (pauseLine), or its
+ *  provider's stop (stopWords) */
 export function scheduleLine(a: Automation, now = Date.now()): string {
+  const p = pauseLine(a, now)
+  if (p) return p.word + p.rest
   if (a.stop) return stopWords(a.stop, now)
   if (!a.on) return 'Paused'
   return a.when + (a.nextWords ? ` · next ${a.nextWords}` : '')
+}
+
+/** dmalis/shepherdr#1098: a paused schedule's row, as schedule_pause.cause says it: who paused it (word, amber when
+ *  warn: its provider stopped it, or the space it was stopped with is open again), since when (rest), and what resumes
+ *  it (resumes, a line of its own). null while it runs. */
+export function pauseLine(a: Automation, now = Date.now()): { word: string; rest: string; resumes: string; warn?: true } | null {
+  const p = a.pause
+  if (!p) return null
+  const since = p.at ? ` since ${dayClock(p.at, now)}` : ''
+  switch (p.by) {
+    case 'limit': {
+      const stop = a.stop ? stopLine(a.stop, now) : { word: 'Stopped by its plan limit', rest: since }
+      const resumes = p.still
+        ? `Still blocked: the limit stopped ${p.still.title ?? 'another task'} again${p.still.at ? ` ${dayClock(p.still.at, now)}` : ''}. Resume, or it's rechecked`
+        : p.reset
+          ? p.reset > now ? `Resumes by itself after ${dayClock(p.reset, now)}, or Resume` : `Its limit reset ${dayClock(p.reset, now)}: resuming by itself, or Resume`
+          : "No reset time was given: Resume when the limit is over"
+      return { ...stop, resumes, warn: true }
+    }
+    case 'provider': {
+      const stop = a.stop ? stopLine(a.stop, now) : { word: 'Stopped by its provider', rest: since }
+      return { ...stop, resumes: 'Resume once its provider works again', warn: true }
+    }
+    case 'recovery':
+      return { word: 'Held by the recovery hold', rest: '', resumes: 'Jobs on resumes it' }
+    case 'triage':
+      return p.triage === 'level'
+        ? { word: 'Paused when Triage was switched off', rest: '', resumes: 'Switching Triage on resumes it' }
+        : { word: 'Paused by Triage after a usage limit', rest: '', resumes: 'Resume runs it again' }
+    case 'you':
+      return { word: 'Paused by you', rest: since, resumes: 'Resume runs it again' }
+    case 'agent':
+      return { word: 'Paused by an agent', rest: since, resumes: 'Resume runs it again' }
+    case 'space':
+      return p.spaceOpen
+        ? { word: 'Stopped with its space', rest: `${since}, but the space is open`, resumes: 'Resume checks the space and runs it again; its Assistant can do it too', warn: true }
+        : { word: 'Stopped with its space', rest: since, resumes: 'Unarchive its space to run it again' }
+    default:
+      return { word: 'Paused', rest: ' · cause unknown', resumes: 'Resume runs it again' }
+  }
 }
 
 /** dmalis/shepherdr#754: "Stopped by Claude Code's plan limit since today 14:02", where Resume and Run now are offered:

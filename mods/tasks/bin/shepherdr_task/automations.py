@@ -36,6 +36,7 @@ from .machines import machines_pass
 from .takeover import cli_check_pass
 from . import schedule_gate
 from . import provider_stop  # dmalis/shepherdr#754
+from . import schedule_pause  # dmalis/shepherdr#1098
 
 
 # ---- schedules (stored as automations) ---------------------------------------------------------
@@ -326,7 +327,8 @@ def auto_view(s, a):
     v.update(name=a.get("title"), what=a.get("prompt"), when=when_words(a), once=bool((a.get("every") or {}).get("kind") == "once"),
              events=a.get("on") or [], space_paused=bool(a.get("space_paused")), paused=bool(a.get("paused")),
              active=bool(enabled and not a.get("paused") and not a.get("space_paused") and not provider_stop.of(a)), runs=runs,
-             last=runs[-1] if runs else None, stop=provider_stop.view(a))  # dmalis/shepherdr#754: its provider's stop
+             last=runs[-1] if runs else None, stop=provider_stop.view(a),  # dmalis/shepherdr#754: its provider's stop
+             pause=schedule_pause.cause(a), resumed=a.get("resumed"))  # dmalis/shepherdr#1098: who paused it, since when
     # machine: None here; shepherdr-task --on <machine> names it (cli.remote), so a list across machines says whose it is
     v.update(ref=auto_ref(s, a), **{"from": from_text(a["from"]) if a.get("from") else None}, folder=s.loc["folder"], machine=None, prefix=s.prefix, every=(a.get("every") or {}).get("text"),
              trigger=trigger_words(a), enabled=enabled, may_update=bool(a.get("may_update")), last_update=a.get("last_update"))
@@ -369,7 +371,9 @@ def heard_words(a):
 
 
 def auto_line(v):
-    state = (v.get("stop") or {}).get("words") or "paused" if (v["paused"] or v.get("stop")) else "stopped with its space" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
+    # dmalis/shepherdr#1098: who paused it and since when (schedule_pause), for its Assistant to see and reconcile
+    pause = v.get("pause") or {}
+    state = pause.get("words") or "paused" if (v["paused"] or v.get("stop") or v.get("space_paused")) else ("off in Settings" if not v["enabled"] else
                                           (f"next {datetime.datetime.fromtimestamp(v['next_run'] / 1000):%a %H:%M}" if v.get("next_run") else "on events"))
     err = (f"  ! {v['last_error']['message']}" if v.get("last_error") and not (v.get("stop") and v["last_error"].get("kind") == "provider") else
            f"  ~ {v['from_error']['message']} ({v['from_error']['misses']} round(s) so far)" if v.get("from_error") else "")
@@ -406,7 +410,10 @@ def auto_detail(v):
              ("Next run", clock(v.get("next_run")) if v.get("next_run") and v.get("active") else None),
              ("Last run", last_words),
              # dmalis/shepherdr#754: its provider's stop, in place of the same words as its last error
-             ("Stopped", f"{v['stop']['why']}. It starts nothing on its own until you resume it." if (v.get("stop") or {}).get("why") else None),
+             ("Stopped", f"{v['stop']['why']}. It starts nothing on its own until it resumes." if (v.get("stop") or {}).get("why") else None),
+             # dmalis/shepherdr#1098: what resumes it, and a plan limit's stop lifted by itself after its reset
+             ("Paused", f"{(v.get('pause') or {}).get('words')}. {(v.get('pause') or {}).get('resumes')}." if v.get("pause") else None),
+             ("Resumed", f"by itself {clock((v.get('resumed') or {}).get('at'))}, after its plan limit reset" if (v.get("resumed") or {}).get("at") else None),
              ("Last error", None if v.get("stop") and (v.get("last_error") or {}).get("kind") == "provider" else (v.get("last_error") or {}).get("message"))]
     out += [f"  {k}: {w}" for k, w in facts if w]
     brief = (v.get("prompt") or "").rstrip()
@@ -637,7 +644,8 @@ def cmd_auto(args):
                 if heads:
                     msg += f"\nHeads-up: {heads}"
             elif sub == "pause":
-                a["paused"] = True
+                from .launch_gate import person
+                schedule_pause.mark(a, "you" if person(args) else "agent", now())  # dmalis/shepherdr#1098: who, when
                 a.pop("recovery_paused", None)   # the person's own pause now: Jobs on leaves it paused
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "rm":
@@ -1043,6 +1051,18 @@ def starts_runs(s, a):
 def automations_pass(s, seen, report, feeds=None):
     """Fires this folder's automations that are due: their time came (once), or an event they hear
     (once per event). feeds: the --from folders' tasks now (feeds_for)."""
+    for a in s.data.get("automations") or []:
+        # dmalis/shepherdr#1098: a plan limit's stop past its reset is rechecked, and lifts by itself when nothing newer
+        # blocks it; a one-off whose time passed meanwhile stays for the person (Resume says what to do)
+        if not provider_stop.of(a):
+            continue
+        once_spent = (a.get("every") or {}).get("kind") == "once" and next_run(a.get("every"), now()) is None
+        if not once_spent and provider_stop.back(s, a, now()):
+            if not a.get("paused"):
+                schedule_pause.unmark(a)
+            if a.get("every"):
+                a["next_run"] = next_run(a["every"], now())
+            logs.info("a plan limit's stop lifted after its reset", folder=s.loc["folder"], schedule=a.get("id"))
     autos = [a for a in s.data.get("automations") or [] if not a.get("paused") and not a.get("space_paused")
              and not provider_stop.of(a)]  # dmalis/shepherdr#754
     if not autos:

@@ -31,7 +31,7 @@ import shlex
 from .base import Fail
 from .settings import bare
 from . import space_check, space_close
-from . import provider_stop, automations as au
+from . import provider_stop, schedule_pause, automations as au
 from .automations import quoted
 from .tick import stop_at_start
 from .launch_gate import Refused
@@ -209,6 +209,7 @@ def resume(args):
                 a["spent"] = True  # its time passed: it leaves the list once its waiting run starts
             provider_stop.clear(a, now)
             a["paused"] = False
+            schedule_pause.unmark(a)  # dmalis/shepherdr#1098
         a["next_run"] = au.next_run(a.get("every"), now)
         s.dirty = True
         place = f" in the space {space_words(v, bare(space))}" if stopped and space else ""
