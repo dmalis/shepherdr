@@ -183,6 +183,8 @@ def cmd_show(args):
         if told:
             v["review_recorded"] = told
             text.append(f"review as recorded: {told}")
+    from .agent_state import recover_lines  # dmalis/shepherdr#1118: each recovery Shepherdr made of it
+    text += recover_lines(t)
     from .overrides import show_lines as override_lines  # dmalis/shepherdr#617: who set its own settings
     text += override_lines(t)
     if v.get("agents_md"):
