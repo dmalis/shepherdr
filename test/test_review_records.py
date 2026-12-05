@@ -167,6 +167,15 @@ class TheReviewersOwnAnswer(unittest.TestCase):
         self.assertEqual(review_log.verdict("Nothing.\nVerdict: Nothing to fix."), "clear")
         self.assertIsNone(review_log.verdict("Verdict: must fix\nBut then I changed my mind."))
         self.assertIsNone(review_log.verdict("No findings"))
+        self.assertIsNone(review_log.verdict("Verdict: nothing to fix, but see above"))   # only these words, as before
+
+    def test_a_reviewer_that_could_not_run_says_so(self):
+        # dmalis/shepherdr#1069: it read nothing (its sandbox failed to start): no verdict on the change
+        words = "I couldn't run any command.\nVerdict: couldn't run - Codex's sandbox failed (bwrap: no namespace)"
+        self.assertEqual(review_log.verdict(words), "couldnt_run")
+        self.assertEqual(review_log.couldnt_run_why(words), "Codex's sandbox failed (bwrap: no namespace)")
+        self.assertEqual(review_log.verdict("**Verdict:** could not run."), "couldnt_run")
+        self.assertEqual(review_log.couldnt_run_why("Verdict: must fix"), "")
 
 
 class TheLostLogSearchFindsACodexReviewer(unittest.TestCase):
@@ -364,6 +373,28 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.rounds = 2
         v, text = self.reviewed()
         self.assertIn("already reviewed commit", text)
+
+    def test_a_reviewer_that_could_not_run_uses_no_round(self):
+        """dmalis/shepherdr#1069: a Codex reviewer inside the wall read nothing and said "review incomplete" as a must-fix,
+        which used the task's one round. Asked to, it says couldn't run instead: no round, its reason shown, and the
+        next reviewed starts it again."""
+        self.rounds = 1
+        self.commit("fixed")
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        with open(row["prompt"]) as f:
+            self.assertIn("your verdict is couldn't run, then a dash and what failed", f.read())
+        self.answer(row, "No findings: every command failed.\nVerdict: couldn't run - bwrap: no permissions to create a "
+                         "new namespace")
+        v, text = self.reviewed()
+        self.assertEqual(self.task.get("reviews"), None)
+        self.assertEqual((row["state"], row["why"]), ("failed", "couldn't run"))
+        self.assertIn("it couldn't run here", text)
+        self.assertIn("bwrap: no permissions to create a new namespace", text)
+        self.assertIn("It is no review round", text)
+        self.assertNotIn("must fix", text)
+        v, text = self.reviewed()
+        self.assertIn("started your reviewer", text)
 
     def test_a_must_fix_in_the_last_round_names_the_next_step(self):
         # Feedback e5066f7a42: the one round said must fix and reviewed's output stopped at the verdict, so its worker

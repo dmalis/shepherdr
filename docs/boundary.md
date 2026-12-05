@@ -148,6 +148,23 @@ Writable, and nothing else:
 - herdr-core's socket (stage 1, below);
 - the policy's own extra paths.
 
+### Codex inside the wall (dmalis/shepherdr#1069)
+
+Codex's own sandbox (bubblewrap on Linux, Seatbelt on a Mac) can't start inside this one, so every command a Codex
+agent ran failed and its reviewer read nothing. Inside the wall Codex runs with `--sandbox danger-full-access`,
+Codex's mode for a process already sandboxed outside (`sandbox.walled`, by `launch.walled` before each start; Approve
+for me becomes `--ask-for-approval on-request`, which Codex accepts beside it). The wall is then its only sandbox:
+- a worker gets the grants above;
+- a reviewer (any CLI) and a read-only Codex get a read-only view (`launch.view_paths`): their task's worktree and
+  git folder read-only, Shepherdr's task store, artifacts and browser profiles not writable; writable only their
+  task's temp folder, their own CLI's state (`VIEW_STATE`) and `~/.cache`. The network and herdr-core's socket stay
+  as for their worker (the guard still stands in front of `hc`). Each start writes each CLI's view script beside its
+  again script (`<id>.view-<cli>.again`), so a reviewer its worker starts from inside goes through it. A worker
+  started before views starts its Codex reviewer as before, which then says it couldn't run.
+
+A reviewer that couldn't run a single command ends with `Verdict: couldn't run - <what failed>`: no round is used,
+its launch is recorded as failed (`review_records.collect`), and the next `reviewed` starts it again.
+
 ### The install run
 
 AGENTS.md lets only the install step change the install folders, and since the wall that step runs inside it too.
@@ -242,8 +259,8 @@ the runner or policy files in the middle of one start.
 - **Actions from the window** (`--detach`, `link.local_start`) are Shepherdr's own code started by the person, not
   agent code. An agent that runs `shepherdr-task --detach` does so inside its own sandbox.
 - **The Mac.** There is no separate user, and reads stay open. Codex's own Seatbelt sandbox can't nest inside ours,
-  so Codex commands fail there under `required`. On a Mac, keep `off` (and Codex's own sandbox), or run agents in a
-  Linux VM with the agent user.
+  so Codex runs without it there under `required`, as on Linux (above), with only the wall's write limits. On a Mac,
+  keep `off` (and Codex's own sandbox), or run agents in a Linux VM with the agent user.
 - **Chrome inside.** shepherdr-browser's Chrome needs a nested user namespace for its own sandbox. Check it on the
   machine before turning `required` on, and never answer with `--no-sandbox`.
 - **The default.** `off` until the agent user and the control broker are in, because `required` on a machine where

@@ -43,9 +43,11 @@ def report_kept(words):
     if len(end) >= REPORT_MAX - 2:
         return text[-REPORT_MAX:]
     return text[:REPORT_MAX - len(end) - 2] + "…\n" + end
-# The verdict line the prompt asks for, last in the reviewer's answer. Only these two words count; code never judges
-# the findings themselves, it reads the reviewer's own decision.
-VERDICT = re.compile(r"^[\s*_`>#-]*verdict\s*[:：]\s*[*_`]*\s*(must[\s-]*fix|nothing[\s-]+to[\s-]+fix)\b[\s*_`.!]*$", re.I)
+# The verdict line the prompt asks for, last in the reviewer's answer. Only these words count; code never judges
+# the findings themselves, it reads the reviewer's own decision. dmalis/shepherdr#1069: "couldn't run" is a reviewer
+# that read nothing (its sandbox failed to start, say): no verdict on the change, and no round (review_records.collect).
+VERDICT = re.compile(r"^[\s*_`>#-]*verdict\s*[:：]\s*[*_`]*\s*(?:(must[\s-]*fix|nothing[\s-]+to[\s-]+fix)\b[\s*_`.!]*"
+                     r"|(could(?:n['’]?t|\s+not)[\s-]+run)\b[\s*_`.!]*(?:[-—–:,(]\s*(.*?))?[\s*_`.!]*)$", re.I)
 
 
 def _rows(path):
@@ -191,9 +193,18 @@ def risk(words):
 
 
 def verdict(words):
-    """"must_fix" or "clear" from the answer's last non-empty line, else None (no verdict line)."""
+    """"must_fix", "clear" or "couldnt_run" from the answer's last non-empty line, else None (no verdict line)."""
     lines = [x for x in str(words or "").splitlines() if x.strip()]
     m = VERDICT.match(lines[-1]) if lines else None
     if not m:
         return None
+    if m.group(2):
+        return "couldnt_run"
     return "must_fix" if m.group(1).lower().startswith("must") else "clear"
+
+
+def couldnt_run_why(words):
+    """Why a reviewer couldn't run, in its own words after its verdict (dash, colon or comma), else ""."""
+    lines = [x for x in str(words or "").splitlines() if x.strip()]
+    m = VERDICT.match(lines[-1]) if lines else None
+    return " ".join((m.group(3) or "").split())[:300] if m and m.group(2) else ""

@@ -780,20 +780,71 @@ def boundary_runner(pol, write=True, carried=False):
     return [sys.executable, src]
 
 
-def boundary_paths(folder, more=(), extra=()):
+def boundary_paths(folder, more=(), extra=(), tmp=None):
     """(rw, tmp) for a start in folder. Writable: the folder, its repo's shared git folder, the agent's own state,
     Shepherdr's task store, artifacts and browser profiles, herdr-core's socket (stage 1: docs/boundary.md) and the
     policy's own extra paths; never Shepherdr's whole data or state folder, so never another task's worktree. tmp: a
     folder of its own (the Mac's TMPDIR inside; Linux has a private /tmp)."""
     from .base import STORE, WHERE, core_socket
     rw = [folder, *more]
-    ok, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    rw += [common] if ok and common else []
+    rw += _common(folder)
     rw += [os.path.join(HOME, rel) for rel in AGENT_STATE]
     rw += [STORE, WHERE.path("artifacts"), WHERE.path("browser"), core_socket(), *extra]
-    tmp = os.path.join(WHERE.roots["cache"], "boundary-tmp", secrets.token_hex(4))
-    os.makedirs(tmp, exist_ok=True)
+    if not tmp:
+        tmp = os.path.join(WHERE.roots["cache"], "boundary-tmp", secrets.token_hex(4))
+        os.makedirs(tmp, exist_ok=True)
     return [p for p in rw if p and os.path.exists(p)], tmp
+
+
+def _common(folder):
+    ok, common, _ = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return [common] if ok and common else []
+
+
+# dmalis/shepherdr#1069: a reviewer's view (and a read-only Codex's) inside the wall. Inside it Codex runs without its own
+# sandbox (sandbox.walled), so the wall itself keeps it read-only: its task's worktree and git folder are bound
+# read-only, Shepherdr's task store, artifacts and browser profiles aren't writable, and only its task's temp folder,
+# its own CLI's state and ~/.cache are. Turned down: trusting the reviewer to stay read-only (its prompt says so) or
+# Codex's deprecated Landlock mode. What stays as for its worker: the network, and herdr-core's socket behind the guard.
+VIEW_STATE = {"codex": (".codex", ".cache"), "claude": (".claude", ".claude.json", ".cache")}
+
+
+def view_paths(folder, more=(), extra=()):
+    """(rw, ro) of a read-only view of folder per agent (VIEW_STATE's, "any" for another CLI: all of AGENT_STATE): what
+    it may change (more, its CLI's state, herdr-core's socket, the policy's extras), never anything holding or inside
+    its folder or git folder, which it reads (ro)."""
+    from .base import core_socket
+    locked = [folder, *_common(folder)]
+    out = {}
+    for who, state in [*VIEW_STATE.items(), ("any", AGENT_STATE)]:
+        rw = [*more, *(os.path.join(HOME, rel) for rel in state), core_socket(), *extra]
+        out[who] = [p for p in rw if p and os.path.exists(p) and not any(_inside(p, x) or _inside(x, p) for x in locked)]
+    return out, locked
+
+
+def view_of(again, who):
+    """The again script of an agent's read-only view, written beside its worker's own (bounded)."""
+    base = re.sub(r"(\.view-\w+)?\.again$", "", again)
+    return f"{base}.view-{who if who in VIEW_STATE else 'any'}.again"
+
+
+def walled(argv, reviewer=None):
+    """(argv, view) for a start through bounded() on this machine. Where the execution boundary is required, a Codex
+    runs without its own sandbox, which can't start inside the wall (sandbox.walled); view: the agent whose read-only
+    view of its task the wall gives it (a reviewer's, always; a read-only Codex's), else None. A worker started before
+    the wall had views (its again script has none beside it) starts it as before: its Codex's own sandbox then fails
+    and its reviewer says it couldn't run here, never with a writable worktree. Outside the wall: as it is."""
+    from . import boundary, sandbox
+    from .settings import machine_option
+    argv = list(argv)
+    if boundary.policy(machine_option)["boundary"] != "required":
+        return argv, None
+    new, read_only = sandbox.walled(argv)
+    view = reviewer or ("codex" if read_only else None)
+    again = os.environ.get(boundary.AGAIN) or ""
+    if view and os.environ.get(boundary.INSIDE) and os.path.isfile(again) and not os.path.isfile(view_of(again, view)):
+        return argv, None
+    return new, view
 
 
 def workspace_problem(folder):
@@ -895,11 +946,12 @@ def boundary_proof(pol, runner):
                    "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
 
 
-def bounded(argv, folder, rw=(), checkout=False, made=None):
+def bounded(argv, folder, rw=(), checkout=False, made=None, view=None):
     """argv inside the execution boundary when this machine requires it, else argv as it is. rw: more it may change
     (the task's own temp folder). checkout: folder may be a repo's own checkout (the person's accept command; an
-    agent's start never). Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an
-    untrusted runner, an agent in a repo's own checkout)."""
+    agent's start never). view: the agent of a read-only start (walled()): its task's worktree read-only (view_paths).
+    Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an untrusted runner, an agent
+    in a repo's own checkout)."""
     from . import boundary
     from .settings import machine_option
     pol = boundary.policy(machine_option)
@@ -913,6 +965,11 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
         why = again_problem(again, carried=True)
         if why:
             raise Fail(f"This worker starts nothing more: {why} (docs/boundary.md).")
+        if view:
+            if not os.path.isfile(view_of(again, view)):   # walled() starts none: a worker from before views
+                raise Fail("This worker's execution boundary has no read-only view for its reviewer: resume the task "
+                           "to start it under the new one (docs/boundary.md).")
+            return [view_of(again, view), *argv]
         return [again, *argv]
     # the task's own: the worktree Shepherdr made for it (worktree_own: written only at its `git worktree add`, or
     # by own_worktree's confirm of one its record says Shepherdr made; never by a reuse or an adopt), and a linked
@@ -928,11 +985,15 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     # The wrap below still applies (herdr-core starts the reviewer outside), and `run` still refuses with no sandbox.
     if not os.environ.get(boundary.INSIDE):
         boundary_proof(pol, runner)
-    rw, tmp = boundary_paths(folder, [p for p in rw if p], pol.get("rw") or [])
-    flags = [*(w for p in rw for w in ("--rw", p)), "--ro", HOME, "--home", HOME, "--tmp", tmp,
-             *(["--user", pol["user"]] if pol["user"] else []),
-             # the runner checks it too, where it applies the grant: every hop and a moved terminal's replay
-             *(["--own", f"{made['path']}={made['token']}"] if own and isinstance(made, dict) else [])]
+    more, extra = [p for p in rw if p], pol.get("rw") or []
+    rw, tmp = boundary_paths(folder, more, extra)
+    views, locked = view_paths(folder, more, extra)
+
+    def flags(rw, ro=()):
+        return [*(w for p in rw for w in ("--rw", p)), *(w for p in ro for w in ("--ro", p)), "--ro", HOME,
+                "--home", HOME, "--tmp", tmp, *(["--user", pol["user"]] if pol["user"] else []),
+                # the runner checks it too, where it applies the grant: every hop and a moved terminal's replay
+                *(["--own", f"{made['path']}={made['token']}"] if own and isinstance(made, dict) else [])]
     # What the guard's `hc run` inside starts its command with: herdr-core starts it outside this sandbox, as its
     # owner, so through the same boundary again (its cwd is hc run's), and with itself as the next hop's script. In
     # Shepherdr's state folder, which no start may write: nothing inside changes it.
@@ -948,11 +1009,21 @@ def bounded(argv, folder, rw=(), checkout=False, made=None):
     # and the checkout it may write (the task's own, by its token; "-" for the person's accept command, whose
     # folder is the repo's own checkout): a checkout put at that path since is never written by a later hop
     owned = "-" if checkout else json.dumps(made)
-    durable.write(again, f"#!/bin/sh\n# policy {mark}\n# own {owned}\n" +
-                  shlex.join([sys.executable, ENTRY, "_boundary-again"]) + ' "$0" || exit 70\nexec ' +
-                  shlex.join([*runner, "run", *flags]) + ' --again "$0" -- "$@"\n')
-    os.chmod(again, 0o755)
-    return [*runner, "run", *flags, "--again", again, "--cwd", folder, "--", *argv]
+
+    def script(path, words):
+        durable.write(path, f"#!/bin/sh\n# policy {mark}\n# own {owned}\n" +
+                      shlex.join([sys.executable, ENTRY, "_boundary-again"]) + ' "$0" || exit 70\nexec ' +
+                      shlex.join([*runner, "run", *words]) + ' --again "$0" -- "$@"\n')
+        os.chmod(path, 0o755)
+    script(again, flags(rw))
+    # dmalis/shepherdr#1069: beside it, each agent's read-only view (view_paths), for the reviewer it starts from inside;
+    # its own next hop keeps that view
+    for who, vrw in views.items():
+        script(view_of(again, who), flags(vrw, locked))
+    if view:
+        return [*runner, "run", *flags(views.get(view, views["any"]), locked), "--again", view_of(again, view),
+                "--cwd", folder, "--", *argv]
+    return [*runner, "run", *flags(rw), "--again", again, "--cwd", folder, "--", *argv]
 
 
 def again_problem(script, write=True, carried=False):
@@ -1783,6 +1854,9 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     from . import codex_trust  # dmalis/shepherdr#784: Trust task folders, the task's own worktree only
     cmd = codex_trust.trusted(s, task, cmd, folder_for(s, task), space)
     cmd = mcp_wrap(cmd, folder_for(s, task))
+    # dmalis/shepherdr#1069: inside the execution boundary, a Codex runs without its own sandbox, and a reviewer (or a
+    # read-only Codex) with a read-only view of its task (walled); elsewhere as it is
+    cmd, view = walled(cmd, agent_key(argv) if role else None)
     if message:
         cmd = cmd + [message]
     if setup and not role:
@@ -1810,7 +1884,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all; the
     # install step's own run (not its reviewer) also writes what only the install step owns
     inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
-                    rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"))
+                    rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"), view=view)
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
                                *low_priority(inner, name)],

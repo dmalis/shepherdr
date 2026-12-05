@@ -495,14 +495,134 @@ class Bounded(unittest.TestCase):
                       'folder_for(s, task),', src)
         # #1029 (Codex 6): the creation-only record, never worktree_made, which older reuses wrote too
         # the install step's own run writes what only it owns; its reviewer (role) never (#1042)
-        self.assertIn('rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"))', src)
+        self.assertIn('rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"), '
+                      'view=view)', src)
         self.assertIn("*low_priority(inner, name)]", src)
         self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
         here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
         with open(os.path.join(here, "after_accept.py")) as f:
             self.assertIn('bounded(["/bin/sh", "-c", cmd], cwd, checkout=True)', f.read())
         with open(os.path.join(here, "review_records.py")) as f:   # a reviewer its worker starts (reviewed)
-            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"))]', f.read())
+            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"), view=view)]',
+                          f.read())
+
+    # dmalis/shepherdr#1069: a Codex inside the wall, where its own bubblewrap can't start (a sandbox inside a sandbox)
+    REVIEWER = ["env", "PATH=/x", "codex", "--no-daemon",
+                "-c", 'permissions.shepherdr-reviewer.filesystem={":root"="read","/var/tmp/shepherdr/ab12cd"="write"}',
+                "-c", 'default_permissions="shepherdr-reviewer"', "-c", "features.network_proxy=true",
+                "-c", "permissions.shepherdr-reviewer.network.enabled=true", "--ask-for-approval", "never", "-m", "m"]
+
+    def test_outside_the_wall_a_codex_keeps_its_own_sandbox(self):
+        for argv in (self.REVIEWER, ["codex", "--no-daemon", "-s", "workspace-write", "-a", "on-request"]):
+            self.assertEqual(self.launch.walled(argv, "codex"), (argv, None))
+            self.assertEqual(self.launch.walled(argv), (argv, None))
+
+    def test_inside_the_wall_a_codex_runs_without_its_own_sandbox(self):
+        self.opts["boundary"] = "required"
+        walled = self.launch.walled
+        # the reviewer: its permission profile (read the root, write its temp folder, loopback) gives way to the wall's
+        # read-only view of its task
+        self.assertEqual(walled(self.REVIEWER, "codex"),
+                         (["env", "PATH=/x", "codex", "--sandbox", "danger-full-access", "--no-daemon",
+                           "--ask-for-approval", "never", "-m", "m"], "codex"))
+        # an older reviewer line, --sandbox read-only, and a read-only worker: a read-only view too
+        self.assertEqual(walled(["codex", "--no-daemon", "--sandbox", "read-only", "-a", "on-request", "go"]),
+                         (["codex", "--sandbox", "danger-full-access", "--no-daemon", "-a", "on-request", "go"], "codex"))
+        # a worker that writes its folder: the wall's own grants, as for any agent
+        self.assertEqual(walled(["codex", "--no-daemon", "-s", "workspace-write", "-a", "on-request"]),
+                         (["codex", "--sandbox", "danger-full-access", "--no-daemon", "-a", "on-request"], None))
+        self.assertEqual(walled(["codex", "-c", 'sandbox_mode="workspace-write"', "-m", "m"]),
+                         (["codex", "--sandbox", "danger-full-access", "-m", "m"], None))
+        # Approve for me is workspace-write, and Codex refuses it beside --sandbox
+        self.assertEqual(walled(["codex", "--no-daemon", "--approve-for-me"]),
+                         (["codex", "--sandbox", "danger-full-access", "--no-daemon", "--ask-for-approval", "on-request"], None))
+        # no sandbox of its own already, and anything that isn't Codex: as it is
+        for argv in (["codex", "--dangerously-bypass-approvals-and-sandbox"], ["codex", "-s", "danger-full-access"]):
+            self.assertEqual(walled(argv), (argv, None))
+        self.assertEqual(walled(["claude", "--permission-mode", "dontAsk"], "claude"),
+                         (["claude", "--permission-mode", "dontAsk"], "claude"))
+        self.assertEqual(walled(["sh", "-c", "codex -s read-only"]), (["sh", "-c", "codex -s read-only"], None))
+
+    def view_start(self, task, **kw):
+        from shepherdr_task import base
+        os.makedirs(task, exist_ok=True)
+        tmp = os.path.join(self.t, "task-tmp")
+        os.makedirs(tmp, exist_ok=True)
+        for rel in (".codex", ".claude"):
+            os.makedirs(os.path.join(self.launch.HOME, rel), exist_ok=True)
+            self.addCleanup(shutil.rmtree, os.path.join(self.launch.HOME, rel), True)
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(subprocess, "run", return_value=ok), \
+                mock.patch.object(base, "core_socket", return_value=""):
+            return self.launch.bounded(["codex", "p"], task, rw=[tmp], made=task, **kw), tmp
+
+    def test_a_reviewers_view_of_its_task_is_read_only(self):
+        """Its worktree is read, never written; its task's temp folder and its own CLI's state are written; Shepherdr's
+        task store and the other CLI's state aren't."""
+        from shepherdr_task import base
+        self.opts["boundary"] = "required"
+        task = os.path.join(self.t, "task")
+        argv, tmp = self.view_start(task, view="codex")
+        flags = argv[:argv.index("--")]
+        rw = [flags[i + 1] for i, w in enumerate(flags) if w == "--rw"]
+        ro = [flags[i + 1] for i, w in enumerate(flags) if w == "--ro"]
+        self.assertIn(task, ro)
+        self.assertNotIn(task, rw)
+        self.assertIn(tmp, rw)
+        self.assertIn(os.path.join(self.launch.HOME, ".codex"), rw)
+        self.assertNotIn(os.path.join(self.launch.HOME, ".claude"), rw)
+        self.assertNotIn(base.STORE, rw)
+        # its own next hop (a command it starts through hc run) keeps the same view
+        view = argv[argv.index("--again") + 1]
+        self.assertTrue(view.endswith(".view-codex.again"), view)
+        with open(view) as f:
+            text = f.read()
+        self.assertIn(f"--ro {task} ", text)
+        self.assertNotIn(f"--rw {task} ", text)
+        self.assertTrue(text.rstrip().endswith('--again "$0" -- "$@"'), text)
+
+    def test_a_worker_inside_starts_its_reviewer_with_the_view(self):
+        """The worker's own start writes each CLI's view beside its again script; its reviewer, started from inside,
+        goes through that view. A worker started before views starts its Codex reviewer as before."""
+        self.opts["boundary"] = "required"
+        task = os.path.join(self.t, "task")
+        argv, _ = self.view_start(task)
+        again = argv[argv.index("--again") + 1]
+        with open(again) as f:
+            self.assertIn(f"--rw {task} ", f.read())   # the worker's own: its folder writable
+        inside = {boundary.INSIDE: "bwrap", boundary.AGAIN: again}
+        with mock.patch.dict(os.environ, inside), \
+                mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
+            self.assertEqual(self.launch.bounded(["codex", "p"], task, made=task, view="codex"),
+                             [self.launch.view_of(again, "codex"), "codex", "p"])
+            self.assertEqual(self.launch.bounded(["x"], task, made=task, view="other")[0], self.launch.view_of(again, "any"))
+            self.assertEqual(self.launch.walled(self.REVIEWER, "codex")[1], "codex")
+            os.unlink(self.launch.view_of(again, "codex"))   # a worker from before views
+            self.assertEqual(self.launch.walled(self.REVIEWER, "codex"), (self.REVIEWER, None))
+            with self.assertRaises(self.launch.Fail):
+                self.launch.bounded(["codex", "p"], task, made=task, view="codex")
+
+    @unittest.skipUnless(REAL, "no sandbox on this machine")
+    @unittest.skipIf(os.environ.get(gate.CANARY_ENV) or os.environ.get(boundary.INSIDE),
+                     "inside a sandbox already: it can't nest (CI runs it outside)")
+    def test_a_reviewer_can_not_write_its_worktree_for_real(self):
+        self.opts["boundary"] = "required"
+        _, folder = self.worktree()
+        tmp = os.path.join(self.t, "task-tmp")
+        os.makedirs(tmp)
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem):
+            argv = self.launch.bounded(["true"], folder, rw=[tmp], made=folder, view="codex")
+        argv = argv[:argv.index("--") + 1] + ["sh", "-c", 'echo x > "$0/f.txt"; echo $? > "$1/wrote"; echo seen > "$1/ok"',
+                                                 folder, tmp]
+        r = subprocess.run(argv, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           timeout=60)
+        self.assertFalse(os.path.exists(os.path.join(folder, "f.txt")), r.stderr)
+        with open(os.path.join(tmp, "ok")) as f:
+            self.assertEqual(f.read(), "seen\n", r.stderr)   # it ran, and wrote its task's temp folder
+        with open(os.path.join(tmp, "wrote")) as f:
+            self.assertNotEqual(f.read().strip(), "0")
 
     def test_inside_skips_the_check_but_still_wraps(self):   # no again script: the full wrap, no check
         self.opts["boundary"] = "required"
