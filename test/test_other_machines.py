@@ -903,7 +903,7 @@ class InstallerCarriesOver(unittest.TestCase):
             text = f.read()
         body = text[text.index("def cmd_install("):text.index("# ---- doctor")]
         self.assertLess(body.index("move_data(r, a, home)"), body.index("carry_over_session(r, rec, home)"))
-        self.assertLess(body.index("carry_over_session(r, rec, home)"), body.index("install_service(r, rec, home)"))
+        self.assertLess(body.index("carry_over_session(r, rec, home)"), body.index("install_service(r, rec, home, changed="))
         self.assertIn('if switching or rec.get("carry_over") == "waiting" or rec.get("carry_over_agents") != "done" or rec.get("carry_over_records") != "done":', body)
 
     def test_agents_left_in_the_default_session_are_said_and_the_next_update_looks_again(self):
