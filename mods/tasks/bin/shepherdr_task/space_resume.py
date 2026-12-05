@@ -278,7 +278,8 @@ class Move:
 # made by hand for the space (`auto pause --space <id> --all` without a close: space_pause_by "hand"), which only
 # Unarchive or Resume lifts. What it missed while stopped (`missed`, automations_pass) is run once (`catch_up`), one run
 # naming every reason, after Unarchive and Resume too; each lift by itself is a row of its runs (nothing: "lifted").
-# Turned down: leaving it to an Assistant's Resume (it stalled a day), or firing once per missed event (a day of merges would be a day of installs).
+# Turned down: leaving it to an Assistant's Resume (it stalled a day), or a run per missed event (a day of merges
+# would be a day of installs).
 
 LOOK_AGAIN_MS = {"archived": 30 * 60_000, "removed": 30 * 60_000}  # an answer that only Unarchive changes
 LOOK_AGAIN_DEFAULT_MS = 5 * 60_000  # "Can't check the space", or a close still being saved: asked again this soon
