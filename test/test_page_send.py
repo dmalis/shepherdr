@@ -145,6 +145,15 @@ class Command(unittest.TestCase):
         code, out = self.run_cmd("typed", "never")
         self.assertEqual((code, out["refused"]), (1, "wrong-target"))
 
+    def test_an_agents_terminal_never_records_a_message_as_the_developers(self):
+        """A chat yes is the developer's Accept (chat_yes.py): no agent may forge one through the service's command."""
+        env = {**os.environ, "SHEPHERDR_TASK_STORE": self.dir, "HC_TERMINAL_ID": "t-agent"}
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task"), "chat-mark",
+                            "record", "c9", "--to", TO], input="yes, merge it", text=True, capture_output=True, env=env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("nothing recorded from an agent's terminal", r.stderr)
+        self.assertIsNone(outbox.state("chat:c9", outbox.DbFile(self.dir)), "nothing in the store")
+
     def test_a_refusal_says_why_and_exits_1(self):
         self.run_cmd("record", "c9", "--to", TO, stdin="Ship it")
         code, out = self.run_cmd("record", "c9", "--to", TO, stdin="Other words")

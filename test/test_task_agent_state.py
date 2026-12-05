@@ -841,7 +841,7 @@ class BackToWork(unittest.TestCase):
         got = []
         self.merging([], [])
         for mod, name, value in ((self.commands, "merge_now", lambda s, t, accept=False: got.append(accept)),
-                                 (landing, "refused", lambda s, t, args: None),
+                                 (landing, "refused", lambda s, t, args, chat=False: None),
                                  (vision_hold, "refused", lambda s, t, args: None)):
             p = self.mock.patch.object(mod, name, value)
             p.start()

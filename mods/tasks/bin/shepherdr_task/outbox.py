@@ -280,7 +280,7 @@ def _space(parties, tasks):
 
 # ---- the record -----------------------------------------------------------------------------------------------------
 def _record(db, mid):
-    row = db.execute("select envelope, print, at, revision from messages where id = ?", (mid,)).fetchone()
+    row = db.execute("select envelope, print, at, revision, sender from messages where id = ?", (mid,)).fetchone()
     if row is None:
         return None
     marks = {}
@@ -288,7 +288,9 @@ def _record(db, mid):
             "select recipient, state, since, cause, evidence from marks where message = ? order by rowid", (mid,)):
         marks[to] = {"state": state, "since": since, **({"cause": cause} if cause else {}),
                      **({"evidence": json.loads(evidence)} if evidence else {})}
-    return {"id": mid, "envelope": json.loads(row[0]), "print": row[1], "at": row[2], "revision": row[3], "marks": marks}
+    # sender: the caller check's answer it was recorded under (a chat yes reads it: chat_yes.py)
+    return {"id": mid, "envelope": json.loads(row[0]), "print": row[1], "at": row[2], "revision": row[3],
+            "sender": row[4], "marks": marks}
 
 
 def _log(db, kind, subject, revision, at):
@@ -947,6 +949,18 @@ def of_kind(kind, storage=None):
             marks.setdefault(mid, {})[to] = st
         return [(mid, json.loads(env), marks.get(mid, {})) for mid, env in
                 db.execute("select id, envelope from messages where kind = ? order by rowid", (str(kind),))]
+
+
+def developer_chats(to, after=0, storage=None):
+    """[{id, words, at}] of the developer's own chat messages to one recipient recorded after `after` (ms), oldest first:
+    a chat yes's read (chat_yes.py). The developer's: recorded under their sender only (the service's chat-mark)."""
+    with (storage or DbFile()).reading() as db:
+        if db is None:
+            return []
+        rows = db.execute("select m.id, m.envelope, m.at from messages m join marks k on k.message = m.id "
+                          "where m.kind = ? and m.sender = ? and k.recipient = ? and m.at > ? order by m.rowid",
+                          (Kind.CHAT.value, "developer", to, after))
+        return [{"id": mid, "words": json.loads(env).get("body", ""), "at": at} for mid, env, at in rows]
 
 
 def held(cause, kind=None, storage=None):

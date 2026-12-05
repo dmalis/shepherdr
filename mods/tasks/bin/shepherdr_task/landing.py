@@ -2016,13 +2016,16 @@ def current(s, t, head):
     return ban_held(s, t, head) or BAN_UNBOUND if ban_open(s, t, head) else None
 
 
-def refused(s, t, args):
+def refused(s, t, args, chat=False):
     """merge_gate.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
-    the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
+    the holds above, On hold, Merge = Ask me first) is refused. chat: the developer's own chat yes for it, checked
+    (chat_yes.check): theirs, except for its Assistant's own On hold. -> the words, or None."""
     from .vision_hold import by_person
     if stale := hold_moved(t, args) or card_moved(t, args) or red_main_moved(s, t, args):
         return stale
-    if by_person(args):
+    if chat and on_hold_line(t):
+        return f"{on_hold_line(t)}. {CHAT_HOLD}"
+    if chat or by_person(args):
         # layer 8: the person passes its Assistant's On hold only from the card that showed it (held_moved binds it)
         return f"{on_hold_line(t)}. {HOLD_UNSEEN}" if on_hold_line(t) and not getattr(args, "on_hold", None) else None
     why = persons(s, t)
@@ -2053,6 +2056,9 @@ def hold_seen(t):
     a = t.get("landing_accepted")
     return isinstance(a, dict) and a.get("held") is not None and a.get("held") == hold_mark(t)
 
+
+CHAT_HOLD = ("A chat yes doesn't lift its Assistant's own On hold: nothing accepted. Its Assistant lifts the hold, or the "
+             "developer merges it anyway from its card.")
 
 HOLD_UNSEEN = ("Its Assistant put it On hold, and this Accept came from a view that didn't show that hold: nothing "
                "accepted. Merge it anyway from its card, which shows the hold, or ask its Assistant to lift it.")

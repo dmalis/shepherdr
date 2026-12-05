@@ -258,6 +258,11 @@ def main():
         print(f"shepherdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
+    if verb == "chat-mark" and in_agent_terminal():
+        # a chat yes: only the service records a message as the developer's (page_send.py), never an agent's terminal,
+        # here or sent on to another machine
+        return _refused(argparse.Namespace(json="--json" in argv), "Only Shepherdr's service records the developer's own "
+                        "chat messages: nothing recorded from an agent's terminal.")
     if verb == "ask-answer" and in_agent_terminal():
         # dmalis/shepherdr#756: only the person answers an Assistant's card: refused here, before
         # it goes to another machine or runs as a job, where the terminal that asked can't be read any more
@@ -774,6 +779,9 @@ def main():
     c.add_argument("--commit", metavar="COMMIT", help="the commit its card showed: accepted only while it is the task's now")
     c.add_argument("--into", metavar="BRANCH", help="the branch its card showed it merging into: accepted only while it is that one now")
     c.add_argument("--card", action="store_true", help="sent from a card (the app): accepted only with its --commit and --into")
+    # a chat yes: the developer's own chat message answering it with a yes is their Accept (chat_yes.py); no id: refused,
+    # listing their messages since it said Ready, each with its id
+    c.add_argument("--chat-yes", metavar="MESSAGE", nargs="?", const="", help="the id of the developer's own message in its Assistant's chat that said yes to it: accepted as theirs, with their words (its Assistant's command)")
     c.add_argument("--red-main", metavar="COMMIT", help="the commit a red base's Accept offered: accepted only for that commit and branch, while nothing else holds it, and it passes only that red base")
     agent_opts(c)
     c.add_argument("--space")

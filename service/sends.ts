@@ -59,7 +59,12 @@ export const causeOf = (g: Hold | null): HeldCause =>
 
 async function shepherdrTask(args: string[], stdin?: string): Promise<Out> {
   try {
-    const p = spawn([taskCommand(), "chat-mark", ...args], { stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "ignore" });
+    // never with an agent's terminal id: chat-mark is refused there, so no agent records a message as the developer's
+    // (a chat yes is their Accept: shepherdr_task/chat_yes.py)
+    const env = { ...process.env };
+    delete env.HC_TERMINAL_ID;
+    delete env.HC_TERMINAL_SOCKET;
+    const p = spawn([taskCommand(), "chat-mark", ...args], { env, stdin: stdin === undefined ? "ignore" : Buffer.from(stdin), stdout: "pipe", stderr: "ignore" });
     const stdout = await new Response(p.stdout).text();
     return { code: await p.exited, stdout };
   } catch (e) {
