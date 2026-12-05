@@ -43,7 +43,9 @@ def _state(c):
         return "skipped"
     if word in ("SUCCESS", "NEUTRAL") or st == "SUCCESS":
         return "passed"
-    if st in QUEUED and not _ms(c.get("startedAt")):
+    # dmalis/shepherdr#1138: a check run GitHub queued for a runner already has a startedAt (when it was queued): it is
+    # queued until GitHub says it runs. A commit status (state, another CI) pending since a time can't say: running.
+    if st in QUEUED and (c.get("status") or not _ms(c.get("startedAt"))):
         return "queued"
     return "running"
 
@@ -53,9 +55,10 @@ ORDER = {"failed": 0, "running": 1, "queued": 2, "passed": 3, "skipped": 4}
 
 
 def runs_of(v):
-    """Its checks as the task keeps them: [{n: name, s: state, at, end (ms), u: link}], from gh pr view's rows, at most
-    MOST of them, failed and open ones first; and how many of each didn't fit ({p: passed, o: open, f: failed}), so
-    the count and the time left stay those of all of them."""
+    """Its checks as the task keeps them: [{n: name, s: state, at (when it started; a queued one's, when GitHub queued
+    it), end (ms), u: link}], from gh pr view's rows, at most MOST of them, failed and open ones first; and how many of
+    each didn't fit ({p: passed, o: open, q: of those queued, f: failed}), so the count and the time left stay those
+    of all of them."""
     out = []
     for c in v.get("statusCheckRollup") or []:
         if not isinstance(c, dict) or not (c.get("name") or c.get("context")):
@@ -74,7 +77,7 @@ def runs_of(v):
     out.sort(key=lambda r: ORDER[r["s"]])  # stable: GitHub's order within each
     rest = out[MOST:]
     cut = {"p": sum(r["s"] == "passed" for r in rest), "o": sum(r["s"] in ("running", "queued") for r in rest),
-           "f": sum(r["s"] == "failed" for r in rest)}
+           "q": sum(r["s"] == "queued" for r in rest), "f": sum(r["s"] == "failed" for r in rest)}
     return out[:MOST], {k: n for k, n in cut.items() if n}
 
 
@@ -185,7 +188,16 @@ def line(task, now_=None):
                 (f", usually {max(1, _round(r['typical'] / MIN))}" if r["typical"] else "")
     if not total:
         return "Waiting for GitHub's checks"
-    count = f"{_int(passed)} passed, more to come" if pr.get("runs_more") or not (open_ or co) else f"{_int(passed)} of {_int(total)} passed"
+    # dmalis/shepherdr#1138: all or most of the open checks wait for a runner at GitHub: how many, and since when
+    cq = min(_num(c.get("q")), co)
+    queued = [r for r in open_ if r["state"] == "queued"]
+    running = len(open_) - len(queued) + co - cq
+    if queued or cq:
+        if len(queued) + cq >= running:
+            first = min((r["at"] for r in queued if r["at"]), default=0)
+            return f"Waiting for GitHub's checks · {_int(passed)} passed" + (f", {_int(running)} running" if running else "") + \
+                f", {_int(len(queued) + cq)} queued at GitHub" + (f" since {_day(first, t)}" if first else "")
+    count =f"{_int(passed)} passed, more to come" if pr.get("runs_more") or not (open_ or co) else f"{_int(passed)} of {_int(total)} passed"
     left = ""
     if open_ and not co and all(r["typical"] and not (r["state"] == "running" and not r["at"]) for r in open_):
         ms = max(r["typical"] - (t - r["at"] if r["state"] == "running" else 0) for r in open_)
@@ -195,3 +207,18 @@ def line(task, now_=None):
 
 def _int(x):
     return int(x) if float(x).is_integer() else x
+
+
+DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def _day(ms, now_ms):
+    """"9:00" today, "Tue 9:00" this week, else "Nov 12 9:00": core/tasks.js day(), which checks-wait.js says it with."""
+    d, today = datetime.datetime.fromtimestamp(ms / 1000), datetime.datetime.fromtimestamp(now_ms / 1000)
+    hm = f"{d.hour}:{d.minute:02d}"
+    if d.date() == today.date():
+        return hm
+    if abs(ms - now_ms) < 6 * 86400000:
+        return f"{DAYS[d.weekday()]} {hm}"
+    return f"{MONTHS[d.month - 1]} {d.day} {hm}"

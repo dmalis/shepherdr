@@ -1,6 +1,8 @@
 // dmalis/shepherdr#42: what a Ready task waits for while its checks run. The cases are shared with shepherdr-task's
 // checkwait.py (test/test_task_delivery.py ChecksWait), so both say the same words.
 import { expect, test } from "bun:test";
+// the cases' clock times are read in UTC, as test_task_delivery.py ChecksWait reads them
+process.env.TZ = "UTC";
 import { readFileSync } from "node:fs";
 import { checksWait, runWords, waitWords } from "./checks-wait.js";
 import { readyWait, onHoldLine, UNQUEUE_FAILED } from "./tasks.js";

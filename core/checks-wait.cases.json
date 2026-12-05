@@ -1,5 +1,5 @@
 {
-  "_": "dmalis/shepherdr#42: what a Ready task waits for while its pull request's checks run, in words. core/checks-wait.test.js and test/test_task_delivery.py (ChecksWait) run every case: core/checks-wait.js and shepherdr_task/checkwait.py say the same. now and every time are minutes; pr.wait is what shepherdr-task's tick says it waits on (github.py pr_wait); line null means it waits on nothing of this kind.",
+  "_": "dmalis/shepherdr#42: what a Ready task waits for while its pull request's checks run, in words. core/checks-wait.test.js and test/test_task_delivery.py (ChecksWait) run every case: core/checks-wait.js and shepherdr_task/checkwait.py say the same. now and every time are minutes; pr.wait is what shepherdr-task's tick says it waits on (github.py pr_wait); clock times are read in UTC (both tests set TZ=UTC: now 100 is 1:40); line null means it waits on nothing of this kind.",
   "cases": [
     {
       "name": "one passed, one running with its usual time: the count and the time left",
@@ -116,7 +116,159 @@
           "wait": "Checks running"
         }
       },
-      "line": "Waiting for GitHub's checks · 0 of 1 passed · about 5 min"
+      "line": "Waiting for GitHub's checks · 0 passed, 1 queued at GitHub"
+    },
+    {
+      "name": "dmalis/shepherdr#1138: every open check queued at GitHub: how many, and since when (the first queued)",
+      "now": 100,
+      "task": {
+        "state": "ready",
+        "pr": {
+          "checks": "running",
+          "runs_more": true,
+          "runs": [
+            {
+              "n": "fork-check",
+              "s": "passed",
+              "at": 70,
+              "end": 75
+            },
+            {
+              "n": "tests",
+              "s": "queued",
+              "at": 85,
+              "typ": 8
+            },
+            {
+              "n": "browser",
+              "s": "queued",
+              "at": 80,
+              "typ": 2
+            },
+            {
+              "n": "lint",
+              "s": "queued",
+              "at": 82
+            }
+          ],
+          "wait": "Checks running"
+        }
+      },
+      "line": "Waiting for GitHub's checks · 1 passed, 3 queued at GitHub since 1:20"
+    },
+    {
+      "name": "dmalis/shepherdr#1138: mostly queued, one running: both said, no time left (a queue's length nobody knows)",
+      "now": 100,
+      "task": {
+        "state": "ready",
+        "pr": {
+          "checks": "running",
+          "runs": [
+            {
+              "n": "build",
+              "s": "passed",
+              "at": 70,
+              "end": 75
+            },
+            {
+              "n": "tests",
+              "s": "running",
+              "at": 95,
+              "typ": 8
+            },
+            {
+              "n": "browser",
+              "s": "queued",
+              "at": 85,
+              "typ": 2
+            },
+            {
+              "n": "lint",
+              "s": "queued",
+              "at": 86,
+              "typ": 2
+            }
+          ],
+          "wait": "Checks running"
+        }
+      },
+      "line": "Waiting for GitHub's checks · 1 passed, 1 running, 2 queued at GitHub since 1:25"
+    },
+    {
+      "name": "dmalis/shepherdr#1138: one queued among more running: the usual count and time left",
+      "now": 100,
+      "task": {
+        "state": "ready",
+        "pr": {
+          "checks": "running",
+          "runs": [
+            {
+              "n": "tests",
+              "s": "running",
+              "at": 95,
+              "typ": 10
+            },
+            {
+              "n": "web",
+              "s": "running",
+              "at": 95,
+              "typ": 10
+            },
+            {
+              "n": "check",
+              "s": "queued",
+              "at": 96,
+              "typ": 3
+            }
+          ],
+          "wait": "Checks running"
+        }
+      },
+      "line": "Waiting for GitHub's checks · 0 of 3 passed · about 5 min"
+    },
+    {
+      "name": "dmalis/shepherdr#1138: a check queued long past its usual time is queued, never taking longer than usual",
+      "now": 100,
+      "task": {
+        "state": "ready",
+        "pr": {
+          "checks": "running",
+          "runs": [
+            {
+              "n": "check",
+              "s": "queued",
+              "at": 60,
+              "typ": 1
+            }
+          ],
+          "wait": "Checks running"
+        }
+      },
+      "line": "Waiting for GitHub's checks · 0 passed, 1 queued at GitHub since 1:00"
+    },
+    {
+      "name": "dmalis/shepherdr#1138: queued checks past the kept rows count too (runs_cut q), since the first kept",
+      "now": 100,
+      "task": {
+        "state": "ready",
+        "pr": {
+          "checks": "running",
+          "runs_cut": {
+            "p": 2,
+            "o": 20,
+            "q": 20
+          },
+          "runs": [
+            {
+              "n": "build",
+              "s": "queued",
+              "at": 90
+            }
+          ],
+          "wait": "Checks running"
+        }
+      },
+      "line": "Waiting for GitHub's checks · 2 passed, 21 queued at GitHub since 1:30"
     },
     {
       "name": "no checks read yet",

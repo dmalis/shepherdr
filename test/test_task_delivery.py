@@ -4704,12 +4704,68 @@ class ChecksWait(unittest.TestCase):
             pr["runs"] = [{**r, **{k: scale(r[k]) for k in ("at", "end", "typ") if r.get(k)}} for r in pr["runs"]]
         return {**task, "pr": pr}
 
+    def utc(self):
+        """The cases' clock times are read in UTC, as core/checks-wait.test.js reads them."""
+        was = os.environ.get("TZ")
+        os.environ["TZ"] = "UTC"
+        time.tzset()
+
+        def back():
+            if was is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = was
+            time.tzset()
+        self.addCleanup(back)
+
     def test_the_shared_cases(self):
+        self.utc()
         with open(os.path.join(ROOT, "core", "checks-wait.cases.json")) as f:
             cases = json.load(f)["cases"]
         for c in cases:
             with self.subTest(c["name"]):
                 self.assertEqual(self.cw.line(self.ms(c["task"]), c["now"] * self.MIN), c["line"])
+
+    def test_a_check_queued_for_a_runner_is_queued_not_running(self):
+        """dmalis/shepherdr#1138, from a real pull request's gh pr view rows: GitHub gives a job queued for a runner a
+        start time already (startedAt is when it was queued). It reads as queued since then, never as running: the
+        summary job `check` queued for 17 min and then ran 6 s read "“check” is taking longer than usual · 18 min so
+        far, usually 1"."""
+        self.utc()
+        at = lambda hm: self.cw._ms(f"2026-12-05T{hm}Z")  # noqa: E731
+        earlier = {"id": 1, "ready_at": 1, "merged": True, "pr": {"repo": "o/r", "runs": [
+            {"n": "check", "s": "passed", "at": at("10:00:00"), "end": at("10:00:06")}]}}
+        task = {"id": 9, "state": "ready", "pr": {"repo": "o/r", "checks": "running", "wait": "Checks running"}}
+        s = types.SimpleNamespace(data={"tasks": [earlier, task]}, dirty=False)
+        url = "https://github.com/o/r/actions/runs/47577425640/job/"
+        v = {"statusCheckRollup": [
+            {"__typename": "CheckRun", "name": "the test gate", "status": "COMPLETED", "conclusion": "SUCCESS",
+             "startedAt": "2026-12-05T22:32:01Z", "completedAt": "2026-12-05T22:33:41Z", "detailsUrl": url + "1"},
+            {"__typename": "CheckRun", "name": "check", "status": "QUEUED", "conclusion": "",
+             "startedAt": "2026-12-05T22:45:26Z", "completedAt": "0001-01-01T00:00:00Z", "detailsUrl": url + "2"}]}
+        self.cw.keep(s, task, v)
+        self.assertEqual([(r["n"], r["s"]) for r in task["pr"]["runs"]], [("the test gate", "passed"), ("check", "queued")])
+        self.assertEqual(task["pr"]["runs"][1]["at"], at("22:45:26"))  # when GitHub queued it
+        self.assertEqual(self.cw.line(task, at("23:02:20")),
+                         "Waiting for GitHub's checks · 1 passed, 1 queued at GitHub since 22:45")
+        # it starts: from its real start on, and only then can it be slow
+        v["statusCheckRollup"][1].update(status="IN_PROGRESS", startedAt="2026-12-05T23:02:28Z")
+        self.cw.keep(s, task, v)
+        self.assertEqual(task["pr"]["runs"][1]["s"], "running")
+        self.assertEqual(self.cw.line(task, at("23:02:30")), "Waiting for GitHub's checks · 1 of 2 passed · almost done")
+        # a commit status pending from another CI can't say queued or running: running from when it was set, as before
+        self.assertEqual(self.cw._state({"context": "ci/x", "state": "PENDING", "startedAt": "2026-12-05T22:45:26Z"}), "running")
+        self.assertEqual(self.cw._state({"context": "ci/x", "state": "PENDING"}), "queued")
+
+    def test_queued_checks_past_the_kept_rows_still_count(self):
+        """dmalis/shepherdr#1138: past MOST rows, how many of the open ones that didn't fit are queued (runs_cut q)."""
+        task = {"id": 9, "state": "ready", "pr": {"repo": "o/r", "checks": "running", "wait": "Checks running"}}
+        s = types.SimpleNamespace(data={"tasks": [task]}, dirty=False)
+        rows = [{"name": f"job {i}", "status": "QUEUED", "startedAt": "2026-12-05T22:45:00Z"} for i in range(36)]
+        self.cw.keep(s, task, {"statusCheckRollup": rows + [{"name": "build", "status": "IN_PROGRESS", "startedAt": "2026-12-05T22:44:00Z"}]})
+        self.assertEqual(task["pr"]["runs_cut"], {"o": 37 - self.cw.MOST, "q": 37 - self.cw.MOST})
+        self.assertTrue(self.cw.line(task, self.cw._ms("2026-12-05T22:50:00Z")).startswith(
+            "Waiting for GitHub's checks · 0 passed, 1 running, 36 queued at GitHub since "))
 
     def test_ready_wait_says_it_before_merging(self):
         """The seam in agents.ready_wait: merging on its own while checks run is never "Merging" yet."""
