@@ -620,6 +620,10 @@ def main():
     c.add_argument("--request", required=True, help="the request's id, as its card has it")
     c.add_argument("--yes", action="store_true", help="apply exactly that change")
     c.add_argument("--no", action="store_true", help="drop the request: the settings stay")
+    # One ask for a setting change: the developer's yes in chat applies it, checked as Accept's (chat_yes.py)
+    c.add_argument("--chat-yes", metavar="MESSAGE", nargs="?", const="",
+                   help="its Assistant: the id of the developer's own message, in its chat or the task's, that said yes "
+                        "to this request since it was made: applied as theirs, with their words (no id: lists them)")
     c.add_argument("--withdraw", action="store_true", help="the agent that asked takes its own request back (from its "
                                                            "terminal too): its card closes, the settings stay")
     c = cmd("status", cmd_status, "a task's agent says what it's doing now, at the start, each natural step and at least every 5 minutes: status 4 \"Fixing the two failing tests\" --done 40 --left 5m")

@@ -84,6 +84,13 @@ writing the value it has now (a pin), through `add --set`, `edit --set`, `answer
   confirmed once the task said ready (its merge already decided, `auto_merge`) is dropped and refused, not shown as
   applied; A running task's worker is told
   (settings_note), behind its open wait;
+- one ask for a setting change (#1073): the developer's own yes in chat, to their Assistant or in the task's own chat,
+  since the request was made, applies it too: its Assistant runs `override <task> --request <id> --chat-yes <message
+  id>` (no id: their messages since the request, listed), checked by chat_yes.check as a Ready's Accept is, their
+  words kept as the record's `chat`. While a request is open, an Assistant's hand-up of the task's wait or its own
+  `alert --ask` card that names the same setting (overrides.ABOUT) is refused, pointing at the request's card; a
+  request made while such a hand-up is open names it to take back. Every refusal names that one path
+  (overrides.the_one_path);
 - from an agent, on `add`: the task is added without them, each kept as a request as on `edit`; on `schedule --set`:
   refused whole, nothing changed;
 - `answer --final-check` from the Assistant: refused; the developer turns it off on the hand-up's card.

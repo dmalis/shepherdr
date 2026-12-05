@@ -400,7 +400,7 @@ def cmd_ask_person(args):
         with open_store(args, wait=turn_wait()) as s:
             prune(s, at)
             # dmalis/shepherdr#775: a task this card names, by its title or its key, is told as its review was recorded
-            from . import review_slots
+            from . import overrides, review_slots
             said = " ".join([q, why, *choices]).casefold()
             for t in s.data.get("tasks") or []:
                 title = words(t.get("title")).casefold()
@@ -409,6 +409,9 @@ def cmd_ask_person(args):
                     wrong = review_slots.told_wrong(t, s.name(t), [q, why], choices)
                     if wrong:
                         raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))
+                # One ask for a setting change: a settings request open for the same change is the one card
+                if named and (twice := overrides.one_card(s, t, [q, why, *choices])):
+                    raise Fail(twice)
             xs = asks_of(s)
             mine = [x for x in xs if isinstance(x, dict) and is_open(x) and x.get("space") == space]
             was = None

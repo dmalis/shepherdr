@@ -132,8 +132,9 @@ def refusal(argv):
     if guarded or other or rest[:1] in (["review-more"], ["override"]):
         return ("A task's Review, Review rounds, Final check, Merge, Who decides, When review isn't fully green or Proof, "
                 "and its extra rounds, are changed on "
-                "the machine that has the task, from your own terminal there (another machine can't tell who asked). "
-                "Nothing was sent.")
+                "the machine that has the task, from your own terminal there (another machine can't tell who asked); "
+                "a request the person said yes to in chat applies there with override <task> --request <id> "
+                "--chat-yes <their message id>. Nothing was sent.")
     return None
 
 
@@ -545,27 +546,106 @@ def request(s, t, fields, t2, labels, words=None, new=False, by=None, why=""):
     t["override_asks"] = asks
     s.dirty = True
     what = "; ".join(f"{NAMES[r['field']]} to {value_words(r['field'], r['value'])}" for r in made)
+    path = (f" To apply it, {the_one_path(s.ref(t), made[0]['id'])}" + (" (one per request)" if len(made) > 1 else "")
+            + ": never a second question about it." + twice(s, t, fields))
     if new:
         return Asked(f"Its {', '.join(NAMES[f] for f in fields)} {'are' if len(fields) > 1 else 'is'} the person's to "
                      f"change, so it follows the settings: its card asks them to change {what} (request "
-                     f"{', '.join(r['id'] for r in made)}), and it applies once they confirm.{why}")
+                     f"{', '.join(r['id'] for r in made)}), and it applies once they confirm.{path}{why}")
     return Asked(f"Only the person changes a task's {', '.join(NAMES[f] for f in fields)}: nothing in this edit was "
                  f"changed. {s.name(t)} now asks them on its card to change {what} "
                  f"(request {', '.join(r['id'] for r in made)}); once they confirm, it applies, and its worker is "
-                 f"told. Run the rest of your edit again without those settings.{why}")
+                 f"told.{path} Run the rest of your edit again without those settings.{why}")
+
+
+def twice(s, t, fields):
+    """A question about the same change already open on task t's wait, handed up to the person: the words that point
+    at it, so it is taken back and the person answers one card."""
+    from . import hand_up
+    up = hand_up.up_of(t, None)
+    if not (up and any(names_field(f, [up.get("what"), up.get("why"), *(up.get("choices") or [])]) for f in fields)):
+        return ""
+    return (f" Its question to the person about this (wait {up.get('lead')}) is still open: take it back (shepherdr-task "
+            f"alert --task {s.ref(t)} --settled --wait {up.get('lead')}) so they answer one card.")
 
 
 def asks_of(t):
     return [r for r in t.get("override_asks") or [] if isinstance(r, dict) and r.get("id") and r.get("field") in GUARDED_ON]
 
 
-def confirm(s, t, rid, yes):
+# ---- one ask for a setting change ---------------------------------------------------------------------------------
+# While a request is open, a question to the developer about the same change (an Assistant's hand-up of the task's
+# wait, alert --task; its own card, alert --ask) is never a second card: it is refused, pointing at the request's card
+# (one_card). Their yes in chat answers that card too (override --chat-yes: chat_yes.check, as Accept's). Chosen: a
+# question is "about" a request when its words name the request's setting (ABOUT, by the words the person reads);
+# turned down: merging the question's own card into the request's (two writers of one card) and taking an earlier
+# hand-up back on its own (a hand-up's take-back is needs.hand_up_settle's, across lists: the words point at it).
+
+import re as _re
+
+ABOUT = {
+    "review_rounds": r"\brounds?\b",
+    "review": r"\breview (on|off)\b|\b(turn|switch|set)\w* (its |the )?review (on|off)\b|\bno review\b|\bwithout (a )?review\b",
+    "final_check": r"\bfinal[ _-]?check",
+    "merge": r"\bmerge\b.*\b(setting|ask me|on its own|when checks pass)\b|\bmerge ?=",
+    "decides": r"\bwho decides\b|\bapprovals\b",
+    "review_not_green": r"\b(isn't|not) fully green\b",
+    "proof": r"\bproof (on|off|needed|setting)\b|\bno proof\b",
+}
+
+
+def names_field(field, texts):
+    """Whether these words (a question, its why, its choices) name a task's guarded setting `field`."""
+    said = " ".join(" ".join(str(x or "").split()) for x in texts).casefold().replace("’", "'")
+    return bool(field in ABOUT and _re.search(ABOUT[field], said))
+
+
+def about(t, texts):
+    """Task t's open requests (asks_of) whose setting these words name: a question about the same change."""
+    return [r for r in asks_of(t) if names_field(r["field"], texts)]
+
+
+def chat_yes_line(ref, rid):
+    return f"shepherdr-task override {ref} --request {rid} --chat-yes <their message id>"
+
+
+def the_one_path(ref, rid):
+    """The one path that applies an agent's request: what every refusal of another path names."""
+    return (f"ask the person to confirm on its card, or, once they said yes in chat (their Assistant's chat or the "
+            f"task's own), run {chat_yes_line(ref, rid)}")
+
+
+def one_card(s, t, texts, nothing="Nothing was asked."):
+    """A question to the developer about task t while its settings request for the same change is open: the words
+    pointing at that card (its refusal), else None."""
+    rs = about(t, texts)
+    if not rs:
+        return None
+    r = rs[0]
+    return (f"{s.name(t)} already asks the person on its settings card to change {NAMES[r['field']]} to "
+            f"{value_words(r['field'], r.get('value'))} (request {r['id']}): one question, one place to answer. "
+            f"{nothing} To have it apply, {the_one_path(s.ref(t), r['id'])}. A question about something else: ask it "
+            "without naming that setting.")
+
+
+def chat_question(s, t, r):
+    """A chat yes to request r on task t (chat_yes.Question): since it was asked, in its Assistant's chat or the task's
+    own (its worker's)."""
+    from .chat_yes import Question
+    return Question(r.get("at") or 0, (f"worker:{s.ref(t)}",), "changed", "the request was made", "--chat-yes")
+
+
+def confirm(s, t, rid, yes, chat=None):
     """`override <task> --request <id> --yes|--no`, the developer's answer on its card: applies exactly that change,
-    or drops it. -> (the field, its value, the request)."""
+    or drops it. chat: their yes in chat instead (--chat-yes, checked: chat_yes.check), kept with it. -> (the field,
+    its value, the request)."""
     r = next((x for x in asks_of(t) if x["id"] == rid), None)
     if not r:
         raise Fail(f"{s.name(t)} has no such request now (answered already, or replaced by a newer one). Nothing was "
                    "changed.")
+    if chat is not None:
+        from . import chat_yes
+        chat = chat_yes.check(t, chat, question=chat_question(s, t, r))
     t["override_asks"] = [x for x in asks_of(t) if x["id"] != rid]
     if not t["override_asks"]:
         t.pop("override_asks")
@@ -581,7 +661,8 @@ def confirm(s, t, rid, yes):
     v = r.get("value")
     set_task(t, r["field"], "" if v is None else str(v))
     keep(t, [r["field"]], {"by": "person", "how": "confirmed", "asked_by": r.get("by"), "request": r["id"], "approved": v,
-                           "asked_at": r.get("at"), **({"words": r["words"]} if r.get("words") else {}), "at": now()})
+                           "asked_at": r.get("at"), **({"words": r["words"]} if r.get("words") else {}),
+                           **({"chat": chat} if chat else {}), "at": now()})
     if r["field"] == "decides":
         decides_now(s, t)
     return r["field"], v, r
@@ -644,7 +725,11 @@ def auth_words(r, private=False, field=None):
         req = f", request {r['request']}" if private and r.get("request") else ""
         yes = (f": they said yes to {NAMES[field]} to {value_words(field, r.get('approved'))}"
                if private and field in NAMES and "approved" in r else "")
-        return (f"set for this task by the person, confirmed on its card{yes} (asked by "
+        chat = r.get("chat") if isinstance(r.get("chat"), dict) else None
+        where = "in chat" if chat else "on its card"
+        if private and chat and chat.get("words"):
+            yes += f", in their words: \"{' '.join(str(chat['words']).split())[:200]}\""
+        return (f"set for this task by the person, confirmed {where}{yes} (asked by "
                 f"{r.get('asked_by') or 'an agent'}{said}{req})")
     if private and r.get("words"):
         return f"set for this task by the person, in their answer: \"{r['words']}\""
@@ -1068,20 +1153,29 @@ def cmd_override(args):
     from .output import say, view
     if getattr(args, "withdraw", False):
         return withdraw(args)
-    if in_agent_terminal():
-        raise Fail("Only the person answers a task's settings request, on its card in Shepherdr's app. Nothing was changed.")
+    chat = getattr(args, "chat_yes", None)
+    if chat is not None:
+        # the developer's yes in chat: their Assistant names it, and Shepherdr checks it is theirs (chat_yes.check)
+        if args.no:
+            raise Fail("--chat-yes is the person's yes in chat: it never declines. Their no is on its card. Nothing was "
+                       "changed.")
+        args.yes = True
+    elif in_agent_terminal():
+        raise Fail(f"Only the person answers a task's settings request: {the_one_path(args.id, args.request)}. Nothing "
+                   "was changed.")
     if bool(args.yes) == bool(args.no):
-        raise Fail("override takes --request <id> and --yes or --no.")
+        raise Fail("override takes --request <id> and --yes, --no or --chat-yes <message id>.")
     from .answer_first import review_settings, settings_note
     with open_store(args) as s:
         t = s.find(args.id)
         before = review_settings(s, t, [f"{f}=" for f in GUARDED]) if t.get("state") == "running" else None
-        field, v, r = confirm(s, t, args.request, bool(args.yes))
+        field, v, r = confirm(s, t, args.request, bool(args.yes), chat=chat)
         said, address = settings_note(s, t, before) if args.yes else ("", None)
         out = view(s, t)
     if address:
         from .news import held_pass
         held_pass({}, only={address})
+    how = "as the person said yes in chat" if chat is not None else "as you confirmed"
     say(args, {**out, "field": field, "value": v, "applied": bool(args.yes)},
-        (f"{s.name(t)}: {NAMES[field]} is now {value_words(field, v)} for this task, as you confirmed.{said}" if args.yes
+        (f"{s.name(t)}: {NAMES[field]} is now {value_words(field, v)} for this task, {how}.{said}" if args.yes
          else f"{s.name(t)}: {NAMES[field]} stays as its settings say."))
