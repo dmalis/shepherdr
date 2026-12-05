@@ -1635,11 +1635,16 @@ def rejudge(s, t):
     if not (new(t) and DECIDING_STATES.get(t.get("state")) and isinstance(held, dict) and head and held.get("head") == head
             and not t.get("merged") and not accepted(t, head)):
         return None
+    if any(f.get("head") == head for f in fixes(t)):
+        return None   # its Assistant asked for one fix at this commit: its worker (or the next one) makes it first
     from .settings import merge_policy
     was = held.get("why")
     p = policy(s, t, merge_policy(s, t))
     now_held = t.get("landing_held") or {}
     if now_held.get("why") != was:
+        if t.get("waits_why") == was:
+            # the card and the app's Merge row read waits_why: today's words, never the old rule's "Waits for you"
+            t["waits_why"] = now_held.get("why")
         s.dirty = True
     if not now_held and p in ("auto", "checks") and t.get("pr"):
         t["auto_merge"] = p   # nothing of the person's left, its Assistant's decision (or none needed) lands it
