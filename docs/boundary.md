@@ -211,6 +211,11 @@ read give that same mark (a change is refused, named), and the script's first st
 their owner again before anything starts.
 Turned down: trusting a file because its owner can't be seen inside, and skipping the check inside (a changed policy
 would then be found only by the outside step, whose words nobody reads).
+Every reading inside goes through `launch.wall_policy()` (#1072 had asked the owner inside again, so `shepherdr-task
+boundary` there said agents can't start): Codex's view (`walled`), `bounded`, a start's worktree check and
+`shepherdr-task boundary`, which inside reports whether this agent's own wall still holds (the canaries can't nest).
+Inside, a root policy file read as "off" still goes through the wall, where its changed mark refuses it; Settings'
+own switch off counts as it does outside.
 
 ### Stage 1: as the person, inside the sandbox (no agent user yet)
 

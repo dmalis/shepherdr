@@ -6,6 +6,7 @@ Inside the gate only (`python3 test/gate.py test_boundary`): a check with the sa
 control). Task 868's regression is test_boundary_868, in a sandbox of its own (it wipes the copy it runs in)."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
+import argparse
 import io
 import json
 import os
@@ -603,6 +604,77 @@ class Bounded(unittest.TestCase):
             self.assertEqual(self.launch.walled(self.REVIEWER, "codex"), (self.REVIEWER, None))
             with self.assertRaises(self.launch.Fail):
                 self.launch.bounded(["codex", "p"], task, made=task, view="codex")
+
+    def test_inside_the_wall_a_nobody_owned_policy_still_gives_the_reviewer_its_view(self):
+        """#1072's regression: inside bwrap's user namespace root's /etc/shepherdr/boundary.json shows as nobody's. A
+        fresh worker there starts its Codex reviewer: walled() gives it WALL_MODE and its read-only view, and bounded()
+        starts it through that view, never refused as untrusted. Outside the wall the same file is still refused."""
+        from shepherdr_task import sandbox
+        p = os.path.join(self.t, "boundary.json")
+        with open(p, "w") as f:
+            json.dump({"boundary": "required"}, f)
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(boundary, "POLICY", p), mock.patch.object(boundary, "trusted", return_value=""), \
+                mock.patch.object(subprocess, "run", return_value=ok):   # outside, the worker's own start: root's, checked
+            argv = self.launch.bounded(["codex", "p"], task, made=task)
+        again = argv[argv.index("--again") + 1]
+        nobody = mock.patch.object(boundary, "trusted", side_effect=lambda path: f"{path} is not root's")
+        inside = mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap", boundary.AGAIN: again})
+        with mock.patch.object(boundary, "POLICY", p), nobody, inside, \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("checked again")):
+            cmd, view = self.launch.walled(self.REVIEWER, "codex")
+            self.assertEqual(view, "codex")
+            self.assertEqual(cmd[cmd.index("codex") + 1:][:2], sandbox.WALL_MODE)
+            self.assertEqual(self.launch.bounded([*cmd, "p"], task, made=task, view=view),
+                             [self.launch.view_of(again, "codex"), *cmd, "p"])
+            # `shepherdr-task boundary` there says its wall holds, never that agents can't start
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(self.launch.cmd_boundary(argparse.Namespace(json=True)), 0)
+            got = json.loads(out.getvalue())
+            self.assertEqual((got["ok"], got["inside"], got["policy"]["from"]), (True, "bwrap", p))
+            self.assertNotIn("error", got["policy"])
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out):
+                self.launch.cmd_boundary(argparse.Namespace(json=False))
+            self.assertIn("inside the execution boundary (bwrap)", out.getvalue())
+            self.assertNotIn("can't be trusted", out.getvalue())
+            # root turned it off since (a file read as "off" whose owner can't be checked here): still through the
+            # wall, where its changed mark refuses it, never a start outside it
+            with open(p, "w") as f:
+                json.dump({"boundary": "off"}, f)
+            self.assertEqual(self.launch.walled(self.REVIEWER, "codex")[1], "codex")
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded([*cmd, "p"], task, made=task, view=view)
+            self.assertIn("changed since this agent started", str(e.exception))
+            with open(p, "w") as f:
+                json.dump({"boundary": "required"}, f)
+        # outside the wall, a policy file that isn't root's is refused as before: nothing starts
+        with mock.patch.object(boundary, "POLICY", p), nobody:
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["codex", "p"], task, made=task, view="codex")
+            self.assertIn(f"{p} can't be trusted ({p} is not root's)", str(e.exception))
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out):
+                self.assertEqual(self.launch.cmd_boundary(argparse.Namespace(json=False)), 1)
+            self.assertIn(f"{p} can't be trusted", out.getvalue())
+
+    def test_inside_the_wall_the_settings_switch_off_still_counts(self):
+        """With no root policy file, Settings' boundary switched off since a worker started is read inside as outside:
+        its reviewer starts as any agent does where the boundary is off."""
+        self.opts["boundary"] = "required"
+        task = os.path.join(self.t, "task")
+        os.makedirs(task)
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(subprocess, "run", return_value=ok):
+            argv = self.launch.bounded(["claude"], task, made=task)
+        again = argv[argv.index("--again") + 1]
+        self.opts["boundary"] = "off"
+        with mock.patch.dict(os.environ, {boundary.INSIDE: "bwrap", boundary.AGAIN: again}):
+            self.assertEqual(self.launch.walled(self.REVIEWER, "codex"), (self.REVIEWER, None))
+            self.assertEqual(self.launch.bounded(["codex", "p"], task, made=task), ["codex", "p"])
 
     @unittest.skipUnless(REAL, "no sandbox on this machine")
     @unittest.skipIf(os.environ.get(gate.CANARY_ENV) or os.environ.get(boundary.INSIDE),
