@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { checksWait, runWords, waitWords } from "./checks-wait.js";
-import { readyWait, onHoldLine, UNQUEUE_FAILED } from "./tasks.js";
+import { readyWait, onHoldLine, UNQUEUE_FAILED, MERGED_FINISHING } from "./tasks.js";
 import { plainSuggests } from "./plain-suggests.js";
 
 const MIN = 60000;
@@ -87,4 +87,11 @@ test("a plain Suggested replies list last in a message is read as suggestions", 
   expect(plainSuggests('Done.\nSuggested replies: replace "Stop" with "Pause".')).toBeNull();
   expect(plainSuggests("Here:\n```\nSuggested replies:\n- a")).toBeNull();
   expect(plainSuggests('Done.\nSuggested replies: "Yes" or "No".')).toEqual({ text: "Done.", suggests: ["Yes", "No"] });
+});
+
+test("a Ready task GitHub merged while its agent works says so, never its old checks (#1120)", () => {
+  const t = { state: "ready", auto_merge: "checks", merged_at: 1796350365000, pr: { number: 3, checks: "running", wait: "Checks running" } };
+  expect(readyWait(t)).toBe("Merged · its agent is finishing");
+  expect(MERGED_FINISHING).toBe("Merged · its agent is finishing");
+  expect(readyWait({ ...t, merged_at: undefined })).not.toBe("Merged · its agent is finishing");
 });

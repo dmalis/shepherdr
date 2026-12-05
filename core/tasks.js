@@ -110,7 +110,12 @@ export const landsAfterAnother = (task) =>
   task.state !== "running" && !task.merged && !task.merge_queued && !!task.land_line && typeof task.land_line === "object"
   && !task.land_line.turn && !task.land_line.at;
 
+// dmalis/shepherdr#1120: merged on GitHub while its agent is still at work (shepherdr-task's merged_sweep.FINISHING):
+// Done once it rests, never shown as unfinished work meanwhile
+export const MERGED_FINISHING = "Merged · its agent is finishing";
+
 export function readyWait(task, live = []) {
+  if (task.merged_at && !task.merged) return MERGED_FINISHING;   // merged: Done (merged_sweep.land)
   if (task.merge_requested && live.length) return "Merging";
   // dmalis/shepherdr#730: its base is red and GitHub refused to take it out of its merge queue: said until it's out
   // (shepherdr-task's main_breaks.queue_line)
