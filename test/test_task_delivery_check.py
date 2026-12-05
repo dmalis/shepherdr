@@ -162,6 +162,26 @@ class OverdueAskToAnIdleAssistant(unittest.TestCase):
         self.assertTrue(dc.step({}, dc.TYPED, idle=True, queued=False, at=10 ** 9, retold=1, every=5)[1])
         self.assertFalse(dc.step({}, dc.TYPED, idle=True, queued=False, at=4, retold=1, every=5)[1])
 
+    def test_a_landing_decision_waits_queued_while_its_assistant_is_gone_and_goes_when_one_is_back(self):
+        """#1116 review: its Assistant closed before answering: the request stays queued under its id (never dropped,
+        never a second copy), the wait shows its cause, and the next Assistant of its space gets it."""
+        import json
+        self.begin()
+        self.task["ask"]["landing"] = "a" * 40
+        self.tick()
+        self.late()
+        self.hc = {}   # its Assistant's terminal is gone
+        with self.mock.patch.object(self.news, "news_send", lambda *a, **k: False):
+            self.tick()
+            self.tick()
+        self.assertEqual(self.task["wait"]["check"]["found"], "no-assistant")
+        with open(self.news.NEWS) as f:
+            queued = [x for x in json.load(f)["outbox"] if x.get("ask") == ASK and x.get("retry")]
+        self.assertEqual(len(queued), 1, "queued once under its id, kept while nobody can take it")
+        self.hc = {"asst-1": IDLE}   # an Assistant again
+        self.assertEqual(len(self.asked(self.tick())), 1, "it goes to the Assistant that is back")
+        self.assertEqual(self.task["wait"]["id"], ASK)
+
     def test_a_retry_lost_before_it_went_is_queued_again(self):
         self.begin()
         self.tick()

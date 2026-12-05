@@ -46,7 +46,10 @@ def step(w, now_found, idle, queued, at, retold=None, every=None):
     if retold:
         chk["resent"] = retold
     due = not retold or bool(every) and at - retold >= every
-    again = due and not queued and bool(idle) and now_found in (TYPED, NOT_TYPED)
+    # a landing request with no Assistant to type it into is queued under its id all the same: it waits in the outbox
+    # (held, no agent) and goes to the next Assistant of its space, never dropped while nobody is there to answer
+    sendable = bool(idle) and now_found in (TYPED, NOT_TYPED) or bool(every) and now_found == NO_ASSISTANT
+    again = due and not queued and sendable
     if again:
         chk["retry"] = at
     return chk, again

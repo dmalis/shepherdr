@@ -543,30 +543,45 @@ class BanRiskSwitch(Base):
         return a
 
     def test_a_hold_saved_by_the_old_rule_is_judged_again_and_lands_on_its_assistants_decision(self):
+        """the tick's next read of its pull request (rejudge) opens its Assistant's decision, the task still Ready and
+        its wait the Assistant's; the answer lands it on the read after, no worker needed (one may be gone), no state
+        put back by hand"""
         a = self.saved_hold()
         asked = landing.rejudge(self.store, self.task)
         self.assertTrue(asked and asked["landing"] == a, "its Assistant's landing decision, opened now")
         self.assertIn(landing.YOURS, asked["q"])
         self.assertTrue(self.task["landing_held"]["why"].startswith(landing.ASSISTANT_LANDS + ": "), "never the person's")
-        self.assertEqual(self.task["state"], "running", "Working while its Assistant decides")
+        self.assertEqual(self.task["state"], "ready", "Ready, its request standing")
         self.assertIsNone(landing.rejudge(self.store, self.task), "asked once")
-        # answered: its worker says ready again, and it merges as Merge says, no Accept waited for
+        self.assertNotIn("auto_merge", self.task, "nothing merges before its answer")
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        # its Assistant answers; the next read lands it as Merge says, no Accept and no worker waited for
         self.decide("merge")
-        self.assertIsNone(self.ready())
-        self.assertEqual(self.policy("checks"), "checks")
-        self.assertNotIn("landing_held", self.task)
-        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
-
-    def test_a_saved_hold_answered_with_no_worker_back_still_lands(self):
-        """its worker never says ready again (gone): once its Assistant's decision lands it, the next read of its pull
-        request sets Merge's own policy, so it merges on its own"""
-        a = self.saved_hold()
-        landing.rejudge(self.store, self.task)
-        self.decide("merge")
-        self.task.update(state="ready", landing_held={"head": a, "why": self.OLD_HOLD})
         self.assertIsNone(landing.rejudge(self.store, self.task))
         self.assertNotIn("landing_held", self.task)
         self.assertEqual(self.task["auto_merge"], "checks")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+
+    def test_a_saved_hold_answered_with_its_worker_back_lands_too(self):
+        """a worker that is there says ready again on the answer: the same landing, by ready's own policy"""
+        a = self.saved_hold()
+        landing.rejudge(self.store, self.task)
+        self.decide("merge")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("checks"), "checks")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+
+    def test_a_ready_task_s_standing_request_is_late_and_asked_again_like_any_wait(self):
+        """its request stands in Ready: past its Late after the news pass reads it late, with how to answer"""
+        from shepherdr_task import news
+        self.saved_hold()
+        asked = landing.rejudge(self.store, self.task)
+        self.task["wait"]["deadline"] = 1
+        with mock.patch.object(news, "view", lambda s, t, live=None, helpers=(): {"status": "ready", "needs": None, "why": None}):
+            v, event, stall = news.news_state(self.store, self.task, [])
+        self.assertEqual(event, "ready")
+        self.assertEqual(stall[0], f"late-wait:{asked['id']}:{self.task['wait'].get('gen', 1)}")
+        self.assertIn("--land", stall[1])
 
     def test_a_saved_hold_that_is_still_the_persons_stays(self):
         self.saved_hold(["session tokens"])
@@ -600,14 +615,12 @@ class BanRiskSwitch(Base):
         decision, in the reviewer's words, never a hold they never listed and never dropped."""
         for ban in ("decides", "ask", "off"):
             for items, want in (((), "assistant"), (["session tokens"], "person"), (["billing"], "assistant")):
-                # Off with no items of theirs: no reviewer is asked for the line, so none is read (#801, BanRiskOff)
-                want = "nobody" if ban == "off" and not items else want
                 with self.subTest(ban=ban, items=items):
                     got = self.outcome(ban, items, "session tokens")
-                    self.assertEqual(bool(landing.prompt_words(self.store, self.task)), want != "nobody")
-                    if want == "nobody":
-                        self.assertEqual((got, landing.ban_said(self.store, self.task)), ("nobody", ""))
-                    elif want == "person":
+                    # Off with no items of theirs: no reviewer is asked for the line (#801); one it gives anyway is
+                    # read all the same, never discarded
+                    self.assertEqual(bool(landing.prompt_words(self.store, self.task)), not (ban == "off" and not items))
+                    if want == "person":
                         self.assertEqual(got, ("person", f"{landing.ASKED}: session tokens."))
                     else:
                         self.assertEqual(got, "assistant")
@@ -626,13 +639,11 @@ class BanRiskSwitch(Base):
                 with self.subTest(ban=ban, items=items):
                     got = self.outcome(ban, items, BAN_ITEM)
                     self.assertEqual(got if isinstance(got, str) else got[0], want)
-                    if want == "nobody" and items:   # asked (for billing): the ban-risk item is said as holding nothing
+                    if want == "nobody":   # asked or given unasked: said as holding nothing, never dropped silently
                         self.assertEqual(landing.ban_said(self.store, self.task),
                                          f"Ban risk is off: its reviewer named {BAN_ITEM}, and nothing waited for it.")
                         words = review_records.risk_words({"ask_first": [BAN_ITEM]}, self.store, self.task)
                         self.assertIn("Ban risk is off, so it holds nothing.", words)
-                    elif want == "nobody":   # not asked at all (#801): nothing read, nothing to say
-                        self.assertEqual(landing.ban_said(self.store, self.task), "")
 
     def test_mixed_flags(self):
         """One of the person's own beside anything holds for them, every item listed; ban risk beside words the list
@@ -828,7 +839,9 @@ class BanRiskOff(Base):
         self.assertEqual(self.policy("auto"), "auto", "Merge's own: no Accept waited for")
         self.assertNotIn("landing_held", self.task)
         self.assertIsNone(landing.merge_hold(self.store, self.task, a))
-        self.assertEqual(landing.ban_words(self.store, self.task), "", "the hand-in says nothing of it")
+        # #1116: a line its reviewer gave unasked is said as holding nothing, never dropped silently
+        self.assertIn("Ban risk is off: its reviewer named", landing.ban_words(self.store, self.task))
+        self.assertIn("nothing waited for it", landing.ban_words(self.store, self.task))
         self.assertNotIn("Ban risk flagged", landing.text(landing.record(self.store, self.task, a)))
 
     def test_the_persons_item_named_beside_it_still_holds(self):
