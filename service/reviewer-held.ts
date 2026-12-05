@@ -31,6 +31,9 @@ export function reviewerHeld(task: any): HeldReviewer[] | null {
   const since = Number(task.started) || 0;
   // the person already said to hand it in without review (review_without.holds)
   if ((Number(task.review_without?.at) || 0) >= since && task.review_without) return null;
+  // "One wait, one since": a review recorded after a reviewer held (another reviewer's, or its own run after a retry)
+  // means its Try again no longer applies: the card closes then, never left offering a retry nobody needs
+  const reviewed = Math.max(0, ...(Array.isArray(task.reviews) ? task.reviews : []).map((r: any) => Number(r?.at) || 0));
   const out: HeldReviewer[] = [], seen = new Set<string>();
   const add = (agent: unknown, why: unknown, exit?: unknown) => {
     const a = typeof agent === "string" ? agent : "";
@@ -46,13 +49,13 @@ export function reviewerHeld(task: any): HeldReviewer[] | null {
   }
   // a later round keeps them too (review_slots.held: this run's, not skipped on the person's word)
   for (const [a, h] of Object.entries(task.review_held ?? {}) as [string, any][]) {
-    if (h && typeof h === "object" && (Number(h.at) || 0) >= since && !h.waived && THEIRS.includes(h.state)) add(a, h.why, h.exit);
+    if (h && typeof h === "object" && (Number(h.at) || 0) >= since && (Number(h.at) || 0) > reviewed && !h.waived && THEIRS.includes(h.state)) add(a, h.why, h.exit);
   }
   // one reviewer (no round): its newest code-round launch this run, when it ended without a verdict in any way
   // (review_records.retryable, dmalis/shepherdr#775: the same rule its Try again is taken on)
   const rows = (Array.isArray(task.review_launches) ? task.review_launches : []).filter((x: any) => x && typeof x === "object" && !x.design);
   const last = rows[rows.length - 1];
-  if (last && !last.round_id && last.state === "failed" && (Number(last.at) || 0) >= since)
+  if (last && !last.round_id && last.state === "failed" && (Number(last.at) || 0) >= since && (Number(last.at) || 0) > reviewed)
     add(last.agent ?? task.review_reviewer?.agent, WHY[last.why] ?? (said(last.why) || "it ended without a verdict"), last.exit);
   return out.length ? out : null;
 }

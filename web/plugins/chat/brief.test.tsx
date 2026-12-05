@@ -57,6 +57,8 @@ test('its Settings are folded away: one Settings row, its lines not drawn until 
 test('queued and scheduled say what they wait for; to do says it waits for a go', () => {
   expect(startWords(task({ status: 'queued', afterTitle: 'Fix login' }), undefined)).toBe('Queued. It starts when “Fix login” is done.')
   expect(startWords(task({ status: 'queued' }), undefined)).toBe('Queued. It starts when the tasks before it are done.')
+  // "One wait, one since": what it waited for is all done: it never names a prerequisite already done
+  expect(startWords(task({ status: 'queued', afterDone: true }), undefined)).toBe('Queued. What it waited for is done, so it can start now.')
   expect(startWords(task({ status: 'scheduled', left: '6h' }), undefined)).toBe('Scheduled. It starts in 6h.')
   expect(startWords(task({ status: 'todo' }), undefined)).toBe('Not started yet. It starts when you say go.')
 })

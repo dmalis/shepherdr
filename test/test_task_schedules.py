@@ -4286,10 +4286,38 @@ class TypedAsks(unittest.TestCase):
         self.assertEqual((out["how"], out["sent"]), ("settled", False))
         self.assertEqual(self.held, [])
         self.assertTrue(self.task(self.ref)["wait"]["up"]["settled"])
-        # an attention or stopped wait is refused: those take fix or a restart
+        # "One wait, one since": failing checks take --settled (its Assistant has it in hand: quiet, never late), never
+        # words, which go nowhere; a stopped wait takes a restart
         self.edit(wait={"id": "c" * 16, "gen": 2, "kind": "attention", "why": "Checks failing", "mark": "attention:1",
                         "first": 1, "deadline": 2})
-        self.refused(self.answer, "takes shepherdr-task fix", wait="c" * 16, settled=True)
+        self.refused(self.answer, "takes shepherdr-task fix", wait="c" * 16, text="Fix the checks.")
+        out = self.answer("c" * 16, settled=True)
+        self.assertEqual((out["how"], out["sent"]), ("settled", False))
+        self.assertTrue(self.task(self.ref)["wait"]["up"]["settled"])
+        self.edit(wait={"id": "d" * 16, "gen": 3, "kind": "stopped", "why": "Its agent stopped", "mark": "stopped:1",
+                        "first": 1, "deadline": 2})
+        self.refused(self.answer, "takes a restart", wait="d" * 16, settled=True)
+
+    def test_a_ready_task_s_failing_checks_wait_is_open_and_settled_by_its_id(self):
+        """"One wait, one since" (the live case): a Ready task's failing-checks wait went late and pinged its
+        Assistant, while answer --settled said its wait was over. The two agree now: the open wait is settled by its
+        id, and then nothing makes it late; another id, or words, are refused and nothing changes."""
+        wid = "e" * 16
+        self.edit(state="ready", ready_at=1, wait={"id": wid, "gen": 1, "kind": "attention", "why": "Checks failing",
+                                                   "mark": "attention:1", "first": 1, "deadline": 2})
+        from shepherdr_task import assistant_wait, wait_record
+        self.assertEqual(wait_record.open_wait(self.task(self.ref))["id"], wid, "open: what show and late read")
+        self.assertTrue(assistant_wait.late(self.task(self.ref), at=10 ** 13), "past its deadline: late, as it pinged")
+        self.refused(self.answer, "isn't being worked on now (ready)", wait=wid, text="Fix the checks.")
+        self.refused(self.answer, "isn't being worked on now (ready)", wait="0" * 16, settled=True)
+        out = self.answer(wid, settled=True)
+        self.assertEqual((out["wait"], out["how"], out["sent"]), (wid, "settled", False))
+        self.assertEqual(self.held, [])
+        w = self.task(self.ref)["wait"]
+        self.assertTrue(w["up"]["settled"], "settled: no deadline, never late (web/shared/attention.ts)")
+        self.assertNotIn("outcome", w, "still open until its checks pass: the same wait, quiet")
+        self.assertFalse(assistant_wait.late(self.task(self.ref), at=10 ** 13), "settled: late and answer agree")
+        self.refused(self.answer, "answered already", wait=wid, settled=True)
 
     def store_key(self):
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:

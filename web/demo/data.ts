@@ -241,7 +241,8 @@ export const tasks: Task[] = [
   task('BLOG-17', 'Search result snippets', P.blog, 'need', { afterTitle: 'Search page', desc: 'Shows a snippet under each search result', agent: undefined,
     needsAt: NOW - 26 * min, queueHeld: 'Can’t start: “Search page” is archived' }),
   task('SHOP-13', 'Gift cards at checkout', P.shop, 'todo', { desc: 'Lets shoppers pay with a gift card at checkout', agent: undefined }),
-  task('NOTES-5', "Sort last year's notes", P.notes, 'todo', { desc: "Sorts last year's notes into folders by topic", agent: undefined }),
+  // "One wait, one since": added to wait for a task that is done since: its Start dialog says it can start now
+  task('NOTES-5', "Sort last year's notes", P.notes, 'todo', { desc: "Sorts last year's notes into folders by topic", agent: undefined, afterDone: true }),
   task('SHOP-10', 'Look for stuck work', P.shop, 'done', { doneAt: NOW - 18 * min, quiet: 'nothing', schedule: 'Look for stuck work' }),
   task('SHOP-9', 'Look for stuck work', P.shop, 'done', { doneAt: NOW - 48 * min, quiet: 'nothing', schedule: 'Look for stuck work' }),
   task('EV-21', 'Install merged', EV, 'done', { doneAt: NOW - 30 * min, quiet: 'told', doneNote: 'told you in Everything', schedule: 'Install merged' }),

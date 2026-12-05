@@ -23,7 +23,7 @@ import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
 import { visionPairWords } from '@shared/vision-changes.ts'
 import { acceptCard } from '@shared/landing.ts'  // dmalis/shepherdr#882: what every Accept sends
 import { redAccept } from '@shared/main-breaks.ts'
-import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, type Repo } from '@shared/view.ts'
+import { AFTER_DONE, askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, type Repo } from '@shared/view.ts'
 import { KindName } from '@plugins/chat/kind.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 import { readable, words as saidWords } from '@core/accept.js'
@@ -300,7 +300,7 @@ function startDialog(t: Task) {
             <h2 style={{ flex: 1, minWidth: 0 }}>{t.name}</h2>
             <IB icon="x" label="Close" onClick={close} />
           </div>
-          <p>{t.desc ? `${t.desc.replace(/\s+$/, '')}${/[.!?]$/.test(t.desc.trim()) ? '' : '.'} ` : ''}{t.queueHeld ? `${t.queueHeld}. It starts now if you say go.` /* dmalis/shepherdr#706 */ : t.afterTitle ? `It waits for ${t.afterTitle}${t.afterMore ? ` and ${t.afterMore} more` : ''}; nothing starts before that unless you say go.` : t.status === 'queued' ? 'It is queued and starts by itself when it can, or now if you say go.' : 'Nothing starts until you say go.'}</p>
+          <p>{t.desc ? `${t.desc.replace(/\s+$/, '')}${/[.!?]$/.test(t.desc.trim()) ? '' : '.'} ` : ''}{t.queueHeld ? `${t.queueHeld}. It starts now if you say go.` /* dmalis/shepherdr#706 */ : t.afterTitle ? `It waits for ${t.afterTitle}${t.afterMore ? ` and ${t.afterMore} more` : ''}; nothing starts before that unless you say go.` : t.afterDone ? `${AFTER_DONE}.` : t.status === 'queued' ? 'It is queued and starts by itself when it can, or now if you say go.' : 'Nothing starts until you say go.'}</p>
           <div className="fld">
             <span>Space</span>
             <span className="fake">

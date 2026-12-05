@@ -333,7 +333,9 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // fork "Needs you 6a": the wait as shepherdr-task keeps it where it happens (its id, first seen and deadline: a new
     // question is a new one, a restart keeps them); a source that keeps none yet, keyed by the task's own facts
     const rec = t.wait
-    const since = rec?.first ?? t.needsAt ?? n?.at ?? t.at ?? 0
+    // "One wait, one since": since its run of waits began, kept across retries and restarts (a new question's own first
+    // still sets its deadline)
+    const since = rec?.began ?? rec?.first ?? t.needsAt ?? n?.at ?? t.at ?? 0
     const stale = staleOf(snap, t.on)
     const shepherds = !!n || !!t.stopped
     // fork "Needs you 6b": it is the person's at once when Shepherdr handed it up (its record keeps the hand-up, until

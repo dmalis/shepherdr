@@ -20,6 +20,11 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
   new id, a new first and a new deadline: nothing of the old one carries over.
 - **first** is when Herdr first confirmed it, and **deadline** first + "Late after" (tasks.ask_after, minutes; 5
   until its setting row comes). A restart, a reply from Shepherdr or a held send never moves either.
+- **began** ("One wait, one since"): when the task's run of waits began, what its header, row and Needs say "since".
+  A new wait that follows the one before with no real work between (that one still open, or closed less than
+  CARRY_MS ago by an answer, a message or a short turn) keeps its began: a retry, a "keep holding" from Shepherdr or a
+  restart never makes it look new. Its first and deadline are its own, so lateness is still counted per question.
+  The person's Stop, a prompt that was theirs, the task leaving Working, or a long turn of work starts a new run.
 - **outcome**: confirmed progress past it, a replacement, the person's Stop, a prompt only the person can answer (it
   is theirs then), or the task gone. Only a fresh read of herdr-core closes or replaces one: when hc can't be read,
   every record stays as it was.
@@ -41,6 +46,7 @@ import secrets
 from . import ask_closed
 from .base import now
 
+CARRY_MS = 10 * 60_000     # "One wait, one since": a wait closed this recently, the next one keeps its began (began_of)
 ASK_AFTER_MIN = 5          # "Late after"'s default (its row: Settings › Notifications, and a repo's Tasks page)
 REOPEN_MS = 60_000         # closed this recently and back with the same mark: the same wait (a status flicker), even
                            # past its deadline
@@ -219,10 +225,24 @@ def open_typed(t, ask, settings=lambda: None):
     at = now()
     t["wait"] = {"id": ask["id"], "gen": (int(w.get("gen") or 0) if w else 0) + 1, "kind": "reply", "typed": True,
                  "why": str(ask.get("q") or "")[:200], "mark": f"ask:{ask['id']}", "first": at,
-                 "deadline": at + ask_after_ms(settings()),
+                 "began": began_of(w, at, at), "deadline": at + ask_after_ms(settings()),
                  **({"prev": prev_of(w, at)} if w and w.get("id") else {})}
     ask["first"], ask["deadline"] = at, t["wait"]["deadline"]  # kept: the wait comes back with them after another one
     return superseded
+
+
+def began_of(w, at, first):
+    """"One wait, one since": a new wait's `began`, which replaces wait w (or None) at `at`, its own first `first`: w's
+    began (or first) when w was still open or closed less than CARRY_MS ago with its agent moved on, else `first`. A
+    wait closed by the person's Stop, a prompt that was theirs, the task ending or its ready starts a new run."""
+    if not isinstance(w, dict) or not w.get("id"):
+        return first
+    start = w.get("began") or w.get("first") or first
+    out = w.get("outcome")
+    if isinstance(out, dict) and (out.get("how") != "moved-on" or out.get("via") == VIA[3]
+                                  or at - (out.get("at") or 0) >= CARRY_MS):
+        return first
+    return min(start, first)
 
 
 def prev_of(w, at=None):
@@ -402,6 +422,7 @@ def _track(t, v, live, settings, began, wrote, asked):
                     t["wait"] = {"id": a["id"], "gen": (int(w.get("gen") or 0) if w else 0) + 1, "kind": "reply",
                                  "typed": True, "why": str(a.get("q") or "")[:200], "mark": f"ask:{a['id']}",
                                  "first": a.get("first") or a.get("at") or at,
+                                 "began": began_of(w, at, a.get("first") or a.get("at") or at),
                                  "deadline": a.get("deadline") or at + ask_after_ms(settings()),
                                  **({"prev": prev_of(w)} if w and w.get("id") else {})}
                 return True, None
@@ -492,7 +513,7 @@ def _track(t, v, live, settings, began, wrote, asked):
         hide(t, at)  # feedback 5e26511521: an open ask outlives the wait that takes its place, hidden, never closed
     t["wait"] = {"id": mark[4:] if typed else secrets.token_hex(8), "gen": gen, "kind": kind, **({"typed": True} if typed else {}),
                  "why": why, "mark": mark,
-                 "first": first, "deadline": deadline,
+                 "first": first, "began": began_of(w, at, first), "deadline": deadline,
                  **({"statement": True} if kind == "reply" and not typed and statement(mark, asked) else {}),
                  # the one before and how it ended, so a late tap on it can say so
                  **({"prev": prev_of(w, at)} if w and w.get("id") else {})}

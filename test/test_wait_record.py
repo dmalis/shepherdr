@@ -372,5 +372,61 @@ class AskAfter(unittest.TestCase):
         self.assertEqual(ask_after_ms(None), 300000)
 
 
+class OneWaitOneSince(unittest.TestCase):
+    """"One wait, one since": a task's run of waits keeps when it began (`began`) across retries, a reply from Shepherdr
+    and restarts, so its header never resets its "since" while the same wait goes on (the live case: "Waiting on
+    Shepherdr since 17:55", then 18:06 after an install, the worker still waiting). Each question keeps its own first
+    and deadline."""
+    setUp = test_task_needs.AcceptCommandNews.setUp
+    run_pass, start = WaitLifecycle.run_pass, WaitLifecycle.start
+
+    def at(self, ms, v, began=None):
+        import shepherdr_task.wait_record as wr
+        with self.mock.patch.object(wr, "now", return_value=ms):
+            w = self.run_pass(v, began=began)
+        return dict(w) if w else w
+
+    def test_a_replacing_question_keeps_when_the_wait_began(self):
+        self.start()
+        t0 = 10 ** 12
+        w1 = self.at(t0, {"status": "needs", "needs": "reply", "why": "Retry the reviewer?"}, began=1)
+        self.assertEqual(w1["began"], w1["first"])
+        w2 = self.at(t0 + 11 * 60_000, {"status": "needs", "needs": "reply", "why": "Holding for the fix"}, began=2)
+        self.assertNotEqual(w2["id"], w1["id"])
+        self.assertEqual(w2["first"], t0 + 11 * 60_000, "its own first: its deadline is its own")
+        self.assertEqual(w2["deadline"], t0 + 16 * 60_000)
+        self.assertEqual(w2["began"], t0, "the same run of waits: since when it began")
+
+    def test_a_short_turn_or_a_keep_holding_between_keeps_it_a_long_turn_does_not(self):
+        self.start()
+        t0 = 10 ** 12
+        reply = {"status": "needs", "needs": "reply", "why": "Waits for your reply"}
+        self.at(t0, reply, began=t0 - 1)
+        # Shepherdr wrote "keep holding", its worker worked a moment and rests again: the same run
+        self.at(t0 + 60_000, {"status": "working", "needs": None, "why": None}, began=t0 + 50_000)
+        w2 = self.at(t0 + 3 * 60_000, reply, began=t0 + 50_000)
+        self.assertEqual(w2["began"], t0)
+        # a long turn of work after it: a new run, since now
+        self.at(t0 + 4 * 60_000, {"status": "working", "needs": None, "why": None}, began=t0 + 230_000)
+        w3 = self.at(t0 + 30 * 60_000, reply, began=t0 + 230_000)
+        self.assertEqual(w3["began"], t0 + 30 * 60_000)
+
+    def test_the_person_s_stop_starts_a_new_run(self):
+        import shepherdr_task.wait_record as wr
+        self.assertEqual(wr.began_of({"id": "a", "first": 5, "outcome": {"how": "paused", "at": 99}}, 100, 100), 100)
+        self.assertEqual(wr.began_of({"id": "a", "first": 5, "outcome": {"how": "person", "at": 99}}, 100, 100), 100)
+        self.assertEqual(wr.began_of({"id": "a", "first": 5, "outcome": {"how": "moved-on", "via": "ready", "at": 99}}, 100, 100), 100)
+        self.assertEqual(wr.began_of({"id": "a", "first": 5, "began": 2, "outcome": {"how": "moved-on", "via": "message", "at": 99}}, 100, 100), 2)
+        self.assertEqual(wr.began_of(None, 100, 100), 100)
+
+    def test_the_overdue_row_counts_from_when_the_run_began(self):
+        from shepherdr_task import overdue
+        self.task.update(state="running", wait={"id": "abcd", "gen": 3, "kind": "reply", "why": "Holding", "mark": "words:holding",
+                                                "first": 5_000, "began": 1_000, "deadline": 9_000})
+        lst = type("L", (), {"slug": "x", "key": staticmethod(lambda t: "T-1")})()
+        rows = overdue.of_task(lst, self.task, {})
+        self.assertEqual(rows[0]["since"], 1_000)
+
+
 if __name__ == "__main__":
     unittest.main()

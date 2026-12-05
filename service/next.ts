@@ -779,11 +779,12 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   });
   const rowOf = new Map(f.rows.map((r) => [r.machine ? `${r.machine}:${r.ref}` : r.ref, r]));
   const rowIn = (r: any, id: unknown) => f.rows.find((x) => x.folder === r.folder && (x.machine ?? null) === (r.machine ?? null) && String(x.id) === String(id));
-  // the tasks it still waits for (a done one holds nothing up): the first by title, the rest counted ("+5")
+  // the tasks it still waits for (a done one holds nothing up): the first by title, the rest counted ("+5"). One whose
+  // prerequisites are all done names none of them ("One wait, one since": its Start dialog said it waited for a task
+  // merged days before): afterDone says it can start now
   const waitsFor = (r: any, ids: unknown) => {
     const all = (Array.isArray(ids) ? ids : []).map((id) => rowIn(r, id)).filter(Boolean);
-    const open = all.filter((x: any) => x.section !== "done");
-    return open.length ? open : all.slice(0, 1);
+    return { all, open: all.filter((x: any) => x.section !== "done") };
   };
   // dmalis/shepherdr#602: a task's own project rows where an older settings file keeps them on its own space (read
   // once, only when a task has settings facts)
@@ -820,11 +821,12 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
     const blocked = t.status !== "need" ? undefined : handsOpen ? "auth" : card ?? (rep?.kind === "auth" ? "auth" : rep?.kind === "permission" || rep?.kind === "question" ? rep.kind : rep?.state === "blocked" ? "prompt" : undefined);
     const stopped = x.stopped_by && t.status !== "done" && t.status !== "work" ? { by: x.stopped_by as "you" | "error" | "limit", ...(x.stopped_why ? { why: String(x.stopped_why).slice(0, 200) } : {}), ...(Number(x.stopped_at) > 0 ? { at: Number(x.stopped_at) } : {}), ...(Array.isArray(x.stopped_kept) && x.stopped_kept.length ? { kept: x.stopped_kept.map(String) } : {}) } : undefined;
     // and another folder's or machine's (dmalis/shepherdr#54), so its row and Start dialog name what it waits for
+    // (service/model.ts passes only the ones not done or gone)
     const ext = Array.isArray(x.after_ext) ? x.after_ext.filter((e: any) => e?.title) : [];
     const here = waitsFor(r, x.after);
-    const open = here.filter((w: any) => w.section !== "done");
-    const waits = ext.length ? [...open, ...ext] : here;
+    const waits = [...here.open, ...ext];
     const after = waits[0]?.title as string | undefined;
+    const afterDone = !after && here.all.length + ext.length > 0;
     const defaults = defaultsForTask(f.config, r.folder, r.machine ?? null);
     const repo602 = repoKey(r.machine ?? null, r.folder), rows602 = x.settings ? spaceRows(repo602, r) : undefined;
     return {
@@ -877,7 +879,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.checks_wait && t.status === "work" ? { checksWait: x.checks_wait } : {}),
       // Tasks grouped by who's up: its merge waits behind another task in its landing line (core landsAfterAnother)
       ...(x.land_after && t.status === "work" ? { landsAfter: true as const } : {}),
-      ...(after ? { afterTitle: after, ...(waits.length > 1 ? { afterMore: waits.length - 1 } : {}) } : {}),
+      ...(after ? { afterTitle: after, ...(waits.length > 1 ? { afterMore: waits.length - 1 } : {}) } : afterDone && (t.status === "todo" || t.status === "queued") ? { afterDone: true } : {}),
       // layer 3d (its switch start-intent): added for later, by whom (null: an older task's, unknown)
       ...(t.status === "todo" && !t.started && pluginOn("start-intent") ? { addedBy: x.added_by ?? null } : {}),
       ...(f.waiting?.includes(`task:${t.id}`) ? { waitsDesktop: true } : {}),

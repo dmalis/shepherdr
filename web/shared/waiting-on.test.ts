@@ -103,3 +103,21 @@ describe('a late wait whose question was sent again, or cannot be sent, is stall
     expect(rowOf(snapOf([early], [inferred(early)]), 'BD-201').action?.stalled).toBeUndefined()
   })
 })
+
+// "One wait, one since": the live case read "Waiting on Shepherdr since 17:55", then 18:06 after an install while the
+// same wait went on. A task's run of waits keeps when it began (its record's began); its row, header and Needs say that
+describe('one wait, one since', () => {
+  test('a newer question of the same run says since the run began, never since the newer one', () => {
+    const began = NOW - 50 * MIN, first = NOW - 15 * MIN
+    const t = deciding('BD-201', 'data', first, { wait: wait('w-BD-201', first, { gen: 4, began }) })
+    const row = rowOf(snapOf([t], [inferred(t)]), 'BD-201')
+    expect(taskLine(row)).toBe(`Waiting on Shepherdr since ${day(began)}`)
+    expect(statusWord(row).word).toBe(`Waiting on Shepherdr since ${day(began)}`)
+    expect(row.action?.since).toBe(began)
+  })
+
+  test('lateness stays the newer question’s own: a new one not yet past its Late after is not late', () => {
+    const t = deciding('BD-201', 'data', NOW - 2 * MIN, { wait: wait('w-BD-201', NOW - 2 * MIN, { gen: 4, began: NOW - 50 * MIN }) })
+    expect(rowOf(snapOf([t], [inferred(t)]), 'BD-201').action?.late).toBeUndefined()
+  })
+})

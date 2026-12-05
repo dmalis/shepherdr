@@ -284,7 +284,12 @@ def cmd_answer(args):
             # dmalis/shepherdr#882: a Ready task's open decision request for its commit and base is still answered
             from .landing import ready_answerable
             deciding = land is not None and ready_answerable(s, t, args.wait)
-            if (t.get("state") != "running" and not deciding) or t.get("stopped_by") and not crashed:
+            # "One wait, one since": a Ready task's open wait (failing checks, a conflict) is open, late and its
+            # Assistant's as wait_record keeps it, so --settled by its id closes it: never told "over" while it pings
+            ow = wait_record.open_wait(t)
+            from .store import TaskState
+            ready_open = settled and t.get("state") == TaskState.READY and bool(ow) and ow["id"] == args.wait
+            if (t.get("state") != "running" and not deciding and not ready_open) or t.get("stopped_by") and not crashed:
                 raise Fail(f"{name} isn't being worked on now ({'stopped' if t.get('stopped_by') else t.get('state')}): "
                            f"its wait is over, nothing sent.")
             w = wait_record.open_wait(t)
@@ -305,7 +310,9 @@ def cmd_answer(args):
                 if not w or w["id"] != args.wait:
                     raise Fail(f"That wait on {name} is over or was replaced: nothing sent. shepherdr-task show {ref} says "
                                f"what it waits on now.")
-                if w.get("kind") != "reply":
+                # "One wait, one since": failing checks or a conflict takes --settled (the Assistant has it in hand:
+                # quiet, never late); words for it go nowhere, so they are refused
+                if w.get("kind") != "reply" and not (settled and w.get("kind") == "attention"):
                     fix = "shepherdr-task fix" if w.get("kind") == "attention" else "a restart (shepherdr-task resume)"
                     raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
                 if wait_record.answered(w) and on is not None:

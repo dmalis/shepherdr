@@ -156,9 +156,12 @@ test("Up next: it waits for the tasks not done yet, the first by title and the r
   expect(by("APP-10").plannedAgent.fast).toBe("ultrafast");
   expect(by("APP-10").afterTitle).toBe("Desktop tab: starts by itself");
   expect(by("APP-10").afterMore).toBeUndefined();
-  // everything it waited for is done: its title still says which, nothing counted
-  expect(by("APP-11")).toMatchObject({ afterTitle: "Old one" });
+  // "One wait, one since": everything it waited for is done: it names none of them (its Start dialog said it waited for
+  // a task merged days before) and says it can start now
+  expect(by("APP-11").afterTitle).toBeUndefined();
   expect(by("APP-11").afterMore).toBeUndefined();
+  expect(by("APP-11").afterDone).toBe(true);
+  expect(by("APP-9").afterDone).toBeUndefined();
 });
 
 test("Up next: a queued task that can't start carries why, for its row (dmalis/shepherdr#706)", async () => {
@@ -210,6 +213,7 @@ test("Up next: another folder's or machine's task it waits for is named too (dma
   expect(by("APP-6")).toMatchObject({ afterTitle: "Their API", afterMore: 1 });
   expect(by("APP-7")).toMatchObject({ afterTitle: "Their part" });
   expect(by("APP-7").afterMore).toBeUndefined();
+  expect(by("APP-7").afterDone).toBeUndefined();
 });
 
 test("a browser sign-in request takes over the task's inferred wait until it is settled", async () => {

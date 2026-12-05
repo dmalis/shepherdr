@@ -5,7 +5,8 @@ Each wait is one row, by its source and its instance, read only from what Herdr 
 
 - **stopped**: a running task that stopped (`stopped_by`: its agent, a limit, or the person's Stop): since `stopped_at`, its
   cause `stopped_why`.
-- **waiting**: a task's open inferred wait (wait_record.py): since its `first`, its cause its own words (a stock
+- **waiting**: a task's open inferred wait (wait_record.py): since its `began` ("One wait, one since": its run of waits,
+  kept across retries and restarts; else its `first`), its cause its own words (a stock
   "Waits for a reply" says nothing of why: none).
 - **reviewer**: a reviewer left on its start screen for the person (reviewers.py's watch, `asked`): since `asked_at`,
   its cause the start screen it named (trust, hooks, a sign-in); a screen nobody can place is no cause.
@@ -93,7 +94,7 @@ def of_task(s, t, v):
         w = None
     if w and t.get("state") in ("running", "ready") and w.get("kind") in ("reply", "attention", "stopped"):
         why = " ".join(str(w.get("why") or "").split())
-        return [row(f"wait:{w['id']}", "waiting", w.get("first"), title, None if why in STOCK else why, key, space, s.slug)]
+        return [row(f"wait:{w['id']}", "waiting", w.get("began") or w.get("first"), title, None if why in STOCK else why, key, space, s.slug)]
     after = [x for x in t.get("after_ext") or [] if isinstance(x, dict) and x.get("state") not in ("done", "gone")]
     if after and t.get("state") in ("todo", "queued"):
         # each dependency its own wait, from its own time, named: a new one never hides an older, overdue one
