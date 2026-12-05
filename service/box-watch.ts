@@ -90,6 +90,8 @@ export const STILL = "Its words are still in its box. Clear them in its terminal
 export class BoxWatch {
   private list: Watched[] = [];
   private next = new Map<string, number>();
+  /** each watched agent's log as its last look saw it (logMark) */
+  private logs = new Map<string, string>();
   private restored = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private passing = false;
@@ -174,7 +176,11 @@ export class BoxWatch {
       // a day at most, unless its words are still left in the box (then until they are sent, discarded or cleared)
       this.list = this.list.filter((w) => now - w.at < KEEP || (w.left && !w.discarded) || w.seen !== undefined);
       for (const addr of new Set(this.list.map((w) => w.addr))) {
-        if (!all && (this.next.get(addr) ?? 0) > now) continue;
+        // due on its timer, or now when its log changed since its last look (its agent took the message: a call, a
+        // thinking block, words), so its receipt waits for no timer
+        const mark = logMark(io.items(addr));
+        if (!all && (this.next.get(addr) ?? 0) > now && mark === this.logs.get(addr)) continue;
+        this.logs.set(addr, mark);
         this.next.set(addr, now + LOOK_EVERY);
         const ws = this.list.filter((w) => w.addr === addr && !(w.discarded && !w.left));
         if (!ws.length) continue;
@@ -281,6 +287,7 @@ export class BoxWatch {
   forget(wipe = false) {
     this.list = [];
     this.next.clear();
+    this.logs.clear();
     this.restored = wipe;
     if (wipe) this.save();
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
@@ -326,11 +333,21 @@ export const boxWatch = new BoxWatch();
 const said = (v: string) => String(v ?? "").replace(/^\s*<hc\b[^>]*\/>\s*$/gm, "").replace(/^\s*<hc task=[^\n]*<\/hc>\s*$/gm, "").replace(/\s+/g, " ").trim();
 /** what the agent says in its log (core/chat-log.js item kinds): an answer after the message */
 const REPLIES: ReadonlySet<string> = new Set(["agent", "tools", "ask", "artifact"]);
-/** Its agent answered after the log's message at j: anything it said after it, or an answer of only a reaction or a
- *  no-reply (a user item's quiet, core/chat-log.js: it took its turn and answered, though nothing shows). A message
- *  answered so was received: Delivered, never left Not yet confirmed. */
+/** a user item's stamps (core/chat-log.js) that say its agent's turn went on after it, though no item shows it: quiet
+ *  (it answered with only a reaction or a no-reply), began (it thought: a thinking block, before any call or words) */
+const stamped = (x: any) => !!(x?.quiet || x?.began);
+/** Its agent took its turn after the log's message at j: anything it did or said after it (a call, words, a question,
+ *  an artifact), a thinking block, or an answer of only a reaction or a no-reply. A message so taken was received:
+ *  Delivered as soon as its log shows it, never left Not yet confirmed while its agent works on it (the 14:17 case: a
+ *  message whose agent ran two commands before it wrote a word). */
 const answeredAfter = (items: any[], j: number) =>
-  !!items[j]?.quiet || items.slice(j + 1).some((y) => y && (REPLIES.has(y.kind) || (y.kind === "user" && y.quiet)));
+  stamped(items[j]) || items.slice(j + 1).some((y) => y && (REPLIES.has(y.kind) || (y.kind === "user" && stamped(y))));
+/** what a look last saw of an agent's log: a new item, or a stamp on its newest message, makes its next look due now */
+const logMark = (items: any[] | undefined) => {
+  if (!Array.isArray(items) || !items.length) return "";
+  const u = items.findLast((x) => x?.kind === "user");
+  return `${items.length}:${idOf(items[items.length - 1])}:${u?.quiet ?? ""}:${u?.began ?? ""}`;
+};
 /** how much earlier than the service's clock an agent's log may stamp a message (another machine's clock) */
 const CLOCKS = 60_000;
 /** 12e's final check: an agent on this machine stamps its log by the same clock, in milliseconds, after the send went

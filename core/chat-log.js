@@ -690,7 +690,8 @@ function codexStep(name, args) {
 //   replyTo: the start of the message it answers; replyTask: the task it answers, when it replies to a task)
 //   { kind: "mark", id }  (a message of only reactions: ends the turn, shows nothing)
 //   a user item's quiet: when the agent answered after it with only a reaction or a no-reply (it shows nothing, yet
-//   it answered: service/box-watch.ts counts it, so the message is Delivered)
+//   it answered: service/box-watch.ts counts it, so the message is Delivered); its began: when the agent's turn went on
+//   after it with a thinking block (it took the message, though nothing shows yet: Delivered too)
 //   { kind: "news", id, at, ref, event, text, needs? }  (one line of task news Herdr told an Assistant)
 //   { kind: "recap", id, at, text, own? }  (a short recap of what happened: Claude Code's own (own), or the reply to
 //   Shepherdr's Recap ask)   { kind: "heads", id, at, text }  (a heads-up note Claude Code wrote, not a message)
@@ -1081,6 +1082,13 @@ export class Conversation {
     if (u) u.quiet ??= at;
   }
 
+  // The agent's turn moved on after the newest message to it with a thinking block, before any call or words: it took
+  // that message (its began: when; service/box-watch.ts reads it as turn activity after that message)
+  turnBegan(at) {
+    const u = this.items.findLast((x) => x.kind === "user");
+    if (u) u.began ??= at;
+  }
+
   // What the agent wrote, without its reaction and no-reply lines (those act instead).
   agentText(text) {
     const out = [];
@@ -1244,6 +1252,7 @@ export class Conversation {
       for (const b of Array.isArray(m.content) ? m.content : []) {
         const told = narration(l, b);
         if (b?.type === "thinking" && !told && !this.open.size) this.doing = "Thinking";
+        if (b?.type === "thinking") this.turnBegan(time(l.timestamp));
         this.rawSaid = "";
         const said = b?.type === "text" ? this.agentText(b.text ?? "") : told ? this.agentText(b.thinking) : "";
         // only a reaction or a no-reply: it answered, and shows nothing (quiet)
