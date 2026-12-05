@@ -1832,7 +1832,7 @@ export type Action =
   /** dmalis/shepherdr#756: the answer to an Assistant's own question card: its words, bound to the card's revision */
   | { type: 'person-ask'; ask: string; rev?: number; text: string }
   /** layer 11b: Leave it, on a command the guard held for the developer: its need cleared (shepherdr-task alert --clear) */
-  | { type: 'need-clear'; id: string }
+  | { type: 'need-clear'; id: string; ran?: boolean }
   /** read every machine's plan limits again, unless they were read a moment ago */
   | { type: 'limits-check' }
   | { type: 'voice-check' }

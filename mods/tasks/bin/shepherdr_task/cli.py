@@ -649,6 +649,8 @@ def main():
     # layer 7 (shepherdr_task/need_rows.py): an alert over, by its id
     c.add_argument("--clear", metavar="ID", help="the alert with this id is over (alert --json says its id): it leaves the "
                                                  "bell's open alerts, kept as cleared")
+    c.add_argument("--ran", action="store_true", help="with --clear: the developer ran that held command themselves (its "
+                                                      "card's I ran it): kept as answered")
     # dmalis/shepherdr#756 (shepherdr_task/person_ask.py): the Assistant's own question, a card that never holds its turn
     c.add_argument("--ask", nargs="?", const="", metavar="ID",
                    help="Assistant: ask the person your own question as a card under Needs you; returns at once, their answer "
@@ -1028,6 +1030,9 @@ def main():
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.held_there", fromlist=["cmd_receive"]).cmd_receive(a), json=False)
     c = sub.add_parser("_settings-save")  # the service's settings save through the authority boundary (authority.py, layer 10b)
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.authority", fromlist=["cmd_save"]).cmd_save(a), json=False)
+    c = sub.add_parser("_held-done")  # the service as it starts: held commands its start or install shows done (need_rows.settle_held)
+    c.add_argument("--started", type=int, default=0, help="when the service started, in ms")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.need_rows", fromlist=["cmd_held_done"]).cmd_held_done(a), json=False)
     c = sub.add_parser("_settlement-migrate")  # every open wait recorded in the store as its question (settlement.py, 10c)
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.settlement", fromlist=["cmd_migrate"]).cmd_migrate(a), json=False)
     c = sub.add_parser("_session-note")  # the chat's SessionStart hook (mods/chat/session-note.sh): an Assistant's extra words

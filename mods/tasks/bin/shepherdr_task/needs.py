@@ -280,7 +280,9 @@ def clear_alert(args):
         no = clear_refused(was, in_agent_terminal())
         if no:
             raise Fail(f"{no} Nothing was cleared.")
-    row = need_rows.clear_need(rid, "cleared")
+    # its card's I ran it: the developer ran the held command themselves, so it is answered, not left
+    ran = bool(getattr(args, "ran", False))
+    row = need_rows.clear_need(rid, "answered", "You ran it yourself.") if ran else need_rows.clear_need(rid, "cleared")
     me, label = os.environ.get("HC_TERMINAL_ID"), False
     if me:
         try:

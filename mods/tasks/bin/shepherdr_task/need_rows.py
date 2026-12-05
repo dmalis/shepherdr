@@ -8,7 +8,8 @@ confirmed under its own lock, only here), and MemoryNeeds (test/memory_ports.py)
   and the write are under the lock.
 - clear_need(id, how) closes a row: it stays, with its outcome. Only this closes a row: no clock, no terminal ending
   and no task's state does (#642, #663; decision 4 on #774). The one bound is a count (OPEN_MAX), and what it sets
-  aside is counted and said (`overflow`).
+  aside is counted and said (`overflow`). Beside it, settle_held closes a held command (source prompt) once
+  Shepherdr sees its effect happen (its service started, an install written), as answered with what showed it.
 - open_needs() reads the open rows, newest first, with no lock.
 
 The service reads the file with the machine's task lists (core/tasklists.js) and shows each open row as an alert.
@@ -18,6 +19,7 @@ import copy
 import json
 import os
 import secrets
+import sys
 
 from . import durable
 from .base import Fail, now, plugin_on, STORE
@@ -176,6 +178,115 @@ def clear_need(need_id, how, note="", storage=None):
         _trim(d)
         return copy.deepcopy(row)
     return (storage or NeedsFile()).edit(edit)
+
+
+# ---- a held command whose effect has visibly happened (layer 11b's prompt rows; dmalis/shepherdr#1070) -----------
+# A command the guard held for the developer is theirs to run; once what it does has visibly happened, its row closes
+# as answered with a note saying what showed it, so the card never stays after they ran it in their own terminal.
+# Only Shepherdr's own evidence closes one (settle_held, from the service as it starts); an agent never does (may_settle).
+# Turned down: guessing from the developer's shell history (not ours to read), and closing every held row on any
+# restart (a held `rm` or `git push` isn't shown done by a service start).
+SERVICE_VERBS = {"systemctl": {"start", "stop", "restart", "try-restart", "reload-or-restart", "kill"},
+                 "launchctl": {"kickstart", "start", "stop", "bootout", "bootstrap", "kill"}}
+INSTALL_VERBS = {"update", "install"}
+CLI = "shepherdr"   # the program a held update or install runs (bin/shepherdr), not a sender's name
+
+
+def _argv(command):
+    import shlex
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return command.split()
+
+
+def held_effect(command, unit="shepherdr.service"):
+    """What a held command does that Shepherdr can see happen -> "service" (stops, starts or restarts Shepherdr's own
+    service: `unit` under systemd, its launchd agent dev.<unit> on a Mac), "install" (`shepherdr update|install`, an
+    install.sh), or None."""
+    words = _argv(str(command or ""))
+    base = [os.path.basename(w) for w in words]
+    bare = unit[:-len(".service")] if unit.endswith(".service") else unit
+    names = {unit, bare, f"dev.{unit}", f"dev.{unit}.plist"}
+    for prog, verbs in SERVICE_VERBS.items():
+        if prog in base and verbs & set(words) and any(w.rpartition("/")[2] in names for w in words):
+            return "service"
+    for i, b in enumerate(base):
+        if b == "install.sh" or (b == CLI and i + 1 < len(words) and words[i + 1] in INSTALL_VERBS):
+            return "install"
+    return None
+
+
+def _clock(ms):
+    import time
+    return time.strftime("%H:%M", time.localtime(ms / 1000))
+
+
+def settle_held(started=None, installed=None, unit="shepherdr.service", storage=None):
+    """Closes each open held command (source prompt) whose effect has visibly happened since it was raised, as
+    answered with a note saying what showed it -> the rows closed. started: when Shepherdr's service started (ms): a
+    held stop, start or restart of it raised before then. installed: {"at": ms, "version"?}, when this machine's install
+    record was last written: a held update or install raised before then. A row raised after its evidence stays."""
+    from .protocol_gen import Need
+
+    def edit(d):
+        at, out = now(), []
+        for r in d["needs"]:
+            if r.get("outcome") or r.get("source") != Need.PROMPT:
+                continue
+            kind, since = held_effect(r.get("command") or "", unit), r.get("since") or 0
+            if kind == "service" and started and since < started:
+                note = f"Shepherdr's service started at {_clock(started)}, after this was held."
+            elif kind == "install" and installed and installed.get("at") and since < installed["at"]:
+                v = installed.get("version")
+                note = f"Shepherdr{f' {v}' if v else ''} was installed at {_clock(installed['at'])}, after this was held."
+            else:
+                continue
+            r["outcome"] = {"how": "answered", "at": at, "note": note}
+            out.append(copy.deepcopy(r))
+        if not out:
+            return None
+        _trim(d)
+        return out
+    return (storage or NeedsFile()).edit(edit) or []
+
+
+def installed_record():
+    """This machine's install record's time (the file's own) and version -> {"at", "version"?}, or None."""
+    try:
+        from .layout import places
+        p = os.path.join(places()["install"], "installed.json")
+        at = int(os.stat(p).st_mtime * 1000)
+    except Exception:   # noqa: BLE001  (no install here, a checkout: nothing to show)
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            v = json.load(f).get("version")
+    except (OSError, ValueError, AttributeError):
+        v = None
+    return {"at": at, **({"version": str(v)} if v else {})}
+
+
+def cmd_held_done(args):
+    """`shepherdr-task _held-done --started <ms>`: the service, as it starts, closes the held commands its start (and
+    this machine's install record) shows done (settle_held) -> their count as JSON. Never from an agent's terminal: what
+    closes a held command is the developer's or Shepherdr's own evidence, never an agent's word."""
+    from .feedback_page import in_agent_terminal
+    if in_agent_terminal():
+        sys.stderr.write("Only Shepherdr's service closes held commands this way. Nothing was closed.\n")
+        return 1
+    started = min(int(args.started or 0), now()) or None   # a start in the future shows nothing
+    if not kept():
+        print(json.dumps({"closed": 0}))
+        return 0
+    try:
+        from .layout import places
+        unit = places()["unit"]
+    except Exception:   # noqa: BLE001
+        unit = "shepherdr.service"
+    rows = settle_held(started, installed_record(), unit)
+    print(json.dumps({"closed": len(rows), "ids": [r["id"] for r in rows]}))
+    return 0
 
 
 def kept():
