@@ -1117,6 +1117,13 @@ counts.
   cover the log from the earliest of them. A later try that missed can't rule out an earlier one that landed.
 - For a recipient on another machine the evidence is read there, by that machine's Shepherdr, and reported back
   ([Other machines](#other-machines)).
+- **Evidence 2 is looked for with no page open, on every send path** (task "Delivered once the agent acts", #1100).
+  The page's sends: box-watch (`service/box-watch.ts`) keeps each one's agent log read until its receipt, held ones
+  too, and a held one its log shows taken leaves the held line, never typed again. shepherdr-task's sends (a task's
+  brief, an answer typed into its worker): each try keeps its terminal and the words its log shows it by
+  (`outbox.typed(to, logged_as)`), and the tick's receipt pass (`shepherdr_task/receipts.py`) confirms it once that
+  log holds them with the agent acting after them. Turned down: a log read only while a page shows its chat (a send
+  made and left was never confirmed).
 
 **For the developer as recipient** the mark is simpler: Delivered when a page showed it or a device took its push,
 and the conversation closes when they answer.

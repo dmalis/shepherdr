@@ -69,7 +69,12 @@ export class Chats {
     const io = { sh: (script: string, args: string[], on: string | null) => sh(hub, script, args, on) };
     this.io = io;
     hub.on((e) => { if ("terminal" in e && e.terminal && this.followed.has(e.terminal)) void this.tick(e.terminal); });
-    setInterval(() => { for (const a of this.followed.keys()) void this.tick(a); }, 1000);
+    setInterval(() => {
+      // task "Delivered once the agent acts": an agent with a send of the developer's watched for its receipt has its
+      // log read too, page or not (box-watch.ts addresses), so the send turns Delivered once its agent takes it
+      for (const a of boxWatch.addresses()) if (!this.followed.has(a) && this.hub.terminals.get(a)?.state === "live") this.follow(a);
+      for (const a of this.followed.keys()) void this.tick(a);
+    }, 1000);
   }
   private io: { sh: (script: string, args: string[], on: string | null) => Promise<{ code: number; stdout: string }> };
 
@@ -160,7 +165,8 @@ export class Chats {
     const f = this.followed.get(addr);
     if (!f) return;
     if (f.busy) { f.again = true; return; }
-    const tracked = this.codex.has(addr);
+    const watched = boxWatch.addresses().includes(addr);
+    const tracked = this.codex.has(addr) || watched;
     if (!tracked && !f.pages.size && f.idleSince && Date.now() - f.idleSince > 60_000) {
       this.followed.delete(addr);
       if (f.soon) clearTimeout(f.soon);
@@ -171,7 +177,7 @@ export class Chats {
     if (!f.pages.size && f.stream) { f.stream.close(); f.stream = undefined; }
     else void this.stream(addr, f);
     const current = this.hub.terminals.get(addr);
-    if (tracked && !f.pages.size && !f.questions?.length && !midTurn(current)) return;
+    if (tracked && !watched && !f.pages.size && !f.questions?.length && !midTurn(current)) return;
     f.busy = true;
     f.again = false;
     f.last = Date.now();

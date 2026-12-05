@@ -147,6 +147,33 @@ test("on: held while its agent's question is open, with that cause, and nothing 
   expect(store()).toMatchObject([{ id: "chat:s-3", state: "held", cause: "prompt-open", seen: "not-yet-confirmed" }]);
 });
 
+// Task "Delivered once the agent acts": watchremote's first prompt stayed held (Not yet confirmed) while its Assistant
+// already worked on it: a held message's receipt was never looked for, only a typed one's.
+test("on: a held message its agent took by another way is Delivered from its log, and never typed again", async () => {
+  const w = space({ asks: true });
+  const items: any[] = [];
+  w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+  expect(await send(w, "Build the extension", "s-held")).toMatchObject({ ok: true, waiting: true });
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-held", state: "held", cause: "prompt-open" }]);
+  // only its words in the log, nothing done after them (Claude Code handed them back to its box): still held
+  const now = Date.now();
+  items.push({ kind: "user", id: "u1", text: "Build the extension", at: now });
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-held", state: "held" }]);
+  // its agent at work after them: Delivered, out of the held line, and never typed by it
+  items.push({ kind: "tools", id: "a1", at: now + 1 });
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-held", state: "taken", seen: "delivered" }]);
+  expect(await act(w.hub, { type: "send-state", cid: "s-held" }, w.compat)).toMatchObject({ state: "went" });
+  expect(JSON.parse(readFileSync(HELD(), "utf8"))).toEqual([]);
+  w.compat.asks = { of: () => [], open: new Map() };
+  await Bun.sleep(1500);
+  expect(w.sent).toEqual([]);
+});
+
 test("on: a send the terminal refused is not delivered, and Send again is the same message, tried afresh", async () => {
   const w = space({ refuse: true });
   await expect(send(w, "Fix the login page", "s-4")).rejects.toThrow();

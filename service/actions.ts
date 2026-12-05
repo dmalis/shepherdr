@@ -145,6 +145,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
     // (layer 9d, safe-delivery on: one held for its start by herdr-core's refusal is kept on disk too, and only one
     // kept is acknowledged as waiting)
     if (gated || turn || (starting && safeDelivery())) keptOrRefused(row);
+    watchHeld(row, text);
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
   };
@@ -161,6 +162,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
     const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(why ? { why } : {}), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again: true } : {}) };
     held.push(row);
     keptOrRefused(row);
+    watchHeld(row, text);
     drain();
     return { ok: true, waiting: true, waitsFor: WAITS_ANSWER, ...(dialog ? { dialogSince: dialog } : {}) };
   };
@@ -294,7 +296,10 @@ function restoreHeld(hub: Hub, compat: Compat) {
       delete h.going;
       // a gated one (layer 9c) waits for its agent's word again, not for an answer; so does one held for its start, and
       // one held for its agent's turn (12d)
-      held.push({ ...h, hub, answer: !h.gated && !h.starting && !h.turn, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
+      const row: Held = { ...h, hub, answer: !h.gated && !h.starting && !h.turn, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) };
+      held.push(row);
+      // (task "Delivered once the agent acts": its receipt watched again, as when it was held)
+      watchHeld(row, text || h.body, { at: h.at, prior: h.prior });
     }
   } catch {}
   if (held.length) drain();
@@ -409,6 +414,9 @@ function drain() {
         if (alive && m.answer) inFlight.add(m.addr);
         if (alive && m.starting) startingIn.add(m.addr);
         if (m.cid) onItsWay.add(m.cid);
+        // task "Delivered once the agent acts": its agent's kind as it is now: one held while its agent was starting
+        // (a trust screen first) was held with none known, and its receipt was then never watched
+        m.kind = (alive ? kindOf(m.hub.terminals.get(m.addr)) : null) ?? m.kind;
         const at = Date.now();
         const r: any = alive
           ? await work(() => sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: () => m.asks() || !!gate(m.hub, m.addr), boxed: boxedIn(m.addr, m.cid) }, m.addr, m.kind, m.body, !!m.again)).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
@@ -824,7 +832,8 @@ export function bindBox(hub: Hub, compat: Compat) {
   // a Not sent mark found or gone: the chat's open pages are told at once
   boxWatch.onChange = (a) => { void compat.refreshChat?.(a)?.catch(() => undefined); };
   // layer 12c: its agent answered after it (its log, newer than the receipt): taken, the bare chat's evidence
-  boxWatch.onTaken = (cid, a) => void sends.move(cid, "taken", { at: a });
+  // (task "Delivered once the agent acts": one still held here went in by another way: never typed a second time)
+  boxWatch.onTaken = (cid, a) => { takenWhileHeld(cid); void sends.move(cid, "taken", { at: a }); };
   hub.on?.((e: any) => { if (e?.type === "agent" && typeof e.terminal === "string") boxWatch.poke(e.terminal); });
 }
 /** watch one that went in, from the app, to an agent whose box Shepherdr can read */
@@ -837,6 +846,27 @@ const notSentAnswer = (p: Promise<unknown>) => p.catch((e) => {
 const watchBox = (a: string, kind: string, cid: string | undefined, body: string, text: string, at: number, prior?: string) => {
   if (cid && (kind === "claude" || kind === "codex")) boxWatch.watch(a, kind, { cid, body, text, at, prior });
 };
+/** Task "Delivered once the agent acts": a held message's receipt is watched in its agent's log while it waits (its
+ *  log only, from when it was held), so one that reached its agent by any other way (its start took it, a restart
+ *  typed it before its mark moved, the developer typed the same words there) shows Delivered, and is never typed again
+ *  (takenWhileHeld). Its own typing later watches it as any send (watchBox, the same id). Only with its record in the
+ *  store: the mark is what this confirms. */
+function watchHeld(row: Held, text: string, from?: { at?: number; prior?: string }) {
+  if (!row.cid || !sends.recording() || boxWatch.get(row.cid)) return;
+  const kind = row.kind || (kindOf(row.hub.terminals.get(row.addr)) ?? "");
+  if (kind && kind !== "claude" && kind !== "codex") return;
+  // (a restart's: from when it was first held, so a receipt logged before the restart counts)
+  const at = from?.at ?? Date.now(), prior = from ? from.prior : boxWatch.priorOf(row.addr, text);
+  boxWatch.watch(row.addr, kind, { cid: row.cid, body: row.body, text, at, ...(prior ? { prior } : {}), logOnly: true });
+}
+/** its receipt came while it was held: out of the held line, noted as went in (sendState), never typed */
+function takenWhileHeld(cid: string) {
+  const i = held.findIndex((h) => h.cid === cid);
+  if (i < 0) return;
+  held.splice(i, 1);
+  noteWent(cid, Date.now());
+  saveHeld();
+}
 /** layer 12e (switch Conversations and marks): a started agent's first message, its log watched for its receipt
  *  (Delivered), as any send that went in; its kind is read once its terminal is up */
 function watchFirst(a: string, cid: string | undefined, body: string, text: string, at: number, prior?: string) {
