@@ -87,12 +87,14 @@ def note(ids, now, to=None, space=None):
 
 def retold(ids, now):
     """#965: these asks' lines, sent again by the delivery check (news.py, delivery_check.py), were typed in now: kept
-    apart from told, which keeps the first time, so the check knows its one retry went and never sends it again."""
+    apart from told, which keeps the first time, so the check knows its retry went: the newest one (a landing decision
+    request is sent again each Late after, delivery_check.step's every; any other ask once, so it never sends it
+    again)."""
     ids = [i for i in dict.fromkeys(ids) if i]
     if ids:
         with record(now) as rec:
             for i in ids:
-                rec["retold"].setdefault(i, now)
+                rec["retold"][i] = now
 
 
 def retold_at(ask_id):
