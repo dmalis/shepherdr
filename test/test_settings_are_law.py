@@ -622,6 +622,146 @@ class Overrides(unittest.TestCase):
                                 "the person)")
 
 
+class OneAskForASettingChange(unittest.TestCase):
+    """One question, one answer, and it applies ("One ask for a setting change"): while an agent's settings request is
+    open for a task, a question to the developer about the same change is refused, pointing at its card; the
+    developer's own yes in chat (their Assistant's or the task's) applies it through override --chat-yes, checked as a
+    Ready's chat yes is (chat_yes.py); every refusal names that one path. Overrides' fixture reused as class
+    attributes, never subclassed; the messages recorded as the service records them (page_send.record, in memory)."""
+    _o = Overrides
+    run_cmd, add, task, edit, say, open_review_wait = _o.run_cmd, _o.add, _o.task, _o.edit, _o.say, _o.open_review_wait
+    stored, edit_cmd, asked, refused_override = _o.stored, _o.edit_cmd, _o.asked, _o.refused_override
+    del _o
+    ASSISTANT_AT = "assistant:sp1"
+
+    def setUp(self):
+        Overrides.setUp(self)
+        from shepherdr_task import caller, outbox
+        from memory_ports import MemoryConversations
+        self.conv, self.who = MemoryConversations(), self.ASSISTANT_AT
+        for p in (mock.patch.object(outbox, "DbFile", lambda folder=None: self.conv),
+                  mock.patch.object(caller, "caller", lambda *a, **k: self.who)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.edit(space="sp1")
+        # the Assistant asks for two review rounds: its request, the developer's card
+        self.me = ASSISTANT
+        self.said = self.asked(set=["review.rounds=5"], why="the reviewer couldn't run")
+        [self.r] = self.stored()["override_asks"]
+
+    def wrote(self, cid, words, to=None, at=None):
+        """The developer's message from the page, as the service records it -> its id."""
+        from shepherdr_task import outbox, page_send
+        with mock.patch.object(outbox, "now", lambda: at if at is not None else self.r["at"] + 1000):
+            page_send.record(cid, to or self.ASSISTANT_AT, words, storage=self.conv)
+        return f"chat:{cid}"
+
+    def chat_yes(self, mid):
+        return self.say(self.overrides.cmd_override, request=self.r["id"], yes=False, no=False, chat_yes=mid)
+
+    def test_their_yes_in_the_assistants_chat_applies_it_with_their_words(self):
+        mid = self.wrote("c1", "yes, 5 rounds")
+        said = self.chat_yes(mid)   # from the Assistant's own terminal
+        self.assertIn("Review rounds is now 5 rounds for this task, as the person said yes in chat", said)
+        t = self.stored()
+        self.assertEqual(t["set"]["review_rounds"], 5)
+        self.assertFalse(t.get("override_asks"), "its card is answered")
+        rec = t["overrides"]["review_rounds"]
+        self.assertEqual((rec["by"], rec["how"], rec["chat"]["id"], rec["chat"]["words"]),
+                         ("person", "confirmed", "chat:c1", "yes, 5 rounds"))
+        self.assertTrue(any('confirmed in chat' in x and '"yes, 5 rounds"' in x for x in self.overrides.show_lines(t)))
+
+    def test_their_yes_in_the_tasks_own_chat_counts_too(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            worker = f"worker:{s.ref(s.find(self.ref))}"
+        self.chat_yes(self.wrote("c1", "yes", to=worker))
+        self.assertEqual(self.stored()["set"]["review_rounds"], 5)
+
+    def test_only_their_own_words_since_the_request_by_its_assistant(self):
+        from shepherdr_task.base import Fail
+        old = self.wrote("old", "yes to everything", at=self.r["at"] - 5)
+        mid = self.wrote("c1", "yes, 5 rounds")
+        other = self.wrote("c2", "yes", to="assistant:elsewhere")
+        no_id = self.refused_override(request=self.r["id"], chat_yes="")
+        self.assertIn("Pass --chat-yes <its id>", no_id)
+        self.assertIn('chat:c1 "yes, 5 rounds"', no_id, "their messages since the request, listed")
+        self.assertNotIn("yes to everything", no_id)
+        self.assertIn("came before the request was made", self.refused_override(request=self.r["id"], chat_yes=old))
+        self.assertIn("isn't the developer's own message", self.refused_override(request=self.r["id"], chat_yes=other))
+        self.assertIn("isn't the developer's own message", self.refused_override(request=self.r["id"], chat_yes="chat:nope"))
+        self.who = "worker:SHEP-1"   # an agent never confirms on its own: its worker can't name the yes
+        self.assertIn("Only its project's Assistant", self.refused_override(request=self.r["id"], chat_yes=mid))
+        self.who = self.ASSISTANT_AT
+        self.assertIn("never declines", self.refused_override(request=self.r["id"], chat_yes=mid, no=True))
+        self.assertNotIn("review_rounds", self.stored().get("set") or {})
+        self.assertEqual(len(self.stored()["override_asks"]), 1, "the card stays open")
+        with self.assertRaises(Fail):
+            self.chat_yes("chat:nope")
+
+    def test_every_refusal_names_the_one_path(self):
+        path = f"--request {self.r['id']} --chat-yes <their message id>"
+        self.assertIn("ask the person to confirm on its card", self.said)
+        self.assertIn(path, self.said, "the request's own words")
+        # a plain --yes from an agent's terminal
+        no = self.refused_override(request=self.r["id"], yes=True)
+        self.assertIn("ask the person to confirm on its card", no)
+        self.assertIn(path, no)
+        # sent on to another machine, where the terminal can't be read
+        self.assertIn("--chat-yes", self.overrides.refusal(["--on", "vm", "override", self.ref, "--request", "x"]))
+
+    def hand_up(self, title, choice=None):
+        from shepherdr_task.base import Fail
+        with mock.patch.object(self.commands, "run", lambda argv, **k: mock.Mock(returncode=0, stdout="", stderr="")), \
+                mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t-asst"}):
+            try:
+                self.say(self.commands.cmd_alert, title=title, body=None, task=[self.ref], wait=[WAIT], choice=choice,
+                         settled=False, ask=None, setting=None, clear=None)
+            except Fail as e:
+                return str(e)
+        return None
+
+    def test_a_hand_up_about_the_same_change_points_at_its_card(self):
+        no = self.hand_up("Its reviewer couldn't run: give it 5 review rounds?", choice=["Yes, 5 rounds", "No"])
+        self.assertIn(f"already asks the person on its settings card to change Review rounds to 5 rounds (request "
+                      f"{self.r['id']})", no)
+        self.assertIn("Nothing was handed up.", no)
+        self.assertIn("--chat-yes", no)
+        self.assertNotIn("up", self.stored()["wait"], "no second card")
+        # a question about something else is no second card of it
+        self.assertIsNone(self.hand_up("Pick the parser: the old one or the new one?"))
+        self.assertIn("up", self.stored()["wait"])
+
+    def person_ask(self, q):
+        from shepherdr_task import person_ask
+        from shepherdr_task.base import Fail
+        me = {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}
+        with mock.patch.object(person_ask, "caller", lambda: me), mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t-asst"}):
+            try:
+                self.say(self.commands.cmd_alert, title=q, ask="", body=None, task=None, wait=None, choice=None,
+                         settled=False, setting=None, accept_task=None)
+            except Fail as e:
+                return str(e)
+        return None
+
+    def test_an_assistants_own_card_about_it_points_at_its_card_too(self):
+        no = self.person_ask("Sticker book: may it have 5 review rounds?")
+        self.assertIn(f"request {self.r['id']}", no)
+        self.assertIn("Nothing was asked.", no)
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertFalse(s.data.get("person_asks"), "no second card")
+        self.assertIsNone(self.person_ask("Sticker book: ship the dark theme first?"))
+
+    def test_a_question_already_handed_up_is_named_on_the_request(self):
+        """The other order: the question went up first, then the request: its words say to take that one back."""
+        from shepherdr_task import hand_up
+        self.say(self.overrides.cmd_override, request=self.r["id"], yes=False, no=False, withdraw=True)
+        self.assertIsNone(self.hand_up("Give it 5 review rounds?"))
+        lead = self.stored()["wait"]["up"]["lead"]
+        said = self.asked(set=["review.rounds=5"])
+        self.assertIn(f"alert --task {self.ref} --settled --wait {lead}", said)
+        self.assertTrue(hand_up.up_of(self.stored(), None))
+
+
 class HeadNow(unittest.TestCase):
     """The final check's finding: a worker's commit after ready leaves the saved head behind; a final check due is read
     from its worktree's HEAD now. A real throwaway git repo."""
