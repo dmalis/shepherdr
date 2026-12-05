@@ -111,6 +111,10 @@ aside, over both adapters); the store's own words are in `store.py`'s section co
   Plugins › Task archive (hidden, and held shut by `ARCHIVE_READY`), and a second archiving rule in the store (the
   archive pass, `archive.py`, stays the one place Done tasks are archived).
 - **Archive after (days)'s default is 3** (was 7): at this repo's pace a week's Done tasks alone filled the list.
+- **What the pass keeps back** (`archive.archive_day`, the one rule the warning reads too): a Done task the person
+  unarchived (`unarchived_by: "you"`, set by `shepherdr-task unarchive`, cleared when they archive it again), one an
+  open task in its list waits after (`store.waited_on`, the set-aside's own rule), and one whose follow-up is still
+  offered. The warning counts these apart ("N more Done tasks stay: …") and gives no day for them.
 
 **Keys** (store.py, "keys"):
 - **Picked under one lock across lists:** `pick_prefix(claim=True)` under `.task-keys`'s lock, kept in

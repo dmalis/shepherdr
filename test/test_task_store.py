@@ -641,11 +641,11 @@ class SizeBound(Scratch):
     # the person can change (Archive after, through their Assistant), never the hidden Task archive switch.
     DEC_6_NOON = int(time.mktime((2026, 12, 6, 12, 0, 0, 0, 0, -1)) * 1000)
 
-    def warning(self, chosen, archive_ready=False):
+    def warning(self, chosen, archive_ready=False, more=()):
         tasks = [done(1, archived=self.DEC_6_NOON - 86400000), done(2, archived=self.DEC_6_NOON - 86400000),
                  done(3, at=self.DEC_6_NOON - 3600000, archived=None),
                  done(4, at=self.DEC_6_NOON, archived=None),
-                 {"id": 5, "title": "Open", "state": "todo"}]
+                 {"id": 5, "title": "Open", "state": "todo"}, *more]
         shop = seed(self.root, "shop", tasks)
         path = os.path.join(self.root, "settings.json")
         with open(path, "w") as f:
@@ -669,6 +669,17 @@ class SizeBound(Scratch):
     def test_the_repos_archive_after_is_the_one_it_names(self):
         said = self.warning({"everywhere": {"tasks": {"archive_after": 1}}})
         self.assertIn("2 Done tasks are archived 1 day after they're done, the first on 7 Dec", said)
+
+    def test_done_tasks_the_pass_keeps_are_counted_apart_never_given_a_day(self):
+        said = self.warning({}, more=[
+            done(6, at=self.DEC_6_NOON - 5 * 86400000, archived=None, unarchived=self.DEC_6_NOON, unarchived_by="you"),
+            done(7, at=self.DEC_6_NOON - 5 * 86400000, archived=None),
+            {"id": 8, "title": "Waits", "state": "queued", "after": [7]},
+            done(9, at=self.DEC_6_NOON - 5 * 86400000, archived=None, after_merge={"n": 2})])
+        self.assertIn("2 Done tasks are archived 3 days after they're done, the first on 9 Dec", said)
+        self.assertIn("3 more Done tasks stay: unarchived by you, waited on by an open task, or a follow-up still offered",
+                      said)
+        self.assertNotIn("due now", said)
 
     def test_with_archive_after_off_it_says_done_tasks_stay(self):
         said = self.warning({"everywhere": {"tasks": {"archive_after": 0}}})

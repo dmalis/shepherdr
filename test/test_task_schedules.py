@@ -1003,6 +1003,29 @@ class Next32(unittest.TestCase):
             self.run_cmd(self.commands.cmd_archive, id="2")
         self.assertIn("stop it first", str(e.exception))
 
+    def test_the_pass_archives_done_tasks_but_not_ones_unarchived_by_hand_or_waited_on(self):
+        """Auto-archive Done tasks: a Done task is archived Archive after (days) after it's done, unless the person
+        unarchived it or an open task in its list waits after it."""
+        import shepherdr_task.archive as archive
+        long_ago = 1000
+        for title in ("Plain", "Brought back", "Waited on"):
+            self.add(title)
+        for n in (1, 2, 3):
+            self.change(n, state="done", done_at=long_ago, merged=True)
+        self.add("Next", after="3")
+        self.change(2, archived=long_ago)
+        self.run_cmd(self.commands.cmd_unarchive, id="2")
+        self.assertEqual(self.task(2)["unarchived_by"], "you")
+        report = {}
+        with self.mock.patch.object(archive, "busy_task_keys", lambda: set()), \
+                self.mock.patch.object(archive, "now", lambda: self.task(2)["unarchived"] + 4 * 86400000), \
+                self.mock.patch.object(archive, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            archive.archive_pass(report)
+        self.assertEqual([bool(self.task(n).get("archived")) for n in (1, 2, 3)], [True, False, False])
+        # archived by hand again, the person's earlier unarchive no longer holds it back
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        self.assertNotIn("unarchived_by", self.task(2))
+
     def test_move_to_another_space_only_before_it_starts(self):
         self.add("Later", space="sp1")
         self.assertEqual(self.task(1)["space"], "sp1")
