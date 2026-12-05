@@ -102,7 +102,7 @@ export function waitsOf(text: string, now = Date.now()): RawWait[] {
   for (const v of Object.values(w as Record<string, any>).slice(0, 1000)) {
     if (!v || typeof v !== "object" || typeof v.id !== "string" || !(v.kind in LIMITS) || typeof v.since !== "number") continue;
     const more = Number.isSafeInteger(v.more) && v.more > 0 ? { more: v.more as number } : {};
-    const from = v.kind === "ask" ? str(v.from, 160) : null, by = v.kind === "ask" ? str(v.by, 160) : null;
+    const asks = REQUESTS.has(v.kind), from = asks ? str(v.from, 160) : null, by = asks ? str(v.by, 160) : null;
     out.push({ id: v.id.slice(0, 160), kind: v.kind, since: v.since, observed: v.observed === true, what: str(v.what, 160) ?? "",
       cause: str(v.cause, 160), task: str(v.task, 200), space: str(v.space, 200), ...more, ...(from ? { from } : {}), ...(by ? { by } : {}) });
   }
@@ -217,6 +217,8 @@ const TASK_KINDS = new Set<WaitKind>(["stopped", "waiting", "after", "quiet", "l
  *  wait). Turned down: the list's own 5 minutes, which showed a wait still on time under a longer Late after and missed
  *  one late under a shorter */
 const SETTLES = new Set<WaitKind>(["waiting"]);
+/** task "Handoff rows say what": the kind a request from another space is, the only one with who asked on record */
+const REQUESTS = new Set<WaitKind>(["ask"]);
 
 /** a kept `waiting` row (shepherdr_task/overdue.py, `wait:<id>`) stands only while its task still waits on that very
  *  wait, as the snapshot says now: its open record is this one and nobody settled it (an answer or `alert --settled`
@@ -376,7 +378,7 @@ export class Stalls {
         const dest = to && (m ? `${to} on ${m}` : to);
         // task "Handoff rows say what": a request with its asker on record keeps its subject as what waits, and says
         // who asked and where it goes on its own (the page's second line); one from an older shepherdr-task as before
-        const req = w.kind === "ask" && w.from ? { from: w.from, ...(w.by ? { by: w.by } : {}), ...(dest ? { to: dest } : {}) } : null;
+        const req = REQUESTS.has(w.kind) && w.from ? { from: w.from, ...(w.by ? { by: w.by } : {}), ...(dest ? { to: dest } : {}) } : null;
         if (dest && !req && (w.kind === "held" || w.kind === "ask")) {
           what = w.kind === "held" ? `A message for ${dest}’s Assistant` : `${w.what || "A request"} to ${dest}`;
         }

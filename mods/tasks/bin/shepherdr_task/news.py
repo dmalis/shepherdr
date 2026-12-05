@@ -1321,9 +1321,10 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
     if got == GATED:   # layer 9d: its word changed between the two reads
         hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
         return "held"
-    if got and got not in ("held", "kept"):
+    kept = got in ("held", "kept")
+    if got and not kept:
         settle_requests([request_id(text)])  # a resend that went: the copy held before is the same request, delivered
-    return "held" if got in ("held", "kept") else "sent" if got else None
+    return "held" if kept else "sent" if got else None
 
 
 def wake(x):
