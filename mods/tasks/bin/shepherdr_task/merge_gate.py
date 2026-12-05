@@ -548,9 +548,8 @@ def _merge_now(s, t, accept=False):
     # Its branch on GitHub goes now that it merged (the repo may have deleted it already: fine).
     drop_branch(s, t)
     t["merged"] = True
-    if v.get("headRefOid"):
-        # dmalis/shepherdr#48: the commit GitHub merged (--match-head-commit), so a later local commit is kept
-        t["merged_head"], t["merged_head_by"] = v["headRefOid"], "github"
+    from .merged_sweep import note
+    note(t, v)  # dmalis/shepherdr#48 and #1120: the commit GitHub merged (--match-head-commit), when it merged it
     finish(s, t, even_if_busy=True)
     return None
 

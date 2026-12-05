@@ -37,6 +37,7 @@ from .takeover import cli_check_pass
 from . import schedule_gate
 from . import provider_stop  # dmalis/shepherdr#754
 from . import schedule_pause  # dmalis/shepherdr#1098
+from . import merged_sweep  # dmalis/shepherdr#1120
 
 
 # ---- schedules (stored as automations) ---------------------------------------------------------
@@ -1143,6 +1144,10 @@ def one_pass(report):
     (SHEP-34: no automations ran for as long as they stayed in step)."""
     from .recovery import held
     if held():   # the incident's recovery hold: no automation fires and nothing queued starts until Jobs on
+        try:   # dmalis/shepherdr#1120: merges are still read, kept beside the frozen lists until it lifts
+            merged_sweep.held_pass(report)
+        except (Exception, SaveError) as e:  # never stops the scheduler
+            logs.error("merged under the hold failed", cause=e)
         return
     lock = durable.Lock(os.path.join(STORE, ".tick.lock"), wait=LOCK_WAIT_S)
     if not lock.held:
@@ -1162,7 +1167,8 @@ def one_pass(report):
                 heard[k] = now()
         for d in lists:
             tasks = d.get("tasks") or []
-            busy = any(t.get("state") in ("queued", "scheduled") or (t.get("worktree") and t.get("state") in ("running", "ready")) for t in tasks)
+            busy = any(t.get("state") in ("queued", "scheduled") or (t.get("worktree") and t.get("state") in ("running", "ready"))
+                       or merged_sweep.asks(t) for t in tasks)   # dmalis/shepherdr#1120: a not-done task's pull request
             if not busy and not d.get("automations"):
                 continue
             slug, kept = None, None
@@ -1242,6 +1248,7 @@ def cmd_scheduler(args):
         json.dump({"pid": os.getpid(), "hash": started, "at": now(), "terminal": os.environ.get("HC_TERMINAL_ID"),
                    "started": process_start(os.getpid())}, f)     # when this process began: what a reused pid isn't
     logs.info("scheduler watching its task lists every 15 s", store=STORE)
+    merged_sweep.restart()   # dmalis/shepherdr#1120: every list's merged pull requests asked in its first round
     from . import owner
     served = None   # layer 5b: the owner's API, while its switch is on (owner.keep)
     while True:
