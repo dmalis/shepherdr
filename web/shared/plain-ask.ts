@@ -25,6 +25,27 @@ export interface PlainAsk {
   turn: number
   /** when it was said (ms), as its log has it: the row's since (#1096) */
   at?: number
+  /** what it asks about, when that is one of the calls a space's settings can give its Assistant (askAbout); Needs
+   *  decides whose it is (web/shared/needs.ts whoseCall) */
+  about?: CallAbout
+}
+
+/** "Assistant keeps its own calls": the asks a space's settings can leave to its Assistant: landing a task (merge it,
+ *  Mark as done), running a step again (a retry), restarting a stopped task or agent, and an optional check */
+export type CallAbout = 'landing' | 'retry' | 'restart' | 'optional-check'
+
+// precise on purpose, as the rest of this file: a word that names the step, in the ask itself
+const ABOUT: [CallAbout, RegExp][] = [
+  // an optional check first: "Should I run the optional device check?" is about the check, not a run
+  ['optional-check', /\boptional\b[^.?!]*\b(checks?|tests?|verif\w*|steps?|reviews?)\b|\b(checks?|tests?|verif\w*)\b[^.?!]*\boptional\b/i],
+  ['landing', /\b(merge|merging|land|landing)\b|\bmark (it |this |them |that )?(as )?done\b|\bmark as done\b/i],
+  ['restart', /\b(restart|restarting|resume|resuming|relaunch)\b|\bstart (it|them|the \w+) (up )?again\b|\bbring (it|them) back\b/i],
+  ['retry', /\b(retry|retrying|re-?run|rerunning)\b|\btry (it |that |this )?again\b|\brun (it|that|this|the \w+) again\b/i],
+]
+
+/** what an ask's words are about, when it is one of those calls: the first that names it, else undefined */
+export function askAbout(words: string): CallAbout | undefined {
+  return ABOUT.find(([, re]) => re.test(words))?.[0]
 }
 
 /** a chat's newest message with words, the person's or its agent's (service/plain-ask.ts wordsOf) */
@@ -75,17 +96,20 @@ export function plainAskOf(m: LastWords | null | undefined, turn: number): Plain
   const last = paras.length - 1
   const closing = isList(paras[last]!) && last > 0 ? [paras[last - 1]!, paras[last]!] : [paras[last]!]
   const at = typeof m.at === 'number' && m.at > 0 ? { at: m.at } : {}
+  // what it asks about, read off the same words the row shows (before they are cut short)
+  const about = (s: string) => ((a) => (a ? { about: a } : {}))(askAbout(s))
   const q = sentencesOf(closing).findLast(asks)
-  if (q && !THROWAWAY.test(q)) return { what: cut(q), turn, ...at }
+  if (q && !THROWAWAY.test(q)) return { what: cut(q), turn, ...at, ...about(q) }
   const handed = sentencesOf(paras).find((s) => HANDOVER.test(s))
-  if (handed) return { what: cut(handed), turn, ...at }
+  if (handed) return { what: cut(handed), turn, ...at, ...about(handed) }
   // #1096: a step asked in its closing words; a line leading into a closing list says its first item too
   const lead = closing.length > 1 ? sentencesOf([closing[0]!]) : []
   const said = sentencesOf(closing).find((x) => asksStep(x) !== null)
   const step = said && asksStep(said)
   if (!said || !step) return null
   const listed = lead.includes(said) ? firstItem(closing[1]!) : ''
-  return { what: cut(listed ? `${step.replace(/[:\s]+$/, '')}: ${listed}` : step), turn, ...at }
+  const whole = listed ? `${step.replace(/[:\s]+$/, '')}: ${listed}` : step
+  return { what: cut(whole), turn, ...at, ...about(whole) }
 }
 
 /** a list's first item, its marker off */
