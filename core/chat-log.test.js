@@ -721,3 +721,25 @@ test("Codex's MCP call (its McpToolCall item, from a script too) leaves a place 
   const apps = c.items.filter((x) => x.kind === "app");
   expect(apps.map((x) => [x.server, x.tool, x.input.code])).toEqual([["flowbound", "execute", "return 1"]]);
 });
+
+// Answered waits close themselves: an agent inside the wall (a pid namespace of its own: bwrap --unshare-all) names its
+// Claude Code session file by its pid in there, with that namespace at its pidDomain's end; a folder stands in for /proc
+test("FIND: a Claude Code session inside the wall, by its pid in its own namespace, never another namespace's", async () => {
+  const root = mkdtempSync(join(tmpdir(), "chat-wall-"));
+  const proc = join(root, "proc"), home = join(root, "home"), host = 4194999;
+  mkdirSync(join(proc, String(host), "ns"), { recursive: true });
+  writeFileSync(join(proc, String(host), "status"), `Name:\tclaude\nNSpid:\t${host}\t210\n`);
+  symlinkSync("pid:[4026533069]", join(proc, String(host), "ns", "pid"));
+  mkdirSync(join(home, ".claude", "sessions"), { recursive: true });
+  mkdirSync(join(home, ".claude", "projects", "-w"), { recursive: true });
+  const id = "11111111-2222-3333-4444-777777777777", log = join(home, ".claude", "projects", "-w", `${id}.jsonl`);
+  writeFileSync(log, "{}\n");
+  const walled = FIND.replaceAll('"/proc/$p/status"', `"${proc}/$p/status"`).replaceAll('"/proc/$p/ns/pid"', `"${proc}/$p/ns/pid"`);
+  expect(walled).not.toBe(FIND);
+  const run = async () => (await new Response(Bun.spawn(["env", `HOME=${home}`, "sh", "-c", walled, "chat", "claude", String(host)], { stdout: "pipe", stderr: "ignore" }).stdout).text()).trim();
+  writeFileSync(join(home, ".claude", "sessions", "210.json"), JSON.stringify({ pid: 210, sessionId: id, pidDomain: "linux:m:pid:[4026533069]" }));
+  expect(await run()).toBe(log);
+  writeFileSync(join(home, ".claude", "sessions", "210.json"), JSON.stringify({ pid: 210, sessionId: id, pidDomain: "linux:m:pid:[4026533113]" }));
+  expect(await run()).toBe("");
+  rmSync(root, { recursive: true });
+});

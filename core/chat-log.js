@@ -30,8 +30,15 @@ for p in "$pid" $(kids "$pid"); do
   if [ "$kind" = claude ]; then
     c="$HOME/.claude"
     [ -f "$c/sessions/$p.json" ] || c=$(cdir "$p")
+    c=\${c:-$HOME/.claude}
     j="$c/sessions/$p.json"
-    [ -n "$c" ] && [ -f "$j" ] || continue
+    if [ ! -f "$j" ]; then
+      # inside the wall (a pid namespace of its own: shepherdr_task/boundary.py) Claude Code names its file by its pid in
+      # there, its pidDomain ending with that namespace: pids repeat from one namespace to the next (sessions.py inside_pid)
+      i=$(awk '/^NSpid:/ { print $NF }' "/proc/$p/status" 2>/dev/null); ns=$(readlink "/proc/$p/ns/pid" 2>/dev/null)
+      [ -n "$i" ] && [ "$i" != "$p" ] && [ -n "$ns" ] && grep -qF "$ns" "$c/sessions/$i.json" 2>/dev/null && j="$c/sessions/$i.json"
+    fi
+    [ -f "$j" ] || continue
     id=$(sed -n 's/.*"sessionId":"\\([0-9a-fA-F-]*\\)".*/\\1/p' "$j")
     [ -n "$id" ] || continue
     for f in "$c"/projects/*/"$id".jsonl; do [ -f "$f" ] && { echo "$f"; exit 0; }; done

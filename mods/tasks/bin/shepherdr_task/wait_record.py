@@ -8,7 +8,8 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
 
     {"id": "<16 hex, minted here>", "gen": 3, "kind": "reply" | "attention" | "stopped", "why": "<its words>",
      "mark": "<what makes it this question>", "first": <ms, first confirmed>, "deadline": <ms>,
-     "outcome": {"how": "moved-on" | "paused" | "person" | "gone", "at": <ms>},  # once it closed
+     "outcome": {"how": "moved-on" | "paused" | "person" | "gone", "at": <ms>,  # once it closed
+                 "via": "answer" | "message" | "work" | "ready", "from": "<terminal>"},  # moved-on: how (moved_on())
      "prev": {"id": "<the wait before>", "how": "replaced" | <its outcome's how>, "at": <ms>, "answer": {...}},
      "statement": true,  # Stalls 4b: its words ask nothing (statement()): its deadline never hands it to the person
      "up": {...}}  # Shepherdr handed it up to the person (hand_up.py); a new question starts without it
@@ -98,6 +99,27 @@ def open_wait(t):
     """The task's open wait record, else None."""
     w = t.get("wait")
     return w if isinstance(w, dict) and w.get("id") and not w.get("outcome") else None
+
+
+# How a wait its agent moved past closed, kept on its outcome ("via"), whichever way the answer reached its agent
+# (Answered waits close themselves): its answer (`shepherdr-task answer`, a <shepherdr-answer> for it), someone's message
+# (the person typing into its chat, its Assistant's hc send or tell: "from" is the sending terminal), its worker at
+# work past it with nothing written (a background turn, a prompt answered), or its ready.
+VIA = ("answer", "message", "work", "ready")
+
+
+def via_of(who):
+    """`via` (and `from`) of a wait closed by what was written to its agent (agents.writer_since's {"from", "words"}, or a
+    bare True from an older caller)."""
+    if not isinstance(who, dict):
+        return {"via": VIA[1]}
+    return {"via": VIA[0] if "<shepherdr-answer" in str(who.get("words") or "") else VIA[1],
+            **({"from": who["from"]} if who.get("from") else {})}
+
+
+def moved_on(w, at, how):
+    """Wait w closes as moved-on at `at`, recorded with how (via_of(), or {"via": "work" | "ready"})."""
+    w["outcome"] = {"how": "moved-on", "at": at, **how}
 
 
 # ---- typed asks (Stalls 2d: docs/specs/typed-asks.md) ------------------------------------------------------------
@@ -386,7 +408,14 @@ def _track(t, v, live, settings, began, wrote, asked):
         elif a and (gone or t.get("state") != "running" and not standing(a, t)):
             # Stalls 2d: paused under another wait (failing checks) when the task left Working: it never comes back
             a["outcome"] = {"how": "gone", "at": at}
-        w["outcome"] = {"how": how, "at": at}
+        if how == "moved-on":
+            # what moved it on: what was written since it opened (its answer, a message), else its worker's work or ready
+            ans = answered(w)
+            who = wrote(ans["at"] if ans else (shown_since(t["ask"]) if w.get("typed") and isinstance(t.get("ask"), dict)
+                                               else w.get("first") or 0))
+            moved_on(w, at, via_of(who) if who else {"via": VIA[3] if t.get("state") != "running" else VIA[2]})
+        else:
+            w["outcome"] = {"how": how, "at": at}
         return True, None
     a = open_ask(t)
     closed = False
@@ -397,14 +426,15 @@ def _track(t, v, live, settings, began, wrote, asked):
         # while another wait hides it: what was written then was about that wait (feedback 5e26511521)
         ask_closed.written(t, a, who, at)  # dmalis/shepherdr#639: told, never silent; #833: or answered by chat
         if open_wait(t) and w["id"] == a["id"]:
-            w["outcome"] = {"how": "moved-on", "at": at}
+            moved_on(w, at, via_of(who))
             closed = True
     ow, ask0 = open_wait(t), t.get("ask") if isinstance(t.get("ask"), dict) else {}
-    if (kind == "reply" and not a and ow and ow.get("typed") and answered(ow) and ow["id"] == ask0.get("id")
-            and wrote(answered(ow)["at"])):
+    landed = (wrote(answered(ow)["at"]) if kind == "reply" and not a and ow and ow.get("typed") and answered(ow)
+              and ow["id"] == ask0.get("id") else None)
+    if landed:
         # Stalls 2d: its answer reached it and it rests again before this pass: that wait is over; what it waits on now
         # is a new one
-        ow["outcome"] = {"how": "moved-on", "at": at}
+        moved_on(ow, at, via_of(landed))
         closed = True
     mark = mark_of(t, v, live, kind, began)
     typed = str(mark).startswith("ask:")

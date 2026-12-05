@@ -95,31 +95,60 @@ def claude_homes():
     return list(dict.fromkeys(x for x in (os.environ.get("CLAUDE_CONFIG_DIR"), os.path.join(HOME, ".claude")) if x))
 
 
+PROC = "/proc"   # where inside_pid reads a process's own pid and namespace (a test points it at a folder of its own)
+
+
+def inside_pid(pid):
+    """(its pid inside its own pid namespace, that namespace as /proc/<pid>/ns/pid names it, "pid:[4026533069]") for a
+    process in a namespace of its own, else None. An agent inside the wall (boundary.py: bwrap --unshare-all) has a pid
+    of its own there, and Claude Code names its session file by that pid, with the namespace as its pidDomain's end."""
+    try:
+        with open(os.path.join(PROC, str(pid), "status")) as f:
+            line = next((x for x in f if x.startswith("NSpid:")), "")
+        ns = os.readlink(os.path.join(PROC, str(pid), "ns", "pid"))
+    except (OSError, ValueError):
+        return None
+    ids = line.split()[1:]
+    return (ids[-1], ns) if len(ids) > 1 and ids[-1] != str(pid) else None
+
+
+def _session_file(c, p):
+    """<c>/sessions/<p>.json's session id when it is process p's: by its own pid, else by its pid inside its namespace,
+    only from a file whose pidDomain names that namespace (pids repeat from one namespace to the next)."""
+    j = os.path.join(c, "sessions", p + ".json")
+    inner = None if os.path.isfile(j) else inside_pid(p)
+    if inner:
+        j = os.path.join(c, "sessions", inner[0] + ".json")
+    try:
+        with open(j) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(d, dict) or inner and not str(d.get("pidDomain") or "").endswith(":" + inner[1]):
+        return None
+    return d.get("sessionId")
+
+
 def session_of(pid):
     """(session id, log path) of the agent process pid (or a child), as core/chat-log.js finds it:
     Claude Code names its session in <its config folder>/sessions/<pid>.json (~/.claude, or the
-    process's own CLAUDE_CONFIG_DIR: #1120); Codex holds its rollout open (beside its subagents',
-    which are skipped)."""
+    process's own CLAUDE_CONFIG_DIR: #1120), by its pid inside its own pid namespace when it runs inside the wall
+    (inside_pid); Codex holds its rollout open (beside its subagents', which are skipped)."""
     for p in [str(pid)] + kids(pid):
         c = os.path.join(HOME, ".claude")
-        if not os.path.isfile(os.path.join(c, "sessions", p + ".json")):
-            c = own_claude_dir(p) or c
-        j = os.path.join(c, "sessions", p + ".json")
-        if os.path.isfile(j):
-            try:
-                with open(j) as f:
-                    sid = json.load(f).get("sessionId")
-            except (OSError, ValueError):
-                sid = None
-            if sid:
-                log = None
-                base = os.path.join(c, "projects")
-                for d in os.listdir(base) if os.path.isdir(base) else []:
-                    f = os.path.join(base, d, sid + ".jsonl")
-                    if os.path.isfile(f):
-                        log = f
-                        break
-                return sid, log
+        sid = _session_file(c, p)
+        if not sid and own_claude_dir(p):
+            c = own_claude_dir(p)
+            sid = _session_file(c, p)
+        if sid:
+            log = None
+            base = os.path.join(c, "projects")
+            for d in os.listdir(base) if os.path.isdir(base) else []:
+                f = os.path.join(base, d, sid + ".jsonl")
+                if os.path.isfile(f):
+                    log = f
+                    break
+            return sid, log
         files = []
         fd = f"/proc/{p}/fd"
         if os.path.isdir(fd):

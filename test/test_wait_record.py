@@ -293,6 +293,76 @@ class OverviewWaits(unittest.TestCase):
         self.assertIn('wait="w2"', lines[0])
 
 
+class AnsweredWaitsCloseThemselves(unittest.TestCase):
+    """A wait closes once its agent moves past it, whichever way the answer reached it, recorded with how (`via`): its
+    answer (`shepherdr-answer`), a message typed into its chat or sent from its Assistant's terminal, its worker's own
+    work, its ready. The live case: a worker asked its Assistant to rerun its tests, was answered by `answer --wait`,
+    worked on and rested, and its wait stayed open for hours."""
+    setUp = WaitLifecycle.setUp
+    run_pass = WaitLifecycle.run_pass
+    start = WaitLifecycle.start
+    ASK = "e" * 16
+    Q = "Could you run the same 13 files and make gate again?"
+    ANSWER = f'<shepherdr-answer task="BD-210" wait="{"e" * 16}">Ran: 329 passed, gate PASS.</shepherdr-answer>'
+
+    def asked(self, answered=True):
+        """Its worker's typed ask (first 100) and its wait, answered at 200 when `answered`."""
+        self.start()
+        out = {"outcome": {"how": "answered", "at": 200}} if answered else {}
+        self.task.update(ask={"id": self.ASK, "q": self.Q, "at": 100, **out},
+                         wait={"id": self.ASK, "gen": 1, "kind": "reply", "typed": True, "why": self.Q, "mark": "ask:" + self.ASK,
+                               "first": 100, "deadline": 400, **({"answer": {"at": 200, "how": "answered"}} if answered else {})})
+
+    def after(self, view, written, pid_at=200):
+        """One pass with view; `written`: what someone last wrote to its agent after pid_at, else None."""
+        p = self.mock.patch.object
+        with p(self.news, "last_question", lambda t, a=None: None), \
+                p(self.news, "written_since", lambda t, at, **k: dict(written, at=at + 1) if written and at >= pid_at - 100 else None):
+            self.run_pass(view, began=300)
+        return self.task["wait"] if self.task["wait"]["id"] == self.ASK else self.task["wait"].get("prev")
+
+    def test_its_answer_reached_it_and_it_rested_again(self):
+        self.asked()
+        w = self.after({"status": "needs", "needs": "reply", "why": "Holding until auth's field is live."},
+                       {"from": None, "words": self.ANSWER})
+        self.assertNotEqual(self.task["wait"]["id"], self.ASK, "what it waits on now is a new wait")
+        self.assertEqual((w["id"], w["how"], w["via"]), (self.ASK, "moved-on", "answer"))
+
+    def test_its_answer_reached_it_and_it_works_on(self):
+        self.asked()
+        w = self.after({"status": "working", "needs": None, "why": None}, {"from": None, "words": self.ANSWER})
+        self.assertEqual(w["outcome"], {"how": "moved-on", "at": w["outcome"]["at"], "via": "answer"})
+
+    def test_a_reply_typed_into_its_chat(self):
+        self.asked(answered=False)
+        w = self.after({"status": "working", "needs": None, "why": None}, {"from": None, "words": "Ran them: all green."})
+        self.assertEqual((w["outcome"]["how"], w["outcome"]["via"]), ("moved-on", "message"))
+        self.assertNotIn("from", w["outcome"])
+
+    def test_a_message_from_its_assistant_s_terminal(self):
+        self.asked(answered=False)
+        w = self.after({"status": "working", "needs": None, "why": None}, {"from": "t10", "words": "Ran them: all green."})
+        self.assertEqual((w["outcome"]["how"], w["outcome"]["via"], w["outcome"]["from"]), ("moved-on", "message", "t10"))
+
+    def test_an_answer_not_yet_landed_keeps_it_open(self):
+        self.asked()
+        w = self.after({"status": "working", "needs": None, "why": None}, None)
+        self.assertNotIn("outcome", w, "a background turn before its answer landed is no moving on")
+
+    def test_its_worker_at_work_past_an_inferred_wait(self):
+        self.start()
+        w = dict(self.run_pass({"status": "needs", "needs": "reply", "why": "Which colour?"}, began=1000))
+        self.after({"status": "working", "needs": None, "why": None}, None)
+        ended = self.task["wait"]
+        self.assertEqual((ended["id"], ended["outcome"]["how"], ended["outcome"]["via"]), (w["id"], "moved-on", "work"))
+
+    def test_its_ready(self):
+        self.asked()
+        self.task["state"] = "ready"
+        w = self.after({"status": "ready", "needs": None, "why": None}, None)
+        self.assertEqual((w["outcome"]["how"], w["outcome"]["via"]), ("moved-on", "ready"))
+
+
 class AskAfter(unittest.TestCase):
     def test_minutes_right_away_or_the_default(self):
         sys.path.insert(0, task_kit.BIN)
