@@ -250,7 +250,8 @@ test('final check: the source a saved line names, its own speed, and timings the
   // wait, never the developer's Accept, and it says nothing of Merge, which stays as it was set
   const ban = "Waits for its Assistant's landing decision: its reviewer flagged a possible ban risk (Ban risk: My Assistant decides), and no decision of its speaks for this commit."
   expect([assistantLands(ban), mergeDecides(ban), mergeDecides("Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base.")]).toEqual([true, false, true])
-  expect(said(ban, repoApplies(layers())).value).not.toBe('Your Assistant decides')
+  // whom it waits on, Shepherdr: never "Waits for you", nor Merge's Your Assistant decides it wasn't set to
+  expect(said(ban, repoApplies(layers())).value).toBe('Waiting on Shepherdr')
   // and waiting for its checks first (landing.py WAITING_FOR_CHECKS)
   expect(said('Waiting for checks: its Assistant decides its landing once they finish.', repoApplies(layers())).value).toBe('Your Assistant decides')
   expect(said('Waits for you to merge it: this task was set to merge only when you say so.').from).toBe('task')

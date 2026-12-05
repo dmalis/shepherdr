@@ -723,7 +723,10 @@ def collect(s, t, row, note=None):
            # #266: the risk line, required where its prompt asked for it (None: none given, which holds as a yes)
            **({"risk": review_log.risk(words)} if row.get("risk_line") else {}),
            # dmalis/shepherdr#730: its Ask me first line ([] for none; None: no line, which holds for the person)
-           **({"ask_first": landing_parse(words)} if row.get("ask_first_line") else {})}
+           # #1116: a line it gave unasked (Ban risk off, no items of the person's) is kept too, never discarded:
+           # landing.whose judges it (words off the list: its Assistant's; ban risk: said as holding nothing)
+           **({"ask_first": landing_parse(words)} if row.get("ask_first_line") else
+              {"ask_first": volunteered} if (volunteered := landing_parse(words)) else {})}
     row["state"] = "recorded"
     s.dirty = True
     return rec, None, k

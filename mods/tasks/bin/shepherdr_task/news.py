@@ -230,7 +230,11 @@ def news_state(s, t, live, helpers=()):
         event = None if v.get("stopped_by") == "you" else "failed"
     elif event == "needs-you" and v["needs"] != "asks":
         event = "waiting"  # #114: the Assistant's to handle first, never "needs you" (as service/compat.ts assistantFirst)
-    stall = stall_of(t, v, live) if v["status"] == "working" else late_wait(t, s.ref(t)) if event == "waiting" else None
+    # #1116: a Ready task's standing landing request (a hold judged again: landing.rejudge) is late as any wait is
+    from .landing import alert_refused
+    standing = bool(alert_refused(t, ""))   # an open landing request, unanswered, in Ready or Working
+    stall = stall_of(t, v, live) if v["status"] == "working" else \
+        late_wait(t, s.ref(t)) if event == "waiting" or standing else None
     return v, event, stall
 
 
