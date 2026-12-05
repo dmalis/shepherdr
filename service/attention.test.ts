@@ -91,7 +91,7 @@ test("an inferred wait is Shepherdr's: never red, never counted or pushed, until
   expect(t.action).toMatchObject({ owner: "shepherdr", kind: "wait" });
   expect(statusWord(t)).toEqual({ word: "Waiting on Shepherdr", tone: "mute" });  // #965: whom it waits on, since when
   expect(taskLine(t)).toMatch(/^Waiting on Shepherdr since \S.* · Asked which colour$/);
-  expect(nowGroups(x.snap.tasks).find((g) => g.name === "Working")!.tasks.map((y) => y.id)).toEqual(["SHOP-4"]);
+  expect(nowGroups(x.snap.tasks).find((g) => g.name === "Waiting on an Assistant")!.tasks.map((y) => y.id)).toEqual(["SHOP-4"]);
   // Shepherdr hands it up (shepherdr-task alert --task): now the person's, once
   const up = surfaces({ ...s, alerts: [{ id: "up1", task: "SHOP-4", chat: "p:box:shop", at: NOW - min, title: "Task SHOP-4 · Pick a colour", what: "Pick a colour", body: "Red or blue?", notify: true, place: "p:box:shop" }] });
   expect([up.count, up.items, up.badge, up.glance, up.rows]).toEqual([1, 1, 1, 1, 1]);

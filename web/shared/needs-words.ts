@@ -35,6 +35,16 @@ export const WAITING_ON = 'Waiting on Shepherdr'
 /** since when: "Waiting on Shepherdr since 14:02" (#883: past its Late after it says this in amber) */
 export const lateWords = (since: string) => `${WAITING_ON} since ${since}`
 
+/** Tasks grouped by who's up: a wait its Assistant said is another task's, project's or a Shepherdr fix's (shepherdr-task
+ *  answer --waits-on), whom it waits on as its row and status say it, before the wait's own words */
+export const WAITS_ON_WORDS = {
+  task: 'Waits on another task',
+  project: 'Waits on another project',
+  shepherdr: 'Waits for a Shepherdr fix',
+  /** the developer parked it on purpose: Paused's group, with since when and what resumes it */
+  parked: 'Parked by you',
+} as const
+
 /** #965: a late wait whose question went once more with no answer, or can't go at all: a stall, with its cause */
 export const STALLED = 'Stalled'
 export const stalledWords = (since: string, cause: string) => `${STALLED} · Shepherdr hasn't answered since ${since} · ${cause}`

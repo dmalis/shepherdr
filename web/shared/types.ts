@@ -311,6 +311,18 @@ export interface WaitRecord {
   up?: HandUp
   /** #965: past its Late after, what became of its typed question (shepherdr_task/delivery_check.py) */
   check?: DeliveryCheck
+  /** Tasks grouped by who's up: whose step it waits on now, as its Assistant answered it (shepherdr-task answer
+   *  --waits-on; shepherdr_task/wait_record.py waits_on) */
+  on?: WaitsOn
+}
+
+/** whose step an answered wait waits on: the developer's (Needs you), another task's or project's change, a
+ *  Shepherdr fix being installed, or parked by the developer on purpose (`what`: what resumes it); `what` says it in a
+ *  few words */
+export interface WaitsOn {
+  whose: 'developer' | 'task' | 'project' | 'shepherdr' | 'parked'
+  what: string
+  at: number
 }
 
 /** #965: a late typed ask's delivery, as shepherdr-task checked it: no live Shepherdr to type it into; held behind
@@ -466,6 +478,9 @@ export interface Task {
   agentGone?: boolean
   /** said ready, and its merge waits on its pull request's checks: their state (core/checks-wait.js, dmalis/shepherdr#42) */
   checksWait?: ChecksWait
+  /** Tasks grouped by who's up: said ready, and its merge waits behind another task in its base's landing line
+   *  (core/tasks.js landsAfterAnother): its row says its place */
+  landsAfter?: true
   /** done: a schedule's run that had nothing to do, or that only had something to say (posted in its space's chat) */
   quiet?: 'nothing' | 'told'
   /** done: a few words after "Done and merged" ("1 link fixed") */

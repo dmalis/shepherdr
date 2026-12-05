@@ -26,7 +26,7 @@ const sansLeft = (w: unknown) => (typeof w === "string" ? w.replace(/ · (about 
 import { FIND } from "../core/chat-log.js";
 import { isHelper, subagentsOf } from "../core/chat-view.js";
 // The core is plain JavaScript; its defaults read as narrow types to TypeScript.
-const { place, refOf, taskKey, autoPrefix, reportOf, ownReport, secondLine, leftOf, queueReason, queueHeld, machineOf, inSpace, starting, STARTING_MS } = T as any;
+const { place, refOf, taskKey, autoPrefix, reportOf, ownReport, secondLine, leftOf, queueReason, queueHeld, landsAfterAnother, machineOf, inSpace, starting, STARTING_MS } = T as any;
 import * as S from "../core/spaces.js";
 const { sidebarOf, lastAssistantOf, isUnread, inOrder, byMachineOrder, machineOrderOf } = S as any;
 
@@ -431,6 +431,8 @@ export class Model {
           added_by: ADDERS.includes(task.added_by) ? task.added_by : null,
           // dmalis/shepherdr#706: why a queued task can't start by itself (core queueHeld), for its row
           queue_held: queueHeld(task),
+          // Tasks grouped by who's up: Ready, in its landing line behind another task (core landsAfterAnother)
+          land_after: landsAfterAnother(task) ? true : null,
           // dmalis/shepherdr#576: an older record's earlier merge queue entry, never acted on (shepherdr_task/queue_owed.py)
           queue_unsure: task.queue_unsure ? true : null,
           // dmalis/shepherdr#730: why its merge waits for its base branch (shepherdr_task/main_breaks.py), and a withdrawal

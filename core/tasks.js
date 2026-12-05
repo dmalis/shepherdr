@@ -104,6 +104,12 @@ export function onHoldLine(task) {
 // news and alerts) only once the person's Accept is what's left. Not while its pull request's checks still run or
 // GitHub works out whether it can merge (task.pr.wait, kept by shepherdr-task's tick), nor while it merges by itself:
 // then it is Working, with what it waits for in a few words. Null when it's the person's.
+// Tasks grouped by who's up: a Ready task (one back at its worker holds no place) in its base's landing line behind another (shepherdr_task/land_line.py: its
+// record, KEY "land_line", with neither the head's turn nor its since-when): it waits on another task to land first
+export const landsAfterAnother = (task) =>
+  task.state !== "running" && !task.merged && !task.merge_queued && !!task.land_line && typeof task.land_line === "object"
+  && !task.land_line.turn && !task.land_line.at;
+
 export function readyWait(task, live = []) {
   if (task.merge_requested && live.length) return "Merging";
   // dmalis/shepherdr#730: its base is red and GitHub refused to take it out of its merge queue: said until it's out

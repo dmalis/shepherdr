@@ -3,7 +3,7 @@
 // task's `wait` only while it is open and of the kind the service reads now, so web/shared/attention.ts keys its
 // action by the record (its id, first seen and deadline) instead of a guess from the task's status. A wait whose record
 // hasn't landed yet (the service reads live, shepherdr-task each tick) stays Shepherdr's, quiet, until it has.
-import type { DeliveryCheck, HandUp, WaitRecord } from "../web/shared/types.ts";
+import type { DeliveryCheck, HandUp, WaitRecord, WaitsOn } from "../web/shared/types.ts";
 import { CARD_MAX, shown } from "./whole-words.ts";
 
 const KINDS = new Set(["reply", "attention", "stopped"]);
@@ -23,7 +23,19 @@ export function waitRecordOf(raw: unknown, needs: string | null | undefined, ref
   // Stalls 4b: a reply wait whose worker's words ask nothing (shepherdr_task/wait_record.py statement())
   const statement = w.kind === "reply" && w.statement === true;
   const check = checkOf(w.check);
-  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}), ...(check ? { check } : {}) };
+  const on = waitsOnOf(w.on, ref);
+  return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}), ...(check ? { check } : {}), ...(on ? { on } : {}) };
+}
+
+const WHOSE = new Set<WaitsOn["whose"]>(["developer", "task", "project", "shepherdr", "parked"]);
+
+/** Tasks grouped by who's up: whose step the wait waits on now (shepherdr_task/wait_record.py waits_on), checked */
+export function waitsOnOf(raw: unknown, ref?: string): WaitsOn | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const o = raw as Record<string, unknown>, at = Number(o.at);
+  const what = typeof o.what === "string" ? shown(o.what.trim(), CARD_MAX, ref) : "";
+  if (!WHOSE.has(o.whose as WaitsOn["whose"]) || !what || !Number.isFinite(at) || at <= 0) return undefined;
+  return { whose: o.whose as WaitsOn["whose"], what, at };
 }
 
 const FOUND = new Set<DeliveryCheck["found"]>(["no-assistant", "developer-typing", "typed", "not-typed"]);

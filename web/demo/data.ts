@@ -2,7 +2,7 @@
 // shop, blog, notes and garden-app. Nothing here is real; it fills the same shapes the service sends, so every screen can be
 // looked at, and compared with the design, without a single agent running.
 import { settingsDay } from './settings-day.ts'
-import type { Automation, Catalog, Chat, Config, MachineLimits, Message, PersonAsk, Place, Question, SettingRow, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
+import type { Automation, Catalog, Chat, Config, MachineLimits, Message, PersonAsk, Place, Question, SettingRow, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView, WaitsOn } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
 import { marksDay } from './marks.ts'
 import * as CW from '../../core/checks-wait.js'
@@ -716,11 +716,36 @@ const waitingOnDay = (s: Snapshot): Snapshot => {
   }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' | 'settings' = 'normal'): Snapshot {
+// Tasks grouped by who's up, ?case=whosup: the developer's "Working · 7", as Tasks › Now (All) groups it now. Three wait
+// their turn to land behind another task, one is parked on a token only the developer can make (its Assistant said so:
+// answer --waits-on developer), one holds for a Shepherdr fix being installed (--waits-on shepherdr), one is queued
+// after another task, one the developer parked on purpose (--waits-on parked); the rest of the normal day keeps its own groups
+const ANSWERED = (id: string, first: number, on: WaitsOn) => ({ ...WAIT_OF(id, first, {}), up: { at: first + min, what: on.what, lead: id, settled: first + min }, on })
+const whosUpDay = (s: Snapshot): Snapshot => {
+  const landing = (id: string, name: string, place: string, n: number, after: string) => task(id, name, place, 'work', { started: NOW - (60 + n * 10) * min, repo: 'branch', worktree: true, branch: `task/${id.toLowerCase()}`, base: 'main',
+    landsAfter: true, agentIdle: true, agentGone: true, report: { msg: `Waits its turn to land: ${['2nd', '3rd', '4th'][n]} in line, after ${after}`, progress: 100 } } as Partial<Task>)
+  const parked = (id: string, name: string, place: string, msg: string, first: number, on: WaitsOn) => task(id, name, place, 'need', { started: first - 40 * min, needsAt: first, report: { msg, progress: 95, paused: true },
+    wait: ANSWERED(`w-${id.toLowerCase()}`, first, on) } as Partial<Task>)
+  const rows = [
+    landing('SHOP-41', 'Order history filters', P.shop, 0, 'Thumbnails on the product list'),
+    landing('SHOP-42', 'Gift card balance page', P.shop, 1, 'Order history filters'),
+    landing('SHOP-43', 'Shorter checkout emails', P.shop, 2, 'Gift card balance page'),
+    parked('GARD-7', 'Deploy check and rollback', P.garden, 'Parked: waits on owner', NOW - 6 * hour, { whose: 'developer', what: 'Make a new Cloudflare API token with DNS edit, then reply here', at: NOW - 6 * hour + 2 * min }),
+    parked('GARD-8', 'Fix the uninstall call flood', P.garden, 'Holding for Shepherdr fix', NOW - 70 * min, { whose: 'shepherdr', what: 'the uninstall fix, installed with the next merge', at: NOW - 68 * min }),
+    task('SHOP-44', 'Saved carts across devices', P.shop, 'queued', { afterTitle: 'Order history filters' } as Partial<Task>),
+    // parked by the developer on purpose ("Park it for now"; --waits-on parked): Paused, with what resumes it
+    parked('GARD-9', 'Price drop alerts', P.garden, 'Parked for now', NOW - 3 * hour, { whose: 'parked', what: 'resumes when you say go after the sale', at: NOW - 3 * hour + min }),
+  ]
+  return { ...s, tasks: [...s.tasks, ...rows],
+    needs: [...s.needs, ...rows.filter((t) => t.status === 'need').map((t) => ({ id: 'attention', chat: `${t.id}/worker`, place: t.place, task: t.id, at: t.needsAt!, text: t.report!.msg, assistantFirst: true as const }))] }
+}
+
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'whosup' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' | 'settings' = 'normal'): Snapshot {
   if (mode === 'settings') return settingsDay(snapshot('normal'))  // dmalis/shepherdr#995
   if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'waitingon') return waitingOnDay(snapshot('normal'))  // #965
+  if (mode === 'whosup') return whosUpDay(snapshot('normal'))  // Tasks grouped by who's up
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   // #848 phase 2: Stable with Insiders beside it, the developer having lowered the hours: Settings › About's two rows
   if (mode === 'stablemoves') return { ...snapshot('normal'), stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default' } }

@@ -131,7 +131,8 @@ test("look chat gives the newest agent reply whole, older messages cut short (#7
 
 test("look tasks: as Tasks › Now groups them, each row in the screen's own words", async () => {
   const all = await look({ what: "tasks" });
-  expect(all).toMatch(/^6 tasks: 3 need you, 2 working, 1 up next\./);
+  // Tasks grouped by who's up: a wait Shepherdr settles is a group of its own
+  expect(all).toMatch(/^6 tasks: 3 need you, 1 waiting on shepherdr, 1 working, 1 up next\./);
   // Needs you first, then Working, then Up next; Done only when asked
   expect(all.indexOf("Outbound list")).toBeLessThan(all.indexOf("Voice reads"));
   expect(all.indexOf("Voice reads")).toBeLessThan(all.indexOf("Later work"));
@@ -147,7 +148,7 @@ test("look tasks: as Tasks › Now groups them, each row in the screen's own wor
   const ready = await look({ what: "tasks", query: "ready for review" });
   expect(ready).toContain("Fast switch");
   expect(ready).not.toContain("Voice reads");
-  expect(await look({ what: "tasks", query: "stopped" })).toMatch(/^1 task: 1 working\.\n"Nightly links"/);
+  expect(await look({ what: "tasks", query: "stopped" })).toMatch(/^1 task: 1 waiting on shepherdr\.\n"Nightly links"/);
   const doneOnes = await look({ what: "tasks", query: "done" });
   expect(doneOnes).toContain('"Old thing" in #shop: Done and merged');
   expect(doneOnes).toContain('"Check the links" in #shop: Done, nothing to do');

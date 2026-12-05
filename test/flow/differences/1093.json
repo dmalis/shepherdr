@@ -1,0 +1,3 @@
+{
+  "round.sends.0.text": "Tasks grouped by who's up (#1093): the Assistant's 'Answering a task's wait' line adds answer --waits-on developer|task|project|shepherdr (and parked, for a task the person parked on purpose), so a task parked on the person's step, another task or project, or a Shepherdr fix shows under whom it waits on in Tasks › Now"
+}

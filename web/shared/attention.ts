@@ -14,7 +14,7 @@
 //   waiting for a reply, checks failed, a conflict, review rounds out, an error stop). It shows only on that task.
 // A task stopped by the person (Paused), a working one and one waiting for its checks have no action at all.
 // The source facts are the snapshot's own: no model, no guess (docs/develop.md Rules).
-import type { DeliveryCheck, HandUp, Need, PersonAsk, Snapshot, Task, TriageCard } from './types.ts'
+import type { DeliveryCheck, HandUp, Need, PersonAsk, Snapshot, Task, TriageCard, WaitsOn } from './types.ts'
 import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
 import { asksYou } from './plain-ask.ts'
@@ -88,11 +88,14 @@ export interface Action {
   /** the name of the machine it is on while that machine can't be read: its last known row stays, saying so, and it
    *  sends no new alert until it is read again */
   stale?: string
+  /** Tasks grouped by who's up: a wait of Shepherdr's whose step its Assistant said is another task's, another
+   *  project's or a Shepherdr fix's, or that the developer parked on purpose (WaitRecord.on): quiet, never late */
+  on?: Exclude<WaitsOn['whose'], 'developer'>
 }
 
 /** what a task's own row, header and status say: its lead action (its oldest of yours that isn't a queued question,
  *  else Shepherdr's wait) */
-export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stalled' | 'stale'>>
+export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stalled' | 'stale' | 'on'>>
 
 export interface Attention {
   /** when it was worked out (ms) */
@@ -194,6 +197,12 @@ export function noShepherdr(snap: AttentionSnap, place: string): boolean {
   if (!p || staleOf(snap, p.machine)) return false
   return p.shepherdr === 'stopped' || p.shepherdr === 'none'
 }
+
+/** Tasks grouped by who's up: whose step a wait's `on` names is the developer's own (a hand-up), else it stays the
+ *  Assistant's, quiet */
+const THEIRS: Record<WaitsOn['whose'], boolean> = { developer: true, task: false, project: false, shepherdr: false, parked: false }
+/** parked by the developer: since when they parked it (its record's time), not when its wait began */
+const PARKED_SINCE = { parked: true } as const
 
 /** fork Needs you 6b: how long a wait whose record hasn't landed yet stays quiet (a tick writes it within seconds) */
 export const PENDING_MAX_MS = 2 * 60_000
@@ -347,8 +356,12 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // times: a wait seen a moment before its record lands is always quiet
     const landBy = !rec && t.waitPending ? (typeof t.waitPending === 'number' ? t.waitPending : now) + PENDING_MAX_MS : undefined
     const pending = landBy !== undefined && now < landBy
+    // Tasks grouped by who's up: its Assistant said whose step it waits on now (shepherdr-task answer --waits-on): the
+    // developer's is a hand-up, theirs; another task's, project's or a Shepherdr fix stays the Assistant's, quiet,
+    // with whose it is on the action (`on`), so Tasks › Now groups it under Waiting on another task or project
+    const on = rec?.on
     const up: Action['up'] = !shepherds || stale || pending ? undefined
-      : ask ? 'asked' : noShepherdr(snap, t.place) ? 'no-shepherdr' : undefined
+      : (on && THEIRS[on.whose]) ? 'asked' : ask ? 'asked' : noShepherdr(snap, t.place) ? 'no-shepherdr' : undefined
     const late = !!shepherds && !up && !stale && !pending && (due || landBy !== undefined)
     // #965: stalled once its delivery check sent its question again and still no answer came, or found it can't go
     // (no Shepherdr to reach, someone's unsent words in its box): its cause is what the check found
@@ -361,9 +374,10 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // with no Shepherdr running, the need says so first: nobody else will settle it (VISION promise 6). #883: its words
     // are the question it waits on (the hand-up's, else its typed ask's: a landing decision's), never only the worker's
     // own "Waiting for Shepherdr's decision", so a row never says one thing while counted as another
-    const what = ask?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
-    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
-      card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}),
+    const what = ask?.what || on?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
+    const elsewhere = on && !THEIRS[on.whose] && !up ? on.whose as Exclude<WaitsOn['whose'], 'developer'> : undefined
+    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since: elsewhere && elsewhere in PARKED_SINCE ? on!.at : since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
+      card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}), ...(elsewhere ? { on: elsewhere } : {}),
       ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(stalled ? { stalled } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
   }
   // #883: a typed ask no wait here holds (its worker at work again, or a later wait over it) is the person's only with
@@ -479,7 +493,7 @@ export function withActions<S extends AttentionSnap>(snap: S, attention: Attenti
     const a = leadOf(attention, t.id)
     const { action: _old, ...rest } = t
     if (!a) return rest as Task
-    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stalled ? { stalled: a.stalled } : {}), ...(a.stale ? { stale: a.stale } : {}) }
+    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stalled ? { stalled: a.stalled } : {}), ...(a.stale ? { stale: a.stale } : {}), ...(a.on ? { on: a.on } : {}) }
     return { ...rest, action } as Task
   })
   return { ...snap, tasks, attention }
