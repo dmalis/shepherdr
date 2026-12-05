@@ -353,8 +353,8 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // dmalis/shepherdr#1121: a wait on a condition Shepherdr re-checks (WaitsOn.until) is late by that condition's own
     // deadline, answered or not, never by Late after: an install can take an hour
     const until = rec?.on?.until && !rec.on.until.cleared ? rec.on.until : undefined
-    const timed = !!rec && (!!until || (!rec.up?.settled && !rec.statement))
-    const due = timed && now >= (until ? until.deadline : rec.deadline)
+    const timed = !!rec && !rec.up?.settled && !rec.statement || !!until
+    const due = timed && now >= (until ? until.deadline : rec!.deadline)
     // a record that never lands (its scheduler stopped) holds it quiet a moment only: then it is late, as one whose
     // deadline passed (the service wakes for that moment too)
     // counted from when the service first saw it so (service/attention.ts stamps it), never from the task's own older
