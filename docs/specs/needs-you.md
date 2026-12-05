@@ -162,6 +162,16 @@ Herdr's news to an Assistant: `waiting` for an inferred wait (with its reason an
     item. The audit's misses were both of this shape: a list of owner steps, and a deploy handed to the person.
 - **Read off its log only** (`service/plain-ask.ts`): a ChatReader per chat (no terminal stream, no screen, nothing sent). Each time its turn ends (back from work or a prompt, or a new turn), what it said before is let go and the log is read again, at once and 2 s and 6 s later (a log can land late). While an ask shows, the log is read again at most every 30 s, so a reply missed between snapshots never leaves it standing.
 - **Since when** (#1096): the row's since is when its words were said, as the log has them.
+- **The Assistant's own calls** ("Assistant keeps its own calls"): an ask about a call the space's settings give its
+  Assistant is its own wait, quiet, never Needs you (`ownCall` on the `chat` action). The ask's subject is read off its
+  words (`plain-ask.ts` `askAbout`: a landing, a retry, a restart, an optional check); whose it is, Needs says
+  (`needs.ts` `whoseCall`): a landing stays the developer's only while a task of the space has a hold of the Merge
+  gate's that is theirs; a restart while the recovery hold is on is theirs; the rest follow the repo's Approvals (the
+  rule's rows 3 and 4). A snapshot without settings leaves every ask theirs. The service passes each such ask once to
+  `shepherdr-task own-call` (`service/own-calls.ts`), which holds one `<shepherdr-news event="own-call">` line for
+  the space's running Assistant through `news.hold`, keyed per ask (chat and turn). `templates/assistant.md`'s "Your
+  own calls" rule says the same to the Assistant. Turned down: the service sending the note itself (a second writer
+  of news).
 - **One row shape** (#1096, `web/shared/needs-open.ts` `ownerRow`): an owner item with no task row of its own reads the same in Needs you and For you: what it needs (its own words, the action first), then project · why (its task, or "Asks you in chat", "In its chat", the card's why), then since when. Tasks keep their task rows.
 - **Quiet in delivery:** counted everywhere (the space, Everything, the Tasks icon, the badge, Glance) and listed with its words, "#space · Asks you in chat", but never pushed: it is read off words, and the message already reached the bell. A question card or a stopped Shepherdr is the one action, as before.
 - **Until answered:** it clears when the person writes, not when the chat is read, as GitHub keeps a review request until you act on it.

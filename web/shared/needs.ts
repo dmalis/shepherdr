@@ -238,19 +238,27 @@ export function decidesFor(snap: Pick<Snapshot, 'config'>, place: string): Decid
   return c.repos?.find((r) => r.spaces?.includes(place))?.decides ?? c.spaces?.[place]?.decides ?? c.all?.decides ?? DECIDES_DEFAULT
 }
 
+/** a task at its landing for the gate: Ready (its hand-in), besides one On hold or whose red base names the Accept */
+const AT_LANDING: ReadonlySet<Task['status']> = new Set(['ready'])
+/** a decision, by Approvals: the rule's row 3 or 4 */
+const decision = (decides: Decides): Owner => rule({ source: 'chat', decision: true, decides })!.owner
+const RECOVERY_HOLD: NonNullable<NonNullable<ReturnType<typeof schedulesOf>[number]['pause']>['by']> = 'recovery'
+const CALLS: Record<CallAbout, (snap: NeedsSnap, place: string, decides: Decides) => Owner> = {
+  landing: (snap, place) => ((snap.tasks ?? []).some((t) => open(t) && taskInSpace(t, place) && (AT_LANDING.has(t.status) || !!t.settings?.onHold || !!redAccept(t))
+    && holdsOf(t).some((h) => rule(holdFacts(h, t))?.owner === 'person')) ? 'person' : 'assistant'),
+  restart: (snap, _, decides) => (schedulesOf(snap as Snapshot).some((s) => s.pause?.by === RECOVERY_HOLD) ? 'person' : decision(decides)),
+  retry: (_, __, decides) => decision(decides),
+  'optional-check': (_, __, decides) => decision(decides),
+}
+
 /** whose call a chat ask about this is in this space: the Assistant's, or the developer's */
 export function whoseCall(snap: NeedsSnap, place: string, about: CallAbout | undefined): Owner {
-  if (!about) return 'person'
-  const decides = decidesFor(snap, place)
-  if (!decides) return 'person'
-  if (about === 'landing') {
-    const theirs = (snap.tasks ?? []).some((t) => open(t) && taskInSpace(t, place) && (t.status === 'ready' || !!t.settings?.onHold || !!redAccept(t))
-      && holdsOf(t).some((h) => rule(holdFacts(h, t))?.owner === 'person'))
-    return theirs ? 'person' : 'assistant'
-  }
-  if (about === 'restart' && schedulesOf(snap as Snapshot).some((s) => s.pause?.by === 'recovery')) return 'person'
-  return rule({ source: 'chat', decision: true, decides })!.owner
+  const decides = about && decidesFor(snap, place)
+  return about && decides ? CALLS[about](snap, place, decides) : 'person'
 }
+
+/** is a chat ask about this the space's Assistant's own call (whoseCall) */
+export const assistantsCall = (snap: NeedsSnap, place: string, about: CallAbout | undefined) => whoseCall(snap, place, about) !== 'person'
 
 /** the sources that go around today's rule, read from the task as it stands: each a quiet need of its own, so "what
  *  does this task wait for" has one answer (deep-modules.md, "Sources that bypass the rule") */

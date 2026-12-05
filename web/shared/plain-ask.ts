@@ -96,8 +96,9 @@ export function plainAskOf(m: LastWords | null | undefined, turn: number): Plain
   const last = paras.length - 1
   const closing = isList(paras[last]!) && last > 0 ? [paras[last - 1]!, paras[last]!] : [paras[last]!]
   const at = typeof m.at === 'number' && m.at > 0 ? { at: m.at } : {}
-  // what it asks about, read off the same words the row shows (before they are cut short)
-  const about = (s: string) => ((a) => (a ? { about: a } : {}))(askAbout(s))
+  // what it asks about: the words the row shows (before they are cut short), else the closing words they close
+  // ("The optional device check can only run on a phone. Should I skip it?")
+  const about = (s: string) => ((a) => (a ? { about: a } : {}))(askAbout(s) ?? askAbout(sentencesOf(closing).join(' ')))
   const q = sentencesOf(closing).findLast(asks)
   if (q && !THROWAWAY.test(q)) return { what: cut(q), turn, ...at, ...about(q) }
   const handed = sentencesOf(paras).find((s) => HANDOVER.test(s))
