@@ -391,7 +391,9 @@ class InheritedWorkers(unittest.TestCase):
     def test_names_the_inherited_workers_and_how_to_wait_on_them(self):
         msg, _ = self.handoff()
         self.assertIn("still running: t5 (worker t5) t6 (worker t6).", msg)
-        self.assertNotIn("t7", msg, "another coordinator's child isn't this one's")
+        # A whole address, not a substring: the message names the saved screen's path in a random temp folder
+        # (one run's was tmp5t7c3yjw).
+        self.assertNotRegex(msg, r"\bt7\b", "another coordinator's child isn't this one's")
         self.assertIn("herdr-core keeps the coordinator that started each as its parent, so hc wait --children any "
                       "doesn't cover them: watch each by its address with hc wait <t>", msg)
         self.assertNotIn("children of t2", msg, "t6 is t0's child, not t2's")
