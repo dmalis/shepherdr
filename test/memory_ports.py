@@ -129,6 +129,7 @@ class MemoryForge:
         self.base_reads = dict(bases or {})    # (repo, branch) -> {commits, required, seen_ci}
         self.tips = dict(tips or {})           # (repo, branch) -> the branch's newest commit; a merge moves it
         self.parents = dict(parents or {})     # sha -> its parents' shas: what a commit has in its history
+        self.trees = {}                        # sha -> its tree's sha (else "tree-of-<sha>")
         self.queues = set()                    # (repo, branch): lands through GitHub's merge queue
         self.limited = False                   # GitHub's request limit is out: nothing answers
         self.merges = []                       # what was merged: (repo, number, head, method, author_email)
@@ -182,6 +183,11 @@ class MemoryForge:
 
     def has_queue(self, repo, branch):
         return None if self.limited else (repo, branch) in self.queues
+
+    def commit(self, repo, sha):
+        if self.limited or sha not in self.parents:
+            return None
+        return {"parents": list(self.parents[sha]), "tree": self.trees.get(sha, f"tree-of-{sha}")}
 
     def contains(self, repo, head, sha):
         if self.limited or head not in self.parents:

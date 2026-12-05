@@ -44,7 +44,7 @@ from .news import news_pass
 from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting
 from .systemic import dropped, systemic_pass
 from .waits import renewed, waits_now
-from .merge_wait import head_waits, mergeable_now, WAITING as GITHUB_CATCHING_UP
+from .merge_wait import carry, head_waits, mergeable_now, stale_verdict, WAITING as GITHUB_CATCHING_UP
 from .scheduler import SCHEDULER
 from .revive import record_pass
 
@@ -235,7 +235,9 @@ def facts(s, t, report):
             # dmalis/shepherdr#1120: the one place a merge lands on its task (GitHub's merge time, when it was seen)
             merged_sweep.land(s, t, v, report)
             return
-        said = head_waits(t, v) if (ready := t["state"] == "ready") else None
+        if (ready := t["state"] == "ready") and carry(s, t, v):
+            report.setdefault("carried", []).append(s.ref(t))   # its base merged in on GitHub: its merge pinned there
+        said = head_waits(t, v) if ready else None
         if t.get("landing_accepted"):
             from . import landing   # dmalis/shepherdr#923: what GitHub shows now, before any wait (its commit once it
             # is the one pushed): an Accept for another commit or branch ends with the merge it asked for, Working too
@@ -246,6 +248,8 @@ def facts(s, t, report):
             # lasts, its merge on its own says so (merge_now()), never held by what GitHub says of the other commit
             pr["checked"] = now() - PR_EVERY + wait_every(t)
             t["_pr_fresh"] = said != GITHUB_CATCHING_UP
+            if stale_verdict(t, v.get("headRefOid")):
+                s.dirty = True   # a red verdict of an older commit: its merge asks again, and says why it can't
             return
         v = mergeable_now(s, t, v)  # dmalis/shepherdr#97: GitHub's answer for the commit before its push is no conflict
         # merging by itself: only the base branch's required checks count (#1221), for its news too (a red optional
