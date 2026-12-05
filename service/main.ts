@@ -40,6 +40,7 @@ import type { Snapshot } from "../web/shared/types.ts";
 import { buildSnapshot, stagesOf } from "./snapshot.ts";
 import { ConversationReads, CONVERSATIONS_EVERY } from "./conversations.ts";
 import { sends } from "./sends.ts";
+import { watchInstall, work } from "./restart-when-free.ts";
 import { THERE } from "./feedback-machines.ts";
 import { catalogOf, configOf, enrich, LAYER_12, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
@@ -863,10 +864,10 @@ const voiceIO: VoiceIO = {
       return out;
     } finally { f.stop(); }
   },
-  async send(key, text) { await act(hub, { type: "send", chat: key, text, human: true }, compat); note("message.sent", { chat: key, how: "talk" }); },
+  async send(key, text) { await work(() => act(hub, { type: "send", chat: key, text, human: true }, compat)); note("message.sent", { chat: key, how: "talk" }); },
   async action(body) {
     const answeredAt = Date.now();
-    const r = await doAction(body);
+    const r = await work(() => doAction(body));
     const text = await r.text();
     if (!r.ok) throw new Error(text.trim() || "That didn't go through.");
     let result: any;
@@ -888,7 +889,7 @@ const voiceIO: VoiceIO = {
   // SHEP-110: the web app's other reads (voice-data.ts SOURCES), each as the panel that shows it reads it
   async read(source, a) {
     const action = async (body: Record<string, unknown>) => {
-      const r = await doAction(body), text = await r.text();
+      const r = await work(() => doAction(body)), text = await r.text();
       if (!r.ok) throw new Error(text.trim() || "It couldn't be read.");
       const out = JSON.parse(text);
       if (out?.ok === false && out.error) throw new Error(String(out.error));
@@ -1291,7 +1292,8 @@ const server = Bun.serve<{ who: string }>({
   // a send with many pictures (copied to another machine, Claude Code reading each) can take longer than Bun's 10 s
   // default: cut off, the page took it as failed while it still went in (SHEP-93)
   idleTimeout: 180,
-  async fetch(req, srv) {
+  fetch(req, srv) {
+    const route = async (): Promise<Response | undefined> => {
     const url = new URL(req.url);
     const path = url.pathname.startsWith("/shepherdr/") ? url.pathname.slice(10) : url.pathname;
     // the CLI asks this (bin/shepherdr): jobs says this service runs the background work
@@ -1610,6 +1612,9 @@ const server = Bun.serve<{ who: string }>({
     }
     if (path.startsWith("/api/")) return json({ error: "not found" }, 404);
     return file(path, req);
+    };
+    // a write (an action, a landing, a setting, an upload) is work an exit for an update waits for (restart-when-free.ts)
+    return req.method === "GET" || req.method === "HEAD" ? route() : work(route);
   },
   websocket: {
     open(ws) {
@@ -1648,15 +1653,9 @@ writeFileSync(SERVICE_FILE, JSON.stringify({ port: server.port, id: SERVICE_ID, 
 // shows, is over: its card closes as answered, with what showed it (shepherdr_task/need_rows.py settle_held)
 spawn([ownCommand("shepherdr-task"), "_held-done", "--started", String(Math.round(performance.timeOrigin))], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
 
-// SHEP-173: an update while a call is on (bin/shepherdr) leaves this file instead of restarting the service, which
-// would cut the call: the service starts again on the new code by itself once no call is on (launchd's KeepAlive,
-// systemd's Restart=always bring it back).
-const RESTART_WHEN_FREE = join(DATA, "restart-when-free");
-try { rmSync(RESTART_WHEN_FREE); } catch {}
-setInterval(() => {
-  if (callsOn() || !existsSync(RESTART_WHEN_FREE)) return;
-  log.info("Starting again on the update that waited for a call to end.");
-  try { rmSync(RESTART_WHEN_FREE); } catch {}
+// Service restarts itself: once an install's files are all in, the installer leaves word here and this service ends
+// when nothing is under way; systemd's Restart=always (launchd's KeepAlive) starts the new code (restart-when-free.ts).
+watchInstall({ data: DATA, log: (m) => log.info(m), exit: () => {
   server.stop(true); try { rmSync(SERVICE_FILE); } catch {} release(); process.exit(0);
-}, 5000);
+}, busy: () => callsOn() ? "a voice call is on" : jobs.busy ? "a task tick runs" : sends.moving() ? "a message's mark is being saved" : null });
 for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { server.stop(true); try { rmSync(SERVICE_FILE); } catch {} release(); process.exit(0); });

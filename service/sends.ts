@@ -188,6 +188,9 @@ export class Sends {
   async idle(): Promise<void> {
     while (this.queue.size) await Promise.all(this.queue.values());
   }
+
+  /** how many messages' mark moves are still on their way to the store (an exit for an update waits: restart-when-free.ts) */
+  moving(): number { return this.queue.size; }
 }
 
 /** the service's one */

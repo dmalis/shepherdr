@@ -1007,14 +1007,22 @@ def install_owner_timer(r, home):
     the owner comes back on the next shepherdr-task call. A scratch root only gets the files."""
     if r.dry:
         return
+    changed = False
     for rel, text in owner_timer_files(r.root).items():
         if read(r.p(rel)) != text.encode():
             atomic_write(r.p(rel), text.encode())
+            changed = True
     if not home:
         return
     if sys.platform == "darwin":
         target = f"gui/{os.getuid()}"
-        subprocess.run(["launchctl", "bootout", f"{target}/{OWNER_AGENT}"], capture_output=True)
+        # Service restarts itself: a loaded agent is taken out only when its plist changed (an agent's install has a
+        # bootout held by the guard); a loaded one that is the same stays as it is
+        loaded = subprocess.run(["launchctl", "print", f"{target}/{OWNER_AGENT}"], capture_output=True).returncode == 0
+        if loaded and not changed:
+            return
+        if loaded:
+            subprocess.run(["launchctl", "bootout", f"{target}/{OWNER_AGENT}"], capture_output=True)
         ok = subprocess.run(["launchctl", "bootstrap", target, r.p(OWNER_PLIST)], capture_output=True).returncode == 0
     elif subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode != 0:
         r.notes.append("no user manager here (systemctl --user): the task owner comes back on the next shepherdr-task call")
@@ -1137,26 +1145,6 @@ def service_answers(root):
     return True, port
 
 
-def calls_on(root):
-    """How many voice calls the running service has on now (its health says so to this machine's callers); 0 when
-    it doesn't answer."""
-    try:
-        f = json_file(service_file(root, "service.json"))
-        port, sid = int(f["port"]), f["id"]
-    except (ValueError, KeyError, TypeError):
-        return 0
-    import urllib.request
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=3) as res:
-            h = json.load(res)
-    except (OSError, ValueError):
-        return 0
-    if not isinstance(h, dict) or h.get("id") != sid:
-        return 0
-    n = h.get("calls")
-    return n if isinstance(n, int) and n > 0 else 0
-
-
 def set_port(a, rec):
     """install --port: kept in the record, so an update keeps it; 7788 goes back to the default."""
     p = getattr(a, "port", None)
@@ -1242,46 +1230,21 @@ def service_running(root):
     return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "shepherdr.service"], capture_output=True).returncode == 0
 
 
-def stop_service(r, home):
-    """Before an install or update swaps files: the running service (and the old helpers it runs) would read files
-    while they move, and crashed on ones gone a moment (ENOENT on shepherdr-task's or shepherdr-secret's files). It stops,
-    and cmd_install starts it again after, also when the install fails halfway. True when it stopped one."""
-    if not home or r.dry or not has_unit(r.root) or not service_running(r.root):
-        return False
-    if calls_on(r.root):
-        # a voice call on now: it isn't cut here; the service starts again on the new code once the call ends
-        return False
-    if sys.platform == "darwin":
-        target = f"gui/{os.getuid()}"
-        subprocess.run(["launchctl", "bootout", f"{target}/{AGENT}"], capture_output=True)
-        for _ in range(20):
-            if subprocess.run(["launchctl", "print", f"{target}/{AGENT}"], capture_output=True).returncode != 0:
-                break
-            time.sleep(0.5)
-    else:
-        subprocess.run(["systemctl", "--user", "stop", "shepherdr.service"], capture_output=True)
-    say("  service: stopped while the files change")
-    return True
+RESTART_WORD = "restart-when-free"   # service/restart-when-free.ts MARKER
 
 
-def start_service(r):
-    """The service back on whatever unit is there now, after an install that stopped it and didn't get as far as
-    starting it again (it failed halfway, or had no bun)."""
-    if sys.platform == "darwin":
-        ok = False
-        for _ in range(4):
-            ok = subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", r.p(PLIST)], capture_output=True).returncode == 0
-            if ok:
-                break
-            time.sleep(1)
-    else:
-        ok = subprocess.run(["systemctl", "--user", "start", "shepherdr.service"], capture_output=True).returncode == 0
-    say("  service: started again" if ok else "  service: didn't start again: `shepherdr doctor` says more")
-    return ok
+def brings_back(root):
+    """systemd starts the service again when it exits by itself (Restart=always or on-success: ours says always; a unit
+    someone else keeps may not)."""
+    p = subprocess.run(["systemctl", "--user", "show", "-p", "Restart", "--value", "shepherdr.service"],
+                       capture_output=True, text=True)
+    return p.returncode == 0 and (p.stdout or "").strip() in ("always", "on-success")
 
 
-def install_service(r, rec, home):
-    """Writes the unit; on the real home, (re)starts the service with it. A scratch root only gets the file."""
+def install_service(r, rec, home, changed=True):
+    """Writes the unit; on the real home, starts a service that isn't running, and leaves a running one word to start
+    again on the new code once nothing is under way (`changed`: this install changed a file). A scratch root only gets
+    the file."""
     fence_worktrees(r)
     bun = bun_path()
     if not bun:
@@ -1308,18 +1271,26 @@ def install_service(r, rec, home):
         rec.setdefault("files", {})[rel] = fsha(rel, data)
     if not home or r.dry:
         return
-    # SHEP-173: a voice call on now would be cut by the restart: the service starts again on the new code by itself
-    # once no call is on (service/main.ts restart-when-free)
-    if same_unit and has_unit(r.root) and calls_on(r.root):
-        atomic_write(service_file(r.root, "restart-when-free"), b"1\n")
-        r.notes.append("a voice call is on: the Shepherdr service starts again on this update once it ends")
+    # Service restarts itself: a running service is never stopped or restarted from here (the guard holds that for an
+    # agent's install, and the old code ran on until the developer restarted it by hand). It finds this word, finishes
+    # what is under way (a send, an action, a task tick, a voice call) and exits; Restart=always / KeepAlive start the new
+    # code (service/restart-when-free.ts). Only a launchd plist that changed is loaded again here: launchd keeps the old one.
+    running = service_running(r.root)
+    if sys.platform != "darwin":
+        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)   # the next start reads the unit
+    if running and (same_unit if sys.platform == "darwin" else brings_back(r.root)):
+        if changed or not same_unit:
+            atomic_write(service_file(r.root, RESTART_WORD), b"1\n")
+            r.notes.append("the Shepherdr service starts again on this install by itself, once nothing is under way")
+        else:
+            r.notes.append("the Shepherdr service is running (nothing it runs changed)")
         return
-    r.service_started = True
     if sys.platform == "darwin":
         target = f"gui/{os.getuid()}"
-        subprocess.run(["launchctl", "bootout", f"{target}/{AGENT}"], capture_output=True)
+        if running:
+            subprocess.run(["launchctl", "bootout", f"{target}/{AGENT}"], capture_output=True)
         # bootout returns before the old one is gone, and bootstrap refuses until it is: wait, then try a few times
-        for _ in range(20):
+        for _ in range(20 if running else 0):
             if subprocess.run(["launchctl", "print", f"{target}/{AGENT}"], capture_output=True).returncode != 0:
                 break
             time.sleep(0.5)
@@ -1330,10 +1301,11 @@ def install_service(r, rec, home):
                 break
             time.sleep(1)
     else:
-        subprocess.run(["systemctl", "--user", "daemon-reload"], capture_output=True)
         ok = managed is not None or subprocess.run(["systemctl", "--user", "enable", "shepherdr.service"],
                                                    capture_output=True).returncode == 0
-        ok = ok and subprocess.run(["systemctl", "--user", "restart", "shepherdr.service"], capture_output=True).returncode == 0
+        # running here only under a unit that wouldn't bring it back (someone else's, GitHub #1048): restarted as before
+        ok = ok and subprocess.run(["systemctl", "--user", "restart" if running else "start", "shepherdr.service"],
+                                   capture_output=True).returncode == 0
     why = "it didn't start"
     if ok:
         # started is not answering: another app may hold its port (GitHub #635), and the service then stops at once
@@ -1380,7 +1352,6 @@ class Run:
             self.backup_dir = os.path.join(root, SHARE, ".shepherdr-backup", f"{self.stamp}-{n}")
         self.backed = False
         self.notes = []
-        self.service_started = False   # install_service started the service (again) in this run
 
     def p(self, rel):
         return os.path.join(self.root, rel)
@@ -2341,18 +2312,13 @@ def cmd_install(a, update=False):
         for p in hold_paths(root):
             atomic_write(p, f"held by shepherdr {VERSION} install at {r.stamp}: run `shepherdr doctor`\n".encode())
         r.notes.append(HELD_NOTE)
-    # SHEP-295: the running service stops while files move (this is the new installer's side: an older installed
-    # copy hands an update over to the source's own bin/shepherdr first, hand_over), and starts again after
-    stopped = stop_service(r, home)
-    try:
-        return finish_install(a, r, rec, old, src, home, root, actions, old_files, gone, button, notes, switching)
-    finally:
-        if stopped and not r.service_started:
-            start_service(r)
+    # Service restarts itself: the running service isn't stopped while files move (an agent's install had that stop
+    # held by the guard anyway); it starts again by itself once they are all in (install_service, service/restart-when-free.ts)
+    return finish_install(a, r, rec, old, src, home, root, actions, old_files, gone, button, notes, switching)
 
 
 def finish_install(a, r, rec, old, src, home, root, actions, old_files, gone, button, notes, switching):
-    """cmd_install from the first file it changes on: the service is stopped meanwhile (stop_service)."""
+    """cmd_install from the first file it changes on."""
     wants_notices = herdr_app_here(root) and window_ran(root, old)
     if old:
         leave_window(r, old, src if wants_notices and not rec.get("notices_removed") else None)
@@ -2409,7 +2375,7 @@ def finish_install(a, r, rec, old, src, home, root, actions, old_files, gone, bu
     set_port(a, rec)
     set_https_port(a, root)
     started = time.time()
-    install_service(r, rec, home)
+    install_service(r, rec, home, changed=bool(gone) or any(how != "same" for _, _, how, _, _ in actions))
     install_owner_timer(r, home)
     say_web(root, home, a, started)
     ensure_agent_browser(r, home)

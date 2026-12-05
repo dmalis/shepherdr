@@ -39,6 +39,7 @@ import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { cardArgs } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { feedback } from "./feedback.ts";
 import { answerTooLong } from "./answer-size.ts";
+import { work } from "./restart-when-free.ts";
 import { ASKS, boxWatch, GONE_WORDS } from "./box-watch.ts";
 
 const attachDir = () => join(appHome(), "data", "chat-attach");
@@ -399,7 +400,7 @@ function drain() {
         if (m.cid) onItsWay.add(m.cid);
         const at = Date.now();
         const r: any = alive
-          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: () => m.asks() || !!gate(m.hub, m.addr), boxed: boxedIn(m.addr, m.cid) }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
+          ? await work(() => sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: () => m.asks() || !!gate(m.hub, m.addr), boxed: boxedIn(m.addr, m.cid) }, m.addr, m.kind, m.body, !!m.again)).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
           : { code: 1, stderr: "That agent isn't running." };
         // (what follows is noted before anything else runs: back in the held line, failed, or went in)
         if (m.cid) onItsWay.delete(m.cid);
@@ -443,7 +444,7 @@ function startWhenBack() {
       const machine = space.split("/")[0];
       if (Date.now() - w.at > 86_400_000) starts.delete(space);
       // (its first answer, waiting for the machine, was kept under its id: let go, so this start is the send's)
-      else if (up.has(machine)) { starts.delete(space); if (typeof w.b.cid === "string") release(w.b.cid.slice(0, 80)); await act(w.hub, w.b, w.compat).catch(() => null); }
+      else if (up.has(machine)) { starts.delete(space); if (typeof w.b.cid === "string") release(w.b.cid.slice(0, 80)); await work(() => act(w.hub, w.b, w.compat)).catch(() => null); }
     }
     if (!starts.size && startTimer) { clearInterval(startTimer); startTimer = null; }
   }, 15_000);
@@ -520,7 +521,7 @@ function holdFirst(hub: Hub, f: First, every: number) {
       // only a refusal that typed nothing is tried again (a call that failed midway may have gone: never twice)
       prior = boxWatch.priorOf(f.addr, f.text);
       sentAt = Date.now();
-      const r = await hub.send(f.addr, f.text), kind = r.code === 0 ? null : refusal(r).kind;
+      const r = await work(() => hub.send(f.addr, f.text)), kind = r.code === 0 ? null : refusal(r).kind;
       if (r.code === 0) done(true);
       else if (!["blocked", "no_agent", "unavailable"].includes(kind as string)) done(false, refusal(r).message);
     } finally { busy = false; }

@@ -64,6 +64,9 @@ export class Jobs {
 
   constructor(private hub: Hub, private host: Host | null = null) {}
 
+  /** a task tick runs now (it starts queued tasks and lands merged ones): an exit for an update waits (restart-when-free.ts) */
+  get busy() { return this.ticking; }
+
   start() {
     if (!this.on) { log.info("background work: off", { cause: "SHEPHERDR_JOBS=off" }); return; }
     log.info("background work: here");
