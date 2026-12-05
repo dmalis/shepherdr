@@ -49,6 +49,12 @@ passes untouched: `hc run`, `ls`, `get`, `read`, `send` (to an agent with no men
 - **The person's own ask, to an Assistant.** An Assistant may still do one of these when the person asked for
   exactly that: it puts `SHEPHERDR_GUARD_ASKED=1` on that one command (`SHEPHERDR_GUARD_ASKED=1 hc server restart`). A task's
   agent, and the reviewers and helpers agents start, can't: nothing in their terminals speaks for the person.
+- **A space's switch, Shepherdr may install and restart itself** (Settings › Agents and models of a space,
+  `agents.may_install`, off). On, that space's Assistant runs `shepherdr install|update` on the live home and stops or
+  restarts Stable's own service (`systemctl … shepherdr.service`, launchd's `dev.shepherdr.service`) without a yes
+  word; each run is recorded and its last one shows under the switch. herdr-core (`hc server`, `hc update`), Insiders,
+  uninstall, migrate, a kill and a copy over the install stay as above, and a task's agent is never let through
+  (docs/specs/layers/11-guards-and-prompts.md, "11f").
 
 ## When it breaks
 

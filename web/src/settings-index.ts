@@ -92,6 +92,8 @@ export const INDEX: Entry[] = [
   { label: 'Reviews', sec: 'Agents and models', words: 'reviewer model effort reviews run on', k: 'agents.Reviews' },
   d('agents.codex_perm', 'Agents and models', { words: 'sandbox full access read only approve' }),
   d('agents.codex_trust_tasks', 'Agents and models', { words: 'trust folder codex', k: 'codex_trust_tasks' }),
+  // layer 11f: a space's own only (may-install-row.tsx)
+  d('agents.may_install', 'Agents and models', { words: 'install update restart undo rollback service', shown: (_snap, place) => place !== 'all' && !place.startsWith('repo:') }),
   // the rest: their sections are the result
   { label: 'Secrets', sec: 'Secrets', words: 'api key token password vault env' },
   { label: 'Start limits', sec: 'Machines', words: 'memory disk processor load busy' },

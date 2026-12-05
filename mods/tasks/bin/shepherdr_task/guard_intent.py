@@ -11,6 +11,9 @@ count in any order and either form (`--opt value`, `--opt=value`). A word inside
 - The Assistant is guarded like a task (#349): SHEPHERDR_GUARD_ASKED=1 is its own word that the developer asked, and is
   held for the developer instead of letting the command through.
 - The developer is never stopped: the guard isn't on their PATH, and asked for them anyway it runs everything.
+- 11f: a space's switch "Assistant may install and restart Shepherdr" (agents.may_install, off) lets that space's
+  Assistant run the install and Stable's own service restart (own_kind), each recorded (record_let); a task's agent,
+  herdr-core and Insiders stay as they are.
 
 The PATH stand-in (guard.py's SCRIPT) asks this through `shepherdr-task _guard <program> <args…>` only while the switch
 `guard-intent` is on and only for a call with one of RISKY's words; its own sh rules still run after a RUN until the
@@ -375,6 +378,70 @@ def _copy(me):
     return rule
 
 
+# ---- 11f: Assistant may install and restart Shepherdr ------------------------------------------------------------
+
+MAY_INSTALL = "agents.may_install"        # the switch (settings-schema.json), a space's own, off by default
+MAY_INSTALL_WORDS = "Assistant may install and restart Shepherdr"
+OWN_UNITS = ("shepherdr", "shepherdr.service")              # Stable's own unit; never Insiders' or herdr-core's
+OWN_LABEL = "dev.shepherdr.service"                        # its launchd label on macOS
+OWN_SYSTEMCTL = ("stop", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart")
+OWN_LAUNCHCTL = ("kickstart", "stop", "bootout")
+
+
+def installed_source(home):
+    """The source the live install recorded (bin/shepherdr's installed.json), or None."""
+    import json
+    try:
+        with open(os.path.join(home, INSTALL.lstrip("/"), "installed.json")) as f:
+            src = json.load(f).get("source")
+        return os.path.realpath(src) if isinstance(src, str) and src else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _own_install(args, env):
+    """The install or update of the live home; an install's --source only the one the live install recorded."""
+    cmd = next((a for a, b in zip(args, ["", *args]) if not a.startswith("-") and b not in ("--root", "--source")), None)
+    if cmd not in ("install", "update"):
+        return None
+    src = next((b for a, b in zip(args, args[1:]) if a == "--source"), None) or next(
+        (a.split("=", 1)[1] for a in args if a.startswith("--source=")), None)
+    if src is not None:
+        home = env.get("HOME") or os.environ.get("HOME") or ""
+        if cmd != "install" or installed_source(home) != os.path.realpath(os.path.expanduser(src)):
+            return None
+    return "install"
+
+
+def _own_systemctl(args, env):
+    """Stable's own unit stopped or restarted, and no other unit in the same call."""
+    words = [a for a in args if not a.startswith("-")]
+    verbs = [a for a in words if a in SYSTEMCTL_VERBS or a == "start"]
+    units = [a for a in words if a not in verbs]
+    ok = len(verbs) == 1 and verbs[0] in OWN_SYSTEMCTL and units and all(u in OWN_UNITS for u in units)
+    return "service" if ok else None
+
+
+def _own_launchctl(args, env):
+    """macOS: Stable's own launchd label kickstarted, stopped or booted out, and no other label in the same call."""
+    words = [a for a in args if not a.startswith("-")]
+    verbs = [a for a in words if a in LAUNCHCTL_VERBS]
+    named = [a for a in words if a not in verbs and any(n in a for n in LAUNCHCTL_NAMES)]
+    ok = len(verbs) == 1 and verbs[0] in OWN_LAUNCHCTL and named and all(a.split("/")[-1] == OWN_LABEL for a in named)
+    return "service" if ok else None
+
+
+OWN = {"shepherdr": _own_install, "systemctl": _own_systemctl, "launchctl": _own_launchctl}
+
+
+def own_kind(program, args, env):
+    """11f: "install" or "service" when the call is one the switch lets the Assistant run, else None: the install or
+    update of the live home (an install's --source only the recorded one), or Stable's own service stopped, started or
+    restarted. Anything else in the same call (another unit, uninstall, a second label) keeps it out."""
+    own = OWN.get(program)
+    return own(args, env) if own else None
+
+
 # One row per intent: the programs it reads, and the rule over the unwrapped words after the program's name.
 RULES = (
     (("hc", "herdr-core"), _hc),
@@ -387,15 +454,24 @@ RULES = (
 )
 
 
-def _judge(words, env, caller, look, shown, depth=0):
+def _judge(words, env, caller, look, shown, depth=0, let=None):
     words, env = _unwrap(list(words), env)
     if words is None:
         return OK
     if isinstance(words, tuple):   # a shell's -c line
-        return _line(words[1], env, caller, look, shown, depth + 1) if depth < 8 else OK
-    rule = next((r for programs, r in RULES if os.path.basename(words[0]) in programs), None)
+        return _line(words[1], env, caller, look, shown, depth + 1, let) if depth < 8 else OK
+    program = os.path.basename(words[0])
+    rule = next((r for programs, r in RULES if program in programs), None)
     hit = rule and rule(words[1:], env, look)
-    return _verdict(hit, env, caller, shown) if hit else OK
+    if not hit:
+        return OK
+    # 11f: with the space's switch on, its Assistant's own install, undo and service restart run (and are recorded)
+    kind = let is not None and hit[0] == REFUSE and hit[2] is None and not env.get("SHEPHERDR_GUARD_SESSION") \
+        and own_kind(program, words[1:], env)
+    if kind:
+        let.append(kind)
+        return OK
+    return _verdict(hit, env, caller, shown)
 
 
 def _verdict(hit, env, caller, shown):
@@ -414,29 +490,39 @@ def _verdict(hit, env, caller, shown):
     return Verdict(REFUSE, _refusal(why, own, caller is Position.ASSISTANT, shown))
 
 
-def _line(line, env, caller, look, shown, depth=0):
+def _line(line, env, caller, look, shown, depth=0, let=None):
     for words in commands(line):
         if words[0] in ("export", "unset"):
             for w in words[1:]:
                 a = _assign(w)
                 env.update([a] if a else []) if words[0] == "export" else env.pop(w, None)
             continue
-        v = _judge(words, dict(env), caller, look, shown, depth)
+        v = _judge(words, dict(env), caller, look, shown, depth, let)
         if v.kind != RUN:
             return v
     return OK
 
 
-def guard(command, caller, env=None, look=None):
+def guard(command, caller, env=None, look=None, may_install=False):
     """The verdict on one command: an argv (what a PATH stand-in gets) or one shell line. caller: a Position. env: the
     environment it runs with (HC_SESSION, the guard's marks; os.environ by default). look(t) -> (herdr-core's record,
-    screen text) for terminal t, either None when it can't be read; look None: no terminal is read."""
+    screen text) for terminal t, either None when it can't be read; look None: no terminal is read. may_install: the
+    caller's space has the switch Assistant may install and restart Shepherdr on (11f); only an Assistant's counts. A
+    command it lets through runs with need {"source": "switch", "ran": [its kinds], "command"}, for the record."""
     if caller is Position.DEVELOPER:
         return OK
     env = dict(os.environ if env is None else env)
+    let = [] if may_install and caller is Position.ASSISTANT else None
+    shown = command if isinstance(command, str) else shlex.join(command or [])
     if isinstance(command, str):
-        return _line(command, env, caller, look, command)
-    return _judge(command, env, caller, look, shlex.join(command)) if command else OK
+        v = _line(command, env, caller, look, shown, let=let)
+    else:
+        v = _judge(command, env, caller, look, shown, let=let) if command else OK
+    if v.kind == RUN and let:
+        return Verdict(RUN, (f"Shepherdr let `{shown}` run: this space's switch \"{MAY_INSTALL_WORDS}\" is on. The run is "
+                             "recorded where the developer sees it (Settings › Agents)."),
+                       {"source": "switch", "ran": list(dict.fromkeys(let)), "command": shown})
+    return v
 
 
 # ---- the stand-in's adapter -------------------------------------------------------------------------------------
@@ -506,20 +592,94 @@ def _here():
         return None
 
 
-def cmd_guard(words, env=None, look=live_look, storage=None, caller=None, who=None, folder=None):
-    """`shepherdr-task _guard <program> <args…>`: exit 0 to run it, 77 refused or held (the words on stderr), 3 when
-    it can't decide (the stand-in's own sh rules decide then). Judged with the caller's own HC_SESSION, which
-    shepherdr-task replaced with its own at import (base.CALLER_SESSION). folder: where the agent ran it (the stand-in
-    starts this in the agent's own folder)."""
+LET = 78   # 11f: the exit code of a call the switch let through: the stand-in runs it as it is, past its sh rules
+LET_KEPT = 20   # the runs guard-let.json keeps
+
+
+def may_install_on(space):
+    """11f: whether `space` has the switch Assistant may install and restart Shepherdr on (Settings › Agents, the
+    space's own). Settings that can't be read count as off."""
+    try:
+        from . import effective_settings as E
+        return E.effective(E.read(), E.Space(space), MAY_INSTALL).value is True
+    except Exception:
+        return False
+
+
+def let_path():
+    """11f: the record of the runs the switch let through, beside guard.py's guard-intent.json."""
+    from .base import WHERE
+    return os.path.join(WHERE.roots["state"], "guard-let.json")
+
+
+def let_runs(path=None):
+    """The kept runs, oldest first: [{"at", "command", "space", "ran", "folder"?}]."""
+    import json
+    try:
+        with open(path or let_path()) as f:
+            runs = json.load(f).get("runs")
+        return [r for r in runs if isinstance(r, dict)] if isinstance(runs, list) else []
+    except (OSError, ValueError, AttributeError):
+        return []
+
+
+def record_let(v, space, folder, path=None):
+    """Keeps one run the switch let through (the last LET_KEPT): None when kept, else why not."""
+    import time
+    from . import durable
+    path = path or let_path()
+    row = {"at": int(time.time() * 1000), "command": v.need["command"][:HELD_COMMAND_MAX], "space": space,
+           "ran": v.need["ran"], **({"folder": folder} if folder else {})}
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        durable.write_json(path, {"runs": (let_runs(path) + [row])[-LET_KEPT:]})
+    except OSError as e:
+        return e.strerror or str(e)
+    return None
+
+
+def _space_of(who):
+    if who is None:
+        try:
+            from .caller import caller
+            who = caller()
+        except Exception:
+            who = ""
+    kind, _, of = str(who or "").partition(":")
+    return of if kind == Position.ASSISTANT and of else None
+
+
+def cmd_guard(words, env=None, look=live_look, storage=None, caller=None, who=None, folder=None, switch=None,
+              switch_only=False, let_file=None):
+    """`shepherdr-task _guard [--switch-only] <program> <args…>`: exit 0 to run it, 77 refused or held (the words on
+    stderr), 78 run on the space's switch (11f: recorded, and the stand-in runs it past its sh rules), 3 when it can't
+    decide (the stand-in's own sh rules decide then). Judged with the caller's own HC_SESSION, which shepherdr-task
+    replaced with its own at import (base.CALLER_SESSION). folder: where the agent ran it (the stand-in starts this in
+    the agent's own folder). switch(space) -> bool: the switch (may_install_on by default). --switch-only, the stand-in's
+    call with guard-intent off: only the switch is asked, and anything it doesn't let through is left to the sh rules
+    (exit 0)."""
     from . import base
+    words = list(words)
+    if words[:1] == ["--switch-only"]:
+        words, switch_only = words[1:], True
     if env is None:
         env = {k: v for k, v in os.environ.items() if k != "HC_SESSION"}
         env.update({"HC_SESSION": base.CALLER_SESSION} if base.CALLER_SESSION else {})
     try:
-        v = guard(list(words), caller or caller_of(env), env=env, look=look)
+        c = caller or caller_of(env)
+        space = _space_of(who) if c is Position.ASSISTANT and not env.get("SHEPHERDR_GUARD_SESSION") else None
+        may = bool(space) and (switch or may_install_on)(space)
+        if switch_only and not may:
+            return 0
+        v = guard(words, c, env=env, look=look, may_install=may)
     except Exception:
         return 3
-    if v.kind == RUN:
+    if v.kind == RUN and (v.need or {}).get("source") == "switch":
+        failed = record_let(v, space, folder or _here(), let_file)
+        sys.stderr.write(v.words + ("" if failed is None else f" Its record couldn't be kept ({failed}): tell the "
+                                    "developer what you ran.") + "\n")
+        return LET
+    if v.kind == RUN or switch_only:
         return 0
     words = v.words.rstrip("\n")
     if v.kind == HOLD and (v.need or {}).get("command"):

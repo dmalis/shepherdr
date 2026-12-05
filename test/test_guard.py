@@ -665,6 +665,62 @@ class IntentSwitch(Stand):
         self.assertEqual(self.ran(), ["hc HC_SESSION=shepherdr server restart"] * 3)
 
 
+class MayInstallStandIn(Stand):
+    """11f: the stand-in and the space's switch "Assistant may install and restart Shepherdr". An Assistant's call to
+    shepherdr, systemctl or launchctl asks `_guard --switch-only` with guard-intent off (the full `_guard` with it on);
+    78 runs the real command past the sh rules, marked SHEPHERDR_GUARD_LET=1 for the installer's own check. A task's
+    terminal never asks, and anything else leaves today's rules as they were."""
+
+    switch, task_cli, asks = IntentSwitch.switch, IntentSwitch.task_cli, IntentSwitch.asks
+
+    def setUp(self):
+        super().setUp()
+        for name in ("shepherdr", "systemctl"):   # recording fakes that also write down the guard's mark
+            with open(os.path.join(self.fake, name), "w") as f:
+                f.write('#!/bin/sh\necho "${0##*/} LET=${SHEPHERDR_GUARD_LET:-} $*" >> "$FAKE_LOG"\n')
+
+    def test_off_an_assistants_run_on_the_switch_runs_marked(self):
+        self.switch(False)
+        self.task_cli('[ "$1" = _guard ] && [ "$2" = --switch-only ] && exit 78; exit 1')
+        for line in ("shepherdr update", "systemctl --user restart shepherdr.service"):
+            with self.subTest(line):
+                r = self.call(line, start=guard.assistant_argv)
+                self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ran(), ["shepherdr LET=1 update", "systemctl LET=1 --user restart shepherdr.service"])
+        self.assertEqual(self.asks(), ["_guard --switch-only shepherdr update",
+                                       "_guard --switch-only systemctl --user restart shepherdr.service"])
+
+    def test_off_a_no_leaves_the_sh_rules(self):
+        self.switch(False)
+        self.task_cli("exit 0")
+        r = self.call("shepherdr update", start=guard.assistant_argv)
+        self.assertEqual(r.returncode, 77, r.stderr)
+        self.assertEqual(self.call("SHEPHERDR_GUARD_ASKED=1 shepherdr update", start=guard.assistant_argv).returncode, 0)
+        self.assertEqual(self.ran(), ["shepherdr LET= update"])
+
+    def test_a_tasks_terminal_never_asks(self):
+        self.switch(False)
+        self.task_cli("exit 78")
+        self.assertEqual(self.call("shepherdr update").returncode, 77)
+        self.assertEqual(self.call("systemctl --user restart shepherdr.service").returncode, 77)
+        self.assertEqual((self.asks(), self.ran()), ([], []))
+
+    def test_an_assistants_hc_asks_nothing_with_the_switch_off(self):
+        self.switch(False)
+        self.task_cli("exit 78")
+        self.assertEqual(self.call("hc server restart", start=guard.assistant_argv).returncode, 77)
+        self.call("hc send t1 hi", start=guard.assistant_argv)
+        self.assertEqual([x for x in self.asks() if x.startswith("_guard")], [])   # its menu read is today's
+
+    def test_on_the_decision_answers_for_the_switch_too(self):
+        self.switch(True)
+        self.task_cli('[ "$1 $2" = "_guard systemctl" ] && exit 78; exit 0')
+        r = self.call("systemctl --user restart shepherdr.service", start=guard.assistant_argv)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.ran(), ["systemctl LET=1 --user restart shepherdr.service"])
+        self.assertEqual(self.asks(), ["_guard systemctl --user restart shepherdr.service"])
+
+
 class IntentState(Stand):
     """Layer 11b: each start says whether this machine's guard took the switch, and why not when its marker couldn't be
     written; machine.py sends that with the machine's health (Settings › Plugins says it per machine)."""
@@ -940,6 +996,11 @@ class EveryAgent(Stand):
         self.assertIsNone(cli.guard_refuses(A(root="/tmp/x"), {"SHEPHERDR_GUARD_SESSION": "s"}))   # a scratch root
         self.assertIsNone(cli.guard_refuses(A(dry_run=True), {"SHEPHERDR_GUARD_SESSION": "s"}))
         self.assertIsNone(cli.guard_refuses(A(), {"SHEPHERDR_GUARD_LIVE": "s", "SHEPHERDR_GUARD_ASKED": "1"}))
+        # 11f: the stand-in let an Assistant's install or update through on its space's switch; never a task's, never an uninstall
+        self.assertIsNone(cli.guard_refuses(A(), {"SHEPHERDR_GUARD_LIVE": "s", "SHEPHERDR_GUARD_LET": "1"}))
+        self.assertIsNone(cli.guard_refuses(A(cmd="install"), {"SHEPHERDR_GUARD_LIVE": "s", "SHEPHERDR_GUARD_LET": "1"}))
+        self.assertIsNotNone(cli.guard_refuses(A(), {"SHEPHERDR_GUARD_SESSION": "s", "SHEPHERDR_GUARD_LET": "1"}))
+        self.assertIsNotNone(cli.guard_refuses(A(cmd="uninstall"), {"SHEPHERDR_GUARD_LIVE": "s", "SHEPHERDR_GUARD_LET": "1"}))
         self.assertIn("update-shepherdr", cli.guard_refuses(A(), {"SHEPHERDR_GUARD_SESSION": "s"}))
         # a --root that is the real home is the live install (only asked, never run)
         self.assertIsNotNone(cli.guard_refuses(A(root=cli.real_home() + "/"), {"SHEPHERDR_GUARD_SESSION": "s"}))
@@ -952,7 +1013,7 @@ class EveryAgent(Stand):
     def test_the_update_runner_drops_every_guard_word(self):
         from shepherdr_task import self_update
         e = self_update.clean_env({"PATH": f"{self.dir}:/usr/bin", "SHEPHERDR_GUARD_SESSION": "s", "SHEPHERDR_GUARD_LIVE": "s",
-                                   "SHEPHERDR_GUARD_ASKED": "1", "X": "1"}, os.path.join(self.tmp, "store"))
+                                   "SHEPHERDR_GUARD_ASKED": "1", "SHEPHERDR_GUARD_LET": "1", "X": "1"}, os.path.join(self.tmp, "store"))
         self.assertEqual(e, {"PATH": "/usr/bin", "X": "1"})
 
 

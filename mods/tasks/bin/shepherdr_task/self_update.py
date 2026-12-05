@@ -93,7 +93,8 @@ def clean_env(env, store=None):
         gd = os.path.realpath(guard_dir(store))
     except OSError:
         gd = None
-    e = {k: v for k, v in env.items() if k not in ("SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE", "SHEPHERDR_GUARD_ASKED")}
+    e = {k: v for k, v in env.items() if k not in ("SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE", "SHEPHERDR_GUARD_ASKED",
+                                           "SHEPHERDR_GUARD_LET")}
     keep = [d for d in (env.get("PATH") or "").split(":")
             if d and os.path.realpath(d) != gd and not os.path.realpath(d).endswith(os.sep + os.path.join(".guard", "bin"))]
     e["PATH"] = ":".join(keep)

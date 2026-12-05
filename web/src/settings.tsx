@@ -39,6 +39,7 @@ import { repoMachine, tilde } from './applies-to.tsx'
 import { isPart, type Part } from './settings-index.ts'
 import { AgentRow } from './agent-rows.tsx'
 import { CodexTrustRow } from './codex-trust-row.tsx'
+import { MayInstallRow } from './may-install-row.tsx'
 
 // Settings' vision rows come with the vision reader, a later part (later.tsx): never on the first screen, which has
 // no room for them (web/first-screen.ts); the plugin's Read fetches the same part
@@ -129,6 +130,8 @@ function Agents({ snap, place, only }: { snap: Snapshot; place: string; only?: R
       {place === 'all' && !only && <CodexPerm value={c.codexPerm ?? 'auto'} />}
       {/* fork #784: Everything's and a space's, never a repo's (its tasks follow their space) */}
       {!repo && <CodexTrustRow snap={snap} place={place} />}
+      {/* layer 11f: a space's own only */}
+      <MayInstallRow snap={snap} place={place} />
     </>
   )
 }

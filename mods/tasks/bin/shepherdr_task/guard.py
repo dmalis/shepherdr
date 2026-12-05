@@ -476,14 +476,24 @@ done
 # guard_dir), a call whose words could match a rule asks the one decision (shepherdr_task/guard_intent.py) first: 77
 # stops it with its words, 0 lets it on to the sh rules below, which still run until the layer's contract part
 # deletes them; any other answer (an older shepherdr-task, a crash) leaves the sh rules to decide alone.
+# 11f: an Assistant's call is asked even with the switch off, then only whether its space's switch "Assistant may
+# install and restart Shepherdr" lets it through (--switch-only, which never refuses). 78: it does, and it was
+# recorded: it runs as it is, past the sh rules, marked SHEPHERDR_GUARD_LET=1 for the installer's own check.
 @RISKY@
-if [ -f "$here/intent" ] && risky "$@" && task_cli; then
-  "$ht" _guard "$me" "$@" </dev/null >/dev/null
-  [ "$?" = 77 ] && exit 77
+rc= let=
+if risky "$@" && task_cli; then
+  if [ -f "$here/intent" ]; then
+    "$ht" _guard "$me" "$@" </dev/null >/dev/null; rc=$?
+  elif [ -z "$task" ]; then
+    # only the programs the switch covers: an Assistant's `hc send` costs no Python start
+    case "$me" in shepherdr|systemctl|launchctl) "$ht" _guard --switch-only "$me" "$@" </dev/null >/dev/null; rc=$? ;; esac
+  fi
+  [ "$rc" = 77 ] && exit 77
+  [ "$rc" = 78 ] && let=1
 fi
 
 wrap= again=
-case "$me" in
+[ -n "$let" ] || case "$me" in
   hc|herdr-core) hc_check "$@" ;;
   systemctl) systemctl_check "$@" ;;
   launchctl) launchctl_check "$@" ;;
@@ -492,6 +502,7 @@ case "$me" in
   shepherdr) shepherdr_check "$@" ;;
   cp|mv|install|ln) copy_check "$@" ;;
 esac
+[ -n "$let" ] && export SHEPHERDR_GUARD_LET=1
 
 [ -n "$real" ] || { echo "$me: command not found" >&2; exit 127; }
 if [ -n "$wrap" ] || [ -n "$again" ]; then
