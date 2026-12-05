@@ -298,8 +298,33 @@ def words(result):
 
 # ---- trust in a runner and the machine's policy ------------------------------------------------------------------
 
+# One rule for every owner check (#1052, #1080, #1083: the same mistake three times): inside the wall root's files show
+# as nobody's, so carried() alone decides where an owner can be asked; nothing else calls trusted() (test_repo checks).
+def _root_hidden():
+    """Whether root's files show as someone else's here: bwrap's user namespace maps root to nobody. A kernel fact,
+    never a variable a caller sets: on the host, and in a Mac's sandbox-exec, / is root's."""
+    try:
+        return os.stat("/").st_uid != 0
+    except OSError:
+        return True
+
+
+def carried():
+    """Whether this process runs inside the wall (INSIDE, set by `run`) where owners can't be seen (_root_hidden): what
+    it reads of the policy and the runner is then carried, its owner checked outside before the again script that
+    started it ran. A reader there compares the mark written outside (launch.again_problem; root_policy_problem), or
+    starts only through a new again script, whose first step asks the owner outside (launch.bounded). Both must hold: INSIDE alone (an environment carried outside) still asks the owner; a hidden root alone refuses."""
+    return bool(os.environ.get(INSIDE)) and _root_hidden()
+
+
+def owner_problem(path):
+    """trusted(path), asked only where an owner can be seen: "" when carried(), and the caller compares a mark."""
+    return "" if carried() else trusted(path)
+
+
 def trusted(path):
-    """'' when path is a file only root can change (it, and every folder above it), else why not."""
+    """'' when path is a file only root can change (it, and every folder above it), else why not. Called only by
+    owner_problem: inside the wall it would call root's own files nobody's."""
     p = _real(path)
     if not os.path.isfile(p):
         return f"{path} is not there"
@@ -316,15 +341,15 @@ def trusted(path):
         cur = up
 
 
-def policy(option=None, carried=False):
+def policy(option=None):
     """{"boundary": "off"|"required", "runner": path or "", "user": name or "", "rw": [paths], "from": where it
     was set}. A root-owned POLICY file wins whole, its extra writable paths too (nothing the confined user can change
-    widens it); else option(name, default), the machine's settings (settings.machine_option); else off. carried: read
-    inside the wall, where root's files show as nobody's (the user namespace), so its owner isn't asked here: the
-    caller compares what it reads with a mark written outside, where the owner was checked (launch.again_problem)."""
+    widens it); else option(name, default), the machine's settings (settings.machine_option); else off. Inside the
+    wall its owner isn't asked (owner_problem, carried()): the caller compares what it reads with a mark written
+    outside, where the owner was checked (launch.again_problem)."""
     if os.path.isfile(POLICY):
         bad = {"boundary": "required", "runner": "", "user": "", "rw": [], "from": POLICY}
-        why = "" if carried else trusted(POLICY)
+        why = owner_problem(POLICY)
         if why:
             return {**bad, "error": why}
         try:
@@ -397,7 +422,7 @@ def root_policy_problem(me, again=None):
         mine, theirs = os.path.realpath(__file__), os.path.realpath(pol["runner"])
         if mine != theirs:
             return f"this machine's boundary runs only through {pol['runner']}, not {mine}"
-        why = trusted(pol["runner"])
+        why = owner_problem(pol["runner"])
         if why:
             return f"this machine's boundary runner can't be trusted ({why})"
     # the grants a start saved (its --rw, --user) were written for one policy: they hold only while it does

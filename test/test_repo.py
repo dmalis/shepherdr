@@ -2442,6 +2442,71 @@ class NeedRowsGuard(unittest.TestCase):
                          "CLEARS_LEFT count)")
 
 
+class OneOwnerCheck(unittest.TestCase):
+    """dmalis/shepherdr#1083, the third time after #1052 and #1080: a root-owned file's owner asked from inside the
+    execution boundary, where bwrap's user namespace shows root's files as nobody's, refused a sound start. One place
+    decides where an owner can be asked (boundary.carried(), read by boundary.owner_problem): nothing else calls
+    boundary.trusted(), no reader takes a `carried` flag a caller could forget, and no other code checks for root's
+    owner or reads the policy file itself."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+    READERS = {"policy", "again_problem", "boundary_runner", "owner_problem", "root_policy_problem"}
+
+    @classmethod
+    def bypasses(cls, f, text):
+        """Each place in file f (its text) that goes round the one owner check, as "f:line what"."""
+        import ast
+        tree = ast.parse(text)
+        bad = []
+        allowed = [range(n.lineno, n.end_lineno + 1) for n in ast.walk(tree)
+                   if f == "boundary.py" and isinstance(n, ast.FunctionDef) and n.name == "owner_problem"]
+        named = f == "boundary.py" or any(isinstance(n, ast.ImportFrom) and (n.module or "").endswith("boundary")
+                                          and any(a.name == "trusted" for a in n.names) for n in ast.walk(tree))
+        for n in ast.walk(tree):
+            if isinstance(n, ast.FunctionDef) and n.name in cls.READERS and "carried" in [
+                    a.arg for a in [*n.args.args, *n.args.kwonlyargs]]:
+                bad.append(f"{f}:{n.lineno} def {n.name}(carried)")
+            if not isinstance(n, ast.Call):
+                continue
+            g = n.func
+            name = getattr(g, "attr", None) or getattr(g, "id", None)
+            if name in cls.READERS and any(k.arg == "carried" for k in n.keywords):
+                bad.append(f"{f}:{n.lineno} {name}(carried=)")
+            direct = (isinstance(g, ast.Attribute) and g.attr == "trusted" and isinstance(g.value, ast.Name)
+                      and g.value.id == "boundary") or (named and isinstance(g, ast.Name) and g.id == "trusted")
+            if direct and not any(n.lineno in r for r in allowed):
+                bad.append(f"{f}:{n.lineno} trusted()")
+        if f != "boundary.py":
+            for i, line in enumerate(text.splitlines(), 1):
+                if re.search(r"st_uid\s*[!=]=\s*0\b", line) or re.search(r"open\(\s*(boundary\.)?POLICY\b", line):
+                    bad.append(f"{f}:{i} root's owner or the policy file read")
+        return bad
+
+    def test_every_owner_check_goes_through_the_one_rule(self):
+        bad = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    bad += self.bypasses(f, fh.read())
+        self.assertEqual(bad, [], "a root-owned file's owner is asked only through boundary.owner_problem, and inside or "
+                         "outside the wall is boundary.carried()'s alone, never a caller's flag (#1083)")
+
+    def test_the_guard_catches_each_bypass(self):
+        planted = ("from . import boundary\nfrom .boundary import trusted\n"
+                   "def again_problem(script, carried=False):\n    pass\n"
+                   "def f(p):\n    boundary.trusted(p)\n    trusted(p)\n    boundary.policy(None, carried=True)\n"
+                   "    return os.stat(p).st_uid != 0 or open(boundary.POLICY)\n")
+        self.assertEqual(self.bypasses("x.py", planted),
+                         ["x.py:3 def again_problem(carried)", "x.py:6 trusted()", "x.py:7 trusted()",
+                          "x.py:8 policy(carried=)", "x.py:9 root's owner or the policy file read"])
+        ok = "def owner_problem(path):\n    return '' if carried() else trusted(path)\ndef g(p):\n    return trusted(p)\n"
+        self.assertEqual(self.bypasses("boundary.py", ok), ["boundary.py:4 trusted()"])
+
+    def test_the_rule_is_written_at_the_code(self):
+        with open(os.path.join(self.FOLDER, "boundary.py"), encoding="utf-8") as fh:
+            self.assertIn("# One rule for every owner check", fh.read())
+
+
 class OutboxGuard(unittest.TestCase):
     """Layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md, part 2): the conversation store has one writer, outbox.py.
     No other file of shepherdr_task names its file or opens SQLite, and nothing in the service writes it."""
