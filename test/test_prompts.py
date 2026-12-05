@@ -479,7 +479,7 @@ class ResearchRound(Words):
     def test_the_brief_says_how_and_its_line_parses(self):
         line = self.brief(self.t)
         self.assertIn("No commit of your own (a research task, its work an artifact): give your reviewer the artifact's "
-                      "files (`shepherdr-artifact show <its id>` says where they are) in place of a diff", line)
+                      "files at its newest version (`shepherdr-artifact show <its id>` says where they are) in place of a diff", line)
         got = [ln for ln in herdr_task_lines(line) if " --proof " in ln]
         self.assertEqual(len(got), 1)
         ns = parse(got[0])

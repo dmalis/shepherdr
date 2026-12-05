@@ -1262,9 +1262,12 @@ def closing_line(s, task, parent=None, argv=None):
         from .review_records import lost_words  # #255: else the one command that gives its Reviewer command back
         text += (brief_words(s, task, ht, shlex.quote(s.loc["folder"]))
                  or lost_words(s, task, ht, shlex.quote(s.loc["folder"])))
-        if task.get("mode") != "worktree":
-            from .catch_up import research_words  # dmalis/shepherdr#423, #464: a round on its artifact, not a commit
-            text += research_words(ht, s.ref(task), shlex.quote(s.loc["folder"]))
+        from .start_preflight import research
+        if task.get("mode") != "worktree" or research(task):
+            # dmalis/shepherdr#423, #464: a round on its artifact, not a commit; in a worktree too when its brief says it
+            # commits nothing (Checks preflight before start: Herdr has no commit to start its reviewer on)
+            from .catch_up import research_words
+            text += research_words(ht, s.ref(task), shlex.quote(s.loc["folder"]), herdr_starts=bool(task.get("review_records")))
     text += (f" At the start, at each natural step and at least every 5 minutes while you work, say how it's going: `{ht} status {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} "
              f"\"<what you're doing now, at most {ROW_MAX} characters, a few plain words>\" --done <percent of the whole task done, 0-100, never a count of steps> --left <your best guess of how long is left, like 20m>`: "
              f"always give `--left`, from your very first status on, from the clock, not a feeling: `date +%s` once at the start, again "
@@ -1344,7 +1347,8 @@ def brief(s, task, parent=None, space=None, argv=None):
     from . import vision  # dmalis/shepherdr#581: the project's vision, read once from its checkout as it starts
     vision.take(s, task, space)
     seen = vision.brief_part(s, task, own_path(), shlex.quote(s.loc["folder"]))
-    return "\n\n".join(x for x in [instructions("worker"), start, body, seen, where_line(task), brief_line(s, task), finish, closing_line(s, task, parent, argv),
+    from .start_preflight import brief_words as missing  # the Start gate's preflight: what its checks lack here
+    return "\n\n".join(x for x in [instructions("worker"), start, body, missing(s, task), seen, where_line(task), brief_line(s, task), finish, closing_line(s, task, parent, argv),
                                     settings_block(s, task, space, argv, live=True)] if x)
 
 
