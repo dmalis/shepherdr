@@ -452,10 +452,10 @@ test("a dependency here and the same one on a linked machine, from tasks of the 
 
 test("a linked machine's waits are its own: its task's link and its space, and an older peer's stalls still show", async () => {
   const s = scratch();
-  let text = withWaits([wait("wait:x", "waiting", 10 * MIN, { task: "shop#9" }), wait("held:t3:1:0", "held", 6 * MIN, { space: "shop" })]);
+  let text = withWaits([wait("stopped:x", "stopped", 10 * MIN, { task: "shop#9" }), wait("held:t3:1:0", "held", 6 * MIN, { space: "shop" })]);
   const st = make(s, { v: true }, async () => ({ code: 0, stdout: text, stderr: "" }), () => ["vm"]);
   expect((await waitsShown(st)).map((w) => [w.id, w.task ?? null, w.place ?? null])).toEqual([
-    ["vm|wait:x", "vm:SHOP-9", null], ["vm|held:t3:1:0", null, "vm/shop"]]);
+    ["vm|stopped:x", "vm:SHOP-9", null], ["vm|held:t3:1:0", null, "vm/shop"]]);
   // a peer with an older shepherdr-task keeps no waits: its stalls are its rows
   text = file({ "shop#9": { mark: "quiet:1", words: "went quiet", since: Date.now() - 25 * MIN } });
   expect((await waitsShown(st)).map((w) => [w.kind, w.task])).toEqual([["quiet", "vm:SHOP-9"]]);
@@ -463,7 +463,7 @@ test("a linked machine's waits are its own: its task's link and its space, and a
 
 test("a peer out of reach gives no fresh evidence: its last waits stay while fresh, then go", async () => {
   const s = scratch();
-  let answer: () => Promise<any> = async () => ({ code: 0, stdout: withWaits([wait("wait:x", "waiting", 10 * MIN, { task: "shop#9" })]), stderr: "" });
+  let answer: () => Promise<any> = async () => ({ code: 0, stdout: withWaits([wait("stopped:x", "stopped", 10 * MIN, { task: "shop#9" })]), stderr: "" });
   const st = make(s, { v: true }, () => answer(), () => ["vm"]);
   expect(await waitsShown(st)).toHaveLength(1);
   answer = async () => { throw new Error("link down"); };
@@ -474,7 +474,7 @@ test("a peer out of reach gives no fresh evidence: its last waits stay while fre
 test("a peer's rows go stale from its file's own time, not from when they were read, and going stale is a change", async () => {
   const s = scratch();
   // saved by its tick just before it would be stale: read fresh, then the peer drops
-  let answer: () => Promise<any> = async () => ({ code: 0, stdout: withWaits([wait("wait:x", "waiting", 10 * MIN, { task: "shop#9" })], {}, Date.now() - STALE_MS + 1000), stderr: "" });
+  let answer: () => Promise<any> = async () => ({ code: 0, stdout: withWaits([wait("stopped:x", "stopped", 10 * MIN, { task: "shop#9" })], {}, Date.now() - STALE_MS + 1000), stderr: "" });
   const st = make(s, { v: true }, () => answer(), () => ["vm"]);
   expect(await waitsShown(st)).toHaveLength(1);
   answer = async () => { throw new Error("link down"); };
@@ -546,4 +546,37 @@ test("#883: a kept row of an earlier wait never lends its cause or age: the stal
   await st.read();
   const rows = ((st.apply(snap, [{ ref: "SHOP-44", slug: "shop", id: 44, folder: "/w/shop", machine: null }], now) as any).stalls?.waits ?? []) as any[];
   expect(rows.map((w) => [w.task, w.since, w.cause])).toEqual([["SHOP-44", first, "Waiting for Shepherdr's decision"]]);
+});
+
+// ---- an answered wait closes its overdue row ------------------------------------------------------------------------
+
+test("an answered wait is no overdue row, though the tick's kept row still names it; a newer unanswered one is its own", async () => {
+  const now = Date.now();
+  const first = now - 20 * MIN;
+  // the task's worker asked, and its Assistant handed the question up to the person
+  const asking = (id: string, gen: number, since: number, up: Record<string, unknown> = {}) => ({ id: "SHOP-50", name: "Group the tasks", place: "shop",
+    status: "need", state: "need", needsAt: since, report: { msg: "Which order?" },
+    wait: { id, gen, kind: "reply", first: since, deadline: since + 5 * MIN, up: { at: since + MIN, what: "Which order?", lead: id, ...up } } });
+  const snapWith = (t: any) => attend({ places: [{ id: "shop", name: "shop", shepherdr: "running" }], machines: [], alerts: [], tasks: [t],
+    needs: t.status === "need" ? [{ id: "attention", chat: "SHOP-50/worker", place: "shop", task: t.id, at: t.needsAt, text: t.report.msg, assistantFirst: true }] : [] } as any, now);
+  const rows = [{ ref: "SHOP-50", slug: "shop", id: 50, folder: "/w/shop", machine: null }];
+  const s = scratch();
+  // the tick's kept row of that wait: shepherdr-task keeps it until its agent is seen past the answer
+  writeFileSync(stallsAt(s), withWaits([wait("wait:w50", "waiting", 20 * MIN, { what: "Group the tasks", cause: "Which order?", task: "shop#50" })]));
+  const st = make(s);
+  await st.read();
+  const listed = (t: any) => (((st.apply(snapWith(t), rows, now) as any).stalls?.waits ?? []) as any[]).map((w) => [w.id, w.task, w.kind]);
+  // open and the person's: one row
+  expect(listed(asking("w50", 1, first))).toEqual([["|wait:w50", "SHOP-50", "waiting"]]);
+  // answered (shepherdr-task answer settles its hand-up) while still under Needs: no row
+  expect(listed(asking("w50", 1, first, { settled: now - MIN }))).toEqual([]);
+  // answered, and its agent took the answer and works again: no row, though the kept row lags
+  expect(listed({ id: "SHOP-50", name: "Group the tasks", place: "shop", status: "work", state: "work" })).toEqual([]);
+  // a newer question, handed up and unanswered: its own row, never the answered one's
+  writeFileSync(stallsAt(s), withWaits([
+    wait("wait:w50", "waiting", 20 * MIN, { what: "Group the tasks", cause: "Which order?", task: "shop#50" }),
+    wait("wait:w51", "waiting", 8 * MIN, { what: "Group the tasks", cause: "And the colours?", task: "shop#50" }),
+  ]));
+  await st.read();
+  expect(listed(asking("w51", 2, now - 8 * MIN))).toEqual([["|wait:w51", "SHOP-50", "waiting"]]);
 });
