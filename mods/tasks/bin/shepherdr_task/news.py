@@ -230,7 +230,12 @@ def news_state(s, t, live, helpers=()):
         event = None if v.get("stopped_by") == "you" else "failed"
     elif event == "needs-you" and v["needs"] != "asks":
         event = "waiting"  # #114: the Assistant's to handle first, never "needs you" (as service/compat.ts assistantFirst)
-    stall = stall_of(t, v, live) if v["status"] == "working" else late_wait(t) if event == "waiting" else None
+    from .landing import alert_refused
+    # #1116: an open landing request, unanswered: late by its own deadline whatever the task shows (Working while its checks
+    # run, Ready), so its retry is never skipped
+    standing = bool(alert_refused(t, ""))
+    stall = late_wait(t, s.ref(t)) if standing else stall_of(t, v, live) if v["status"] == "working" else \
+        late_wait(t, s.ref(t)) if event == "waiting" else None
     return v, event, stall
 
 
@@ -241,12 +246,15 @@ LATE_WAIT = ("is late: its wait is past its Late after time. Settle it, or hand 
              "only the person can decide")
 
 
-def late_wait(t):
+def late_wait(t, ref=None):
     """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None."""
     w = wait_record.open_wait(t) or {}
     up = w.get("up")
     handed = isinstance(up, dict) and up and not up.get("settled")
-    return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
+    if handed or not assistant_wait.late(t):
+        return None
+    from .landing import late_words   # a landing decision is the Assistant's to answer, never to hand up
+    return f"late-wait:{w['id']}:{w.get('gen', 1)}", late_words(t, ref) or LATE_WAIT
 
 
 # #965: the developer's own words, typed into an Assistant's message box and never sent, held every message to it for
@@ -310,6 +318,9 @@ def respace(s, t, key, outbox, told_in):
     return changed
 
 
+LANDING_AGAIN_MS = 5 * 60_000   # a landing request's retries, at the least this far apart (Late after "right away" too)
+
+
 def delivery_checked(s, t, ask, space, outbox):
     """#965: the late typed ask's delivery checked (delivery_check.py), kept on its wait as `check`. True: send its line
     again now (until one retry is typed in: ask_wait.retold)."""
@@ -324,7 +335,10 @@ def delivery_checked(s, t, ask, space, outbox):
     queued = any(ask_of(x) == ask["id"] and real_space(x.get("space")) for x in outbox)
     idle = bool(k) and agent_state(k).state is RESTING
     w = wait_record.open_wait(t)
-    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]))
+    every = None
+    if ask.get("landing"):   # #1116: its Assistant's to answer: asked again each Late after, never only once
+        every = max(wait_record.ask_after_ms(settings_for(s, bare(t["space"]))), LANDING_AGAIN_MS)
+    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]), every)
     if w.get("check") != chk:
         w["check"] = chk
         s.dirty = True

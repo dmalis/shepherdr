@@ -723,7 +723,10 @@ def collect(s, t, row, note=None):
            # #266: the risk line, required where its prompt asked for it (None: none given, which holds as a yes)
            **({"risk": review_log.risk(words)} if row.get("risk_line") else {}),
            # dmalis/shepherdr#730: its Ask me first line ([] for none; None: no line, which holds for the person)
-           **({"ask_first": landing_parse(words)} if row.get("ask_first_line") else {})}
+           # #1116: a line it gave unasked (Ban risk off, no items of the person's) is kept too, never discarded:
+           # landing.whose judges it (words off the list: its Assistant's; ban risk: said as holding nothing)
+           **({"ask_first": landing_parse(words)} if row.get("ask_first_line") else
+              {"ask_first": volunteered} if (volunteered := landing_parse(words)) else {})}
     row["state"] = "recorded"
     s.dirty = True
     return rec, None, k
@@ -1404,10 +1407,18 @@ def risk_words(rec, s=None, t=None):
             return (" It gave no Ask me first line (right above its verdict), which counts as touching what the person "
                     "asked to see first: an automatic merge waits for the person.")
         if a and t is not None:
-            rest = landing.holding(s, t, a)
-            if len(rest) < len(a):
-                return (" Ask me first: " + "; ".join(a) + ": Ban risk is off, so " +
-                        (f"only {'; '.join(rest)} waits for the person." if rest else "it holds nothing."))
+            # whose each item is (landing.whose): the person's own (or ban risk under Ask me) waits for them; ban risk
+            # under My Assistant decides and words the list doesn't hold are its Assistant's; ban risk under Off holds
+            # nothing, said so (#801)
+            mine, off = landing.holding(s, t, a), landing.dropped(s, t, a)
+            note = f" Ban risk is off, so {'; '.join(off)} holds nothing." if off else ""
+            if mine:
+                return " Ask me first: " + "; ".join(a) + ": an automatic merge waits for the person." + note
+            if landing.new(t) and len(off) < len(a):
+                return (" Ask me first: " + "; ".join(a) + ": none of it is the person's own, so your Assistant "
+                        "decides its landing, not the person." + note)
+            if off:
+                return " Ask me first: " + "; ".join(a) + ": Ban risk is off, so it holds nothing."
         return (" Ask me first: " + "; ".join(a) + ": an automatic merge waits for the person.") if a else \
             " Ask me first: none."
     if "risk" not in rec:

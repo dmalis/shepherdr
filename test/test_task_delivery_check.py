@@ -139,6 +139,49 @@ class OverdueAskToAnIdleAssistant(unittest.TestCase):
         self.task["wait"].pop("check")
         self.assertEqual(self.asked(self.tick()), [], "never twice")
 
+    def test_a_landing_decision_is_asked_again_each_late_after_while_its_assistant_rests(self):
+        """#1116: a landing decision request is its Assistant's alone, so one resend is no answer: while its Assistant
+        rests with it unanswered, the same question goes again under the same id every Late after (at least
+        LANDING_AGAIN_MS), and its late line says how to answer, never to hand it up."""
+        self.begin()
+        self.task["ask"]["landing"] = "a" * 40
+        self.assertEqual(len(self.asked(self.tick())), 1, "told once, on time")
+        self.late()
+        lines = self.tick()
+        self.assertEqual(len(self.asked(lines)), 1, "late: the same question again")
+        late = [x for x in lines if "is late:" in x]
+        self.assertTrue(late and "--land" in late[0] and "hand it up" not in late[0], lines)
+        self.assertEqual(self.asked(self.tick()), [], "not again before its next Late after")
+        later = self.now() + self.news.LANDING_AGAIN_MS + 1_000
+        with self.mock.patch.object(self.news, "now", lambda: later):
+            self.assertEqual(len(self.asked(self.tick())), 1, "again, under the same id, a Late after later")
+        self.assertEqual(self.task["wait"]["id"], ASK)
+        # an ordinary ask keeps its one resend
+        dc = __import__("shepherdr_task.delivery_check", fromlist=["step"])
+        self.assertFalse(dc.step({}, dc.TYPED, idle=True, queued=False, at=10 ** 9, retold=1)[1])
+        self.assertTrue(dc.step({}, dc.TYPED, idle=True, queued=False, at=10 ** 9, retold=1, every=5)[1])
+        self.assertFalse(dc.step({}, dc.TYPED, idle=True, queued=False, at=4, retold=1, every=5)[1])
+
+    def test_a_landing_decision_waits_queued_while_its_assistant_is_gone_and_goes_when_one_is_back(self):
+        """#1116 review: its Assistant closed before answering: the request stays queued under its id (never dropped,
+        never a second copy), the wait shows its cause, and the next Assistant of its space gets it."""
+        import json
+        self.begin()
+        self.task["ask"]["landing"] = "a" * 40
+        self.tick()
+        self.late()
+        self.hc = {}   # its Assistant's terminal is gone
+        with self.mock.patch.object(self.news, "news_send", lambda *a, **k: False):
+            self.tick()
+            self.tick()
+        self.assertEqual(self.task["wait"]["check"]["found"], "no-assistant")
+        with open(self.news.NEWS) as f:
+            queued = [x for x in json.load(f)["outbox"] if x.get("ask") == ASK and x.get("retry")]
+        self.assertEqual(len(queued), 1, "queued once under its id, kept while nobody can take it")
+        self.hc = {"asst-1": IDLE}   # an Assistant again
+        self.assertEqual(len(self.asked(self.tick())), 1, "it goes to the Assistant that is back")
+        self.assertEqual(self.task["wait"]["id"], ASK)
+
     def test_a_retry_lost_before_it_went_is_queued_again(self):
         self.begin()
         self.tick()
