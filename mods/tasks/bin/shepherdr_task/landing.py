@@ -1625,9 +1625,6 @@ def policy(s, t, merge):
     return p
 
 
-REJUDGED = "its hold for the person, saved at ready, is its Assistant's landing decision by today's rule"
-
-
 def rejudge(s, t):
     """A Ready task's hold saved for the person at ready (landing_held) is judged again on each read of its pull
     request (tick.py), never kept as it was: a hold an older rule saved ("Fix the uninstall call flood": words its list
@@ -1649,7 +1646,8 @@ def rejudge(s, t):
         s.dirty = True
         return None
     if now_held and ban_open(s, t, head) and not open_request(t, head, base_of(t), point(s, t, head), s):
-        to_decide(s, t, REJUDGED)   # its worker, when one runs, waits for the answer too
+        # it stays Ready, its request standing there (wait_record.standing): the answer lands it on the next read
+        # with no worker needed (one may be gone); the news pass tells and retries it as any landing request
         return request(s, t, head, result(s, t, head), True, has_rounds_left(s, t))
     return None
 
