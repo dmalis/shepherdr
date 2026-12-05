@@ -33,10 +33,7 @@ TEXT = ("a task's waiting news with needs=\"reply\" carries its wait's id (wait=
         "<task> --wait <id> \"<the answer>\"`, which its worker gets as typed news, or `--settled` when nothing more is "
         "needed; `<hc no-reply/>` alone leaves the wait open: past its deadline it shows as late, still yours to settle. One with "
         "ask=\"typed\" is the worker's own question (shepherdr-task ask): always answer it. Only the person can decide it: "
-        "hand it up as before, then answer the wait with their words. When the task now waits on someone else's step, "
-        "say whose with your answer: `--waits-on developer` (a step only the person can take: theirs), `task`, `project` "
-        "or `shepherdr` (a Shepherdr fix being installed), its words saying what; `--waits-on parked` when the person parked it "
-        "on purpose, its words saying what resumes it.")
+        "hand it up as before, then answer the wait with their words.")
 NOTICE = f"New in Shepherdr: {LABEL}: {TEXT}"
 
 
