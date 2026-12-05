@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Hub } from "./hub.ts";
@@ -190,6 +190,36 @@ test("a chat's pages are told when a message is found left in its box, with noth
     expect(boxWatch.leftOf("t8").length).toBe(1);
     await chats.refresh("t8");
     expect(told).toBe(before + 1);
+  } finally {
+    boxWatch.forget(true);
+    if (was === undefined) delete process.env.SHEPHERDR_DATA; else process.env.SHEPHERDR_DATA = was;
+    rmSync(data, { recursive: true, force: true });
+  }
+});
+
+// Task "Delivered once the agent acts": a chat's log was read only while a page had it open, so a message sent and
+// left (the page closed, or another chat opened) never got its receipt, and said "Not yet confirmed" for good.
+test("an agent with a send watched for its receipt has its log read with no page open", async () => {
+  const data = mkdtempSync(join(tmpdir(), "chats-receipt-"));
+  const was = process.env.SHEPHERDR_DATA;
+  process.env.SHEPHERDR_DATA = data;
+  const { boxWatch } = await import("./box-watch.ts");
+  try {
+    boxWatch.forget(true);
+    boxWatch.auto = false;
+    const h = hub();
+    feed(h, "restarted", "t9", { address: "t9", state: "live", argv: ["claude"], cwd: "/work/demo", labels: {}, foreground: { name: "claude", pid: 4242, argv: ["claude"], cwd: "/work/demo" } });
+    const chats = new Chats(h);
+    expect(chats.reader("t9")).toBeNull();
+    // the message, as Claude Code logs it, and its agent at work after it: all before anything reads this log
+    appendFileSync(log, JSON.stringify({ parentUuid: null, isSidechain: false, type: "user", message: { role: "user", content: "Ship the fix" }, uuid: "u9", timestamp: new Date().toISOString() }) + "\n");
+    boxWatch.watch("t9", "claude", { cid: "c9", body: "Ship the fix", text: "Ship the fix", at: Date.now() - 1000, logOnly: true });
+    for (let i = 0; i < 30 && chats.reader("t9")?.state !== "ready"; i++) await Bun.sleep(100);
+    const r = chats.reader("t9")!;
+    expect(r.state).toBe("ready");
+    for (let i = 0; i < 30 && !r.conv?.items?.length; i++) await Bun.sleep(100);
+    expect(r.conv!.items.some((x: any) => x.kind === "user" && x.text === "Ship the fix")).toBe(true);
+    expect(chats.addresses()).toEqual([]);
   } finally {
     boxWatch.forget(true);
     if (was === undefined) delete process.env.SHEPHERDR_DATA; else process.env.SHEPHERDR_DATA = was;

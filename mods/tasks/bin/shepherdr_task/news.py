@@ -1454,7 +1454,7 @@ def held_pass(report, only=None):
                     from .ask_wait import ids_in, note
                     note(ids_in(text), now())  # a typed ask's line held, typed in now: wait-for says delivered
                     from .ask_outbox import answers_typed
-                    answers_typed(text)  # layer 9d, U2's mark (#861): an answer typed into its worker, tied to its ask
+                    answers_typed(text, addr)  # layer 9d, U2's mark (#861): an answer typed into its worker, tied to its ask
                     items[:] = [x for x in items if x not in batch]
                     went += [request_id(x.get("text")) for x in batch]
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})

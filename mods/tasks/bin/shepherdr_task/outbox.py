@@ -433,19 +433,37 @@ def seen_of(mark_state):
     return contract().seen(mark_state).value
 
 
-def typed(id, recipient, *, log=None, started=False, to=None, storage=None):
+def typed(id, recipient, *, log=None, started=False, to=None, logged_as=None, storage=None):
     """One try went into the recipient's terminal -> the record. The mark turns typed (Not yet confirmed: a try is no
     delivery) and keeps this try beside the earlier unresolved ones, each with the log it was typed under ({session,
     file, size}, or None), when, and whether herdr-core's answer to this very try said it started a turn. to: the
-    terminal it went to. A final mark is left as it is."""
+    terminal it went to. logged_as: the words its recipient's log shows it by (receipts.py looks for them there). A
+    final mark is left as it is."""
     def step(was, cause, ev):
         if was in FINAL:
             return None
         kept = {k: v for k, v in ev.items() if k != "why"}
         try_ = {"log": log, "started": bool(started), "at": now()}
         return Mark.TYPED, None, {**kept, "tries": [*(ev.get("tries") or []), try_],
-                                  **({"to": to} if to else {})}
+                                  **({"to": to} if to else {}), **({"logged_as": logged_as} if logged_as else {})}
     return _move(id, recipient, step, storage)
+
+
+def typed_open(since, storage=None):
+    """[(message id, recipient, evidence)] of every mark still typed (Not yet confirmed) whose last try went in at or
+    after `since` (ms), into a known terminal with the words its log shows it by: what receipts.py checks against
+    its recipient's log. Oldest first."""
+    with (storage or DbFile()).reading() as db:
+        if db is None:
+            return []
+        out = []
+        for mid, to, ev in db.execute("select message, recipient, evidence from marks where state = ? order by since",
+                                      (Mark.TYPED.value,)):
+            ev = json.loads(ev) if ev else {}
+            tries = ev.get("tries") or []
+            if ev.get("to") and ev.get("logged_as") and tries and (tries[-1].get("at") or 0) >= since:
+                out.append((mid, to, ev))
+        return out
 
 
 def confirm(id, recipient, seen, storage=None):
