@@ -21,6 +21,7 @@ fork-check) starts again, and the same ready read the old failed run: "merging i
 edits are kept (edited()); for EDIT_RERUN_MS after one, at its commit, a red run started before it, of a workflow that
 runs on `edited`, reads as running again until GitHub lists the new run (then github.latest_checks() takes that)."""
 
+import os
 import re
 
 from . import github
@@ -157,10 +158,33 @@ def author_email(t, s, call):
     account's primary email: the developer's personal address, public on every merge. So the merge always names one,
     always a GitHub no-reply address: the repo's own `git config user.email` when it is one, else the account's
     (`gh api user`: <id>+<login>@users.noreply.github.com). Neither: (None, why) and the merge waits (pr_merge)."""
-    folder = t.get("worktree") or (s.loc.get("folder") if s is not None else None)
+    email, cause = no_reply(t.get("worktree") or (s.loc.get("folder") if s is not None else None), call)
+    return (email, None) if email else (None, f"{AUTHOR_WAIT} to name as the merge's author ({cause}): it merges once it can.")
+
+
+def no_reply(folder, call):
+    """The one rule for a merge's author (#889): the repo's `git config user.email` in folder when it is a GitHub
+    no-reply address, else the account's own from `gh api user`. -> (email, None) or (None, the cause)."""
     email = git(folder, "config", "user.email")[1] if folder else ""
     ok, out, err = (True, email, "") if NO_REPLY.match(email) else call("api", "user", "--jq", r'"\(.id)+\(.login)@users.noreply.github.com"')
-    return (out, None) if ok and NO_REPLY.match(out) else (None, f"{AUTHOR_WAIT} to name as the merge's author ({err or 'its git email is not one'}): it merges once it can.")
+    return (out, None) if ok and NO_REPLY.match(out) else (None, err or "its git email is not one")
+
+
+def cmd_merge_author(_args):
+    """`shepherdr-task _merge-author`: the author a `gh pr merge` typed in an agent's terminal names (guard.py's gh
+    stand-in adds it as --author-email), by no_reply() for the folder it runs in. Prints it; else exit 1 and prints the
+    refusal the stand-in relays, decided here with the rule's owner, not in the sh (on stdout too: the stand-in drops
+    stderr, so nothing else can get into the address)."""
+    email, cause = no_reply(os.getcwd(), github.gh)
+    if not email:
+        print("Shepherdr refused: `gh pr merge` without --author-email names the account's personal email as the merge "
+              "commit's author, public on every merge, and no GitHub no-reply address was found to name instead:\n"
+              f"  {AUTHOR_WAIT} to name as the merge's author ({cause})\n"
+              "Set this repo's `git config user.email` to its no-reply address, or name it on the merge:\n"
+              "  gh pr merge ... --author-email <id>+<login>@users.noreply.github.com")
+        return 1
+    print(email)
+    return 0
 
 
 def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False, forge=None):
