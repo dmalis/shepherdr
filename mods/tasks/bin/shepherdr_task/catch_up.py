@@ -31,11 +31,14 @@ def review_words(ht, base, rounds, worktree):
     return text
 
 
-def research_words(ht, ref, folder):
-    """dmalis/shepherdr "Briefs that work as written" (#423, #464): a task in the folder itself that commits nothing (a
-    research task) has its artifact reviewed, and its round recorded on it (research_review.py), never on the folder's
-    commit."""
-    return (f" No commit of your own (a research task, its work an artifact): give your reviewer the artifact's files "
-            f"(`shepherdr-artifact show <its id>` says where they are) in place of a diff, and record the round with `{ht} "
-            f"reviewed {ref} --folder {folder} --proof <its id> --report \"<its findings in a line>\"`: it is recorded on "
-            "that artifact's newest version, never on a commit.")
+def research_words(ht, ref, folder, herdr_starts=False):
+    """dmalis/shepherdr "Briefs that work as written" (#423, #464): a task that commits nothing (a research task) has its
+    artifact reviewed, and its round recorded on it (research_review.py), never on a commit. herdr_starts: its brief says
+    Herdr starts its reviewer, which needs a commit: for an artifact the worker starts it (Checks preflight before start:
+    a research task asked twice how, then handed in without a round)."""
+    who = (" Herdr starts reviewers only on a commit, so for an artifact you start yours yourself, as the Review rule "
+           "says (`hc run --bg` with `--label shepherdr.role=reviewer`), read-only:" if herdr_starts else "")
+    return (f" No commit of your own (a research task, its work an artifact):{who} give your reviewer the artifact's "
+            f"files at its newest version (`shepherdr-artifact show <its id>` says where they are) in place of a diff, and "
+            f"record the round with `{ht} reviewed {ref} --folder {folder} --proof <its id> --report \"<its findings in a "
+            "line>\"`: it is recorded on that artifact's version, pinned, never on a commit.")
