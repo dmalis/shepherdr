@@ -287,7 +287,8 @@ def cmd_answer(args):
             # "One wait, one since": a Ready task's open wait (failing checks, a conflict) is open, late and its
             # Assistant's as wait_record keeps it, so --settled by its id closes it: never told "over" while it pings
             ow = wait_record.open_wait(t)
-            ready_open = settled and t.get("state") == "ready" and bool(ow) and ow["id"] == args.wait
+            from .store import TaskState
+            ready_open = settled and t.get("state") == TaskState.READY and bool(ow) and ow["id"] == args.wait
             if (t.get("state") != "running" and not deciding and not ready_open) or t.get("stopped_by") and not crashed:
                 raise Fail(f"{name} isn't being worked on now ({'stopped' if t.get('stopped_by') else t.get('state')}): "
                            f"its wait is over, nothing sent.")
