@@ -2193,3 +2193,49 @@ class AskingThePerson(unittest.TestCase):
         self.assertIn("\n- Asking the person: ", sent["t5"])
         self.assertTrue(sent["t6"].startswith('<shepherdr-setting name="all">Your settings: '))
         self.assertNotIn("Asking the person", sent["t6"])
+
+
+class OwnCallNote(unittest.TestCase):
+    """Assistant keeps its own calls: `shepherdr-task own-call` holds one news line for the space's running Assistant,
+    once per ask, through news.hold (the one Delivery path). The store is a throwaway folder; hc is faked: the space's
+    Assistant is a dict, nothing is sent."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import shepherdr_task.own_call as own
+        self.own = own
+        self.dir = tempfile.mkdtemp()
+        self.held = []
+        self.running = {"shop": "t9"}
+        for p in (mock.patch.object(own, "TOLD", os.path.join(self.dir, ".own-calls.json")),
+                  mock.patch.object(own, "coordinator_in", lambda space: self.running.get(space))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def hold(self, to, text, how="send", **kw):
+        self.held.append((to, text, how, kw.get("mark")))
+
+    def test_held_once_per_ask_for_the_space_assistant(self):
+        self.assertEqual(self.own.tell("shop", "chat:shop:7", "landing", "Can you Mark as done the fix?", hold=self.hold), "held")
+        self.assertEqual(self.own.tell("shop", "chat:shop:7", "landing", "Can you Mark as done the fix?", hold=self.hold), "told already")
+        self.assertEqual(len(self.held), 1)
+        to, text, how, mark = self.held[0]
+        self.assertEqual((to, how, mark), ("t9", "news", "own-call:chat:shop:7"))
+        self.assertIn('<shepherdr-news event="own-call" about="landing">', text)
+        self.assertIn("Can you Mark as done the fix?", text)
+        self.assertIn("own call", text)
+        # a later turn's ask is a new one
+        self.assertEqual(self.own.tell("shop", "chat:shop:8", "landing", "Mark it as done?", hold=self.hold), "held")
+
+    def test_no_assistant_running_holds_nothing_and_keeps_it_untold(self):
+        self.running = {}
+        self.assertEqual(self.own.tell("shop", "chat:shop:7", "retry", "Retry the checks?", hold=self.hold), "no assistant")
+        self.running = {"shop": "t9"}
+        self.assertEqual(self.own.tell("shop", "chat:shop:7", "retry", "Retry the checks?", hold=self.hold), "held")
+
+    def test_the_command_refuses_an_unknown_subject(self):
+        args = types.SimpleNamespace(space="shop", key="k", about="deploy", words="Deploy?", json=False)
+        with self.assertRaises(self.own.Fail):
+            self.own.cmd_own_call(args)
+        self.assertEqual(self.held, [])
