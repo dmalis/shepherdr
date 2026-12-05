@@ -286,7 +286,8 @@ def facts(s, t, report):
         if (v.get("mergeable") or "").upper() == "MERGEABLE" and v.get("headRefOid"):
             pr["mergeable_head"] = v["headRefOid"]  # #1151: its later brief UNKNOWNs are no wait
         from . import landing   # dmalis/shepherdr#882: Merge is Your Assistant decides: its checks finished, it decides
-        asked = landing.checks_done(s, t, v, word, missing)
+        # a hold saved for the person at ready is judged again by today's rule (#1116), never kept as it was
+        asked = landing.rejudge(s, t) or landing.checks_done(s, t, v, word, missing)
         if asked:
             report.setdefault("landing", []).append({"task": s.ref(t), "wait": asked["id"]})
         if t["state"] == "ready":
