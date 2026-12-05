@@ -886,3 +886,83 @@ for (const kind of ["claude", "codex"] as const) {
     expect(store()).toMatchObject([{ id: `chat:an-4-${kind}`, state: "typed", seen: "not-yet-confirmed" }]);
   });
 }
+
+// Busy agent confirms messages: a message is Delivered as soon as its agent's log shows it took it, whatever the agent
+// did first (a call, a thinking block, words), and however it took it in (at its prompt, or mid-turn while it worked):
+// the watch looks again as soon as the log changes, never only on its timer. Each fragment is recorded from a real log
+// (Claude Code 2.1.336; Codex's own line shapes), the person's words replaced; pass() here is a plain look, as the
+// watch's own timer makes it, never an all-agents one.
+const thinking = (uuid: string, at: number, id: string) => claudeLine("assistant", uuid, at, [{ type: "thinking", thinking: "", signature: "CAQSqwoK" }], id);
+const bash = (uuid: string, at: number, id: string, call: string, command: string, description: string) =>
+  claudeLine("assistant", uuid, at, [{ type: "tool_use", id: call, name: "Bash", input: { command, description } }], id);
+const result = (uuid: string, at: number, call: string, content: string) => claudeLine("user", uuid, at, [{ tool_use_id: call, type: "tool_result", content, is_error: false }]);
+/** one send to t1, read by its first look while its log has only the message; then its log grows (more) */
+async function sendThenWork(kind: "claude" | "codex", cid: string, words: string, first: (now: number) => unknown[], more: (now: number) => unknown[]) {
+  const w = space();
+  if (kind === "claude") w.hub.terminals.set("t1", { ...CLAUDE_T1 });
+  let items: any[] = [];
+  w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: words, cid }, w.compat);
+  const now = Date.now();
+  items = await logItems(kind, first(now));
+  await boxWatch.pass();
+  await sends.idle();
+  const before = store();
+  items = await logItems(kind, [...first(now), ...more(now)]);
+  await boxWatch.pass();
+  await sends.idle();
+  return { before, after: store() };
+}
+
+test("busy: the 14:17 case, a message its Claude Code took and worked on before it wrote a word, is Delivered at the next look", async () => {
+  const words = "Anything else on the way right now?";
+  const got = await sendThenWork("claude", "bz-1", words, (now) => [claudeLine("user", "u1", now, words)], (now) => [
+    thinking("a1", now + 900, "m1"),
+    bash("a2", now + 1_700, "m1", "toolu_1", "shepherdr-task list --json | jq length", "Count the open tasks"),
+    bash("a3", now + 3_200, "m1", "toolu_2", "gh issue list --state open", "List the open issues"),
+    result("u2", now + 4_600, "toolu_1", "0"),
+    result("u3", now + 4_700, "toolu_2", "#12 Something"),
+    // (the third command runs: its call is in the log, its result not yet)
+    bash("a4", now + 6_000, "m2", "toolu_3", "gh issue list --state open --json number", "List the open issues"),
+  ]);
+  expect(got.before).toMatchObject([{ id: "chat:bz-1", state: "typed", seen: "not-yet-confirmed" }]);
+  expect(got.after).toMatchObject([{ id: "chat:bz-1", state: "taken", seen: "delivered" }]);
+});
+
+test("busy: a message its Claude Code only began to think about is Delivered", async () => {
+  const words = "What does the new card look like on a phone?";
+  const got = await sendThenWork("claude", "bz-2", words, (now) => [claudeLine("user", "u1", now, words)], (now) => [thinking("a1", now + 900, "m1")]);
+  expect(got.after).toMatchObject([{ id: "chat:bz-2", state: "taken", seen: "delivered" }]);
+});
+
+test("busy: a message its Claude Code took in mid-turn (its queued_command) is Delivered once its turn goes on", async () => {
+  const words = "Also check the phone layout";
+  const earlier = (now: number) => [
+    claudeLine("user", "u0", now - 30_000, "Fix the card's spacing"),
+    bash("a0", now - 29_000, "m0", "toolu_0", "bun test web", "Run the web tests"),
+  ];
+  // (Claude Code's own line for a message typed while it works, read at its next step)
+  const midTurn = (now: number) => ({ parentUuid: "a0", isSidechain: false, attachment: { type: "queued_command", prompt: words, source_uuid: "q1", delivery_id: "d1", commandMode: "prompt", origin: { kind: "human" }, timestamp: iso(now), typed: words, humanTurn: true }, type: "attachment", uuid: "q2", timestamp: iso(now) });
+  const got = await sendThenWork("claude", "bz-3", words, (now) => [...earlier(now)], (now) => [
+    result("u1", now + 200, "toolu_0", "12 pass"),
+    midTurn(now + 250),
+    thinking("a1", now + 1_100, "m1"),
+    bash("a2", now + 1_900, "m1", "toolu_1", "bun web/demo/shots.ts list.json", "Screenshot the phone layout"),
+  ]);
+  expect(got.before).toMatchObject([{ id: "chat:bz-3", state: "typed", seen: "not-yet-confirmed" }]);
+  expect(got.after).toMatchObject([{ id: "chat:bz-3", state: "taken", seen: "delivered" }]);
+});
+
+test("busy: a message its Codex took and ran a command for, before any words, is Delivered at the next look", async () => {
+  const words = "Anything else on the way right now?";
+  const call = (at: number) => ({ timestamp: iso(at), type: "response_item", payload: { type: "function_call", status: "completed", id: "fc_1", name: "exec_command", arguments: JSON.stringify({ cmd: "gh issue list --state open" }), call_id: "call_1" } });
+  const got = await sendThenWork("codex", "bz-4", words, (now) => [codexLine("user", "msg_u1", now, words)], (now) => [call(now + 1_500)]);
+  expect(got.before).toMatchObject([{ id: "chat:bz-4", state: "typed", seen: "not-yet-confirmed" }]);
+  expect(got.after).toMatchObject([{ id: "chat:bz-4", state: "taken", seen: "delivered" }]);
+});
+
+test("busy: a log that didn't change waits for the watch's timer (nothing new, no look)", async () => {
+  const words = "Keep Prototype here";
+  const got = await sendThenWork("claude", "bz-5", words, (now) => [claudeLine("user", "u1", now, words)], () => []);
+  expect(got.after).toMatchObject([{ id: "chat:bz-5", state: "typed", seen: "not-yet-confirmed" }]);
+});
