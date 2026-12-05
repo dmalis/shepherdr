@@ -17,7 +17,7 @@ import { heldCopy } from '@shared/held-command.ts'
 import { PromptBody } from './prompt-body.tsx'
 
 /** the held commands copied on this page: their cards offer I ran it, also when opened again */
-const copied = new Set<string>()
+export const copied = new Set<string>()
 
 export function HeldCommandCard({ a, flat }: { a: Alert; flat?: { labelledBy: string } }) {
   const acts = useCardActs(`alert:${a.id}`, a.id)

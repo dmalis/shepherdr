@@ -10,6 +10,7 @@ import { snapshot } from '../../demo/data.ts'
 const { getState, registry } = await import('@client/kernel.ts')
 const { putBack } = await import('@client/mock-module.ts')
 const { Answer } = await import('./bar-panel.tsx')
+const { copied } = await import('./held-command.tsx')
 
 putBack(registry)
 const was = { snap: getState().snap, ui: getState().ui }
@@ -33,6 +34,18 @@ test('its card says why, recommends, shows the command and where it runs, with C
   expect(t).toContain('Runs in /w/shop, on the session “shepherdr”')
   expect(t).toContain('Copy command')
   expect(t).toContain('Leave it')
+})
+
+test('I ran it shows only once its command was copied, beside Leave it (dmalis/shepherdr#1070)', () => {
+  expect(text(draw({}))).not.toContain('I ran it')
+  copied.add('prompt:t1:aa')
+  try {
+    const t = text(draw({}))
+    expect(t).toContain('Leave it')
+    expect(t).toContain('I ran it')
+  } finally {
+    copied.delete('prompt:t1:aa')
+  }
 })
 
 test('a cut command, or one with no session kept, offers no copy and says why', () => {
