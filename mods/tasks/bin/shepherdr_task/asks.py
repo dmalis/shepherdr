@@ -170,6 +170,13 @@ def cmd_ask(args):
         ask.pop("choices")
     if context:
         ask["context"] = context
+    # dmalis/shepherdr#1121: what the worker waits for, typed: Shepherdr re-checks it and answers this ask once it holds
+    until = None
+    if getattr(args, "until", None):
+        try:
+            until = wait_record.parse_until(args.until, by="worker")
+        except ValueError as e:
+            raise Fail(f"{e}. Nothing was asked.")
     me = caller()
     asked = False
     try:
@@ -210,6 +217,8 @@ def cmd_ask(args):
                     ask_closed.closed(t, had, "replaced", ask["at"], by=ask["id"])
                 wait_record.new_ask(t, ask)
                 wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
+                if until:
+                    wait_record.waits_on(t["wait"], wait_record.UNTIL_KINDS[until["kind"]], q, ask["at"], until=until)
                 s.dirty = True
     except Busy:
         # layer 5: past its turn; an agent's is kept (kept_writes.run) and asked under this same wait id
@@ -258,6 +267,19 @@ def cmd_answer(args):
                    "its own: give it alone or with your words, not with --settled.")
     # Tasks grouped by who's up: whose step it waits on now, with words saying what (wait_record.waits_on)
     on = getattr(args, "waits_on", None)
+    # dmalis/shepherdr#1121: what it waits for, typed, which Shepherdr re-checks and wakes its worker on
+    until = None
+    if getattr(args, "until", None):
+        try:
+            until = wait_record.parse_until(args.until, by="assistant")
+        except ValueError as e:
+            raise Fail(f"{e}. Nothing was answered.")
+        whose = wait_record.UNTIL_KINDS[until["kind"]]
+        if on is not None and on != whose:
+            raise Fail(f"--until {until['kind']}:… waits on {whose}, not {on}: give --waits-on {whose} or leave it out. "
+                       "Nothing was answered.")
+        on = whose
+        text = text or wait_record.until_words(until)
     if on is not None and (decided or settled or not text):
         raise Fail(f"--waits-on {on} goes alone, with words saying what it waits on: answer <task> --wait <id> "
                    f"--waits-on {on} \"<what>\". Nothing was answered.")
@@ -317,7 +339,7 @@ def cmd_answer(args):
                     raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
                 if wait_record.answered(w) and on is not None:
                     # an answered wait may still say whose step it waits on now: recorded, nothing sent again
-                    wait_record.waits_on(w, on, text)
+                    wait_record.waits_on(w, on, text, until=until)
                     s.dirty = True
                     say(args, {"wait": args.wait, "waits_on": on, "sent": False},
                         f"{name}: wait {args.wait} now waits on {WAITS_ON_WORDS[on]}. It was answered already: "
@@ -368,7 +390,7 @@ def cmd_answer(args):
                     text = follow_up(s, t, follow, text, "assistant" if me.get("shepherdr.role") == "coordinator" else "person")
                 wait_record.settle_answered(w, how, at, token)
                 if on is not None:
-                    wait_record.waits_on(w, on, text, at)
+                    wait_record.waits_on(w, on, text, at, until=until)
                 typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
             if typed and not a.get("outcome"):
                 a["outcome"] = {"how": how, "at": at, "token": token}

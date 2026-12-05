@@ -3,7 +3,7 @@
 // task's `wait` only while it is open and of the kind the service reads now, so web/shared/attention.ts keys its
 // action by the record (its id, first seen and deadline) instead of a guess from the task's status. A wait whose record
 // hasn't landed yet (the service reads live, shepherdr-task each tick) stays Shepherdr's, quiet, until it has.
-import type { DeliveryCheck, HandUp, WaitRecord, WaitsOn } from "../web/shared/types.ts";
+import type { DeliveryCheck, HandUp, WaitRecord, WaitsOn, WaitUntil } from "../web/shared/types.ts";
 import { CARD_MAX, shown } from "./whole-words.ts";
 
 const KINDS = new Set(["reply", "attention", "stopped"]);
@@ -38,7 +38,27 @@ export function waitsOnOf(raw: unknown, ref?: string): WaitsOn | undefined {
   const o = raw as Record<string, unknown>, at = Number(o.at);
   const what = typeof o.what === "string" ? shown(o.what.trim(), CARD_MAX, ref) : "";
   if (!WHOSE.has(o.whose as WaitsOn["whose"]) || !what || !Number.isFinite(at) || at <= 0) return undefined;
-  return { whose: o.whose as WaitsOn["whose"], what, at };
+  const until = untilOf(o.until);
+  return { whose: o.whose as WaitsOn["whose"], what, at, ...(until ? { until } : {}) };
+}
+
+const UNTIL_KINDS = new Set<WaitUntil["kind"]>(["install", "task", "request"]);
+const BY = new Set<NonNullable<WaitUntil["by"]>>(["assistant", "worker"]);
+const ms = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+const words = (v: unknown, max = 300) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+/** dmalis/shepherdr#1121: a wait's condition (shepherdr_task/wait_record.py `on.until`), checked */
+export function untilOf(raw: unknown): WaitUntil | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const u = raw as Record<string, unknown>;
+  const at = ms(u.at), deadline = ms(u.deadline), ref = words(u.ref, 120), id = words(u.id, 64);
+  if (!UNTIL_KINDS.has(u.kind as WaitUntil["kind"]) || !at || !deadline || !ref || !id) return undefined;
+  const c = u.cleared && typeof u.cleared === "object" ? (u.cleared as Record<string, unknown>) : undefined;
+  const clearedAt = c ? ms(c.at) : undefined;
+  return { id, kind: u.kind as WaitUntil["kind"], ref, at, deadline,
+    ...(BY.has(u.by as NonNullable<WaitUntil["by"]>) ? { by: u.by as WaitUntil["by"] } : {}),
+    ...(ms(u.checked) ? { checked: ms(u.checked) } : {}), ...(words(u.seen) ? { seen: words(u.seen) } : {}),
+    ...(clearedAt ? { cleared: { at: clearedAt, what: words(c!.what) } } : {}) };
 }
 
 const FOUND = new Set<DeliveryCheck["found"]>(["no-assistant", "developer-typing", "typed", "not-typed"]);
