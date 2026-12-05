@@ -132,7 +132,7 @@ def rebase_branch(s, t, ref, fork=None):
     its push when its pull request is open: stack.move's, and the Merge gate's up-to-date hold (land_line.bring_up).
     Nobody works there: the caller checked (mid_turn). -> {rebased: its new tip} | {conflict: files} | {todo: why it
     wasn't tried}, with pr_error when its push failed."""
-    wt, pr = t.get("worktree"), t.get("pr") or t.get("pr_seen") or {}
+    wt = t.get("worktree")
     if not wt or not os.path.isdir(wt):
         return {"todo": "its folder is gone"}
     if git(wt, "status", "--porcelain", "--untracked-files=no")[1]:
@@ -155,7 +155,11 @@ def rebase_branch(s, t, ref, fork=None):
     t["start"] = git(wt, "merge-base", "HEAD", ref)[1] or t.get("start")
     if t.get("head") == before:
         t["head"] = head  # where it said ready: the same work, on its new base
-    if head != before and pr.get("number") and pr.get("repo") and not pr.get("branch") and t.get("pr") is pr:
+    # its own pull request (never one only seen, pr_seen), read again: the list was read afresh after the rebase above
+    # (released()), so t["pr"] is a new dict now. dmalis/shepherdr#1136: an `is` against the one read before skipped
+    # this push without a word, and each task only behind main went back to its worker
+    pr = t.get("pr") if isinstance(t.get("pr"), dict) else {}
+    if head != before and pr.get("number") and pr.get("repo") and not pr.get("branch"):
         try:
             pr_push(s, t, pr["repo"])
         except Exception as e:

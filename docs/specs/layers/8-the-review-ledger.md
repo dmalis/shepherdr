@@ -281,6 +281,18 @@ merges old. Codex audits 17 to 20 flagged the same.
   is tried again (`PUSH_WAIT`). The same when GitHub's own rule asks for it (`mergeStateStatus` BEHIND, "Require
   branches to be up to date before merging"), with the setting off too: a branch behind is no longer a problem for
   its agent (`pr_problem`, its GitHub news).
+- **Behind main never livelocks** (#1136, 2026-12-05: "Bell shows open work first" refused five times as behind
+  main). Herdr's rebase ran with the list let go (`released()`), the list was read again, and the push's guard
+  compared the task's pull request record by identity with the one read before: always a new object live, so the push
+  was skipped without a word and each task only behind went back to its worker, joined the end of the line and ran
+  its checks again while main moved on. Now `stack.rebase_branch` reads `t["pr"]` again after the rebase, so the head
+  is pushed at once, keeps its place while its checks run, and is rebased and pushed again, still the head, when main
+  moves under it. Tests: `RebaseHere` on the real list on disk, `MainMovesUnderEach` (five in a row, main moving under
+  each, Herdr's real rebase with the list let go).
+  - **Chosen: GitHub's own rule plus this line, no home-made loop added.** GitHub offers no merge queue on a person's
+    repo, and main's ruleset already doesn't require branches up to date, with the Check workflow after each merge
+    on main; the line stays for Land only up to date (the switch), now that its push goes out. Turned down: a second
+    landing loop, and requiring up to date on GitHub (each merge would make every other pull request stale).
 - **The pre-ready checks, on or off,** count only on that same newest commit (`pre_ready.hold(t, head, tip)`).
 - **Off** lands as before: on its own checks, whatever its base did since.
 - **The cost:** each task behind main rebases and runs its checks once more before it lands, one at a time per repo:
