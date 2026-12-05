@@ -448,3 +448,138 @@ class Destination(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MayInstall(unittest.TestCase):
+    """11f: the space's switch "Assistant may install and restart Shepherdr" (agents.may_install, off by default). On,
+    that space's Assistant runs the install, the undo (the same install from the previous tag) and Stable's own service
+    stop and restart, each recorded; a task's agent is still refused; herdr-core and Insiders stay the developer's."""
+
+    OWN = ("shepherdr update", "shepherdr install", "SHEPHERDR_GUARD_ASKED=1 shepherdr update",
+           "systemctl --user restart shepherdr.service", "systemctl --user stop shepherdr", "systemctl restart shepherdr",
+           "systemctl --user try-restart shepherdr.service", "launchctl kickstart -k gui/501/dev.shepherdr.service",
+           "cd ~/install && git checkout ours-3.2.31-3 && shepherdr update",   # the undo: the previous tag, installed
+           "shepherdr update && systemctl --user restart shepherdr.service", "sh -c 'shepherdr update'")
+    NEVER = ("hc server restart", "hc server stop", "hc update", "systemctl --user restart herdr-core.service",
+             "systemctl --user restart shepherdr-insiders.service", "systemctl --user stop hc-serve-shepherdr",
+             "systemctl --user restart shepherdr.service herdr-core.service", "systemctl --user disable shepherdr.service",
+             "systemctl --user mask shepherdr.service", "shepherdr uninstall", "shepherdr migrate", "shepherdr web serve",
+             "shepherdr secrets set X", "pkill -f shepherdr", "killall herdr-core",
+             "launchctl kickstart gui/501/dev.shepherdr-insiders.service", "launchctl bootout gui/501/herdr-core",
+             "shepherdr install --source /tmp/a-worktree", "shepherdr update --source /tmp/a-worktree",
+             "shepherdr update && hc server restart")
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+
+    def v(self, line, env=ASSISTANT, caller=Position.ASSISTANT, may=True):
+        return g.guard(line, caller, env=dict(env, HOME=self.home), may_install=may)
+
+    def test_on_the_spaces_assistant_runs_its_own_install_and_restart(self):
+        for line in self.OWN:
+            with self.subTest(line):
+                v = self.v(line)
+                self.assertEqual(v.kind, g.RUN, v.words)
+                self.assertEqual(v.need["source"], "switch")
+                self.assertEqual(v.need["command"], line)
+                self.assertIn("Assistant may install and restart Shepherdr", v.words)
+        self.assertEqual(self.v("shepherdr update && systemctl --user restart shepherdr.service").need["ran"],
+                         ["install", "service"])
+
+    def test_on_herdr_core_insiders_and_the_rest_stay_as_today(self):
+        for line in self.NEVER:
+            with self.subTest(line):
+                self.assertEqual(self.v(line).kind, g.REFUSE, line)
+                self.assertEqual(self.v(line, dict(ASSISTANT, SHEPHERDR_GUARD_ASKED="1")).kind, g.HOLD, line)
+
+    def test_on_an_install_from_the_recorded_source_only(self):
+        src = os.path.join(self.home, "install-folder")
+        os.makedirs(src)
+        share = os.path.join(self.home, ".local", "share", "shepherdr")
+        os.makedirs(share)
+        with open(os.path.join(share, "installed.json"), "w") as f:
+            json.dump({"source": src}, f)
+        self.assertEqual(self.v(f"shepherdr install --source {src}").kind, g.RUN)
+        self.assertEqual(self.v(f"shepherdr install --source={src}/").kind, g.RUN)
+        self.assertEqual(self.v("shepherdr install --source /tmp/a-worktree").kind, g.REFUSE)
+
+    def test_a_tasks_agent_is_still_refused(self):
+        for line in [x for x in self.OWN if "ASKED" not in x]:
+            with self.subTest(line):
+                self.assertEqual(self.v(line, TASK, Position.STAFF).kind, g.REFUSE)
+                # an Assistant's caller with a task's mark is a task's terminal all the same
+                self.assertEqual(self.v(line, dict(ASSISTANT, SHEPHERDR_GUARD_SESSION="shepherdr")).kind, g.REFUSE)
+
+    def test_off_all_as_today(self):
+        for line in [x for x in self.OWN if "ASKED" not in x]:
+            with self.subTest(line):
+                self.assertEqual(self.v(line, may=False).kind, g.REFUSE)
+                self.assertEqual(self.v(line, dict(ASSISTANT, SHEPHERDR_GUARD_ASKED="1"), may=False).kind, g.HOLD)
+        self.assertIs(self.v("systemctl --user status shepherdr.service", may=False), g.OK)
+
+
+class MayInstallRecord(unittest.TestCase):
+    """11f through `shepherdr-task _guard` (cmd_guard): the switch read for the caller's own space, each run it lets
+    through recorded (exit 78, the stand-in runs it), everything else as today."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.storage = need_rows.NeedsFile(self.tmp)
+        self.let = os.path.join(self.tmp, "guard-let.json")
+
+    def run_guard(self, words, who="assistant:sp1", on=("sp1",), env=ASSISTANT, caller=Position.ASSISTANT, **kw):
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            code = g.cmd_guard(words, env=dict(env, HOME=os.environ["HOME"]), look=None, storage=self.storage,
+                               caller=caller, who=who, folder="/x/install", switch=lambda s: s in on,
+                               let_file=self.let, **kw)
+        return code, err.getvalue()
+
+    def test_a_run_on_the_switch_is_recorded(self):
+        code, err = self.run_guard(["systemctl", "--user", "restart", "shepherdr.service"])
+        self.assertEqual(code, g.LET)
+        self.assertIn("is on", err)
+        code, _ = self.run_guard(["shepherdr", "update"])
+        self.assertEqual(code, g.LET)
+        runs = g.let_runs(self.let)
+        self.assertEqual([(r["command"], r["space"], r["ran"], r["folder"]) for r in runs],
+                         [("systemctl --user restart shepherdr.service", "sp1", ["service"], "/x/install"),
+                          ("shepherdr update", "sp1", ["install"], "/x/install")])
+        self.assertTrue(all(isinstance(r["at"], int) for r in runs))
+        self.assertEqual(need_rows.open_needs(self.storage), [])
+
+    def test_it_keeps_the_last_ones(self):
+        for _ in range(g.LET_KEPT + 3):
+            self.run_guard(["shepherdr", "update"])
+        self.assertEqual(len(g.let_runs(self.let)), g.LET_KEPT)
+
+    def test_another_spaces_switch_a_task_and_herdr_core_are_as_today(self):
+        for words, kw in ((["shepherdr", "update"], {"who": "assistant:sp2"}),
+                          (["shepherdr", "update"], {"who": "worker:x#1", "env": TASK, "caller": Position.STAFF}),
+                          (["hc", "server", "restart"], {}),
+                          (["systemctl", "--user", "restart", "shepherdr-insiders.service"], {})):
+            with self.subTest(words, **{k: str(v) for k, v in kw.items()}):
+                self.assertEqual(self.run_guard(words, **kw)[0], 77)
+        self.assertEqual(g.let_runs(self.let), [])
+
+    def test_switch_only_never_refuses(self):
+        """The stand-in's call with guard-intent off: 78 when the switch lets it through, else 0 (the sh rules decide)."""
+        self.assertEqual(self.run_guard(["--switch-only", "shepherdr", "update"])[0], g.LET)
+        self.assertEqual(self.run_guard(["--switch-only", "shepherdr", "update"], on=())[0], 0)
+        self.assertEqual(self.run_guard(["--switch-only", "shepherdr", "uninstall"])[0], 0)
+        self.assertEqual(self.run_guard(["--switch-only", "shepherdr", "update"], who="worker:x#1", env=TASK,
+                                        caller=Position.STAFF)[0], 0)
+        self.assertEqual(len(g.let_runs(self.let)), 1)
+        self.assertEqual(need_rows.open_needs(self.storage), [])
+
+    def test_the_switch_is_the_spaces_own_and_off_by_default(self):
+        from shepherdr_task import settings as S
+        path = os.path.join(self.tmp, "settings.json")
+        with open(path, "w") as f:
+            json.dump({"version": 1, "spaces": {"sp1": {"agents": {"may_install": True}}, "sp3": {"agents": {"may_install": False}}}}, f)
+        with mock.patch.object(S, "SETTINGS", path):
+            self.assertEqual([g.may_install_on(s) for s in ("sp1", "sp2", "sp3")], [True, False, False])
+        with mock.patch.object(S, "SETTINGS", os.path.join(self.tmp, "none.json")):
+            self.assertFalse(g.may_install_on("sp1"))

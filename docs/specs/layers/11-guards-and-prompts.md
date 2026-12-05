@@ -167,6 +167,37 @@ sh function in `guard.py`'s `SCRIPT`, against the table row in `guard_intent.py`
 | `shepherdr-guard` mode (a reviewer's or helper's start) | none: the adapter's launch | **kept** |
 | `bin/shepherdr`'s own copy of the installer refusal | `_shepherdr` | fold in (its own path, outside the stand-in) |
 
+## 11f: Assistant may install and restart Shepherdr
+
+The developer's standing decision (2026-12-05): "you should be able to install, undo and restart shep as we continue,
+needing me for this is a blocker for throughput". VISION.md promise 9: a standing yes becomes a switch.
+
+- **The switch:** *Assistant may install and restart Shepherdr*, the setting `agents.may_install` (settings-schema.json,
+  group Agents), a space's own (scope `space`), a bool, off by default. Settings › Agents on a space's page shows it,
+  and the developer sets it there; no agent sets it (switches are law).
+- **What it lets through, on this machine, for that space's Assistant only** (caller `assistant:<space>`, not marked
+  as a task's terminal): the install, `shepherdr install|update` on the live home (an `install --source` only from the
+  source the live install recorded, `installed.json`'s `source`: never a worktree's); the undo, which is the same
+  command run after the install folder moved back to the previous install's tag (the install's own rollback path,
+  tools/sync's `rollback`; the installer keeps no second undo command); and `systemctl [--user] stop|start|restart|
+  try-restart|reload-or-restart shepherdr[.service]`, and on macOS `launchctl kickstart|stop|bootout` of
+  `dev.shepherdr.service`. Nothing else: `uninstall`, `migrate`, `web`, `secrets`, a kill by number or name, a copy
+  over the live install, every `hc server|update|serve|hold` (herdr-core is the developer's either way), and every unit,
+  label or session of Shepherdr Insiders (`shepherdr-insiders*`) stay as they were.
+- **Where it is decided:** the one decision, `guard_intent.guard(…, may_install=)`: a hit that is one of the kinds above,
+  for the Assistant, with the switch on, runs; its verdict is `RUN` with `need = {"source": "switch", "ran": [kinds],
+  "command"}`. `cmd_guard` reads the switch for its caller's space (`effective(read(), Space(id), "agents.may_install")`),
+  records the run and exits 78. The stand-in asks the decision for an Assistant's risky call even with `guard-intent`
+  off (then only the switch is asked, `_guard --switch-only`, which never refuses: today's sh rules decide the rest),
+  and on 78 runs the real command with `SHEPHERDR_GUARD_LET=1`, which the installer's own check (`guard_refuses`)
+  takes as it takes the Assistant's yes word. Off, or for any other caller: exactly today's verdicts.
+- **Shown, never hidden:** each run is one line kept in `guard-let.json` beside `guard-intent.json` (the last 20: when,
+  the command, the space, the kinds, the folder), and the switch's row in Settings shows the space's last run under it
+  ("Last: `systemctl --user restart shepherdr.service`, Dec 5, 14:02"). The Assistant is told on stderr that it ran on
+  the switch and was recorded.
+- **Turned down:** taking the Assistant's yes word again (#349 stays: a word is not the developer's), and a schedule
+  per install (the "Install each merge" path still exists for its own runs; this is for the Assistant's own turn).
+
 ## Decided
 
 - **11c's copy pins the session and folder in one line** (`cd … && env HC_SESSION=… sh -c '…'`), and offers nothing

@@ -859,6 +859,16 @@ DATA = json.loads(r'''{
    ]
   },
   {
+   "key": "agents.may_install",
+   "label": "Assistant may install and restart Shepherdr",
+   "group": "agents",
+   "type": "bool",
+   "default": false,
+   "scopes": [
+    "space"
+   ]
+  },
+  {
    "key": "machine.start_memory",
    "label": "Start limit: memory",
    "group": "machine",

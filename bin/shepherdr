@@ -3104,7 +3104,8 @@ def guard_refuses(a, env=None):
     """dmalis/shepherdr#247: in an agent's terminal (Shepherdr's guard set there, shepherdr_task/guard.py) an install,
     update, uninstall or migrate of the live home is refused, as the guard's own `shepherdr` refuses it, also when this
     script is run by its path (./install.sh, a checkout's bin/shepherdr). --root and --dry-run go through; so does an
-    Assistant's when the person asked for it (SHEPHERDR_GUARD_ASKED=1; never a task's). -> the refusal's words, or None."""
+    Assistant's when the person asked for it (SHEPHERDR_GUARD_ASKED=1; never a task's), or when its space's switch let
+    it through (SHEPHERDR_GUARD_LET=1, set by the stand-in). -> the refusal's words, or None."""
     env = os.environ if env is None else env
     task, live = env.get("SHEPHERDR_GUARD_SESSION"), env.get("SHEPHERDR_GUARD_LIVE")
     if not (task or live) or a.cmd not in ("install", "update", "uninstall", "migrate", "install-bun"):
@@ -3113,6 +3114,10 @@ def guard_refuses(a, env=None):
     if root and os.path.realpath(os.path.expanduser(root)) == os.path.realpath(real_home()):
         root = None   # a --root that is the real home is the live install all the same
     if root or getattr(a, "dry_run", False) or (not task and env.get("SHEPHERDR_GUARD_ASKED") == "1"):
+        return None
+    # 11f: the guard's stand-in let an Assistant's install or update through on its space's switch "Assistant may
+    # install and restart Shepherdr" (shepherdr_task/guard_intent.py own_kind), and recorded it
+    if not task and env.get("SHEPHERDR_GUARD_LET") == "1" and a.cmd in ("install", "update"):
         return None
     words = [f"Shepherdr refused: `shepherdr {a.cmd}` would change the live install (use --root <scratch> for a try).",
              "An agent's terminal can't update or reconfigure the live Shepherdr it runs in."]
