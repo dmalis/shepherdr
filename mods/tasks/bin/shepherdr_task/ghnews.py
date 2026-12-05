@@ -144,8 +144,8 @@ def pr_news(s, t, v, report):
             s.dirty = True
             return
     # A conflict with its base goes back to its agent too (SHEP-175), once per commit.
-    conflict = (f"{head}:conflict" if v.get("mergeable") == "CONFLICTING"
-                else f"{head}:behind" if v.get("mergeStateStatus") == "BEHIND" else None)
+    # #1062: one only behind its base is no news for its agent: the Merge gate brings it up to date (land_line.bring_up)
+    conflict = f"{head}:conflict" if v.get("mergeable") == "CONFLICTING" else None
     # #1174: the merge queue dropped it at this commit, its merge group failed: back to its agent to merge
     # the base in (never queued again as it is: queue_refusal()), once per commit.
     out = t.get("queue_out") or {}
@@ -191,10 +191,9 @@ def pr_news(s, t, v, report):
                      "run your ready command again.")
     elif news_conflict:
         base = t.get("base") or "main"
-        what = "conflicts with" if news_conflict.endswith(":conflict") else "is behind, and must be up to date with,"
-        lines.append(f"- It {what} {base}: rebase onto {base}, resolve any conflicts, run the checks, then run your "
-                     "ready command again.")
-        c = collision(s, t, fetch=True) if news_conflict.endswith(":conflict") else None
+        lines.append(f"- It conflicts with {base}: rebase onto {base}, resolve the conflicts, run the checks, then run "
+                     "your ready command again.")
+        c = collision(s, t, fetch=True)
         if c:
             # SHEP-320: the files and the base's commits that collided, so the fix round is quick
             lines.append(f"  {collision_words(c, s, t)}")

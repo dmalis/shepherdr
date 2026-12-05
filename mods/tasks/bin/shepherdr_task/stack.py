@@ -123,25 +123,35 @@ def move(s, t, into, tip=None, rebase=True):
     if not rebase:
         res["todo"] = "its agent is at work there"
         return res
+    res.update(rebase_branch(s, t, ref, fork))
+    return res
+
+
+def rebase_branch(s, t, ref, fork=None):
+    """Herdr's own rebase of t's branch in its worktree onto ref (only its own commits from fork on, when given), and
+    its push when its pull request is open: stack.move's, and the Merge gate's up-to-date hold (land_line.bring_up).
+    Nobody works there: the caller checked (mid_turn). -> {rebased: its new tip} | {conflict: files} | {todo: why it
+    wasn't tried}, with pr_error when its push failed."""
+    wt, pr = t.get("worktree"), t.get("pr") or t.get("pr_seen") or {}
+    if not wt or not os.path.isdir(wt):
+        return {"todo": "its folder is gone"}
     if git(wt, "status", "--porcelain", "--untracked-files=no")[1]:
-        res["todo"] = "it has uncommitted changes"
-        return res
+        return {"todo": "it has uncommitted changes"}
     if any(os.path.isdir(os.path.join(wt, git(wt, "rev-parse", "--git-path", d)[1] or d)) for d in ("rebase-merge", "rebase-apply")):
-        res["todo"] = "a rebase is already under way there"
-        return res
+        return {"todo": "a rebase is already under way there"}
     before = git(wt, "rev-parse", "HEAD")[1]
     with released(s):
         ok, _, err = git(wt, "rebase", "--onto", ref, fork) if fork else git(wt, "rebase", ref)
     if not ok:
         files = [f for f in git(wt, "diff", "--name-only", "--diff-filter=U")[1].splitlines() if f.strip()]
         git(wt, "rebase", "--abort")
-        res["conflict"] = files or [err.splitlines()[-1] if err else "git rebase failed"]
-        return res
+        return {"conflict": files or [err.splitlines()[-1] if err else "git rebase failed"]}
     head = git(wt, "rev-parse", "HEAD")[1]
-    res["rebased"] = head
+    res = {"rebased": head}
     if head and head != before:
         # dmalis/shepherdr#388: Herdr's own clean rebase: a round recorded on `before` still holds for it (review_refusal)
         t["moved_heads"] = ((t.get("moved_heads") or []) + [{"from": before, "to": head, "at": now()}])[-5:]
+        s.dirty = True
     t["start"] = git(wt, "merge-base", "HEAD", ref)[1] or t.get("start")
     if t.get("head") == before:
         t["head"] = head  # where it said ready: the same work, on its new base
