@@ -714,8 +714,9 @@ def web_check(s):
 def web_probe(s, left=None):
     """The installed web app: its built page is in Shepherdr's folder and (live) the running service serves it, not
     its "isn't built" page. The service is asked on 127.0.0.1 with its own token, as the CLI asks it, each request cut
-    to the time left of the check's wait (`left`). One that isn't up yet is a Pending (the update has just restarted
-    it: health.health asks again until the wait runs out); a wrong answer fails at once. None, or why not."""
+    to the time left of the check's wait (`left`). One that isn't up yet is a Pending (health.health asks again until
+    the wait runs out), and so is one still on the old code with the update's word to start again (it does once nothing
+    is under way: service/restart-when-free.ts); a wrong answer fails at once. None, or why not."""
     if s.live or os.environ.get(NO_BUILD) != "1":
         if not os.path.isfile(os.path.join(s.share, WEB_INDEX)):
             return "the built web app isn't installed (web/dist/index.html)"
@@ -723,6 +724,18 @@ def web_probe(s, left=None):
         return None
     got = service_page(s, 5, deadline=None if left is None else clock() + left)
     return Pending(f"the service didn't come up (last: {got})") if isinstance(got, Pending) else got
+
+
+RESTART_WORD = "restart-when-free"   # the installer's word to the running service (service/restart-when-free.ts MARKER)
+
+
+def service_id(folder):
+    """The start id the service's service.json names now, or None."""
+    try:
+        with open(os.path.join(folder, "service.json"), encoding="utf-8") as f:
+            return (json.load(f) or {}).get("id")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def service_page(s, timeout=5, deadline=None):
@@ -747,6 +760,8 @@ def service_page(s, timeout=5, deadline=None):
         return "the service's port or token can't be read"
     except (OSError, ValueError, KeyError, TypeError):
         return "the service's port or token can't be read"
+    if os.path.exists(os.path.join(v["dir"], RESTART_WORD)):
+        return Pending("the service hasn't started again on the new install yet")
     import socket
     import urllib.error
     import urllib.request
@@ -762,6 +777,8 @@ def service_page(s, timeout=5, deadline=None):
     try:
         _, body = get("/api/health")
         if (json.loads(body) or {}).get("id") != sid:
+            if service_id(v["dir"]) not in (None, sid):
+                return Pending("the service started again meanwhile")    # a new start, between the read and the ask
             return f"another app answers on port {port}, not the Shepherdr service"
         code, page = get("/")
     except (OSError, ValueError, AttributeError) as e:

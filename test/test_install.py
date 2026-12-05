@@ -32,6 +32,16 @@ def installer():
     return SourceFileLoader("shepherdr_cli", SHEPHERDR).load_module()
 
 
+def guard_holds(argv):
+    """Whether the guard (layer 11, shepherdr_task/guard_intent.py) holds this command for a task's agent on the live
+    session: a held card for the developer."""
+    sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+    from shepherdr_task import guard_intent
+    from shepherdr_task.protocol_gen import Position
+    env = {"HC_SESSION": "shepherdr", "SHEPHERDR_GUARD_SESSION": "shepherdr", "PATH": os.environ.get("PATH", "")}
+    return guard_intent.guard(list(argv), Position.STAFF, env=env).kind != guard_intent.RUN
+
+
 def run(*args, ok=True, build=False):
     # the web app is built by its own test (a fresh clone); the others install this checkout's as it is
     if args and args[0] in ("install", "update") and not build:
@@ -1046,53 +1056,110 @@ class Install(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
             shutil.rmtree(src, ignore_errors=True)
 
-    def test_update_waits_for_a_voice_call(self):
-        """SHEP-173: ElevenLabs' records showed calls cut (1006) a minute after each release: the update restarted the
-        service under them. A call on: the unit stays, nothing restarts, and the service is told to start again once
-        the call ends (restart-when-free). No call: it restarts as before."""
+    def test_a_running_service_gets_word_and_nothing_restarts_it(self):
+        """Service restarts itself: an install never stops or restarts a running service (an agent's install had that
+        held by the guard, and the old code ran on until the developer restarted it by hand). It leaves word
+        (restart-when-free), which the service ends itself on once nothing is under way; an install that changed
+        nothing leaves none, and the service stays. SHEP-173's voice call is one of the things it waits for."""
         sh = installer()
-        root = tempfile.mkdtemp(prefix="shepherdr-call-")
+        if sys.platform == "darwin":
+            self.skipTest("a systemd unit")
+        root = tempfile.mkdtemp(prefix="shepherdr-word-")
         ran = []
-        saved = (sh.bun_path, sh.has_unit, sh.calls_on, sh.subprocess.run, sh.service_answers)
+
+        def fake_run(argv, **k):
+            ran.append(list(argv))
+            out = "always\n" if argv[:4] == ["systemctl", "--user", "show", "-p"] else ""
+            return subprocess.CompletedProcess(argv, 0, out if k.get("text") else out.encode(), "" if k.get("text") else b"")
         try:
-            sh.bun_path = lambda: "/usr/bin/bun"
-            sh.has_unit = lambda r: True
-            sh.service_answers = lambda r: (True, 7788)
-            sh.subprocess.run = lambda argv, **k: ran.append(argv) or subprocess.CompletedProcess(argv, 0, b"", b"")
-            r = sh.Run(root, False)
-            rel, text = sh.unit_text(root, "/usr/bin/bun", None)
-            os.makedirs(os.path.dirname(r.p(rel)), exist_ok=True)
-            with open(r.p(rel), "w") as f:
-                f.write(text)
-            marker = sh.service_file(root, "restart-when-free")
-            sh.calls_on = lambda r: 1
-            sh.install_service(r, {}, True)
-            self.assertEqual(ran, [])
-            self.assertTrue(os.path.isfile(marker))
-            self.assertTrue(any("voice call" in n for n in r.notes))
-            os.remove(marker)
-            sh.calls_on = lambda r: 0
-            sh.install_service(sh.Run(root, False), {}, True)
-            self.assertTrue(ran)
-            self.assertFalse(os.path.exists(marker))
+            with mock.patch.object(sh, "bun_path", lambda: "/usr/bin/bun"), mock.patch.object(sh, "service_running", lambda r: True), \
+                    mock.patch.object(sh, "service_answers", lambda r: self.fail("nothing was started to wait for")), \
+                    mock.patch.object(sh.subprocess, "run", fake_run):
+                r = sh.Run(root, False)
+                rel, text = sh.unit_text(root, "/usr/bin/bun", None)
+                os.makedirs(os.path.dirname(r.p(rel)), exist_ok=True)
+                with open(r.p(rel), "w") as f:
+                    f.write(text)
+                marker = sh.service_file(root, "restart-when-free")
+                sh.install_service(r, {}, True, changed=True)
+                self.assertTrue(os.path.isfile(marker))
+                self.assertTrue(any("starts again on this install by itself" in n for n in r.notes), r.notes)
+                self.assertEqual([x for x in ran if x[2] not in ("daemon-reload", "show")], [], "no stop, start or restart")
+                held = [x for x in ran if guard_holds(x)]
+                self.assertEqual(held, [], "nothing the guard would hold for an agent")
+                # nothing it runs changed: no word, the service stays
+                os.remove(marker)
+                r = sh.Run(root, False)
+                sh.install_service(r, {}, True, changed=False)
+                self.assertFalse(os.path.exists(marker))
+                self.assertTrue(any("nothing it runs changed" in n for n in r.notes), r.notes)
+                # the unit itself changed: daemon-reload and word (its next start reads the new unit)
+                with open(r.p(rel), "w") as f:
+                    f.write(text + "# older\n")
+                ran[:] = []
+                sh.install_service(sh.Run(root, False), {}, True, changed=False)
+                self.assertTrue(os.path.isfile(marker))
+                self.assertIn(["systemctl", "--user", "daemon-reload"], ran)
         finally:
-            sh.bun_path, sh.has_unit, sh.calls_on, sh.subprocess.run, sh.service_answers = saved
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_a_service_that_isnt_running_is_started(self):
+        sh = installer()
+        root = tempfile.mkdtemp(prefix="shepherdr-start-")
+        ran = []
+        try:
+            with mock.patch.object(sh, "bun_path", lambda: "/usr/bin/bun"), mock.patch.object(sh, "service_running", lambda r: False), \
+                    mock.patch.object(sh, "service_answers", lambda r: (True, 7788)), \
+                    mock.patch.object(sh.subprocess, "run", lambda argv, **k: ran.append(list(argv)) or subprocess.CompletedProcess(argv, 0, b"", b"")):
+                r = sh.Run(root, False)
+                sh.install_service(r, {}, True)
+            self.assertFalse(os.path.exists(sh.service_file(root, "restart-when-free")))
+            if sys.platform == "darwin":
+                self.assertFalse([x for x in ran if "bootout" in x], "nothing loaded to take out")
+                self.assertTrue([x for x in ran if "bootstrap" in x])
+            else:
+                self.assertIn(["systemctl", "--user", "start", "shepherdr.service"], ran)
+            self.assertEqual([x for x in ran if guard_holds(x)], [])
+            self.assertIn("the Shepherdr service is running", r.notes)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_a_running_launchd_agent_whose_plist_changed_is_loaded_again(self):
+        """launchd keeps the plist it loaded: only a changed one is taken out and loaded again (the one case an agent's
+        install still has held); an unchanged one gets word like systemd's."""
+        sh = installer()
+        root = tempfile.mkdtemp(prefix="shepherdr-plist-")
+        ran = []
+        try:
+            with mock.patch.object(sh.sys, "platform", "darwin"), mock.patch.object(sh, "bun_path", lambda: "/usr/bin/bun"), \
+                    mock.patch.object(sh, "service_running", lambda r: True), mock.patch.object(sh, "service_answers", lambda r: (True, 7788)), \
+                    mock.patch.object(sh.time, "sleep", lambda s: None), \
+                    mock.patch.object(sh.subprocess, "run", lambda argv, **k: ran.append(list(argv)) or subprocess.CompletedProcess(argv, 1 if "print" in argv else 0, b"", b"")):
+                r = sh.Run(root, False)
+                sh.install_service(r, {}, True)     # no plist yet: written, so loaded again
+                self.assertTrue([x for x in ran if "bootout" in x] and [x for x in ran if "bootstrap" in x], ran)
+                ran[:] = []
+                sh.install_service(sh.Run(root, False), {}, True)     # the same plist: word only
+                self.assertEqual(ran, [])
+                self.assertTrue(os.path.isfile(sh.service_file(root, "restart-when-free")))
+        finally:
             shutil.rmtree(root, ignore_errors=True)
 
     def test_linked_unit_is_left_alone(self):
         """GitHub #1048: a Nix home-manager unit is a link into /nix/store. An update leaves it a link (no file written,
-        none recorded, so uninstall never takes it), restarts the service without enabling it, and says so."""
+        none recorded, so uninstall never takes it), restarts the service without enabling it (its unit may not bring it
+        back after an exit of its own), and says so."""
         sh = installer()
         if sys.platform == "darwin":
             self.skipTest("a systemd unit")
         root = tempfile.mkdtemp(prefix="shepherdr-nix-")
         ran = []
-        saved = (sh.bun_path, sh.calls_on, sh.subprocess.run, sh.service_answers)
+        saved = (sh.bun_path, sh.service_running, sh.subprocess.run, sh.service_answers)
         try:
             sh.bun_path = lambda: "/usr/bin/bun"
-            sh.calls_on = lambda r: 0
+            sh.service_running = lambda r: True
             sh.service_answers = lambda r: (True, 7788)
-            sh.subprocess.run = lambda argv, **k: ran.append(argv) or subprocess.CompletedProcess(argv, 0, b"", b"")
+            sh.subprocess.run = lambda argv, **k: ran.append(argv) or subprocess.CompletedProcess(argv, 0, "" if k.get("text") else b"", b"")
             store = os.path.join(root, "store-unit.service")   # stands in for /nix/store/<hash>-shepherdr.service
             with open(store, "w") as f:
                 f.write("[Service]\nExecStart=nix's own\n")
@@ -1107,15 +1174,17 @@ class Install(unittest.TestCase):
             self.assertTrue(any("links to " + store in n and "left as it is" in n for n in r.notes), r.notes)
             self.assertIn(["systemctl", "--user", "restart", "shepherdr.service"], ran)
             self.assertNotIn(["systemctl", "--user", "enable", "shepherdr.service"], ran)
-            # a plain unit (ours) is still written and recorded as before
+            # a plain unit (ours), not running yet: written, recorded, enabled and started
             os.remove(unit)
+            sh.service_running = lambda r: False
             r, rec, ran[:] = sh.Run(root, False), {}, []
             sh.install_service(r, rec, True)
             self.assertFalse(os.path.islink(unit))
             self.assertIn(sh.UNIT, rec["files"])
             self.assertIn(["systemctl", "--user", "enable", "shepherdr.service"], ran)
+            self.assertIn(["systemctl", "--user", "start", "shepherdr.service"], ran)
         finally:
-            sh.bun_path, sh.calls_on, sh.subprocess.run, sh.service_answers = saved
+            sh.bun_path, sh.service_running, sh.subprocess.run, sh.service_answers = saved
             shutil.rmtree(root, ignore_errors=True)
 
     def test_the_unit_puts_the_service_in_shepherdrs_session(self):
@@ -1162,16 +1231,14 @@ class Install(unittest.TestCase):
             events.append(("write", os.path.relpath(path, self.root)))
             return real_write(path, data, mode)
 
-        def install_service(r, rec, home):
+        def install_service(r, rec, home, changed=True):
             events.append(("install_service", home))
-            if not no_bun:
-                r.service_started = True
 
         def boom(*a, **k):
             raise sh.Stop("can't remove something: Permission denied")
         patches = [(sh, "real_home", lambda: self.root), (sh.sys, "platform", platform), (sh.subprocess, "run", fake_run),
                    (sh, "atomic_write", write), (sh, "install_service", install_service), (sh, "has_unit", lambda root: True),
-                   (sh, "service_running", lambda root: True), (sh, "calls_on", lambda root: 0), (sh, "check_tools", lambda home: ([], [])),
+                   (sh, "service_running", lambda root: True), (sh, "check_tools", lambda home: ([], [])),
                    (sh, "move_data", lambda r, a, home: None), (sh, "carry_over_session", lambda r, rec, home: None),
                    (sh, "say_web", lambda *a: None), (sh, "ensure_agent_browser", lambda r, home: None), (sh, "say", lambda *a: None),
                    (sh, "install_checks", lambda r, rec: ([], [])), (sh.time, "sleep", lambda s: None)]
@@ -1186,52 +1253,23 @@ class Install(unittest.TestCase):
             code = sh.main(["install", "--root", self.root, "--no-build", "--yes"])
         return code, events
 
-    def test_the_service_stops_while_files_move_and_starts_after(self):
-        """SHEP-295: the running service read files while an update moved them and crashed (ENOENT). It stops before
-        the first file changes; install_service starts it again on the new files."""
-        code, events = self.install_in_place()
-        self.assertEqual(code, 0)
-        stop = events.index(("run", ["systemctl", "--user", "stop", "shepherdr.service"]))
-        first = next(i for i, e in enumerate(events) if e[0] == "write" and e[1].startswith(".local/share/shepherdr/"))
-        self.assertLess(stop, first, "stopped before the first file changes")
-        self.assertGreater(events.index(("install_service", True)), first)
-        self.assertNotIn(("run", ["systemctl", "--user", "start", "shepherdr.service"]), events, "install_service started it")
-
-    def test_an_update_failing_halfway_starts_the_service_again(self):
-        for platform, start in (("linux", ["systemctl", "--user", "start", "shepherdr.service"]),
-                                ("darwin", ["launchctl", "bootstrap", f"gui/{os.getuid()}", self.p("Library/LaunchAgents/dev.shepherdr.service.plist")])):
-            with self.subTest(platform):
-                code, events = self.install_in_place(platform, fail_at="link_helpers")
-                self.assertEqual(code, 1)
-                runs = [e[1] for e in events if e[0] == "run"]
-                stopped = [x for x in runs if x[:2] in (["systemctl", "--user"], ["launchctl", "bootout"]) and ("stop" in x or "bootout" in x)]
-                self.assertTrue(stopped, runs)
-                self.assertIn(start, runs, "the service comes back after a failed update")
-                self.assertNotIn(("install_service", True), events)
-        # no bun: install_service writes no unit and starts nothing; the old one comes back
-        code, events = self.install_in_place(no_bun=True)
-        self.assertIn(("run", ["systemctl", "--user", "start", "shepherdr.service"]), events)
-
-    def test_a_service_that_wasnt_running_or_a_voice_call_isnt_stopped(self):
-        sh = installer()
-        r = sh.Run(self.root, False)
-        with mock.patch.object(sh.subprocess, "run", lambda argv, **k: self.fail(f"ran {argv}")):
-            with mock.patch.object(sh, "has_unit", lambda root: True), mock.patch.object(sh, "service_running", lambda root: False):
-                self.assertFalse(sh.stop_service(r, True))
-            with mock.patch.object(sh, "has_unit", lambda root: True), mock.patch.object(sh, "service_running", lambda root: True), \
-                    mock.patch.object(sh, "calls_on", lambda root: 1):
-                self.assertFalse(sh.stop_service(r, True))
-            self.assertFalse(sh.stop_service(r, False), "a scratch root runs no service")
-
-    def test_the_new_installer_does_the_stopping(self):
-        """An update runs the installed copy, which hands over to the source's own bin/shepherdr (hand_over) before it
-        does anything: the stop is in cmd_install, which the new side runs."""
-        with open(SHEPHERDR) as f:
-            text = f.read()
-        main = text[text.index("def main("):]
-        self.assertLess(main.index("hand_over(a, argv)"), main.index("cmd_install(a, update="))
-        body = text[text.index("def cmd_install("):text.index("def finish_install(")]
-        self.assertIn("stopped = stop_service(r, home)", body)
+    def test_an_install_in_place_stops_and_starts_nothing(self):
+        """Service restarts itself: SHEP-295's stop while files move is gone (an agent's install had it held by the
+        guard: a card for the developer and the old code running on). Nothing is stopped, also when the install fails
+        halfway, and nothing it runs is one the guard would hold for an agent."""
+        # the old restart and stop are what the guard holds (the check below sees them)
+        self.assertTrue(guard_holds(["systemctl", "--user", "restart", "shepherdr.service"]))
+        self.assertTrue(guard_holds(["launchctl", "bootout", "gui/501/dev.shepherdr.service"]))
+        for platform in ("linux", "darwin"):
+            for fail_at in (None, "link_helpers"):
+                with self.subTest(platform=platform, fail_at=fail_at):
+                    code, events = self.install_in_place(platform, fail_at=fail_at)
+                    self.assertEqual(code, 1 if fail_at else 0)
+                    runs = [e[1] for e in events if e[0] == "run"]
+                    self.assertEqual([x for x in runs if guard_holds(x)], [], runs)
+                    self.assertEqual([x for x in runs if any("shepherdr.service" in w for w in x)], [], "the service isn't touched")
+                    if not fail_at:
+                        self.assertIn(("install_service", True), events)
 
     def test_unit_path_has_hc(self):
         """GitHub #1048: the unit's PATH holds the folder hc was found in, wherever that is (a Nix profile, not

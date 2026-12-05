@@ -474,9 +474,11 @@ with fake `systemctl` and `launchctl` first on `PATH`).
 
 AGENTS.md lets this schedule's run install. This is everything that permission covers, and nothing else:
 
-- **The service restart.** `shepherdr update` stops the Shepherdr service while files change and starts it again
-  (`stop_service`, `install_service`; it waits for a voice call to end). That restart, through `shepherdr-task
-  update-shepherdr` only, is the one allowed. The pipeline never runs `systemctl`, `launchctl`, `kill`, `pkill`, `hc
+- **The service restart.** `shepherdr update` never stops or restarts a running Shepherdr service: once the files
+  are in, it leaves the service word (`install_service`, `restart-when-free`), and the service ends itself when
+  nothing is under way and its unit starts the new code (`service/restart-when-free.ts`). It only starts one that isn't
+  running (and loads a launchd plist that changed again). That, through `shepherdr-task update-shepherdr` only, is
+  the one allowed. The health's web check waits while that word is still there. The pipeline never runs `systemctl`, `launchctl`, `kill`, `pkill`, `hc
   server` or `hc update`, with one exception: [the watchdog](#the-watchdog-dmalisshepherdr738)'s own user timer
   (`fork-sync-watchdog`), which it sets, starts and removes with `systemctl --user` or `launchctl` on that unit
   alone, never another. herdr-core and the agents keep running (docs/upgrading.md, "Later updates").

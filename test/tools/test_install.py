@@ -709,6 +709,61 @@ class Outcomes(World):
         with mock.patch.object(install, "probe", side_effect=AssertionError("asked past the deadline")):
             self.assertIsInstance(real(site, deadline=install.clock() - 1), install.Pending)
 
+    def service_folder(self, sid="first"):
+        d = tempfile.mkdtemp(prefix="svc-")
+        self.addCleanup(shutil.rmtree, d, True)
+        with open(os.path.join(d, "service.json"), "w") as f:
+            json.dump({"port": 1, "id": sid}, f)
+        with open(os.path.join(d, "token"), "w") as f:
+            f.write("t\n")
+        return d
+
+    def test_a_service_with_the_updates_word_still_runs_the_old_code(self):
+        """Service restarts itself: the update leaves the running service word (restart-when-free) instead of
+        restarting it; until it has started again on the new code, the web check waits (Pending), never passing on the
+        old code, and asks nothing of it."""
+        real, d = self.page.temp_original, self.service_folder()
+        with open(os.path.join(d, "restart-when-free"), "w") as f:
+            f.write("1\n")
+        site = mock.Mock(home="scratch")
+        with mock.patch.object(install, "probe", lambda *a, **k: {"dir": d}), \
+                mock.patch("urllib.request.urlopen", side_effect=AssertionError("asked the old service")):
+            got = real(site)
+        self.assertIsInstance(got, install.Pending)
+        self.assertIn("hasn't started again on the new install", str(got))
+
+    def test_a_service_that_starts_again_between_the_read_and_the_ask_is_pending(self):
+        """It reads service.json (the old start's id), the service starts again on the new code, and its health
+        answers the new id: that is the new start, not another app on the port."""
+        real, d = self.page.temp_original, self.service_folder("old")
+
+        class Answer(io.BytesIO):
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def urlopen(req, timeout=None):
+            with open(os.path.join(d, "service.json"), "w") as f:
+                json.dump({"port": 1, "id": "new"}, f)
+            return Answer(json.dumps({"id": "new"}).encode())
+        site = mock.Mock(home="scratch")
+        with mock.patch.object(install, "probe", lambda *a, **k: {"dir": d}), mock.patch("urllib.request.urlopen", urlopen):
+            got = real(site)
+        self.assertIsInstance(got, install.Pending)
+        self.assertIn("started again meanwhile", str(got))
+        # the same id in the file after a wrong answer: another app holds the port, a failure at once
+        with open(os.path.join(d, "service.json"), "w") as f:
+            json.dump({"port": 1, "id": "ours"}, f)
+        with mock.patch.object(install, "probe", lambda *a, **k: {"dir": d}), \
+                mock.patch("urllib.request.urlopen", lambda req, timeout=None: Answer(b'{"id": "theirs"}')):
+            got = real(site)
+        self.assertNotIsInstance(got, install.Pending)
+        self.assertIn("another app answers", got)
+
     def test_a_service_that_never_comes_up_fails_at_its_deadline_and_rolls_back(self):
         self.set(plan=["ok", "ok"])
         self.install()

@@ -139,8 +139,9 @@ settings `codex mcp add` can't set again (a timeout, tool approvals) is left alo
 
 ## Later updates
 
-The same three commands. The service stops while the files change and starts again after, also when an update fails
-halfway. Shepherdr's own folder is replaced whole. An instructions file you changed stays, with the
+The same three commands. Once the new files are all in, the running service starts again on them by itself, within
+seconds, after what it is doing (a message going in, an action, a voice call) is done: nothing to restart by hand.
+Shepherdr's own folder is replaced whole. An instructions file you changed stays, with the
 new one beside it as `.new`. Agents keep running in herdr-core. Until `shepherdr doctor` passes, the sync to other
 machines waits.
 
