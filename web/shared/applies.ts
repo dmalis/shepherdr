@@ -401,7 +401,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   if (w && w.deadline > 0 && w.first > 0 && w.deadline >= w.first) {
     const mine = owner?.owner === 'you'
     const hold = mine ? (owner!.up === 'asked' ? 'Shepherdr handed it to you' : owner!.up === 'no-shepherdr' ? 'Yours now: no Shepherdr runs in its space' : 'This wait is yours now')
-      : owner?.deadline ? (owner.late ? `Late since ${clock(owner.deadline)}` : owner.deadline > now ? `Late at ${clock(owner.deadline)} if Shepherdr hasn't settled it` : undefined) : undefined
+      : owner?.deadline && !w.statement ? (owner.late ? `Late since ${clock(owner.deadline)}` : owner.deadline > now ? `Late at ${clock(owner.deadline)} if Shepherdr hasn't settled it` : undefined) : undefined
     const note = mine ? undefined : w.statement ? 'Its agent asked nothing, so it is never late' : w.up?.settled ? 'Answered, so its time no longer counts' : LATE_IS_NOT_YOURS
     push('ask_after', { value: askAfterWords(Math.round((w.deadline - w.first) / 60_000)), from: 'unknown', kept: true, ...(hold ? { hold } : {}), ...(note ? { note } : {}) })
   } else push('ask_after', null)
