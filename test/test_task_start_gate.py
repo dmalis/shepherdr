@@ -431,6 +431,118 @@ class SetupBeforeTheAgent(unittest.TestCase):
         self.assertEqual(cmd[-6:], ["SHEP-4", self.main, "", "", "claude", "brief"])  # by, pressed: none (#754)
 
 
+class Preflight(unittest.TestCase):
+    """Checks preflight before start (#1122): before a task's worker starts, the Start gate reads what its brief and
+    settings need (a check command's program, Docker, Postgres, a socket it names, the boundary hiding one) and says at
+    once what is missing and who provides it: kept on the task, in the start's answer and in the brief. Advice: the
+    start goes ahead. Throwaway repos and settings (NewWorktrees'); hc is never run."""
+
+    setUp, git, commit, task, write_settings = (NewWorktrees.setUp, NewWorktrees.git, NewWorktrees.commit,
+                                                NewWorktrees.task, NewWorktrees.write_settings)
+
+    def begin(self, t, walled=False, docker=None):
+        """commands.begin with only the agent's start faked; Docker's socket and the boundary as given. -> its brief."""
+        from cmdspace import commands
+        from shepherdr_task import launch, start_preflight
+        from unittest import mock
+        got = {}
+        run = os.path.join(self.root, "run")
+        os.makedirs(run, exist_ok=True)
+        with mock.patch.object(commands, "launch", lambda s, t, argv, space, message=None, **kw: got.update(brief=message) or {"address": "x"}), \
+                mock.patch.object(commands, "parent_for", lambda p, sp: None), \
+                mock.patch.object(launch, "wall_policy", lambda: ({}, "", walled)), \
+                mock.patch.object(start_preflight, "SYSTEM_DOCKER", docker or os.path.join(run, "none.sock")), \
+                mock.patch.object(start_preflight, "postgres_here", lambda folders=(): False), \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": run, "DOCKER_HOST": ""}):
+            a = commands.begin(self.store, t, ["claude"], "sp1")
+        self.assertEqual(a["address"], "x", "the start goes ahead: advice, never a hold")
+        return got["brief"]
+
+    def whats(self, t):
+        return [i["what"] for i in t.get("preflight") or []]
+
+    def test_a_check_command_whose_program_is_missing_is_said_before_the_start(self):
+        t = self.task(prompt="Fix it.\n\nHow to check: `nosuchtool-zq lint`, then `git status` and `make_mcp` stays.\n"
+                             "Read `src/app.py` first.")
+        brief = self.begin(t)
+        self.assertEqual(self.whats(t), ["nosuchtool-zq"])
+        [i] = t["preflight"]
+        self.assertIn("isn't installed here", i["why"])
+        self.assertIn("the person installs it", i["who"])
+        self.assertIn("Missing before it starts", brief)
+        self.assertIn("nosuchtool-zq", brief)
+        self.assertIn(" ask SHEP-", brief)   # the one way to say a check can't run here
+
+    def test_the_settings_setup_command_is_read_too(self):
+        self.write_settings({"spaces": {"sp1": {"folder": self.main, "tasks": {"setup": "nosetup-zq install"}}}})
+        t = self.task(prompt="Nothing to check.")
+        self.begin(t)
+        self.assertEqual(self.whats(t), ["nosetup-zq"])
+
+    def test_docker_not_running_and_docker_the_boundary_hides(self):
+        t = self.task(prompt="How to check: `git status`; the tests need Docker for postgres:17-alpine.")
+        self.begin(t)
+        self.assertEqual(self.whats(t), ["Docker", "Postgres"])
+        self.assertIn("Docker isn't running here", t["preflight"][0]["why"])
+        sock = os.path.join(self.root, "docker.sock")
+        open(sock, "w").close()
+        t2 = self.task(prompt="The tests need Docker.")
+        self.begin(t2, docker=sock)
+        self.assertNotIn("preflight", t2, "a Docker that answers here, for a worker outside the boundary: nothing")
+        self.begin(t2, docker=sock, walled=True)
+        self.assertEqual(self.whats(t2), ["Docker"])
+        self.assertIn("execution boundary", t2["preflight"][0]["why"])
+        self.assertIn("your Assistant runs that check outside the boundary", t2["preflight"][0]["who"])
+
+    def test_a_socket_the_brief_names(self):
+        gone = os.path.join(self.root, "svc", "api.sock")
+        t = self.task(prompt=f"The checks talk to {gone} while they run.")
+        self.begin(t)
+        self.assertEqual(self.whats(t), [gone])
+        self.assertIn("nothing listens there", t["preflight"][0]["why"])
+
+    def test_nothing_missing_says_nothing(self):
+        t = self.task(prompt="How to check: `git status`.", preflight=[{"what": "old", "why": "", "who": ""}])
+        brief = self.begin(t)
+        self.assertNotIn("preflight", t, "a start reads it fresh: an old one is gone")
+        self.assertNotIn("Missing before it starts", brief)
+
+    def test_the_start_answer_says_it(self):
+        from cmdspace import commands
+        from shepherdr_task import start_gate
+        from unittest import mock
+        import argparse
+        t = self.task(prompt="How to check: `nosuchtool-zq lint`.")
+        start_gate.preflight(self.store, t, ["claude"])
+        said = []
+        with mock.patch.object(start_gate, "say", lambda args, v, text=None: said.append((v, text))), \
+                mock.patch.object(start_gate, "ensure_scheduler", lambda quiet=True: None):
+            start_gate.told(argparse.Namespace(json=False), self.store, t, {"why": ""}, "machine busy", None, [],
+                            ["claude"], "sp1")
+        v, text = said[-1]
+        self.assertIn("is queued (machine busy)", text)
+        self.assertIn("Missing before it starts", text)
+        self.assertIn("nosuchtool-zq", text)
+        self.assertEqual([i["what"] for i in v["preflight"]], ["nosuchtool-zq"])
+        self.assertIs(commands.begin, start_gate.begin)
+
+    def test_a_research_task_in_a_worktree_is_told_how_its_artifact_is_reviewed(self):
+        """A worktree task whose brief says it commits nothing: its brief says how its artifact's round is recorded,
+        pinned by version, and that its worker starts that reviewer (Herdr starts reviewers only on a commit)."""
+        from shepherdr_task import launch
+        from unittest import mock
+        t = self.task(prompt="Research only: change no files, commit nothing. Publish a page.", review_records=True)
+        t2 = self.task(prompt="Fix the login. Never commit secrets, and no commit messages in French.")
+        with mock.patch.object(launch, "review_limits", lambda s, t: (True, 1)), \
+                mock.patch("shepherdr_task.review_records.brief_words", lambda *a: " Herdr starts your reviewer."):
+            research, code = launch.closing_line(self.store, t), launch.closing_line(self.store, t2)
+        self.assertIn("No commit of your own (a research task, its work an artifact): Herdr starts reviewers only on a "
+                      "commit, so for an artifact you start yours yourself", research)
+        self.assertIn("--proof <its id>", research)
+        self.assertIn("pinned, never on a commit", research)
+        self.assertNotIn("No commit of your own", code)
+
+
 class TimeLeft(unittest.TestCase):
     """Every status gives the time left, a rough guess beats none (SHEP-13): the minutes show from
     the first one, one without --left asks for it, and every brief and template says so. In memory."""

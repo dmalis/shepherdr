@@ -298,6 +298,7 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
     folder_for(s, t)
     # Settings > Tasks > Before the agent starts: run first in a new worktree, in the agent's terminal (launch.py).
     setup = setup_for(s, t, space, had)
+    preflight(s, t, argv)   # what its brief and settings need, read once its folder is there (start_preflight.py)
     if t.get("mode") != "worktree" and s.loc["kind"] == "repo" and not (had_claim and t.get("folder_start")):
         # The folder's commit as it starts: still there, and nothing tracked changed, at ready means
         # it changed nothing, so there is nothing to review (review_refusal, #744).
@@ -459,6 +460,7 @@ def start_in(s, t, args, first=False):
     parent = args.parent or q.get("parent")
     plan = {"argv": argv, "space": space, "parent": parent, **({"custom": True} if args.argv else {})}
     at = scheduled_at(args)
+    preflight(s, t, argv)   # said at once, in this start's answer, whether it begins now or later (begin reads it again)
     if not at and t["state"] == "scheduled" and not args.now:
         at = t.get("scheduled_for")
     # dmalis/shepherdr#745: a task it comes after that ended without merging held it: a start goes past that one
@@ -486,8 +488,25 @@ def start_in(s, t, args, first=False):
     return v, reason, a, anyway, argv, space
 
 
+def preflight(s, t, argv):
+    """The Start gate's preflight: what its brief and settings need that isn't usable for its worker, kept on the task
+    (`preflight`), said in the start's answer and its brief. Advice: it holds nothing (start_preflight.py)."""
+    from . import start_preflight
+    got = start_preflight.find(s, t, argv)
+    if got:
+        t["preflight"] = got
+    else:
+        t.pop("preflight", None)
+    s.dirty = True
+    return got
+
+
 def told(args, s, t, v, reason, a, anyway, argv, space, said=""):
     """start's answer (and add --start's, said first)."""
+    from .start_preflight import words as missing_words
+    missing = missing_words(t.get("preflight"))
+    if missing:
+        v = {**v, "preflight": t["preflight"]}
     # The scheduler starts queued tasks and tells the Assistant its tasks' news.
     try:
         ensure_scheduler(quiet=True)
@@ -495,15 +514,17 @@ def told(args, s, t, v, reason, a, anyway, argv, space, said=""):
         pass
     v = {**v, **({"ref": s.ref(t), "started": bool(a)} if said else {})}
     if reason == "scheduled":
-        say(args, v, f"{said}{s.name(t)} is scheduled: {v['why']}. It starts by itself then.")
+        say(args, v, f"{said}{s.name(t)} is scheduled: {v['why']}. It starts by itself then." + (f"\n\n{missing}" if missing else ""))
         return
     past = f" It no longer waits for {', '.join(anyway)}, which ended without merging." if anyway else ""
     if reason:
         say(args, {**v, "queued": True, "reason": reason, **({"anyway": anyway} if anyway else {})},
-            f"{said}{s.name(t)} is queued ({reason}). It starts by itself when it can.{past}")
+            f"{said}{s.name(t)} is queued ({reason}). It starts by itself when it can.{past}" + (f"\n\n{missing}" if missing else ""))
         return
     out = {**v, "terminal": a["address"], "space": space, "parent": a.get("parent"), **({"anyway": anyway} if anyway else {})}
     text = f"{said}{s.name(t)} started: {a['address']} in {folder_desc(t, s)}" + (f".{past}" if past else "")
+    if missing:
+        text += "\n\n" + missing
     # Codex's sandbox can't start here (SHEP-227, #998): whoever started it hears why and the fix, once per start.
     from .launch import dont_ask_default, folder_for
     if dont_ask_default(argv, folder_for(s, t)):

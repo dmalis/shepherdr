@@ -837,8 +837,26 @@ def cmd_reviewed(args):
         if not running(t) and no_commit_of_its_own(s, t, wt, where):
             # layer 8 (#832): no commit of its own and no artifact named (--proof keeps #423's artifact round): Review
             # skips it, never a round no reviewer ran
+            # Checks preflight before start: a research task's work is its artifact, reviewed at one version through
+            # #423's path (research_review.py); Herdr starts reviewers only on a commit, so its worker starts this one
+            from .research_review import artifact
+            try:
+                art = artifact(s, t)
+            except Fail:
+                art = None
+            if art:
+                ver = f", v{art['version']}" if art.get("version") else ""
+                raise Fail(f"{s.name(t)} has no commit of its own: its work is its artifact {art['title']} ({art['id']}"
+                           f"{ver}), so its round reads that version, never a commit, and Herdr starts reviewers only on a "
+                           "commit. Start your reviewer yourself, as the Review rule says (`hc run --bg` with `--label "
+                           "shepherdr.role=reviewer`, read-only), give it that artifact's files (`shepherdr-artifact show "
+                           f"{art['id']}` says where) in place of a diff, then record its findings with "
+                           f"`{ht} reviewed {ref} --folder {folder} --proof {art['id']} --report \"<its findings in a line>\"`"
+                           ": recorded on that version. Nothing was recorded now.")
             raise Fail(f"{s.name(t)} has no commit of its own, so there is nothing to review: Review skips it and "
-                       f"nothing was recorded. Run ready: with nothing to merge it closes as its Merge setting says.")
+                       f"nothing was recorded. If its work is an artifact, publish it and run {again} again: its round "
+                       "then reads that artifact's version. Otherwise run ready: with nothing to merge it closes as its "
+                       "Merge setting says.")
         head = git(where, "rev-parse", branch)[1] if where else None
         if not where or not head or not wt or not os.path.isdir(wt):
             raise Fail(f"{s.name(t)}'s worktree isn't here, so there is no commit to review.")
