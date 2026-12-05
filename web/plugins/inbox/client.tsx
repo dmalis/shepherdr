@@ -13,7 +13,7 @@ import type { InboxItem, Snapshot } from '@shared/types.ts'
 import { agoShort, spaceLabel, taskOf } from '@shared/view.ts'
 import { attentionOf, type Action } from '@shared/attention.ts'
 import { actionUrl } from '@shared/action-link.ts'
-import { agoWords, byDay, openCount, openSections, quiet, stateOf, turnWords } from './words.ts'
+import { agoWords, byDay, doneNews, openCount, openSections, quiet, stateOf, turnWords } from './words.ts'
 import { useKindFit } from './fit.ts'
 import './inbox.css'
 import { KindName, KindTitle } from '@plugins/chat/kind.tsx'
@@ -85,7 +85,7 @@ function iconOf(x: InboxItem): [IconName, string] {
   const st = stateOf(x)
   if (st === 'Resolved') return ['check', 'c-mute']
   if (x.topic === 'ready') return ['ready', 'c-ready']
-  if (x.topic === 'done') return ['check', 'c-ready']
+  if (doneNews(x)) return ['check', 'c-ready']
   if (x.topic === 'assistant') return ['chat', 'c-mute']
   // fork Needs you 3/6: a machine or schedule warning
   if (x.topic === 'ops') return ['server', 'c-mute']

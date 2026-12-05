@@ -59,4 +59,9 @@ export function turnWords(a: Pick<Action, 'owner' | 'since'> & Partial<Pick<Acti
 
 /** routine news that never outweighs what still waits (done and merged, a wait resolved): it reads as read, faded, in
  *  All and Unread, as Linear's inbox fades done items; its unread dot stays until it is read */
-export const quiet = (x: Pick<InboxItem, 'topic' | 'waits' | 'closed'>) => x.topic === 'done' || stateOf(x) === 'Resolved'
+export const quiet = (x: Pick<InboxItem, 'topic' | 'waits' | 'closed'>) => doneNews(x) || stateOf(x) === 'Resolved'
+
+/** a task's Done (or Done and merged) alert (service/push.ts alertsOf's "done" topic): its icon and its fading read it */
+export function doneNews(x: Pick<InboxItem, 'topic'>) {
+  return x.topic === 'done'
+}
