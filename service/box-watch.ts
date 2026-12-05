@@ -324,8 +324,10 @@ export class BoxWatch {
 export const boxWatch = new BoxWatch();
 
 const said = (v: string) => String(v ?? "").replace(/^\s*<hc\b[^>]*\/>\s*$/gm, "").replace(/^\s*<hc task=[^\n]*<\/hc>\s*$/gm, "").replace(/\s+/g, " ").trim();
-/** what the agent says in its log (core/chat-log.js item kinds): an answer after the message */
-const REPLIES: ReadonlySet<string> = new Set(["agent", "tools", "ask", "artifact"]);
+/** what the agent says in its log (core/chat-log.js item kinds): an answer after the message. quiet: an answer of only
+ *  a reaction or a no-reply (it took its turn and answered, though the chat shows no words): a message answered so was
+ *  received, and is Delivered, never left Not yet confirmed */
+const REPLIES: ReadonlySet<string> = new Set(["agent", "tools", "ask", "artifact", "quiet"]);
 /** how much earlier than the service's clock an agent's log may stamp a message (another machine's clock) */
 const CLOCKS = 60_000;
 /** 12e's final check: an agent on this machine stamps its log by the same clock, in milliseconds, after the send went
