@@ -1153,6 +1153,11 @@ def one_pass(report):
             stopped_pass(report)
         except (Exception, SaveError) as e:  # never stops the scheduler
             logs.error("stopped failed", cause=e)
+        try:  # dmalis/shepherdr#1118: a task its infrastructure stopped starts again once the cause is gone
+            from .start_gate import recover_pass
+            recover_pass(report)
+        except (Exception, SaveError) as e:  # never stops the scheduler
+            logs.error("recover failed", cause=e)
         seen_all = read_list(SEEN) or {}
         lists = [d for d in map(read_list, store_files()) if d and os.path.isdir(d.get("folder") or "")]
         feeds = feeds_for(lists)
