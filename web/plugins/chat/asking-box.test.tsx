@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Question } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
 import { AFTER, AFTER_TERMINAL, DIALOG, START, STALLED, stalledWords } from '@core/asking.js'
-import { AskLine, afterOf, boxLine, heldLine, openCard, startLine } from './asking-box.tsx'
+import { AskLine, afterOf, boxLine, heldLine, openCard, sendNowOn, startLine } from './asking-box.tsx'
 import { timeWords } from '@client/states.ts'
 import { heldOf, isHeld } from './queued.ts'
 import { expire } from '@client/outbox.ts'
@@ -75,17 +75,32 @@ test('the line: quiet, announced, never a refusal', () => {
 })
 
 // the seams in upstream's message box this relies on
-test('the box: Send stays, the line describes the words, a held row waiting for an answer has no Send now', () => {
+test('the box: Send stays, the line describes the words, a held row waiting for an answer has Send now only past its limit', () => {
   const src = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
   // fork #596: no such line while the chat is last known
   expect(src).toContain('const after = past ? null : boxLine(chat, filled)')
   expect(src).toContain('{after && <AskLine id={`ask-${key}`} words={after} />}')
   expect(src).toContain('aria-describedby={after ? `ask-${key}` : undefined}')
   expect(src).toContain("{o.waitsFor === 'answer' ? heldLine(o, chat) : o.waitsFor === 'start' ? startLine(o) : queuedWords(o, conversations, key)}")
-  expect(src).toContain("{o.waitsFor !== 'answer' && o.waitsFor !== 'start' && <button")
+  expect(src).toContain("{sendNowOn(o) && <button")
+  expect(sendNowOn({ waitsFor: 'answer' })).toBe(false)
+  expect(sendNowOn({ waitsFor: 'answer', stalledSince: 1 })).toBe(true)
+  // its own dialog seen open: only the person closes it, in its terminal
+  expect(sendNowOn({ waitsFor: 'answer', stalledSince: 1, dialogSince: 1 })).toBe(false)
+  expect(sendNowOn({ waitsFor: 'start', stalledSince: 1 })).toBe(false)
+  expect(sendNowOn({ waitsFor: 'turn' })).toBe(true)
   expect(src).not.toContain('Answer its question above first')
   const css = readFileSync(new URL('./asking.css', import.meta.url), 'utf8')
   expect(css).toContain('var(--muted)')
+})
+
+// task "Held first message after a dialog": past its limit, a row waiting for an answer says what holds it and since when
+test('a held row past its limit says what holds it and since when; nothing named: cause unknown', () => {
+  const since = new Date(2026, 11, 5, 16, 59).getTime()
+  expect(heldLine({ stalledSince: since, heldWhy: 'it is still starting (launching); it goes once it has begun' })).toMatch(/^Not delivered yet: it is still starting \(launching\); it goes once it has begun · since\u00a0/)
+  expect(heldLine({ stalledSince: since })).toMatch(/^Not delivered yet: cause unknown · since\u00a0/)
+  // within its limit: where its question is answered, as before
+  expect(heldLine({})).toBe(AFTER)
 })
 
 const waiting = { cid: 'w1', chat: 'p:sp1', text: 'later', files: [], at: 0, state: 'sent', waiting: true, waitsFor: 'answer' } as unknown as Outgoing

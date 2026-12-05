@@ -27,6 +27,9 @@ START_ASKS = {PromptKind.TRUST: REASONS["trust"], PromptKind.SIGN_IN: REASONS["s
 FROM_STATUS = {"working": AgentState.WORKING, "blocked": AgentState.ASKING, "idle": AgentState.RESTING,
                "done": AgentState.RESTING, "error": AgentState.RESTING}
 LAUNCHING = "launching"
+# herdr-core couldn't hand its first message in (a start screen was up then) and never tries it again: the cause of
+# a start that only ends with a message from elsewhere (send_gate.py lets one through; agent-state.ts the same words)
+UNSENT = "its first message wasn't sent"
 QUIET = "it reports no status"
 
 
@@ -56,7 +59,7 @@ def agent_state(k, screen=None):
     first = k.get("first_message")
     if word != "error" and state is AgentState.RESTING and not k.get("turn") and isinstance(first, dict) and not first.get("started"):
         return Word(AgentState.STARTING, since, LAUNCHING if first.get("sent") else
-                    f"its first message wasn't sent: {first.get('reason') or 'no reason given'}")
+                    f"{UNSENT}: {first.get('reason') or 'no reason given'}")
     if state is AgentState.WORKING:
         return Word(state, since, progress=since)
     if word == "error":

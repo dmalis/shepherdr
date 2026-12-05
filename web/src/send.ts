@@ -378,11 +378,11 @@ export async function recheckWaiting() {
     const set = (p: Partial<Outgoing>) => setOutbox((all) => all.map((x) => (mine(x) ? { ...x, ...p } : x)))
     const doubt = (why: string) => setOutbox((all) => all.map((x) => (mine(x) ? unsure(x, why) : x)))
     try {
-      const s = await act<{ state?: string; at?: number; error?: string; dialogSince?: number; stalledSince?: number }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
+      const s = await act<{ state?: string; at?: number; error?: string; dialogSince?: number; stalledSince?: number; why?: string }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
       const num = (v: unknown) => (typeof v === 'number' ? v : undefined)
-      if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, dialogSince: undefined, stalledSince: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
+      if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, dialogSince: undefined, stalledSince: undefined, heldWhy: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
       // still waiting: on its agent's own dialog (since when), or no longer; a first message stalled past its limit
-      else if (s?.state === 'waiting' && waits && (num(s.dialogSince) !== o.dialogSince || num(s.stalledSince) !== o.stalledSince)) set({ dialogSince: num(s.dialogSince), stalledSince: num(s.stalledSince) })
+      else if (s?.state === 'waiting' && waits && (num(s.dialogSince) !== o.dialogSince || num(s.stalledSince) !== o.stalledSince || (s.why || undefined) !== o.heldWhy)) set({ dialogSince: num(s.dialogSince), stalledSince: num(s.stalledSince), heldWhy: s.why || undefined })
       else if (s?.state === 'failed') doubt(wordsOf(s.error) || "Shepherdr said it didn't go in.")
       else if (s?.state === 'unknown' && waits) setOutbox((all) => all.map((x) => (mine(x) ? { ...unsure(x, LOST), askAgain: Date.now() } : x)))
     } catch (e) {

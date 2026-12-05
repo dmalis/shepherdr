@@ -156,9 +156,9 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // closes it, so the message waits until it is answered and then goes by itself, never refused. One sent after
   // another that waits so goes after it, never before
   // dialog: its screen showed a dialog of its own right before it was typed (core/send.js sendTyped): not delivered, since then
-  const afterAnswer = (dialog?: number) => {
+  const afterAnswer = (dialog?: number, why?: string) => {
     void sends.move(cid, "held", { cause: HeldCause.PROMPT_OPEN });
-    const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again: true } : {}) };
+    const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(why ? { why } : {}), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again: true } : {}) };
     held.push(row);
     keptOrRefused(row);
     drain();
@@ -167,8 +167,9 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // #833 (Feedback 35ab48e91f): one held behind another that waits on its agent's own dialog says that dialog and since
   // when it was seen, though no screen is read for it
   if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer(held.find((h) => h.addr === a && h.dialog)?.dialog);
-  // one waits for its agent's start: this one goes behind it, never ahead
-  if (held.some((h) => h.addr === a && h.starting) || startingIn.has(a)) return forTurn(true);
+  // one waits for its agent's start: this one goes behind it, never ahead; so does its first message, held here until
+  // its agent is past its start screen (firstWhenIdle: its template's words go first)
+  if (held.some((h) => h.addr === a && h.starting) || startingIn.has(a) || firstHeld(a)) return forTurn(true);
   // layer 9c, the send gate (switch safe-delivery): its agent's word says starting, asking or not known now, so nothing
   // is typed: held, and the held line types it once the word says it may be; one sent meanwhile goes behind it
   if (gate(hub, a) || held.some((h) => h.addr === a && h.gated)) return forTurn(false, true);
@@ -182,7 +183,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // #965: the developer's earlier words showed in its box right before it was typed: nothing typed, it waits behind them
   if (r.code !== 0 && r.boxed) return forTurn();
   // it began to ask meanwhile (hc saw its question before its status said so): it waits for the answer too
-  if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined);
+  if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined, whyBack(r));
   // its agent is still starting: nothing was typed, so it waits its turn as a busy one's does
   if (stillStarting(r)) return forTurn(true);
   // (stuck: it stayed in Claude Code's box; sent again with this id it gets only its Enter: send-once.ts)
@@ -217,7 +218,8 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
 // turn (12d, switch Conversations and marks): held for its agent's turn with its record in the store, kept on disk too
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; prior?: string; logged?: boolean; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean; gated?: boolean; turn?: boolean };
+// why: what turned it back at its last try (a refusal's words), shown once it is held past its limit (promise 1)
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; prior?: string; logged?: boolean; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean; gated?: boolean; turn?: boolean; why?: string };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -227,8 +229,10 @@ const cleared = new Set<string>();
 // them up again
 const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
-/** layer 9d (safe-delivery on): past this a held message reads stalled, since it was held (service/stalls.ts's held) */
-const HELD_LIMIT_MS = 5 * 60_000;
+/** past this a held message reads stalled, since it was held, with why (service/stalls.ts's held; promise 1) */
+export const HELD_LIMIT_MS = 5 * 60_000;
+/** what a message held past its limit says when nothing names what holds it */
+export const CAUSE_UNKNOWN = "cause unknown";
 export { MAY_HAVE_GONE };
 // layer 9d (#921, "A restart mid-send replays"), safe-delivery on: a held message leaving the line is kept on disk as
 // going in (`going`) before it is typed, until its answer is noted; a restart that finds one never types it again, and
@@ -296,10 +300,10 @@ function restoreHeld(hub: Hub, compat: Compat) {
   if (held.length) drain();
 }
 /** Layer 9d (#921, "No resume without a page"): the service's start takes up what the held line kept on disk once
- *  herdr-core's list is read (never failed as "not running" before), with no page open and no action. */
+ *  herdr-core's list is read (never failed as "not running" before), with no page open and no action. Whatever
+ *  safe-delivery says (task "Held first message after a dialog": off, only the first action after a restart took them
+ *  up, so one held for a space nobody touched again stayed held); off, a day at most still comes back, as before. */
 export function resumeHeld(hub: Hub, compat: Compat, every = 1000) {
-  // off: the first action after a restart takes them up, as before
-  if (!safeDelivery()) return;
   const go = () => {
     if (!hub.up && !hub.terminals.size) return false;
     restoreHeld(hub, compat);
@@ -334,9 +338,12 @@ export function sendState(cid: string) {
   const h = held.find((x) => x.cid === cid);
   // why: what the send gate holds it for now (layer 9c, switch safe-delivery), in words
   const g = h && gate(h.hub, h.addr);
-  // layer 9d (safe-delivery on): past its limit, stalled since it was held, still waiting (never dropped)
-  const stalled = h && h.at && (safeDelivery() || h.turn) && Date.now() - h.at >= HELD_LIMIT_MS ? { stalledSince: h.at } : {};
-  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}), ...(g ? { why: g.why } : {}), ...stalled };
+  // past its limit, stalled since it was held, still waiting (never dropped), and why: the gate's word, what turned it
+  // back at its last try, its first message still held, or "cause unknown" (task "Held first message after a dialog":
+  // one held for an answer said nothing past its limit, so a hold nobody would end looked like a card to answer)
+  const over = !!(h && h.at && Date.now() - h.at >= HELD_LIMIT_MS);
+  const why = g?.why ?? (h && firstHeld(h.addr) ? FIRST_AHEAD : h?.why) ?? (over ? CAUSE_UNKNOWN : undefined);
+  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}), ...(why ? { why } : {}), ...(over ? { stalledSince: h.at } : {}) };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
   if (onItsWay.has(cid)) return { ok: true, state: "sending" };
   const went = wentIn(cid);
@@ -345,6 +352,8 @@ export function sendState(cid: string) {
   if (failed) return { ok: true, state: "failed", error: failed };
   return { ok: true, state: "unknown" };
 }
+/** what turned a held message back at its try, in words (core/send.js sendBody's cause), if anything said */
+const whyBack = (r: any): string | undefined => (typeof r?.cause === "string" && r.cause ? r.cause : undefined);
 /** agents a held message is going to right now: a new send waits behind it (dmalis/shepherdr#59) */
 const inFlight = new Set<string>();
 /** agents a message held for their start is going to right now (dmalis/shepherdr#921): a new send waits behind it */
@@ -366,6 +375,8 @@ function drain() {
         // layer 9d (safe-delivery on): before herdr-core's list is read, its agent isn't known not to run: it waits
         if (!alive && safeDelivery() && !listed(m.hub)) { behind.add(m.addr); continue; }
         if (alive && m.asks()) { cleared.delete(m.addr); behind.add(m.addr); continue; }
+        // its agent's first message still held here (firstWhenIdle): that goes first, the rest of its agent's behind it
+        if (alive && firstHeld(m.addr)) { behind.add(m.addr); continue; }
         // #560: held at its start (a prompt before it began): it goes only once that agent reports a status, never because
         // its task's wait was cleared (Mark as done, a news pass) while the prompt may still be open
         if (alive && m.atStart && !st) { behind.add(m.addr); continue; }
@@ -374,7 +385,7 @@ function drain() {
         if (alive && gate(m.hub, m.addr)) { behind.add(m.addr); continue; }
         if (alive && behind.has(m.addr)) continue;
         // its question just went: one more look first, so the hook has read its answer before anything is typed
-        if (alive && m.answer && !cleared.has(m.addr)) { cleared.add(m.addr); behind.add(m.addr); continue; }
+        if (alive && m.answer && !m.now && !cleared.has(m.addr)) { cleared.add(m.addr); behind.add(m.addr); continue; }
         if (alive && !m.answer && !m.now && midTurn(m.hub.terminals.get(m.addr))) continue;
         // #965: the developer's earlier words still in its box: this one waits until they are gone
         if (alive && boxWatch.blocks(m.addr)) { behind.add(m.addr); continue; }
@@ -407,13 +418,13 @@ function drain() {
         if (m.cid) going.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         // (or its own dialog is open: not delivered, since the first look that saw it)
-        if (r.code !== 0 && r.asking) { void sends.move(m.cid, "held", { cause: HeldCause.PROMPT_OPEN, at: m.addr }); held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
+        if (r.code !== 0 && r.asking) { void sends.move(m.cid, "held", { cause: HeldCause.PROMPT_OPEN, at: m.addr }); held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined, why: whyBack(r) }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         // its agent is still starting (dmalis/shepherdr#921), or the developer's earlier words showed in its box (#965):
         // nothing was typed, back in its place until that settles
         if (stillStarting(r) || (r.code !== 0 && r.boxed)) {
           void sends.move(m.cid, "held", { cause: r.boxed ? HeldCause.DEVELOPER_TYPING : HeldCause.STARTING, at: m.addr });
           const j = held.findIndex((h) => h.addr === m.addr && !ahead.has(h));
-          held.splice(j < 0 ? held.length : j, 0, { ...m, ...(r.boxed ? {} : { starting: true }) });
+          held.splice(j < 0 ? held.length : j, 0, { ...m, ...(r.boxed ? {} : { starting: true }), why: whyBack(r) });
           behind.add(m.addr);
           continue;
         }
@@ -480,6 +491,10 @@ function saveFirsts() {
 }
 /** the held first message of this page's send (its id), if any */
 const firstOf = (cid: string) => firsts.find((f) => f.cid === cid);
+/** its agent's first message is still held here: what is sent to it meanwhile goes after it (the held line) */
+const firstHeld = (addr: string) => firsts.some((f) => f.addr === addr);
+/** why one held behind its agent's first message waits, past its limit */
+export const FIRST_AHEAD = "its Assistant's first message hasn't gone in yet; it goes right after";
 /** a first message held for its Assistant, from `at` (a restart's: when it was first held) */
 function holdFirst(hub: Hub, f: First, every: number) {
   firsts.push(f);
@@ -1082,6 +1097,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     const m = held.find((x) => x.cid === b.cid);
     if (!m) throw new Error("That message has gone in already.");
     if (b.type === "held-drop") { held.splice(held.indexOf(m), 1); saveHeld(); }
+    // Send now on one waiting for an answer (offered past its limit): tried at once, never into its question
+    else if (m.answer && m.asks()) throw new Error(askingWords(m.card()));
     else { m.now = true; drain(); }
     return { ok: true };
   }

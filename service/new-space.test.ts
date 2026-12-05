@@ -31,7 +31,10 @@ const hub: any = {
   terminals: new Map(),
   async call(method: string, p: any) {
     if (method !== "machine.exec") throw new Error(method);
-    const proc = Bun.spawn(p.argv, { env: { ...process.env, HOME: p.on === "vmb" ? VMB : process.env.HOME! }, stdout: "pipe", stderr: "pipe" });
+    // vmb: its own HOME and no XDG_CONFIG_HOME of this one's (GitHub's runners set it), so its templates are its own
+    const env: Record<string, string | undefined> = { ...process.env, HOME: p.on === "vmb" ? VMB : process.env.HOME! };
+    if (p.on === "vmb") delete env.XDG_CONFIG_HOME;
+    const proc = Bun.spawn(p.argv, { env, stdout: "pipe", stderr: "pipe" });
     const [o, e] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     return { code: await proc.exited, stdout: Buffer.from(o).toString("base64"), stderr: Buffer.from(e).toString("base64") };
   },
@@ -157,4 +160,26 @@ test("with other machines, New space at ~ here opens this computer's own ~ space
   // and found the next time, not a third
   expect(await SP.newSpace(hub, { machine: null, path: "~", others: true, store: s })).toMatchObject({ place: again.place, existed: true, tilde: true });
   expect(s.d.spaces.length).toBe(2);
+});
+
+// Task "Held first message after a dialog": its CLI showed a start screen (trust this folder) before hc could hand its
+// Assistant its template's words, and hc never tries again: they are held to go once it is idle past that screen
+// (actions.ts firstWhenIdle), so it never sits at its prompt without its instructions. Handed in: nothing held.
+test("a new space whose Assistant's first message hc couldn't hand in holds its template's words; one handed in holds none", async () => {
+  const tpl = join(VMB, ".config", "herdr-core", "templates");
+  mkdirSync(tpl, { recursive: true });
+  const { templateName } = await import("./paths.ts");
+  writeFileSync(join(tpl, `${templateName("assistant")}.md`), "---\nname: assistant\ncommand: claude\n---\nYou are this space's Assistant.\n");
+  const UNSENT = join(APP, "unsent");
+  writeFileSync(join(BIN, "hc"), `#!/bin/sh\necho "$*" >> "${CALLS}"\nif [ -e "${UNSENT}" ]; then echo '{"address":"t9","first_message":{"sent":false,"reason":"t9 is blocked (permission)"}}'; else echo '{"address":"t9","first_message":{"sent":true}}'; fi\n`, { mode: 0o755 });
+  const held: [string, string][] = [];
+  const holdFirst = (a: string, words: string) => void held.push([a, words]);
+  try {
+    writeFileSync(UNSENT, "");
+    await SP.newSpace(hub, { machine: "vmb", path: "~/trusting", store: store(), holdFirst });
+    expect(held).toEqual([["vmb/t9", "You are this space's Assistant."]]);
+    rmSync(UNSENT);
+    await SP.newSpace(hub, { machine: "vmb", path: "~/handed", store: store(), holdFirst });
+    expect(held.length).toBe(1);
+  } finally { rmSync(tpl, { recursive: true, force: true }); }
 });

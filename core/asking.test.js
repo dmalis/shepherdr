@@ -38,7 +38,8 @@ test("hc refusing a send while it asks: marked asking, no key pressed", async ()
   for (const kind of ["claude", "codex"]) {
     const { io, calls } = blocked(true);
     const r = await sendBody(io, `ta-${kind}`, kind, "explain each, in plain words");
-    expect(r).toEqual({ code: 1, stdout: "", stderr: ASKING, asking: true });
+    // (cause: hc's own words, kept so a message held past its limit says what refused it: service/actions.ts)
+    expect(r).toEqual({ code: 1, stdout: "", stderr: ASKING, asking: true, cause: "blocked" });
     expect(calls.filter((c) => c.startsWith("keys"))).toEqual([]);
   }
   for (const card of [false, undefined]) {
@@ -79,7 +80,7 @@ test("service seams use core/asking.js", () => {
   // (#833: a message held behind a dialog hold carries that dialog's since-when)
   expect(actions).toContain("if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer(held.find((h) => h.addr === a && h.dialog)?.dialog);");
   // task "Messages held while a dialog is open": held on its own dialog, it says since when
-  expect(actions).toContain("if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined);");
+  expect(actions).toContain("if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined, whyBack(r));");
   expect(actions).toContain("waitsFor: WAITS_ANSWER");
   expect(actions).toContain("throw new Error(askingWords(carded(compat, a)))");
   expect(actions).not.toContain("answer that first.");

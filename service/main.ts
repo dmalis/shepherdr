@@ -45,7 +45,7 @@ import { THERE } from "./feedback-machines.ts";
 import { catalogOf, configOf, enrich, LAYER_12, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
-import { act, bindBox, findMachines, hc as hcRun, restoreFirsts, resumeHeld, runTask, sendState } from "./actions.ts";
+import { act, bindBox, findMachines, firstWhenIdle, hc as hcRun, restoreFirsts, resumeHeld, runTask, sendState } from "./actions.ts";
 import * as handUpAnswer from "./hand-up-answer.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
@@ -1476,7 +1476,7 @@ const server = Bun.serve<{ who: string }>({
         // the name typed and the agent picked in the New space dialog (none: named after its folder, on Settings' choice)
         const name = typeof b?.name === "string" && b.name.trim() ? b.name.trim().slice(0, 80) : undefined;
         const picked = pickFrom(b?.agent);
-        const made = await newSpace(hub, { machine, path: String(b?.path ?? ""), ...(name ? { name } : {}), makeRepo: !!b?.makeRepo, icon, others: model.hasOthers(), store: compat.shared!, pick: picked ? () => picked : compat.assistantPick, keepPick: !!picked });
+        const made = await newSpace(hub, { machine, path: String(b?.path ?? ""), ...(name ? { name } : {}), makeRepo: !!b?.makeRepo, icon, others: model.hasOthers(), store: compat.shared!, pick: picked ? () => picked : compat.assistantPick, keepPick: !!picked, holdFirst: (a, words) => void firstWhenIdle(hub, a, words) });
         if (made.error) log.error("a new space failed", { cause: made.error, place: made.place });
         // the page opens it once the sidebar has it: in the snapshot before the answer
         await model.waitSpace(made.place);

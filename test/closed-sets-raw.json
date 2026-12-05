@@ -1049,7 +1049,6 @@
  "web/plugins/chat/client.tsx": {
   "CommandRow: state === 'done'": 1,
   "CommandRow: state === 'failed'": 2,
-  "Held: o.waitsFor !== 'answer'": 1,
   "Held: o.waitsFor === 'answer'": 1,
   "Messages: chat.notice === 'none'": 1,
   "Messages: thread.where === 'chat'": 1,

@@ -4,7 +4,7 @@
 // the card reached the page waits the same way. Only its terminal can answer (a CLI's own menu, a prompt no card shows):
 // the line says its terminal instead.
 import type { Chat, Question } from '@shared/types.ts'
-import { AFTER, AFTER_TERMINAL, START, dialogWords, stalledWords } from '@core/asking.js'
+import { AFTER, AFTER_TERMINAL, START, WAITS_ANSWER, dialogWords, heldStalledWords, stalledWords } from '@core/asking.js'
 import type { Outgoing } from '@client/outbox.ts'
 import { timeWords } from '@client/states.ts'
 import { terminalQuestion } from '@shared/alerts.ts'
@@ -28,8 +28,14 @@ export function openCard(chat?: Chat, here = true): Question | undefined {
 export const afterOf = (chat?: Chat) => (!openCard(chat) && (openCard(chat, false) || chat?.blocked !== undefined) ? AFTER_TERMINAL : AFTER)
 
 /** a held row's line while it waits for an answer: on its agent's own dialog (not delivered, since when: the server's
- *  screen read before it was typed, core/send.js sendTyped), else where its question is answered */
-export const heldLine = (o: Pick<Outgoing, 'dialogSince'>, chat?: Chat) => (o.dialogSince ? dialogWords(timeWords(o.dialogSince)) : afterOf(chat))
+ *  screen read before it was typed, core/send.js sendTyped), else where its question is answered; past its limit with no
+ *  dialog seen, what holds it and since when (task "Held first message after a dialog") */
+export const heldLine = (o: Pick<Outgoing, 'dialogSince' | 'stalledSince' | 'heldWhy'>, chat?: Chat) =>
+  o.dialogSince ? dialogWords(timeWords(o.dialogSince)) : o.stalledSince ? heldStalledWords(o.heldWhy, timeWords(o.stalledSince)) : afterOf(chat)
+/** Send now on a held row: one queued for its turn, or one waiting for an answer past its limit (the server never types
+ *  it into a question: service/actions.ts held-now) */
+export const sendNowOn = (o: Pick<Outgoing, 'waitsFor' | 'stalledSince' | 'dialogSince'>) =>
+  o.waitsFor === WAITS_ANSWER ? !!o.stalledSince && !o.dialogSince : o.waitsFor !== 'start'
 
 /** a new Assistant's first message held until it is ready (service/actions.ts firstWhenIdle): past its limit, not
  *  delivered yet, since when it was held */

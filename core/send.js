@@ -355,7 +355,9 @@ export function sendBody(io, addr, kind, body, again = false) {
     if (r.code !== 0 && (r.dialog || r.boxed)) return r;
     // the service's last read before terminal.send saw its own dialog (service/hub.ts Hub.send): the same hold
     if (r.code !== 0 && refusal(r).kind === "blocked" && refusal(r).message === DIALOG_FIRST) return ON_DIALOG;
-    if (r.code !== 0 && (r.asking || refusal(r).kind === "blocked")) return { code: 1, stdout: "", stderr: askingWords(!!io.card?.()), asking: true };
+    // (cause: what refused it, in its own words, when that was not its question: the gate's last look, herdr-core's no;
+    // a message held past its limit says it, service/actions.ts sendState)
+    if (r.code !== 0 && (r.asking || refusal(r).kind === "blocked")) return { code: 1, stdout: "", stderr: askingWords(!!io.card?.()), asking: true, ...(r.asking ? {} : { cause: refusal(r).message }) };
     if (r.code === 0) noteLately(addr, body);
     return r;
   });
