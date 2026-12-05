@@ -105,7 +105,8 @@ test("the race: Shepherdr still says working, hc already sees the question: kept
 test("Send now can't push one waiting for an answer past its question; sent again with its id it stays one", async () => {
   const w = world(true);
   await act(w.hub, { type: "send", chat: "p:sp1", text: "x", cid: "asking-p5" }, w.compat);
-  await act(w.hub, { type: "held-now", cid: "asking-p5" }, w.compat);
+  // (task "Held first message after a dialog": Send now says where its question is answered, never types into it)
+  await expect(act(w.hub, { type: "held-now", cid: "asking-p5" }, w.compat)).rejects.toThrow(ASKING);
   expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "x", cid: "asking-p5" }, w.compat)).toMatchObject({ waiting: true });
   await tick();
   expect(w.sent).toEqual([]);
