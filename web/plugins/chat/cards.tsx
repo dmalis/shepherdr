@@ -298,7 +298,7 @@ export function SecretCard({ ask, chat, past = false }: { ask: SecretAsk; chat: 
   return (
     <div className="card" data-card={ask.id}>
       <span className="t">A secret: {ask.name}</span>
-      {ask.why && <span className="s">{ask.why}</span>}
+      {ask.askers ? ask.askers.map((x, i) => <span key={i} className="s">{x.who}{x.why ? `: ${x.why}` : ''}</span>) : ask.why && <span className="s">{ask.why}</span>}
       <input className="inp" type="password" name="secret" aria-label={ask.name} placeholder="Paste it here" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && value && !waiting(acts.now) && void press(acts.card, acts.at, 'save', () => put(value))} />
       {ask.levels.length > 1 && <Seg label="Who may use it" values={ask.levels.map((l) => l.label)} value={ask.levels.find((l) => l.id === level)?.label ?? ''} onChange={(v) => setLevel(ask.levels.find((l) => l.label === v)?.id ?? level)} />}
       <div className="acts">
