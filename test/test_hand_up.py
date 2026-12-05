@@ -170,6 +170,28 @@ class AlertCommand(unittest.TestCase):
                    wait=["w1"], choice=["Merge unreviewed", "Hold it"])
         self.assertIn("up", self.tasks["1"]["wait"])
 
+    def test_a_landing_decision_its_settings_leave_to_the_assistant_is_never_handed_up(self):
+        """"Fix the uninstall call flood" waited 1 h 39 min on a landing that was its Assistant's to decide: its
+        Assistant must not turn the decision into a question to the developer. The person's own card (When review
+        isn't fully green: Ask me) is no landing request, and still goes up."""
+        from shepherdr_task import landing
+        self.tasks["1"]["ask"] = {"id": "w1", "q": "Decide its landing", "review": "landing", "landing": "a" * 40}
+        for wait in (["w1"], None):
+            with self.assertRaises(Fail) as e:
+                self.alert("Can I merge it?", task=["SD-1"], wait=wait, choice=["Merge it", "Hold it"])
+            self.assertIn("is its landing decision, and its settings leave that to you", str(e.exception))
+            self.assertIn("the developer's Accept is not needed", str(e.exception))
+            self.assertIn("shepherdr-task answer SD-1 --wait w1 --land", str(e.exception))
+        self.assertNotIn("up", self.tasks["1"]["wait"], "nothing handed up")
+        self.assertEqual(self.labels, [], "nothing buzzes")
+        # answered, it is no longer open: no refusal (a hand-up is late as any answered wait's is)
+        self.assertIsNone(landing.alert_refused({**self.tasks["1"], "ask": {**self.tasks["1"]["ask"],
+                                                                             "outcome": {"how": "answered"}}}, "SD-1"))
+        # the person's own card, opened by Shepherdr for them: no landing key, so it goes up
+        self.tasks["1"]["ask"] = {"id": "w1", "q": "Merge anyway?", "review": "landing"}
+        self.alert("Merge anyway?", task=["SD-1"], wait=["w1"])
+        self.assertIn("up", self.tasks["1"]["wait"])
+
     def test_one_question_two_tasks_one_lead(self):
         self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
         self.assertEqual(self.tasks["2"]["wait"]["up"]["lead"], "w1")

@@ -1408,6 +1408,9 @@ def risk_words(rec, s=None, t=None):
             if len(rest) < len(a):
                 return (" Ask me first: " + "; ".join(a) + ": Ban risk is off, so " +
                         (f"only {'; '.join(rest)} waits for the person." if rest else "it holds nothing."))
+            if landing.new(t) and landing.ban_risk(s, t)[0] == "decides" and all(landing.is_ban(s, t, x) for x in a):
+                return (" Ask me first: " + "; ".join(a) + ": Ban risk is My Assistant decides, so your Assistant "
+                        "decides its landing, not the person.")
         return (" Ask me first: " + "; ".join(a) + ": an automatic merge waits for the person.") if a else \
             " Ask me first: none."
     if "risk" not in rec:
