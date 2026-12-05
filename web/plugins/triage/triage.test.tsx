@@ -99,7 +99,7 @@ test("each card is one Needs you item in its repo's space, its hash in its id, a
   const s2 = { ...snap, attention: projectAttention(snap, Date.now()) }
   expect(needsCount(s2, shop.id)).toBe(needsItems(s2, shop.id).length)
   const rows = needsChats(s2, [shop.id]).filter((i) => i.card?.startsWith('triage:'))
-  expect(rows.map((r) => [r.title, r.sub])).toEqual([['Post this to GitHub?', 'The cart badge keeps the old count after an item is removed'], ['Start a fix for this?', 'Coupon field accepts an expired code']])
+  expect(rows.map((r) => [r.title, r.sub])).toEqual([['Post this to GitHub?', '#shop · The cart badge keeps the old count after an item is removed'], ['Start a fix for this?', '#shop · Coupon field accepts an expired code']])
   // in #shop's chat, nowhere else
   expect(triageCards(snap, { place: shop.id }).map((c) => c.key)).toEqual(['triage:draft:f:t1c2', 'triage:start:41'])
   expect(triageCards(snap, { place: snap.everything! })).toEqual([])
@@ -221,7 +221,7 @@ test('a batch is always in the one card, counted by its drafts; Needs you says o
     const s2 = { ...snap, attention: projectAttention(snap, Date.now()) }
     const acts = s2.attention.actions.filter((a) => a.kind === 'triage')
     expect(acts.map((a) => [a.card, a.drafts ?? null, a.batch ?? null])).toEqual([['triage:drafts', n + held, n], ['triage:start:41', null, null]])
-    expect(needsChats(s2, [shop]).find((i) => i.card === 'triage:drafts')!.sub).toBe(sub)
+    expect(needsChats(s2, [shop]).find((i) => i.card === 'triage:drafts')!.sub).toBe(`#shop · ${sub}`)
   }
   // with no batch, 3 held drafts stay single as before
   expect(triageCards(withBatch(base, 0, 3), { place: shop }).map((c) => c.key)).toEqual(['triage:draft:f:x0', 'triage:draft:f:x1', 'triage:draft:f:x2', 'triage:start:41'])

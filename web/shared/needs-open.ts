@@ -29,7 +29,7 @@ export interface OwnerRow { what: string; project: string; why: string; since: n
 /** why an item with no task waits, by its kind */
 const WHY_ALONE: Record<Action['kind'], (a: Action) => string> = {
   chat: (a) => (a.plain ? 'Asks you in chat' : 'In its chat'),
-  ask: (a) => a.personAsk?.why || 'Its Assistant asks',
+  ask: (a) => a.personAsk?.why || 'Shepherdr asks',
   triage: (a) => (a.drafts ? (a.batch ? `One Yes posts ${a.batch === a.drafts ? 'the ones you tick' : `${a.batch} of them`}` : 'Each waits for your yes or no') : a.triage?.title ?? 'Triage asks'),
   prompt: () => 'In its chat', question: () => 'In its chat', wait: () => 'In its chat',
   alert: () => 'Its alert', review: () => 'Its hand-in',

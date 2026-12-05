@@ -58,7 +58,7 @@ test("the service reads the open asks of each list: the answered and withdrawn o
 test("an open ask is one action of the person's on every surface, its card in its space's chat, and it pushes", () => {
   const s = surfaces(snapOf({ personAsks: personAsksOf([listOf([ask()])]).asks }));
   expect([s.count, s.space, s.items.length, s.rows, s.badge, s.glance]).toEqual([1, 1, 1, 1, 1, 1]);
-  expect(s.items[0]).toEqual({ place: "p:box:shop", card: "ask:a1b2c3", title: "Ship the new checkout today, or wait for the review?", sub: "Shepherdr asks" });
+  expect(s.items[0]).toEqual({ place: "p:box:shop", card: "ask:a1b2c3", title: "Ship the new checkout today, or wait for the review?", sub: "#shop · Shepherdr asks", since: expect.any(Number) });
   const a = attentionOf(s.snap).actions.find((x) => x.kind === "ask")!;
   expect(a).toMatchObject({ id: "ask:a1b2c3", owner: "you", chat: "p:box:shop", card: "ask:a1b2c3" });
   expect(s.pushes.map((p: any) => [p.title, p.body, p.topic])).toEqual([["#shop · Needs you", "Ship the new checkout today, or wait for the review?", "needs"]]);
