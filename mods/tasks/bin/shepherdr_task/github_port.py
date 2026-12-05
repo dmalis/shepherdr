@@ -91,6 +91,17 @@ class GhCli:
         ok, out, _ = (self.call or github.gh)("api", f"repos/{repo}/compare/{sha}...{head}", "--jq", ".status")
         return out.strip() in ("ahead", "identical") if ok and out.strip() else None
 
+    def commit(self, repo, sha):
+        """A commit as GitHub has it: {parents: their shas in order, tree: its tree's sha}, or None when GitHub didn't
+        answer (merge_wait.carry reads a head Herdr never pushed)."""
+        ok, out, _ = (self.call or github.gh)("api", f"repos/{repo}/commits/{sha}", "--jq",
+                                              "{parents: [.parents[].sha], tree: .commit.tree.sha}")
+        try:
+            got = json.loads(out) if ok else None
+            return {"parents": [str(p) for p in got["parents"]], "tree": str(got["tree"])} if got else None
+        except (ValueError, TypeError, KeyError):
+            return None
+
     def has_queue(self, repo, branch):
         """Whether the branch lands through GitHub's merge queue (which checks each entry on the base's newest commit
         itself), or None when GitHub didn't answer."""

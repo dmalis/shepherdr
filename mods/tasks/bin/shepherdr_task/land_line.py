@@ -35,6 +35,7 @@ from .base import now
 KEY = "land_line"   # {since: when it joined, turn?: the base commit it was brought up to date with, at?: when it became
 #                     the head, aside?: {at, why}: it stepped aside from the head after STALL}
 STALL = 90 * 60 * 1000   # a head that holds the line this long without landing steps aside (VISION promise 1)
+LEFT = "land_line_left"   # {since, keep?}: its place when it left the line; back at it only when keep() says so
 SETTING = "tasks.land_up_to_date"
 UNREAD = "Waits: its base's newest commit couldn't be read on GitHub"
 IN_LINE = "Waits its turn to land: "
@@ -50,6 +51,13 @@ def on(s, t):
         return E.effective(E.read(), E.Repo(s.loc["folder"], t.get("space")), SETTING).value is not False
     except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default
         return True
+
+
+def keep(t):
+    """What took t out of the line was a verdict of an older head (merge_wait.stale_verdict): it comes back at its old
+    place, once, not at the end."""
+    if isinstance(t.get(LEFT), dict):
+        t[LEFT]["keep"] = True
 
 
 def waits(err):
@@ -105,7 +113,7 @@ def line(s, repo, base, t=None, at=None):
         same.append(t)   # the task asking is in line, even read from a list it isn't saved in yet
     for x in same:
         if x is not t and not waiting(x):
-            x.pop(KEY)
+            x[LEFT] = {"since": x.pop(KEY).get("since")}   # its place, back only if what took it out proves stale (keep)
             s.dirty = True
     order = lambda x: (not x[KEY].get("turn"), x[KEY].get("since") or 0, str(x.get("id") or ""))  # noqa: E731
     members = sorted((x for x in same if KEY in x), key=order)
@@ -170,7 +178,9 @@ def hold(s, t, head, v, forge):
         return _said(t, None)
     repo, base, into = t["pr"]["repo"], t.get("base") or "main", (v or {}).get("baseRefName") or t.get("base") or "main"
     if not isinstance(t.get(KEY), dict):
-        t[KEY], s.dirty = {"since": now()}, True
+        left = t.pop(LEFT, None)
+        back = isinstance(left, dict) and left.get("keep") and left.get("since")
+        t[KEY], s.dirty = {"since": back or now()}, True
     members = line(s, repo, base, t)
     _places(s, members, t)
     i = next(n for n, x in enumerate(members) if x is t)
