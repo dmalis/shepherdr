@@ -165,15 +165,17 @@ test('a request from another space says its subject, who asked, where it goes, i
   const needsIn = { ...NO_FILTER, needs: ['p:mac-mini:notes'] }
   expect(waitsHere(withStalls(), needsIn, 'p:mac-mini:notes')).toEqual([])
   expect(heldHere(withStalls(), needsIn, 'p:mac-mini:notes')).toEqual([])
-  expect(waitsHere(withStalls(), { ...NO_FILTER, here: true }, 'p:mac-mini:notes').map((w) => w.id)).toEqual(asks.map((w) => w.id))
+  expect(waitsHere(withStalls(), NO_FILTER, 'p:mac-mini:notes').map((w) => w.id)).toEqual(asks.map((w) => w.id))
 })
 
 test('in a space only its own waits: its tasks, or its own Assistant; only under All', () => {
   const s = withStalls()
-  const here = { ...NO_FILTER, here: true }
+  const here = NO_FILTER
   expect(waitsHere(s, here, 'p:mac-mini:blog').map((w) => w.kind)).toEqual(['after', 'held'])
   expect(waitsHere(s, here, 'p:mac-mini:notes').map((w) => w.kind)).toEqual(['ask', 'ask'])
   expect(waitsHere(s, here, EV)).toHaveLength(STALL_WAITS.length)
+  // "Tasks follows the open space": All spaces picked in a space lists every space's waits, as Everything does
+  expect(waitsHere(s, { ...NO_FILTER, allSpaces: true }, 'p:mac-mini:blog')).toHaveLength(STALL_WAITS.length)
   expect(waitsHere(s, { ...NO_FILTER, view: 'needs' }, EV)).toEqual([])
 })
 
