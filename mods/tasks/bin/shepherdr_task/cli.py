@@ -21,6 +21,7 @@ from .commands import (
 from .tick import cmd_tick
 from .automations import auto_list, cmd_auto, cmd_scheduler, cmd_track, EVENTS, HOW
 from .machines import cmd_assistants, cmd_machines, cmd_outbox, cmd_sync_auto, cmd_tell
+from .own_call import cmd_own_call
 from .flags import cmd_flags
 from .home import cmd_home
 from .assistant_settings import cmd_session_note
@@ -1008,6 +1009,14 @@ def main():
     c.add_argument("text")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=cmd_tell)
+    # Assistant keeps its own calls: the service's one note per chat ask that is the Assistant's own call
+    c = sub.add_parser("own-call", help=argparse.SUPPRESS)
+    c.add_argument("--space", required=True)
+    c.add_argument("--key", required=True)
+    c.add_argument("--about", required=True)
+    c.add_argument("words")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_own_call)
     c = cmd("fix", cmd_fix, "ask the task's agent to fix what keeps its pull request from merging")
     agent_opts(c)
     c.add_argument("--space")

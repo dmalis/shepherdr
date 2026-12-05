@@ -17,7 +17,9 @@
 import type { DeliveryCheck, HandUp, Need, PersonAsk, Snapshot, Task, TriageCard, WaitsOn } from './types.ts'
 import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
-import { asksYou } from './plain-ask.ts'
+import { asksYou, type CallAbout } from './plain-ask.ts'
+// Needs owns whose call a chat ask is; it reads this file's actions in turn, so neither calls the other while loading
+import { assistantsCall } from './needs.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 import { askWords } from './overrides.ts'
 import { NOT_RUNNING, stalledBy } from './needs-words.ts'
@@ -83,6 +85,9 @@ export interface Action {
   /** fork "Shepherdr's asks in Needs you": a chat's ask read off its plain words (web/shared/plain-ask.ts): what is
    *  its question */
   plain?: true
+  /** "Assistant keeps its own calls": a chat ask about a call its space's settings give its Assistant (a landing, a
+   *  retry, a restart, an optional check: web/shared/needs.ts whoseCall): its own wait, quiet, never the developer's */
+  ownCall?: CallAbout
   /** dmalis/shepherdr#756: the Assistant's own question it is */
   personAsk?: PersonAsk
   /** the name of the machine it is on while that machine can't be read: its last known row stays, saying so, and it
@@ -111,7 +116,7 @@ export const ALERT_FRESH_MS = 15 * 60_000
 /** a memory guard's alert is over once its machine's memory is back under this (shepherdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
-type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks'>>
+type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks' | 'config' | 'automations'>>
 
 /** the task a chat belongs to (a task's chats are <task id>/<agent>) */
 const taskOfChat = (snap: Pick<Snapshot, 'tasks'>, chat?: string) =>
@@ -269,8 +274,11 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     if (asking.has(p.chat)) continue
     // fork "Shepherdr's asks in Needs you": or it ended its turn asking in plain words, its question unanswered
     const plain = p.needs || carded.has(p.id) ? null : asksYou(p, snap.last)
+    // "Assistant keeps its own calls": an ask about a call its space's settings give it (a landing, a retry, a restart,
+    // an optional check) stays its own wait, quiet (Needs decides whose: web/shared/needs.ts whoseCall)
+    const own = !p.needs && !!plain?.about && assistantsCall(snap, p.id, plain.about)
     if (p.needs || plain)
-      add({ id: `chat:${p.id}`, owner: 'you', kind: 'chat', what: plain?.what ?? 'Waits for you', since: plain?.at ?? 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
+      add({ id: `chat:${p.id}`, owner: own ? 'shepherdr' : 'you', kind: 'chat', ...(own ? { ownCall: plain!.about! } : {}), what: plain?.what ?? 'Waits for you', since: plain?.at ?? 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
   for (const t of snap.tasks) {
     if (!open(t)) continue
