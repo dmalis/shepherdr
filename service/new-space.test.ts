@@ -31,7 +31,10 @@ const hub: any = {
   terminals: new Map(),
   async call(method: string, p: any) {
     if (method !== "machine.exec") throw new Error(method);
-    const proc = Bun.spawn(p.argv, { env: { ...process.env, HOME: p.on === "vmb" ? VMB : process.env.HOME! }, stdout: "pipe", stderr: "pipe" });
+    // vmb: its own HOME and no XDG_CONFIG_HOME of this one's (GitHub's runners set it), so its templates are its own
+    const env: Record<string, string | undefined> = { ...process.env, HOME: p.on === "vmb" ? VMB : process.env.HOME! };
+    if (p.on === "vmb") delete env.XDG_CONFIG_HOME;
+    const proc = Bun.spawn(p.argv, { env, stdout: "pipe", stderr: "pipe" });
     const [o, e] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     return { code: await proc.exited, stdout: Buffer.from(o).toString("base64"), stderr: Buffer.from(e).toString("base64") };
   },
