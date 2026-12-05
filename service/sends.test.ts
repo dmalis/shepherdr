@@ -792,3 +792,97 @@ test("12e final check, audit: an ended Assistant's restart the service stopped i
   expect(revived).toBe(0);
   expect(w.sent).toEqual([]);
 });
+
+// Answered means confirmed: a message its agent answered is received, however the answer reads. Each log fragment is
+// recorded (Claude Code's and Codex's own lines, private words replaced), read by the chat's own reader
+// (core/chat-log.js), as the service reads it; the marks expected are written by hand.
+import * as CL from "../core/chat-log.js";
+const { LOG, Conversation, records } = CL as any;
+async function logItems(kind: "claude" | "codex", lines: unknown[]) {
+  const d = mkdtempSync(join(tmpdir(), "answered-"));
+  const f = join(d, "log.jsonl");
+  writeFileSync(f, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const out = await new Response(Bun.spawn(["sh", "-c", LOG, "log", "tail", f, "0"], { stdout: "pipe", stderr: "ignore" }).stdout).text();
+  rmSync(d, { recursive: true });
+  const c = new Conversation(kind);
+  c.feed(records(out).records);
+  return c.items;
+}
+const CLAUDE_T1 = { ...RESTING, agent: "claude", argv: ["claude"], foreground: { name: "claude", argv: ["claude"], pid: 10 }, status: { state: "idle", app: "claude-code" }, labels: { ...SPACE, "shepherdr.agent": "claude" } };
+const iso = (ms: number) => new Date(ms).toISOString();
+const ASKED = "You've turned review off everywhere, and with merge set to happen on its own once checks pass, a task's changes will now land unreviewed. I'd suggest the Live product preset here.\n\n<hc suggest=\"Keep Prototype here\"/>\n<hc suggest=\"Review on for this repo\"/>";
+const REPLY = "<hc reply-to=\"You've turned review off everywhere, and with merge set to happen on its own on…\"/>\nKeep Prototype here";
+// (in Claude Code's own key order: a person's line opens "type":"user","message", its answer ends "type":"assistant","uuid")
+const claudeLine = (type: "user" | "assistant", uuid: string, at: number, content: unknown, id?: string) => type === "user"
+  ? { parentUuid: null, isSidechain: false, type, message: { role: "user", content }, uuid, timestamp: iso(at), userType: "external", entrypoint: "cli", version: "2.1.336" }
+  : { parentUuid: null, isSidechain: false, message: { model: "claude-opus-5-5", id, type: "message", role: "assistant", content, stop_reason: "end_turn" }, type, uuid, timestamp: iso(at), userType: "external", entrypoint: "cli", version: "2.1.336" };
+const codexLine = (role: "user" | "assistant", id: string, at: number, text: string) => ({ timestamp: iso(at), type: "response_item", payload: { type: "message", id, role, content: [{ type: role === "user" ? "input_text" : "output_text", text }], ...(role === "assistant" ? { phase: "final_answer" } : {}), internal_chat_message_metadata_passthrough: { content_item_kinds: [role === "user" ? "user.text" : "unknown"] } } });
+
+test("answered: a reply its Claude Code answered with only a reaction (the 8:19 case) is Delivered", async () => {
+  const w = space();
+  w.hub.terminals.set("t1", { ...CLAUDE_T1 });
+  const before = Date.now();
+  let items: any[] = await logItems("claude", [claudeLine("assistant", "a0", before - 60_000, [{ type: "text", text: ASKED }], "m0")]);
+  w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Keep Prototype here", reply: items[0].id, cid: "an-1" }, w.compat);
+  expect(w.sent).toEqual([REPLY]);
+  const now = Date.now();
+  items = await logItems("claude", [
+    claudeLine("assistant", "a0", before - 60_000, [{ type: "text", text: ASKED }], "m0"),
+    claudeLine("user", "u1", now, REPLY),
+    claudeLine("assistant", "a1", now + 900, [{ type: "text", text: "<hc react=\"🫡\" to=\"Keep Prototype here\"/>\n<hc no-reply/>" }], "m1"),
+  ]);
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:an-1", state: "taken", seen: "delivered" }]);
+});
+
+test("answered: a message its Codex answered with only a reaction is Delivered", async () => {
+  const w = space();
+  let items: any[] = [];
+  w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Thanks, that's all for today", cid: "an-2" }, w.compat);
+  const now = Date.now();
+  items = await logItems("codex", [
+    codexLine("user", "msg_u1", now, "Thanks, that's all for today"),
+    codexLine("assistant", "msg_a1", now + 900, "<hc react=\"🙏\" to=\"Thanks, that's all for today\"/>\n<hc no-reply/>"),
+  ]);
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:an-2", state: "taken", seen: "delivered" }]);
+});
+
+test("answered: a message its Claude Code answered with commands and words (the 8:51 case) is Delivered", async () => {
+  const w = space();
+  w.hub.terminals.set("t1", { ...CLAUDE_T1 });
+  const words = "Tell me. Today i add new person via web page. Get email instructions. They get link. When does link expire?";
+  let items: any[] = [];
+  w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: words, cid: "an-3" }, w.compat);
+  const now = Date.now();
+  items = await logItems("claude", [
+    claudeLine("user", "u1", now, words),
+    claudeLine("assistant", "a1", now + 500, [{ type: "thinking", thinking: "", signature: "x" }], "m1"),
+    claudeLine("assistant", "a2", now + 600, [{ type: "tool_use", id: "toolu_1", name: "Bash", input: { command: "grep -rn expires src", description: "Find the link's expiry" } }], "m1"),
+    claudeLine("user", "u2", now + 900, [{ tool_use_id: "toolu_1", type: "tool_result", content: "src/links.ts:7", is_error: false }]),
+    claudeLine("assistant", "a3", now + 2000, [{ type: "text", text: "The link expires 24 hours after you make it." }], "m2"),
+  ]);
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:an-3", state: "taken", seen: "delivered" }]);
+});
+
+for (const kind of ["claude", "codex"] as const) {
+  test(`answered: a message its ${kind} took in but never answered stays Not yet confirmed`, async () => {
+    const w = space();
+    if (kind === "claude") w.hub.terminals.set("t1", { ...CLAUDE_T1 });
+    let items: any[] = [];
+    w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+    await act(w.hub, { type: "send", chat: "p:sp1", text: "Keep Prototype here", cid: `an-4-${kind}` }, w.compat);
+    const now = Date.now();
+    items = await logItems(kind, [kind === "claude" ? claudeLine("user", "u1", now, "Keep Prototype here") : codexLine("user", "msg_u1", now, "Keep Prototype here")]);
+    await boxWatch.pass(true);
+    await sends.idle();
+    expect(store()).toMatchObject([{ id: `chat:an-4-${kind}`, state: "typed", seen: "not-yet-confirmed" }]);
+  });
+}

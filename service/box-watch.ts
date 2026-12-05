@@ -326,6 +326,11 @@ export const boxWatch = new BoxWatch();
 const said = (v: string) => String(v ?? "").replace(/^\s*<hc\b[^>]*\/>\s*$/gm, "").replace(/^\s*<hc task=[^\n]*<\/hc>\s*$/gm, "").replace(/\s+/g, " ").trim();
 /** what the agent says in its log (core/chat-log.js item kinds): an answer after the message */
 const REPLIES: ReadonlySet<string> = new Set(["agent", "tools", "ask", "artifact"]);
+/** Its agent answered after the log's message at j: anything it said after it, or an answer of only a reaction or a
+ *  no-reply (a user item's quiet, core/chat-log.js: it took its turn and answered, though nothing shows). A message
+ *  answered so was received: Delivered, never left Not yet confirmed. */
+const answeredAfter = (items: any[], j: number) =>
+  !!items[j]?.quiet || items.slice(j + 1).some((y) => y && (REPLIES.has(y.kind) || (y.kind === "user" && y.quiet)));
 /** how much earlier than the service's clock an agent's log may stamp a message (another machine's clock) */
 const CLOCKS = 60_000;
 /** 12e's final check: an agent on this machine stamps its log by the same clock, in milliseconds, after the send went
@@ -368,7 +373,7 @@ export function wholeIn(items: any[] | undefined, w: Pick<Watched, "text" | "bod
   for (let j = items.length - 1; j >= 0; j--) {
     const x = items[j];
     if (x?.kind !== "user" || x.from || (x.at ?? 0) < since || !want.includes(said(x.text))) continue;
-    return !(w.prior && idOf(x) === w.prior) && items.slice(j + 1).some((y) => y && REPLIES.has(y.kind));
+    return !(w.prior && idOf(x) === w.prior) && answeredAfter(items, j);
   }
   return false;
 }
@@ -378,5 +383,5 @@ export function wholeIn(items: any[] | undefined, w: Pick<Watched, "text" | "bod
 export function repliedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at" | "prior"> & Partial<Pick<Watched, "addr" | "logOnly">>): boolean {
   if (!loggedIn(items, w)) return false;
   const i = lastSaid(items, w.text, fromOf(w));
-  return items!.slice(i + 1).some((x) => x && REPLIES.has(x.kind));
+  return answeredAfter(items!, i);
 }
