@@ -489,6 +489,59 @@ class BanRiskSwitch(Base):
             self.decide("fix", "drop the auth file read")
         self.assertNotIn("outcome", self.task["ask"])
 
+    def test_an_item_off_an_empty_list_is_the_assistants_to_land(self):
+        """"Fix the uninstall call flood" sat 1 h 39 min: the person's own list was empty, so its reviewer was asked only
+        about ban risk, and named "session tokens" (its repo's AGENTS.md wants such a change reviewed). That item was held
+        for the person's Accept, though Ban risk: My Assistant decides and When review isn't fully green: merge anyway
+        left its landing to the Assistant. With no item of the person's, whatever a reviewer names is its reading of
+        the built-in item: its Assistant's landing decision."""
+        self.decides()
+        self.task["brief_landing"]["not_green"] = "merge"
+        a = self.round("1. blocker: a reinstall can break.\nAsk me first: session tokens\nVerdict: must fix")
+        why = self.ready()
+        self.assertIn("your Assistant has the decision", why)
+        ask = self.task["ask"]
+        self.assertEqual(ask["landing"], a)
+        self.assertIn("\"Ask me first: session tokens\"", ask["q"])
+        # it says plainly whose it is, and the Assistant can't hand it up to the developer by accident
+        self.assertIn("This decision is yours: its settings leave its landing to you, and the developer's Accept is "
+                      "not needed.", ask["q"])
+        self.assertLess(ask["q"].index("This decision is yours"), ask["q"].index("Decide its landing"))
+        self.assertIn("is its landing decision", landing.alert_refused(self.task, "SD-1", ask["id"]))
+        # late: its Assistant is nudged again with how to answer, never told to hand it up
+        from shepherdr_task import news
+        self.task["wait"]["deadline"] = 1
+        mark, words = news.late_wait(self.task, "SD-1")
+        self.assertEqual(mark, f"late-wait:{ask['id']}:{self.task['wait'].get('gen', 1)}")
+        self.assertIn(f"shepherdr-task answer SD-1 --wait {ask['id']} --land", words)
+        self.assertIn("the developer's Accept is not needed", words)
+        self.assertNotIn("hand it up", words)
+        self.assertNotIn("landing_held", self.task)
+        # undecided, it waits for its Assistant, never for the person's Accept
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        self.assertIn(landing.BAN_UNBOUND, self.task["waits_why"])
+        self.assertNotIn(landing.ASKED, self.task["waits_why"])
+        # the words the app reads as its Assistant's wait ("Waiting on Shepherdr"), never the developer's Accept
+        # (web/shared/applies.ts assistantLands, which web/shared/applies.test.ts checks with these same words)
+        self.assertTrue(self.task["waits_why"].startswith("Waits for its Assistant's landing decision: "))
+        self.assertNotIn("your Accept", self.task["waits_why"])
+        self.decide("merge")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "auto", "it lands on its Assistant's decision, no Accept waited for")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+
+    def test_an_item_off_the_list_stays_the_persons_under_ask_me_or_their_own_items(self):
+        for ban, items in (("ask", ()), ("decides", ["billing"])):
+            with self.subTest(ban=ban, items=items):
+                self.setUp()
+                self.decides(items)
+                self.task["brief_landing"]["ban_risk"] = ban
+                self.round("Nothing at or above major.\nAsk me first: session tokens\nVerdict: nothing to fix")
+                self.assertIsNone(self.ready(), "the person's hold: no request to the Assistant")
+                self.assertNotIn("landing", self.task.get("ask") or {})
+                self.assertEqual(self.policy("auto"), "ask")
+                self.assertIn(landing.ASKED + ": session tokens", self.task["landing_held"]["why"])
+
     def test_another_item_named_with_it_still_holds_for_the_person(self):
         self.decides(["billing"])
         self.round("Nothing at or above major.\nAsk me first: billing; " + BAN_ITEM + "\nVerdict: nothing to fix")

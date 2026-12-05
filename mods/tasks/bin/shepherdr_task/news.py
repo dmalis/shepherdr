@@ -230,7 +230,7 @@ def news_state(s, t, live, helpers=()):
         event = None if v.get("stopped_by") == "you" else "failed"
     elif event == "needs-you" and v["needs"] != "asks":
         event = "waiting"  # #114: the Assistant's to handle first, never "needs you" (as service/compat.ts assistantFirst)
-    stall = stall_of(t, v, live) if v["status"] == "working" else late_wait(t) if event == "waiting" else None
+    stall = stall_of(t, v, live) if v["status"] == "working" else late_wait(t, s.ref(t)) if event == "waiting" else None
     return v, event, stall
 
 
@@ -241,12 +241,15 @@ LATE_WAIT = ("is late: its wait is past its Late after time. Settle it, or hand 
              "only the person can decide")
 
 
-def late_wait(t):
+def late_wait(t, ref=None):
     """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None."""
     w = wait_record.open_wait(t) or {}
     up = w.get("up")
     handed = isinstance(up, dict) and up and not up.get("settled")
-    return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
+    if handed or not assistant_wait.late(t):
+        return None
+    from .landing import late_words   # a landing decision is the Assistant's to answer, never to hand up
+    return f"late-wait:{w['id']}:{w.get('gen', 1)}", late_words(t, ref) or LATE_WAIT
 
 
 # #965: the developer's own words, typed into an Assistant's message box and never sent, held every message to it for
