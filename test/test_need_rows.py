@@ -116,6 +116,63 @@ class Table:
         self.assertEqual(gone["outcome"]["how"], "overflow")
 
 
+    # a held command whose effect has visibly happened closes by itself (settle_held)
+    def held(self, command, key="abc"):
+        return need_rows.raise_need({"source": "prompt", "id": f"prompt:w1:{key}", "why": f"Run `{command}` yourself?",
+                                     "body": "x", "terminal": "w1", "command": command, "session": "shepherdr"}, self.storage)
+
+    def test_a_held_restart_raised_before_the_service_started_closes_as_answered(self):
+        stop = self.held("systemctl --user stop shepherdr.service", "a")
+        restart = self.held("systemctl --user restart shepherdr.service", "b")
+        started = restart["since"] + 1
+        closed = need_rows.settle_held(started=started, storage=self.storage)
+        self.assertEqual(sorted(r["id"] for r in closed), sorted([stop["id"], restart["id"]]))
+        self.assertEqual(self.ids(), [])
+        for r in closed:
+            self.assertEqual(r["outcome"]["how"], "answered")
+            self.assertIn("Shepherdr's service started at", r["outcome"]["note"])
+
+    def test_a_held_restart_raised_after_the_service_started_stays(self):
+        row = self.held("systemctl --user restart shepherdr.service")
+        self.assertEqual(need_rows.settle_held(started=row["since"] - 1, storage=self.storage), [])
+        self.assertEqual(self.ids(), [row["id"]])
+
+    def test_a_service_start_closes_no_other_held_command(self):
+        rows = [self.held("git push --force origin main", "a"), self.held("systemctl --user restart other.service", "b"),
+                self.held("shepherdr update", "c")]
+        self.assertEqual(need_rows.settle_held(started=rows[-1]["since"] + 1, storage=self.storage), [])
+        self.assertEqual(sorted(self.ids()), sorted(r["id"] for r in rows))
+
+    def test_a_held_update_closes_once_an_install_is_written_after_it(self):
+        row = self.held("shepherdr update")
+        self.assertEqual(need_rows.settle_held(installed={"at": row["since"] - 1, "version": "3.2.31"}, storage=self.storage), [])
+        [closed] = need_rows.settle_held(installed={"at": row["since"] + 1, "version": "3.2.31"}, storage=self.storage)
+        self.assertEqual((closed["id"], closed["outcome"]["how"]), (row["id"], "answered"))
+        self.assertIn("Shepherdr 3.2.31 was installed at", closed["outcome"]["note"])
+
+    def test_an_alert_of_an_agent_is_never_closed_by_a_start(self):
+        a = need_rows.raise_need(alert("systemctl --user restart shepherdr.service", command="systemctl --user restart shepherdr.service"), self.storage)
+        self.assertEqual(need_rows.settle_held(started=a["since"] + 1, storage=self.storage), [])
+
+
+class HeldEffect(unittest.TestCase):
+    """What a held command does that Shepherdr can see happen."""
+
+    def test_its_service_its_install_or_nothing(self):
+        cases = {"systemctl --user restart shepherdr.service": "service", "systemctl --user stop shepherdr": "service",
+                 "systemctl --user start shepherdr.service": "service",
+                 "launchctl kickstart -k gui/501/dev.shepherdr.service": "service",
+                 "shepherdr update": "install", "~/.local/bin/shepherdr install --source x": "install",
+                 "./install.sh --root /x": "install",
+                 "systemctl --user status shepherdr.service": None, "systemctl --user restart herdr-core.service": None,
+                 "shepherdr version": None, "rm -rf build": None, "echo 'unclosed": None}
+        self.assertEqual({c: need_rows.held_effect(c) for c in cases}, cases)
+
+    def test_another_channels_unit_is_its_own(self):
+        self.assertEqual(need_rows.held_effect("systemctl --user restart shepherdr-insiders.service", "shepherdr-insiders.service"), "service")
+        self.assertIsNone(need_rows.held_effect("systemctl --user restart shepherdr.service", "shepherdr-insiders.service"))
+
+
 class Memory(Table, unittest.TestCase):
     def setUp(self):
         self.storage = MemoryNeeds()
@@ -302,6 +359,40 @@ class Writers(unittest.TestCase):
             self.assertIn("Only the developer may settle this", r["err"] + r["out"])
             self.assertIn("Nothing was sent", r["err"] + r["out"])
         self.assertEqual([x["id"] for x in need_rows.open_needs(self.storage)], [row["id"]])
+
+    def test_i_ran_it_closes_a_held_command_as_answered_and_an_agent_still_cant(self):
+        """Its card's I ran it (alert --clear --ran from the developer's side) closes it as answered; an agent's is
+        refused like any clear of a held command."""
+        row = need_rows.raise_need({"source": "prompt", "id": "prompt:w1:abc", "why": "Run `rm -rf build` yourself?",
+                                    "body": "x", "terminal": "w1", "command": "rm -rf build"}, self.storage)
+        r = self.th.ht("alert", "--clear", row["id"], "--ran", "--json", terminal="w1")
+        self.assertNotEqual(r["code"], 0, r["out"])
+        self.assertIn("Only the developer may settle this", r["err"] + r["out"])
+        self.assertEqual([x["id"] for x in need_rows.open_needs(self.storage)], [row["id"]])
+        r = self.th.ht("alert", "--clear", row["id"], "--ran", "--json")
+        self.assertEqual((r["code"], json.loads(r["out"])["cleared"]), (0, True), r["err"] + r["out"])
+        self.assertEqual(need_rows.open_needs(self.storage), [])
+        [closed] = [x for x in self.storage.load()["needs"] if x["id"] == row["id"]]
+        self.assertEqual(closed["outcome"]["how"], "answered")
+        self.assertEqual(closed["outcome"]["note"], "You ran it yourself.")
+
+    def test_the_services_start_closes_a_held_restart_and_an_agent_cant_ask_it(self):
+        """`_held-done --started`, as the service runs it when it starts: a held restart raised before closes; from an
+        agent's terminal it is refused and closes nothing."""
+        before = need_rows.raise_need({"source": "prompt", "id": "prompt:w1:a", "why": "Run `systemctl --user restart "
+                                       "shepherdr.service` yourself?", "body": "x", "terminal": "w1",
+                                       "command": "systemctl --user restart shepherdr.service"}, self.storage)
+        started = before["since"] + 1
+        r = self.th.ht("_held-done", "--started", str(started), terminal="w1")
+        self.assertNotEqual(r["code"], 0, r["out"])
+        self.assertEqual([x["id"] for x in need_rows.open_needs(self.storage)], [before["id"]])
+        after = need_rows.raise_need({"source": "prompt", "id": "prompt:w1:b", "why": "Run `systemctl --user stop "
+                                      "shepherdr.service` yourself?", "body": "x", "terminal": "w1",
+                                      "command": "systemctl --user stop shepherdr.service"}, self.storage)
+        self.assertGreater(after["since"], started, "raised after the start (the agent's try took far longer than 1 ms)")
+        r = self.th.ht("_held-done", "--started", str(started))
+        self.assertEqual((r["code"], json.loads(r["out"])["ids"]), (0, [before["id"]]), r["err"])
+        self.assertEqual([x["id"] for x in need_rows.open_needs(self.storage)], [after["id"]], "raised after the start: stays")
 
     def test_off_the_label_as_before_and_no_row(self):
         self.switch(False)

@@ -1644,6 +1644,10 @@ log.info(`Shepherdr ${VERSION} on http://127.0.0.1:${server.port} (data ${DATA})
 // the port is ours now: say where and this start's id (only this user can read it)
 writeFileSync(SERVICE_FILE, JSON.stringify({ port: server.port, id: SERVICE_ID, pid: process.pid, version: VERSION }) + "\n", { mode: 0o600 });
 
+// a held stop, start or restart of this service raised before this start, or a held update before the install it
+// shows, is over: its card closes as answered, with what showed it (shepherdr_task/need_rows.py settle_held)
+spawn([ownCommand("shepherdr-task"), "_held-done", "--started", String(Math.round(performance.timeOrigin))], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
+
 // SHEP-173: an update while a call is on (bin/shepherdr) leaves this file instead of restarting the service, which
 // would cut the call: the service starts again on the new code by itself once no call is on (launchd's KeepAlive,
 // systemd's Restart=always bring it back).
