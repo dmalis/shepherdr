@@ -85,7 +85,7 @@ export function needsChats(snap: Snapshot, scopes: string[], f?: TaskFilter, at 
     !f ||
     ((!f.space.length || f.space.includes(i.place)) &&
       (!f.machine.length || f.machine.includes(machine(i.place))) &&
-      (!f.here || !at || isEverything(snap, at) || i.place === at) &&
+      (f.allSpaces || !at || isEverything(snap, at) || i.place === at) &&
       (!f.state.length || f.state.includes('needs')) &&
       !f.repo.length)
   // one row an action
@@ -102,12 +102,14 @@ export function moreActions(snap: Snapshot, t: Task): Action[] {
   return mine.filter((a) => a !== lead)
 }
 
-/** the filter a red count's tap puts on: only the Needs you of these spaces, nothing else picked */
-export const needsFilter = (scopes: string[]): TaskFilter => ({ state: [], machine: [], space: [], repo: [], here: false, hideDone: false, needs: scopes })
+/** the filter a red count's tap puts on: only the Needs you of these spaces, nothing else picked. at: the space it
+ *  shows in; scopes other than that space alone list all spaces, so none of theirs is left out */
+export const needsFilter = (scopes: string[], at?: string): TaskFilter => ({ state: [], machine: [], space: [], repo: [], allSpaces: !!at && !(scopes.length === 1 && scopes[0] === at), hideDone: false, needs: scopes })
 
-/** its chip: "Needs you", "Needs you in docs", "Needs you in 3 spaces" */
-export function needsChip(snap: Snapshot, scopes: string[]): string {
-  if (scopes.some((p) => isEverything(snap, p))) return 'Needs you'
+/** its chip: "Needs you", "Needs you in docs", "Needs you in 3 spaces". here: the space the list is scoped to, which
+ *  its heading already names */
+export function needsChip(snap: Snapshot, scopes: string[], here?: string): string {
+  if (scopes.some((p) => isEverything(snap, p)) || (here && scopes.length === 1 && scopes[0] === here)) return 'Needs you'
   return scopes.length === 1 ? `Needs you in ${spaceLabel(snap, scopes[0]!).replace(/^#/, '')}` : `Needs you in ${scopes.length} spaces`
 }
 

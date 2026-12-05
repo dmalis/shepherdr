@@ -5,7 +5,7 @@ import type { Snapshot } from '@shared/types.ts'
 import { isEverything, needsCount, tstate } from '@shared/view.ts'
 import { taskAlerts } from '@shared/needs-you.ts'
 import { attentionOf } from '@shared/attention.ts'
-import { chipsOf, clean, filterTasks, NO_FILTER } from '@shared/task-filter.ts'
+import { chipsOf, clean, filterTasks, NO_FILTER, scopeLabel } from '@shared/task-filter.ts'
 import { needsChats, needsFilter, needsItems, needsWords, oneTarget } from '@shared/needs-open.ts'
 import { EV, snapshot } from '../demo/data.ts'
 
@@ -68,7 +68,7 @@ test('one thing opens its card, as the app draws it: a question, Ready for revie
 
 test("two or more: the list shows exactly what the count counts, at work or not, and the chats that ask", () => {
   const s = demo()
-  const listed = (snap: Snapshot, scopes: string[], at: string) => filterTasks(snap, needsFilter(scopes), at).map((t) => t.id).sort()
+  const listed = (snap: Snapshot, scopes: string[], at: string) => filterTasks(snap, needsFilter(scopes, at), at).map((t) => t.id).sort()
   const tasksOf = (items: ReturnType<typeof needsItems>) => [...new Set(items.flatMap((i) => (i.task ? [i.task] : [])))].sort()
   for (const p of s.places) expect([p.id, listed(s, [p.id], p.id)]).toEqual([p.id, tasksOf(needsItems(s, p.id))])
   expect(listed(s, [EV], EV)).toEqual(tasksOf(needsItems(s)))
@@ -115,6 +115,38 @@ test('a red Tasks button lists Needs you from any state; once it shows, a tap do
   expect(listNeeds(['p:mac-mini:shop'])).toBe(false)
   setUI({ task: 'SHOP-12' })
   expect(listNeeds(['p:mac-mini:shop'])).toBe(true)
+})
+
+// "Tasks follows the open space" (the audit's repro): a space's Needs badge, then another space's Tasks kept the first
+// space's chip ("Needs you in docs") and no heading named a scope
+test("Tasks follows the open space: another space's Tasks is that space's, with nothing of the last one's picked", () => {
+  const s = demo()
+  Object.assign(getState(), { snap: s })
+  setUI({ at: EV, pane: null, task: null, max: null, tf: NO_FILTER })
+  // the sidebar's badge of a space with two things or more (needs-count.tsx's openNeeds) goes there and lists them
+  expect(listNeeds(['p:mac-mini:docs'], 'p:mac-mini:docs')).toBe(true)
+  expect(getState().ui).toMatchObject({ at: 'p:mac-mini:docs', pane: 'tasks', tf: needsFilter(['p:mac-mini:docs'], 'p:mac-mini:docs') })
+  // the heading names the space, so its chip need not
+  expect(chipsOf(s, getState().ui.tf, 'p:mac-mini:docs').map((c) => c.label)).toEqual(['Needs you'])
+  expect(scopeLabel(s, getState().ui.tf, 'p:mac-mini:docs')).toBe('#docs')
+  // a view and Hide done are how the list is shown: they stay; the rest was picked for docs
+  setUI((ui) => ({ tf: { ...ui.tf, hideDone: true, view: 'working' as const, machine: ['vm'] } }))
+  setUI({ at: 'p:mac-mini:shop' })
+  expect(getState().ui.tf).toEqual({ ...NO_FILTER, hideDone: true, view: 'working' })
+  expect(chipsOf(s, getState().ui.tf, 'p:mac-mini:shop').map((c) => c.label)).toEqual(['Done hidden'])
+  expect(scopeLabel(s, getState().ui.tf, 'p:mac-mini:shop')).toBe('#shop')
+  // All spaces picked in shop is shop's: it goes when you go to Everything, which lists every space anyway
+  setUI((ui) => ({ tf: { ...ui.tf, allSpaces: true } }))
+  expect(scopeLabel(s, getState().ui.tf, 'p:mac-mini:shop')).toBe('all spaces')
+  setUI({ at: 'p:mac-mini:shop', pane: null })
+  expect(getState().ui.tf.allSpaces).toBe(true)
+  setUI({ at: EV })
+  expect(getState().ui.tf.allSpaces).toBe(false)
+  expect(scopeLabel(s, getState().ui.tf, EV)).toBe('all spaces')
+  // a group's red count, staying where you are: every space of the group shows, so none is hidden by the scope
+  setUI({ at: 'p:mac-mini:shop' })
+  expect(listNeeds(['p:mac-mini:docs', 'p:mac-mini:notes'])).toBe(true)
+  expect(getState().ui.tf).toMatchObject({ allSpaces: true, needs: ['p:mac-mini:docs', 'p:mac-mini:notes'] })
 })
 
 test("round 2: a chat's queued questions a row each, the rest of the filter applies to chat rows, a changed filter or a drawer", () => {
