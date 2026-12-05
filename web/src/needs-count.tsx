@@ -9,6 +9,7 @@ import { spaceLabel } from '@shared/view.ts'
 import { getState, go, openLink, setUI, useLastKnown } from './kernel.ts'
 import { lastKnownSaid } from './states.ts'
 import { Row } from './ui.tsx'
+import { Since } from './decision-card.tsx'
 
 /** open what needs you among these items: the one card, or the Needs you list of these spaces */
 export function openNeeds(items: NeedItem[], scopes: string[], goTo?: string) {
@@ -41,8 +42,9 @@ export function listNeeds(scopes: string[], goTo?: string): boolean {
 
 /** the chats among the filter's spaces that ask you themselves: they have no task row, so the Needs you group adds one */
 export const needsAsks = (snap: Snapshot, f: TaskFilter, at: string) => (f.needs?.length ? needsChats(snap, f.needs, f, at) : f.view === 'needs' ? needsChats(snap, [''], f, at) : [])
+/** #1096: its owner row, as For you says it: what is needed, then project · why · since when */
 export const AskRow = ({ snap, i }: { snap: Snapshot; i: NeedItem }) => (
-  <Row icon="chat" label={i.title || `${spaceLabel(snap, i.place)} asks you`} sub={i.sub ?? (i.title ? `${spaceLabel(snap, i.place)}, in its chat` : 'In its chat')} onClick={() => openItem(i)} />
+  <Row icon="chat" label={i.title || `${spaceLabel(snap, i.place)} asks you`} sub={<>{i.sub ?? spaceLabel(snap, i.place)}{i.since ? <> · <Since at={i.since} /></> : null}</>} onClick={() => openItem(i)} />
 )
 
 /** the red count: its own button, beside the row it counts for. Nothing when nothing needs you. fork #596: while

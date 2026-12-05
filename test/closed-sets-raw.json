@@ -1307,9 +1307,6 @@
   "compareWithToday: a?.kind === 'review'": 1
  },
  "web/shared/needs-open.ts": {
-  "itemOf: a.kind === 'ask'": 1,
-  "itemOf: a.kind === 'chat'": 1,
-  "itemOf: a.kind === 'question'": 1,
   "moreActions: a.kind !== 'question'": 1
  },
  "web/shared/needs-you.ts": {

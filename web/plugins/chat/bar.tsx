@@ -18,6 +18,7 @@ import { cx, I } from '@client/ui.tsx'
 import { Since } from '@client/decision-card.tsx'
 import { LAST_KNOWN } from '@client/states.ts'
 import { NOT_RUNNING } from '@shared/needs-words.ts'
+import { ownerRow, ownerSub } from '@shared/needs-open.ts'
 import { assistantDown, barItems, type BarItem, type TrayScope } from '@shared/open-questions.ts'
 import type { Snapshot } from '@shared/types.ts'
 import type { PanelParts } from './bar-panel.tsx'
@@ -32,10 +33,9 @@ export function barScope(snap: Pick<Snapshot, 'places'>, thread: Pick<Thread, 'c
 }
 
 /** who an entry names in a space's bar: the task that asked, Triage for its cards, else the space's Shepherdr */
-export function whoOf(snap: Pick<Snapshot, 'tasks'>, i: BarItem): string {
-  const t = i.action.task && snap.tasks.find((x) => x.id === i.action.task)
-  if (t) return t.name
-  return i.action.kind === 'triage' ? 'Triage' : 'Shepherdr'
+export function whoOf(snap: Snapshot, i: BarItem): string {
+  // #1096: project · why, as its Needs you row says it (web/shared/needs-open.ts ownerRow)
+  return ownerSub(ownerRow(snap, i.action))
 }
 
 /** dmalis/shepherdr#898: the pinned decision a link opens. Needs you, a push and the Glance still link to a hand-in's

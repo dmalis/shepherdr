@@ -38,7 +38,8 @@ test('the items cover a chat that asks and a queued question, as needsCount does
   const t = s.tasks.find((x) => x.id === 'vm:ROOT-3')!
   const more = { ...s, places: s.places.map((p) => (p.id === 'p:vm:root' ? { ...p, needs: true } : p)), needs: [...s.needs, { id: 'q-late', chat: 'vm:ROOT-3/worker', place: t.place, task: t.id, at: 0, question: { id: 'q-late', title: '', kind: 'Question', queued: true, choices: [], to: '' } }] } as Snapshot
   expect(needsItems(more, 'p:vm:root').length).toBe(needsCount(more, 'p:vm:root'))
-  expect(needsItems(more, 'p:vm:root')).toEqual([{ place: 'p:vm:root', card: null }, { task: 'vm:ROOT-3', place: 'p:vm:root', card: 'q-late' }])
+  // #1096: the chat's row says what it needs, then project · why, as For you does
+  expect(needsItems(more, 'p:vm:root')).toEqual([{ place: 'p:vm:root', card: null, title: 'Waits for you', sub: '#root · In its chat' }, { task: 'vm:ROOT-3', place: 'p:vm:root', card: 'q-late' }])
 })
 
 const q = (id: string, task: string, place: string) => ({ id, chat: `${task}/worker`, place, task, at: 0, question: { id, title: id, kind: 'Question', queued: true, choices: [], to: '' } })
@@ -77,7 +78,7 @@ test("two or more: the list shows exactly what the count counts, at work or not,
   expect(listed(queued, ['p:vm:root'], 'p:vm:root')).toEqual(tasksOf(needsItems(queued, 'p:vm:root')))
   // a space's own chat asking has no task row: the list adds it
   const chat = { ...s, places: s.places.map((p) => (p.id === 'p:vm:root' ? { ...p, needs: true } : p)) } as Snapshot
-  expect(needsChats(chat, ['p:vm:root'])).toEqual([{ place: 'p:vm:root', card: null }])
+  expect(needsChats(chat, ['p:vm:root'])).toEqual([{ place: 'p:vm:root', card: null, title: 'Waits for you', sub: '#root · In its chat' }])
   expect(needsChats(chat, [EV]).map((i) => i.place)).toEqual(['p:vm:root'])
   // a folded machine: only the spaces its heading counts (the open one stays in sight with its own count)
   const mac = s.places.filter((p) => p.machine === 'mac-mini' && p.id !== 'p:mac-mini:shop' && !isEverything(s, p.id)).map((p) => p.id)

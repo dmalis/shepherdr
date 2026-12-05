@@ -21,7 +21,7 @@ const RECHECK_MS = 30_000;
 /** a chat's newest message with words, the person's or its agent's, as the chat lists them (main.ts lastWords) */
 export function wordsOf(items: any[] | null | undefined): LastWords | null {
   const m = (items ?? []).findLast(saidToPerson);
-  return m ? { who: m.kind === "user" ? "you" : "agent", text: m.text as string } : null;
+  return m ? { who: m.kind === "user" ? "you" : "agent", text: m.text as string, ...(typeof m.at === "number" ? { at: m.at } : {}) } : null;
 }
 
 type Reader = Pick<ChatReader, "locate" | "pull"> & { conv?: { items?: any[] } | null };

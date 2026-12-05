@@ -15,22 +15,43 @@ export interface NeedItem {
   card: string | null
   /** a queued question's title, for its row */
   title?: string
-  /** fork #235: its row's second line (a Triage card: what it is about) */
+  /** fork #235: its row's second line (a Triage card: what it is about); #1096: its project and why (ownerSub) */
   sub?: string
+  /** #1096: since when it waits (ms; none: not known) */
+  since?: number
 }
 
-/** an action as a tap opens it: its task's pane (or its chat) at its card */
+/** #1096: one owner item as every list of them says it (Needs you, For you): what is needed, leading with the action
+ *  (its question, what it asks for); the project it is in; why it waits (its task, or where it was asked); since when.
+ *  The words are the action's own (web/shared/attention.ts): this only says them the same way everywhere. */
+export interface OwnerRow { what: string; project: string; why: string; since: number }
+
+/** why an item with no task waits, by its kind */
+const WHY_ALONE: Record<Action['kind'], (a: Action) => string> = {
+  chat: (a) => (a.plain ? 'Asks you in chat' : 'In its chat'),
+  ask: (a) => a.personAsk?.why || 'Shepherdr asks',
+  triage: (a) => (a.drafts ? (a.batch ? `One Yes posts ${a.batch === a.drafts ? 'the ones you tick' : `${a.batch} of them`}` : 'Each waits for your yes or no') : a.triage?.title ?? 'Triage asks'),
+  prompt: () => 'In its chat', question: () => 'In its chat', wait: () => 'In its chat',
+  alert: () => 'Its alert', review: () => 'Its hand-in',
+}
+
+export function ownerRow(snap: Snapshot, a: Action): OwnerRow {
+  const t = a.task ? snap.tasks.find((x) => x.id === a.task) : undefined
+  return { what: a.what, project: spaceLabel(snap, t?.place ?? a.place), why: t ? t.name : WHY_ALONE[a.kind](a), since: a.since }
+}
+
+/** its second line: project · why */
+export const ownerSub = (r: Pick<OwnerRow, 'project' | 'why'>) => [r.project, r.why].filter(Boolean).join(' · ')
+
+/** an action as a tap opens it: its task's pane (or its chat) at its card. One with no task of its own (a space's
+ *  Assistant asking, a Triage card, a question card of its own) has no task row to show it, so it carries its owner row
+ *  (#1096: the same words For you shows) */
 export function itemOf(snap: Snapshot, a: Action): NeedItem {
   const t = a.task ? snap.tasks.find((x) => x.id === a.task) : undefined
-  return { ...(a.task ? { task: a.task } : {}), place: t?.place ?? a.place, card: a.card, ...(!a.task && a.kind === 'question' ? { title: a.what } : {}),
-    // fork #235: a Triage card's row says its question, then what it is about
-    ...(a.kind === 'triage' && a.triage ? { title: a.what, sub: a.triage.title } : {}),
-    // fork "Shepherdr's asks in Needs you": a space's Shepherdr asking in plain words: its row says the question
-    ...(a.kind === 'chat' && a.plain ? { sub: a.what } : {}),
-    // dmalis/shepherdr#756: an Assistant's own question card: its row says the question, then why
-    ...(a.kind === 'ask' && a.personAsk ? { title: a.what, sub: a.personAsk.why || 'Shepherdr asks' } : {}),
-    // a space's grouped drafts: one row, which opens their one card
-    ...(a.kind === 'triage' && a.drafts ? { title: a.what, sub: a.batch ? `One Yes posts ${a.batch === a.drafts ? 'the ones you tick' : `${a.batch} of them`}` : 'Each waits for your yes or no' } : {}) }
+  const base = { ...(a.task ? { task: a.task } : {}), place: t?.place ?? a.place, card: a.card }
+  if (a.task) return base
+  const r = ownerRow(snap, a)
+  return { ...base, title: r.what, sub: ownerSub(r), ...(r.since ? { since: r.since } : {}) }
 }
 
 /** what needsCount(snap, placeId) counts, one item each, oldest first */

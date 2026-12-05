@@ -150,7 +150,7 @@ const chatFor = (s: Sock, key: string): Chat => {
   if (s.data.app) chat = { ...chat, messages: chat.messages.map((m) => (m.text?.includes('APP/') ? { ...m, text: m.text.replaceAll('APP/', s.data.app!) } : m)) }
   // ?case=asks: #notes' Shepherdr ended its turn on its plain-words ask, before anything you send there
   if (s.data.mode === 'asks' && key === NOTES_CHAT) {
-    const ask = { id: 'm-notes-ask', who: 'agent' as const, at: Date.now() - 20 * 60_000, text: NOTES_ASK, suggests: ['Yes, fix the prices now', 'Leave it for today'] }
+    const ask = { id: 'm-notes-ask', who: 'agent' as const, at: Date.now() - 20 * 60_000, text: NOTES_ASK, suggests: ['Deployed it', 'Why is it blocked?'] }
     chat = { ...chat, messages: [...chat.messages.filter((m) => !m.id.startsWith('n')), ask, ...chat.messages.filter((m) => m.id.startsWith('n'))] }
   }
   // ?case=stalls: SHOP-15's reviewer waits on its own menu (data.ts MENU_ASK): its card in the task's chat

@@ -9,6 +9,7 @@ import * as CW from '../../core/checks-wait.js'
 import { ON_HOLD_NEXT } from '../../core/tasks.js'
 import { repoApplies } from '../shared/applies.ts'
 import { plainSuggests } from '../../core/plain-suggests.js'
+import { plainAskOf } from '../shared/plain-ask.ts'
 
 const NOW = Date.now()
 const facts = demoFacts(NOW)
@@ -380,8 +381,8 @@ const LONG_SECRETS = [
 /** ?case=asks (Shepherdr's asks in Needs you): #notes' Shepherdr finished everything and ended its turn on a choice in
  *  plain words, with reply bubbles and no card; the portal space has nothing running and one task up next */
 export const NOTES_CHAT = P.notes
-export const NOTES_ASK = "Everything I started is finished and merged, and the next step on the quotes is your call.\n\n" +
-  "To keep things moving meanwhile, I'd start on the one that hurts most now: **the supplier sheet has old prices**."
+export const NOTES_ASK = "Both quote fixes are merged and on GitHub, but the update isn't live yet: you need to run the deploy, since the " +
+  "permission check blocks it for me."
 // The quiet stall view (dmalis/shepherdr#488): the sync held a release 3 hours ago (its run, SHOP-16, opens on a tap),
 // and SHOP-22 went quiet 25 minutes ago. Neither counts in Needs you.
 // never-stalls 4a: and SHOP-15's reviewer waits on Codex's own rate-limit menu, 6 minutes now: red under Needs you
@@ -471,7 +472,8 @@ const asksDay = (s: Snapshot): Snapshot => ({
   ...s,
   last: { ...s.last, [P.notes]: 4 },
   read: { ...s.read, [P.notes]: 4 },
-  places: s.places.map((p) => (p.id === P.notes ? { ...p, asks: { what: 'Everything I started is finished and merged, and the next step on the quotes is your call.', turn: 4 } } : p)),
+  // #1096: its ask as the service reads it off its log, with when it was said (serve.ts's message, 20 minutes ago)
+  places: s.places.map((p) => (p.id === P.notes ? { ...p, asks: plainAskOf({ who: 'agent', text: NOTES_ASK, at: NOW - 20 * min }, 4)! } : p)),
   tasks: s.tasks.map((t) => (t.id === 'NOTES-4' || t.id === 'vm:PORTAL-2' ? { ...t, status: 'done' as const, state: 'done' as const } : t)),
 })
 const longDay = (s: Snapshot): Snapshot => ({
