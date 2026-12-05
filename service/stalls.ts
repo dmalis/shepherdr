@@ -85,7 +85,9 @@ function fileAt(text: string): number {
 }
 
 /** a wait as shepherdr-task kept it (shepherdr_task/overdue.py), or a stall made one: by its own machine's task key */
-export type RawWait = { id: string; kind: WaitKind; since: number; observed: boolean; what: string; cause: string | null; task: string | null; space: string | null; more?: number };
+export type RawWait = { id: string; kind: WaitKind; since: number; observed: boolean; what: string; cause: string | null; task: string | null; space: string | null; more?: number;
+  /** a request from another space (ask): the space that asked, and the title of its task that asked */
+  from?: string; by?: string };
 
 /** the stalls file's text as its waits: shepherdr_task/overdue.py's rows, then each stall as a quiet or late row (a file
  *  from before the waits has only these); [] for one that isn't whole, too big, or left by a tick that stopped */
@@ -100,8 +102,9 @@ export function waitsOf(text: string, now = Date.now()): RawWait[] {
   for (const v of Object.values(w as Record<string, any>).slice(0, 1000)) {
     if (!v || typeof v !== "object" || typeof v.id !== "string" || !(v.kind in LIMITS) || typeof v.since !== "number") continue;
     const more = Number.isSafeInteger(v.more) && v.more > 0 ? { more: v.more as number } : {};
+    const asks = REQUESTS.has(v.kind), from = asks ? str(v.from, 160) : null, by = asks ? str(v.by, 160) : null;
     out.push({ id: v.id.slice(0, 160), kind: v.kind, since: v.since, observed: v.observed === true, what: str(v.what, 160) ?? "",
-      cause: str(v.cause, 160), task: str(v.task, 200), space: str(v.space, 200), ...more });
+      cause: str(v.cause, 160), task: str(v.task, 200), space: str(v.space, 200), ...more, ...(from ? { from } : {}), ...(by ? { by } : {}) });
   }
   // oldest first, its stalls after: a task's own row is its oldest wait past its limit, a stop or wait before its stall
   out.sort((a, b) => a.since - b.since);
@@ -214,6 +217,8 @@ const TASK_KINDS = new Set<WaitKind>(["stopped", "waiting", "after", "quiet", "l
  *  wait). Turned down: the list's own 5 minutes, which showed a wait still on time under a longer Late after and missed
  *  one late under a shorter */
 const SETTLES = new Set<WaitKind>(["waiting"]);
+/** task "Handoff rows say what": the kind a request from another space is, the only one with who asked on record */
+const REQUESTS = new Set<WaitKind>(["ask"]);
 
 /** a kept `waiting` row (shepherdr_task/overdue.py, `wait:<id>`) stands only while its task still waits on that very
  *  wait, as the snapshot says now: its open record is this one and nobody settled it (an answer or `alert --settled`
@@ -370,13 +375,16 @@ export class Stalls {
         let what = (TASK_KINDS.has(w.kind) && t?.name) || w.what || t?.name || "A task";
         // a message or request for an Assistant names where it goes: its space, and its machine when not this one
         const to = !w.task && sp ? places.get(sp)?.name : undefined;
-        if (to && (w.kind === "held" || w.kind === "ask")) {
-          const dest = m ? `${to} on ${m}` : to;
+        const dest = to && (m ? `${to} on ${m}` : to);
+        // task "Handoff rows say what": a request with its asker on record keeps its subject as what waits, and says
+        // who asked and where it goes on its own (the page's second line); one from an older shepherdr-task as before
+        const req = REQUESTS.has(w.kind) && w.from ? { from: w.from, ...(w.by ? { by: w.by } : {}), ...(dest ? { to: dest } : {}) } : null;
+        if (dest && !req && (w.kind === "held" || w.kind === "ask")) {
           what = w.kind === "held" ? `A message for ${dest}’s Assistant` : `${w.what || "A request"} to ${dest}`;
         }
         if (t && TASK_KINDS.has(w.kind)) listed.add(t.id);
         out.push({ id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
-          ...(t ? { task: t.id } : {}), ...(place ? { place } : {}), ...(w.more ? { more: w.more } : {}) });
+          ...(t ? { task: t.id } : {}), ...(place ? { place } : {}), ...(w.more ? { more: w.more } : {}), ...(req ? { request: req } : {}) });
       }
     }
     // #883: each late wait Shepherdr settles, from the projection: its since and its cause are its task row's (what it

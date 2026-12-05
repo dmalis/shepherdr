@@ -1463,6 +1463,11 @@ def _space_of(row):
     return (row or {}).get("space_name") or (row or {}).get("space") or ""
 
 
+def request_id_of(origin, target, text):
+    """A request's id (news.REQUEST_TAG): 16 hex digits of its asker, its receiver and its words."""
+    return hashlib.sha256(f"{origin}\n{target}\n{text}".encode()).hexdigest()[:16]
+
+
 def _peer_message(attrs, text):
     def escape(s):
         return str(s or "").replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
@@ -1508,6 +1513,9 @@ def tell(target, text, sender=None):
              "machine": machine, "space": _space_of(mine), "can-reply": "yes" if can_reply else "no"}
     if (mine or {}).get("task"):
         attrs["task"] = mine["task"]
+    # task "Handoff rows say what": its request id, the same for the same asker, receiver and words, so a resend is
+    # the same request (news.request_id): one held copy, and none left once one is delivered
+    attrs["id"] = request_id_of(attrs["from"], to["target"], text)
     msg = _peer_message(attrs, text)
     held, restarted, why = False, None, None
     if not to["route"]:

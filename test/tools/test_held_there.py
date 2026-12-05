@@ -124,8 +124,10 @@ class HeldOnAnotherMachine(unittest.TestCase):
         got = self.sent()
         self.assertEqual(len(got), 1, "exactly one delivery")
         self.assertEqual(got[0][0], "t3")
-        self.assertEqual(got[0][1], '<shepherdr-assistant from="mac/t13" machine="mac" space="Home" can-reply="yes">'
-                                    'Can you check the disk?</shepherdr-assistant>')
+        # its request id (task "Handoff rows say what"): the same asker, receiver and words, the same request
+        rid = machines.request_id_of("mac/t13", "vmb/t3", "Can you check the disk?")
+        self.assertEqual(got[0][1], '<shepherdr-assistant from="mac/t13" machine="mac" space="Home" can-reply="yes" '
+                                    f'id="{rid}">Can you check the disk?</shepherdr-assistant>')
 
     def test_the_sender_is_told_it_is_held_not_an_error(self):
         import argparse

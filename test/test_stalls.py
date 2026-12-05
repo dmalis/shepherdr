@@ -531,6 +531,11 @@ class Command(unittest.TestCase):
             self.assertIn("The stall view is off", self.run_cli()[1])
 
 
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
 class Overdue(unittest.TestCase):
     """The overdue waits (dmalis/shepherdr#597, shepherdr_task/overdue.py): one row per wait, by its source and instance,
     since its own start time, with its recorded cause or none; read only from what Herdr already recorded."""
@@ -656,17 +661,43 @@ class Overdue(unittest.TestCase):
         self.assertEqual([(r["kind"], r["what"], r["cause"], r.get("space")) for r in rows], [
             ("held", "A message for an Assistant", "the person is writing to it", "sp1"),
             ("held", "A message for an Assistant", "the person is writing to it", "sp1"),
-            ("ask", "A request from shop", "the person is writing to it", "sp1"),
+            # a request's subject: the first line of its words (task "Handoff rows say what")
+            ("ask", "Please look at the build", "the person is writing to it", "sp1"),
             ("held", "A message for Fix login", "its agent stopped: kept for its next agent", "sp1")])
         ids = [r["id"] for r in rows]
         self.assertEqual(len(set(ids)), 4)
         self.assertTrue(all(i.startswith(f"held:{a}:{at}:") for i, (a, at) in zip(ids, (("t1", 50), ("t1", 50), ("t1", 60), ("t2", 70)))))
         text = json.dumps(rows)
-        for words in ("same", "Please look", "a private note", "shepherdr-assistant"):
+        for words in ("same", "a private note", "shepherdr-assistant"):
             self.assertNotIn(words, text)
         # nothing saw what holds them (an older pass, or none): no cause
         self.o._saw.clear()
         self.assertIsNone(self.o.of_held(tasks)[0]["cause"])
+
+    def test_a_request_is_one_row_by_its_id_with_its_subject_who_asked_and_its_kept_cause(self):
+        """Task "Handoff rows say what": a request names a safe subject (the first line of its words, no markup, at
+        most SUBJECT characters), the space and task that asked; two copies of one request are one row; what held_pass
+        kept on it is its cause in any process, also after a restart."""
+        from shepherdr_task import machines
+        tasks = {"g#7": ("Fix the uninstall call flood", "running", "sp9", False)}
+        attrs = lambda text: {"from": "t1b", "machine": "vm", "space": "globerush", "can-reply": "yes", "task": "g#7",
+                              "id": machines.request_id_of("t1b", "shepherdr-dev", text)}
+        one = "\n\n## <b>Uninstall</b> calls flood the log &amp; more\nsecond line, never shown"
+        two = "x" * 200
+        m1, m2 = machines._peer_message(attrs(one), one), machines._peer_message(attrs(two), two)
+        self.write_held({"t1": [{"text": m1, "how": "news", "at": 60, "id": "a", "held_why": "busy"},
+                                {"text": m2, "how": "news", "at": 61, "id": "b"}],
+                         "t2": [{"text": m1, "how": "news", "at": 62, "id": "c"}]})
+        rows = self.o.of_held(tasks)
+        self.assertEqual([(r["id"], r["what"], r["cause"], r["from"], r.get("by")) for r in rows], [
+            (f"ask:{machines.request_id_of('t1b', 'shepherdr-dev', one)}", "Uninstall calls flood the log & more",
+             "its agent is busy", "globerush", "Fix the uninstall call flood"),
+            (f"ask:{machines.request_id_of('t1b', 'shepherdr-dev', two)}", "x" * 79 + "\u2026", None, "globerush",
+             "Fix the uninstall call flood")])
+        self.assertNotIn("second line", json.dumps(rows))
+        # what this pass saw wins over what an earlier one kept
+        self.o.saw("t1", {}, "typing")
+        self.assertEqual(self.o.of_held(tasks)[0]["cause"], "the person is writing to it")
 
     def test_the_stall_rules_settings_says_are_news_own(self):
         """Settings › Plugins › Stalls (service/next.ts) says a working task shows after 20 minutes with nothing
@@ -1000,6 +1031,39 @@ class OverdueInNews(unittest.TestCase):
             overdue.saw("asst-1", k, "typing")
             overdue.saw("asst-2", k, "typing")
             self.assertEqual((saw, asked), ({}, ["stalls"]))
+
+    def test_one_request_is_held_once_and_leaves_once_delivered(self):
+        """Task "Handoff rows say what": a request is one message by its request id. Held again for the same agent it is
+        the one already waiting; held for another (its space's Assistant started again) only there; delivered (a
+        resend that went, or held_pass) no copy stays."""
+        from shepherdr_task import machines
+        text = "Please look at the build"
+        msg = machines._peer_message({"from": "t1b", "space": "globerush", "id": machines.request_id_of("t1b", "sd", text)}, text)
+        held = lambda: read_json(self.news.HELD)
+        self.assertEqual(self.news.request_id(msg), machines.request_id_of("t1b", "sd", text))
+        self.assertIsNone(self.news.request_id("plain words"))
+        self.news.hold("asst-1", msg, "news")
+        self.news.hold("asst-1", msg, "news")
+        self.news.hold("asst-1", "another message", "news")
+        self.assertEqual([x["text"] for x in held()["asst-1"]], [msg, "another message"])
+        self.news.hold("asst-2", msg, "news")
+        self.assertEqual(({a: [x["text"] for x in v] for a, v in held().items()}), {"asst-1": ["another message"], "asst-2": [msg]})
+        # a resend that went straight in
+        with mock.patch.object(self.news, "hc_json", lambda *a: {"state": "live"}), mock.patch.object(self.news, "front", lambda k: "agent"), \
+                mock.patch.object(self.news, "typing", lambda a, k=None: None), mock.patch.object(self.news, "codex_busy", lambda k: False), \
+                mock.patch.object(self.news, "waits_for_news", lambda k: False), mock.patch.object(self.news, "news_send", lambda *a, **kw: True), \
+                mock.patch("shepherdr_task.answer_first.answer_held", lambda a: False), mock.patch("shepherdr_task.send_gate.held", lambda k: None):
+            self.assertEqual(self.news.send_or_hold("asst-3", msg, "news"), "sent")
+        self.assertEqual(list(held()), ["asst-1"])
+
+    def test_a_held_pass_keeps_what_held_a_message_on_it(self):
+        """What held_pass saw holding a message is kept on it, for the overdue list in another process."""
+        with open(self.news.HELD, "w") as f:
+            json.dump({"asst-1": [{"text": "hello", "how": "news", "at": self.news.now()}]}, f)
+        with mock.patch.object(self.news, "front", lambda k: "agent"), mock.patch.object(self.news, "hc_json", lambda *a: {"state": "live"}), \
+                mock.patch.object(self.news, "typing", lambda a, k=None: "input"):
+            self.news.held_pass({})
+        self.assertEqual(read_json(self.news.HELD)["asst-1"][0]["held_why"], "typing")
 
     def test_a_held_message_has_its_own_id(self):
         self.news.hold("asst-1", "same")

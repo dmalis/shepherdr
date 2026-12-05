@@ -400,16 +400,20 @@ const menuQ = (): Question => ({ id: MENU_CARD, title: 'A reviewer of Bigger che
 export const MENU_ASK: Message = { id: `ask:${MENU_CARD}`, who: 'agent', question: menuQ() }
 // dmalis/shepherdr#597: and the overdue waits, oldest first, one of each kind, as the service sends them (past their
 // limits): a dependency on another machine's task with no start time on record (since Shepherdr first saw it), a
-// stopped task, a schedule's run held by its failed check, SHOP-22 gone quiet, a task on its checks, a request from
-// another space held for delivery with no cause on record, a reviewer on its sign-in screen, a message held for an
-// Assistant while the person writes to it
+// stopped task, a schedule's run held by its failed check, SHOP-22 gone quiet, a task on its checks, two requests
+// from other spaces held for delivery to notes (task "Handoff rows say what": each by its subject, who asked and its
+// step; one with no cause on record), a reviewer on its sign-in screen, a message held for an Assistant while the
+// person writes to it
 export const STALL_WAITS: StallWait[] = [
   { id: '|after:blog#9::vm:PORTAL-3', kind: 'after', what: 'Dark mode for code blocks', since: NOW - 2 * 60 * min, observed: true, cause: 'after “Shared button styles” on vm', task: 'BLOG-9', place: P.blog },
   { id: '|stopped:garden#4:1', kind: 'stopped', what: 'Photo upload', since: NOW - 52 * min, cause: "Out of allowance: its plan's limit", task: 'vm:GARDEN-4', place: P.garden },
   { id: 'vm|schedule:shop:3', kind: 'schedule', what: 'Nightly price export', since: NOW - 41 * min, cause: 'its check failed: the price feed did not answer', place: P.vmShop },
   { id: '|quiet:shop#22:1', kind: 'quiet', what: 'Share the review checklist', since: NOW - 25 * min, cause: null, task: 'SHOP-22', place: P.shop },
   { id: '|wait:5e1d2c3b4a596877', kind: 'waiting', what: 'Switch payment provider', since: NOW - 18 * min, cause: 'Checks failed on its pull request', task: 'SHOP-14', place: P.shop },
-  { id: '|held:t31:1:0', kind: 'ask', what: 'A request from shop on vm to notes', since: NOW - 12 * min, cause: null, place: P.notes },
+  { id: '|ask:5c2e9a7d10b4f386', kind: 'ask', what: 'Add a CSV export to the orders page', since: NOW - 13 * min, cause: null, place: P.notes,
+    request: { from: 'shop', by: 'Monthly orders report', to: 'notes' } },
+  { id: '|ask:81d0f3b6a2c4e957', kind: 'ask', what: 'Is the shared button style ready to use?', since: NOW - 12 * min, cause: 'its agent is busy', place: P.notes,
+    request: { from: 'blog', to: 'notes' } },
   { id: '|reviewer:t52:1', kind: 'reviewer', what: 'The reviewer of Rewrite the setup guide', since: NOW - 9 * min, cause: 'Codex needs you to sign in', task: 'DOCS-3', place: P.docs },
   { id: '|held:t12:1:0', kind: 'held', what: 'A message for blog’s Assistant', since: NOW - 7 * min, cause: 'the person is writing to it', place: P.blog, more: 2 },
 ]

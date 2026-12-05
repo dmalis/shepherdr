@@ -15,10 +15,14 @@ import { agoShort, taskInSpace, taskOf } from '@shared/view.ts'
 import type { Need, Snapshot, StallHeld, StallWait, WaitKind } from '@shared/types.ts'
 import './stalls.css'
 
+/** a view (Needs you, or one from More), or a red count's "Needs you in …" (f.needs), lists only its own rows: these
+ *  quiet lines are nobody's Needs you (task "Handoff rows say what": a held request is its receiving Assistant's) */
+const quietOff = (f: TaskFilter) => !!f.view || !!f.needs?.length
+
 /** the held installs Tasks › Now shows here: all of them where the list shows every space's tasks; in one space only
- *  those whose run is one of its tasks. Only under All: a view (Needs you, or one from More) lists only its own rows */
+ *  those whose run is one of its tasks. Only under All (quietOff) */
 export function heldHere(snap: Snapshot, f: TaskFilter, place: string): StallHeld[] {
-  if (f.view) return []
+  if (quietOff(f)) return []
   const held = snap.stalls?.held ?? []
   if (!hereOn(snap, f, place)) return held
   return held.filter((h) => {
@@ -107,7 +111,7 @@ function MenuRow({ n, now }: { n: Need; now: number }) {
  *  past their kind's limit): all of them where the list shows every space's tasks; in a space those of its tasks, or
  *  of its own Assistant. Only under All */
 export function waitsHere(snap: Snapshot, f: TaskFilter, place: string): StallWait[] {
-  if (f.view) return []
+  if (quietOff(f)) return []
   const waits = snap.stalls?.waits ?? []
   if (!hereOn(snap, f, place)) return waits
   return waits.filter((w) => {
@@ -131,7 +135,15 @@ const WAIT_ICON: Record<WaitKind, 'stop' | 'pause' | 'clock' | 'send'> = {
 
 /** its second line: what kind of wait, its recorded cause or "cause unknown", and, with no start time on record, that
  *  its age counts from when Shepherdr first saw it */
-export const waitLine = (w: StallWait) => [WAIT_LABEL[w.kind], w.cause ?? CAUSE_UNKNOWN, ...(w.observed ? [FIRST_SEEN] : [])].join(' · ')
+export const waitLine = (w: StallWait) => [...(w.request ? requestHead(w.request) : [WAIT_LABEL[w.kind]]), w.cause ?? CAUSE_UNKNOWN,
+  ...(w.observed ? [FIRST_SEEN] : []), ...(w.request?.by ? [`asked by “${w.request.by}”`] : [])].join(' · ')
+
+/** task "Handoff rows say what": a request's last confirmed step. It is a wait only until it is delivered */
+export const REQUEST_STEP = 'Sent, not delivered'
+/** a request from another space: who asked and whose Assistant it goes to, then its step (the row's time is since
+ *  when it was sent); the task that asked comes last, where a phone's two lines may cut it */
+const requestHead = (r: NonNullable<StallWait['request']>) =>
+  [`Request from ${r.from}${r.to ? ` to ${r.to}` : ''}`, REQUEST_STEP]
 
 // as MenuRow: its name is what waits, its second line and how long its description (docs/design.md, "Names for
 // screen readers"). A tap opens its task, else its space's chat; with neither the line only says it

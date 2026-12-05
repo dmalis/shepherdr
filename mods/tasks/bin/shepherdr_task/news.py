@@ -1155,9 +1155,58 @@ def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task
     from .ask_closed import sent_to
     sent_to(text, address)  # dmalis/shepherdr#653: its notices are for this agent (or its task's next: start_again)
     with held_messages() as held:
+        # task "Handoff rows say what": a request from another space is one message by its request id. Held again for
+        # the same agent, it is the one already waiting; held for another (its space's Assistant started again under a
+        # new address), it waits there only
+        rid = request_id(text)
+        if rid and any(request_id(x.get("text")) == rid for x in held.get(address) or []):
+            return
+        if rid:
+            settle_requests([rid], held)
         held.setdefault(address, []).append(held_item(text, how, **({"task": task} if task else {}),
                                                       **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {}),
                                                       **({"for_task": for_task} if for_task else {})))
+
+
+# task "Handoff rows say what": a request from another space or machine (machines.tell's <shepherdr-assistant …>) carries
+# its request id: the same asker, receiver and words are the same request, so a resend is never a second message
+REQUEST_TAG = re.compile(r'^<shepherdr-assistant [^>]*?\bid="([0-9a-f]{16})"')
+
+
+def request_id(text):
+    """The request id of a request from another space (machines.tell), else None."""
+    m = REQUEST_TAG.match(str(text or ""))
+    return m.group(1) if m else None
+
+
+def settle_requests(ids, held=None):
+    """These requests reached their Assistant (or wait elsewhere now): no held copy of them stays behind, at any
+    address, so a handled request leaves the overdue list. held: the held list already open (hold, held_pass)."""
+    ids = {i for i in ids or () if i}
+    if not ids:
+        return
+    if held is None:
+        if not os.path.exists(HELD):
+            return
+        with held_messages() as h:
+            return settle_requests(ids, h)
+    for addr, items in list(held.items()):
+        if not isinstance(items, list):
+            continue
+        items[:] = [x for x in items if not (isinstance(x, dict) and request_id(x.get("text")) in ids)]
+        if not items:
+            held.pop(addr)
+
+
+def kept_why(items, why):
+    """What held_pass saw holding these held messages this pass (overdue.HELD_WHY's word, None: nothing it could name),
+    kept on each: the overdue list reads it in any process, also after a restart, never "cause unknown" for a cause
+    seen (task "Handoff rows say what")."""
+    for x in items:
+        if why:
+            x["held_why"] = why
+        else:
+            x.pop("held_why", None)
 
 
 def held_item(text, how, **more):
@@ -1272,7 +1321,10 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
     if got == GATED:   # layer 9d: its word changed between the two reads
         hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
         return "held"
-    return "held" if got in ("held", "kept") else "sent" if got else None
+    kept = got in ("held", "kept")
+    if got and not kept:
+        settle_requests([request_id(text)])  # a resend that went: the copy held before is the same request, delivered
+    return "held" if kept else "sent" if got else None
 
 
 def wake(x):
@@ -1290,7 +1342,7 @@ def held_pass(report, only=None):
         return
     from .asks import held_back
     from .answer_first import first, is_answer, prune, rehome, unsaved, waiting
-    restart, tasks = [], {}
+    restart, tasks, went = [], {}, []
     with held_messages() as held:
         rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
         from .ask_closed import drop_told
@@ -1306,6 +1358,7 @@ def held_pass(report, only=None):
             if items and k is None and send_gate.on():
                 # layer 9d: a record that couldn't be read says nothing of its agent: what waits stays (its age and
                 # since when kept), never dropped as gone, and is looked at again next pass
+                kept_why(items, "unread")
                 continue
             # layer 9c (switch safe-delivery): what waits for an agent that hasn't begun is never dropped by its age (the
             # overdue row shows it waiting, since when and why), and its keep counts again from the gate's last hold
@@ -1337,6 +1390,7 @@ def held_pass(report, only=None):
                 from .overdue import saw
                 # dmalis/shepherdr#597: what it saw, its shell in front; a restart that works takes the messages with it
                 saw(addr, k, "stopped" if task else "shell")
+                kept_why(items, "stopped" if task else "shell")
                 continue
             # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
             # or permission its chat hook holds while its status misses it (asking(), #995)
@@ -1353,6 +1407,7 @@ def held_pass(report, only=None):
                 blocked = "answer"
             from .overdue import saw
             saw(addr, k, blocked)  # dmalis/shepherdr#597: what holds them, for the overdue list
+            kept_why(items, blocked)
             if why in TYPED_WORDS:
                 behind(addr)  # #965: said in its chat while it lasts (held_marks)
             if blocked:
@@ -1401,9 +1456,12 @@ def held_pass(report, only=None):
                     from .ask_outbox import answers_typed
                     answers_typed(text)  # layer 9d, U2's mark (#861): an answer typed into its worker, tied to its ask
                     items[:] = [x for x in items if x not in batch]
+                    went += [request_id(x.get("text")) for x in batch]
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})
             if not items:
                 held.pop(addr)
+        # task "Handoff rows say what": a request delivered here has no copy left waiting at another address
+        settle_requests(went, held)
     # outside the lock: the restart takes a while
     from .revive import restart_assistant
     for k, items in restart:
@@ -1420,4 +1478,5 @@ def held_pass(report, only=None):
                     held[k["address"]] = left
                 else:
                     held.pop(k["address"], None)
+                settle_requests([request_id(x.get("text")) for x in items], held)
             report.setdefault("restarted", []).append({"from": k["address"], "to": new, "messages": len(items)})

@@ -424,6 +424,11 @@ export interface StallWait {
   place?: string
   /** on its space's newest row listed: how many newer waits there were left out (a bound per space) */
   more?: number
+  /** task "Handoff rows say what": a request from another space (ask), its `what` its subject (the first line of its
+   *  words): the space that asked, its task that asked when known, and the space whose Assistant it goes to. Its step
+   *  is sent, not delivered yet, since `since`: once delivered it is no wait. Never the person's: its receiving
+   *  Assistant's, so it is no Needs you */
+  request?: { from: string; by?: string; to?: string }
 }
 
 export interface Task {
