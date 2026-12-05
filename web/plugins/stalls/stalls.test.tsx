@@ -34,7 +34,7 @@ test('never counted: Needs you is the same with and without the stall view, ever
 test('the held install shows everywhere, and in a space only with its run there', () => {
   const s = withStalls()
   expect(heldHere(s, NO_FILTER, 'p:mac-mini:~').map((h) => h.id)).toEqual(['12'])
-  const here = { ...NO_FILTER, here: true }
+  const here = NO_FILTER
   const runAt = taskOf(s, 'SHOP-16')!
   const spaces = (s.places ?? []).map((p) => p.id)
   const shown = spaces.filter((p) => heldHere(s, here, p).length)
@@ -91,7 +91,7 @@ test('an agent on its own menu: red under Needs you, and one line here that open
   expect([forWords('6m'), forWords('1h'), forWords('now')]).toEqual(['for 6 minutes', 'for 1 hour', 'just now'])
   // only under All, in a space only its own tasks', and never for a task that's done
   expect(menusHere(s, { ...NO_FILTER, view: 'needs' }, 'p:mac-mini:~')).toEqual([])
-  const here = { ...NO_FILTER, here: true }
+  const here = NO_FILTER
   for (const p of s.places ?? []) expect(menusHere(s, here, p.id).length).toBe(isEverything(s, p.id) || taskInSpace(t, p.id) ? 1 : 0)
   const done = { ...s, attention: undefined, tasks: s.tasks.map((x) => (x.id === 'SHOP-15' ? { ...x, status: 'done' as const, state: 'done' as const } : x)) }
   expect(menusHere(done, NO_FILTER, 'p:mac-mini:~')).toEqual([])
