@@ -253,10 +253,23 @@ merges old. Codex audits 17 to 20 flagged the same.
   own tree, and so is the squash. A base GitHub can't show holds it (`UNREAD`, a wait).
 - **One task per repo at a time** (`land_line.py`, the hold `up-to-date` in `HOLDS`, after the queue entry and before
   the pre-ready checks): a task that every hold before it passes joins its list's line for that repo and base
-  (`land_line = {since, turn?}`). The first behind its base gets its turn and keeps it until it lands, also while a
-  check fails after the rebase; the rest wait, their place on their row ("Waits its turn to land: 2nd in line, after
-  Add search", `pr.wait`). A task a hold before this one holds leaves the line. Strict order: an up-to-date task waits
-  behind the one whose turn it is, so that one is never made stale again.
+  (`land_line = {since, turn?, at?, aside?}`). `land_line.line()` is the one order of a base, read from those records
+  and never worked out by a task itself: the head (the one whose turn it is), then by when each joined, then its id.
+  The head gets its turn and keeps its place until it lands, its checks running after the rebase too; the rest wait,
+  each row saying its place and the task right before it, every row rewritten from the same order at once ("Waits its
+  turn to land: 2nd in line, after Add search", `pr.wait`). A task a hold before this one holds leaves the line. Strict
+  order: an up-to-date task waits behind the one whose turn it is, so that one is never made stale again.
+- **The line never circles** (2026-12-05: three tasks of one repo, then five of another, each waited "after" the next
+  for hours). The cause: a head cleared to land left the line, and the merge call's second ask (`at_the_call`) put it
+  back at the end, so each head in turn went to the back and none landed. Now a head cleared to land keeps its place
+  until GitHub merges it (`landed`, from `merge_guard.pr_merge`). Only a task that can land is in line (Ready, its
+  merge on its way, not in GitHub's merge queue, no failure on it): one sent back to its worker (a conflict, a check
+  failed after its rebase), withdrawn or stopped steps aside with its reason, a turn it held with it, and the next goes;
+  handed in again, it joins at the end. A head that holds the line past `STALL` (90 minutes) without landing steps
+  aside to the end, its row naming its cause (VISION promise 1). Two schedulers agree because both read the one record
+  under the list's lock. Turned down: a claim file per base beside the list (a second record of the order could
+  disagree with this one). Tests: `test_land_up_to_date.NeverCircles`; guard: `test_repo`'s
+  `test_the_line_to_land_has_one_owner`.
 - **Herdr brings it up to date itself** (#1062, `land_line.bring_up`): at its turn its branch is rebased onto the
   base's newest in its own worktree, no agent (`stack.rebase_branch`, the restack's own rebase), and pushed; its row
   says "Brought up to date with main (…): its checks run again on …, then it lands as its Merge setting says", a wait.
@@ -283,7 +296,7 @@ merges old. Codex audits 17 to 20 flagged the same.
   it. GitHub's merge pins no base: a merge in the moment after that read is refused only by the repo's own "Require
   branches to be up to date before merging", which the developer turns on (off on main today).
 - **Follow-ups:** `landing.view_hold`'s base-moved check still reads `baseRefOid`; a turn whose worker never resolves
-  its conflict holds its line, shown on the waiting rows but with no time limit; a turn lost while its pre-ready run is owed; a
+  its conflict no longer holds its line (it steps aside); a turn lost while its pre-ready run is owed; a
   hand-in whose pre-ready checks never ran (`UNRUN`, no earlier run) merges without them (from before); `has_queue()`
   doesn't check the queue's own required checks.
 

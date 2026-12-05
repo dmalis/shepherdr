@@ -123,6 +123,10 @@ class Line(unittest.TestCase):
     def landed(self):
         return [(number, head) for _, number, head, _, _ in self.forge.merges]
 
+    def order(self, s=None):
+        """The one order of main's line, head first, as land_line keeps it."""
+        return [x["title"] for x in land_line.line(s or self.s, "o/r", "main")]
+
     def brought_up(self, held):
         """Herdr brought it up to date itself: a wait (never its worker's), its row saying so."""
         self.assertEqual((held.reason, held.owner), ("up-to-date", "shepherdr"), held.words)
@@ -142,7 +146,7 @@ class LandOnlyUpToDate(Line):
         self.assertEqual((self.landed(), self.b["state"]), ([(1, "a1")], "ready"), "never on checks of the old base")
         self.assertIsNone(self.land(self.b))   # its checks passed on the rebased commit (a merge waits while they run)
         self.assertEqual(self.landed(), [(1, "a1"), (2, "b1r")], "it lands at the rebased commit, main's newest in it")
-        self.assertNotIn(land_line.KEY, self.b)
+        self.assertEqual(self.order(), [], "landed: out of the line")
 
     def test_only_a_real_conflict_goes_to_its_worker(self):
         self.land(self.a)
@@ -199,9 +203,10 @@ class LandOnlyUpToDate(Line):
 
     def test_a_base_that_moves_after_the_gate_said_go_holds_the_merge_call(self):
         """Review round 1: A lands while B writes its landing record (between decide and GitHub's merge): the one
-        merge call reads the base again and holds B, never merging it on the old base's checks."""
+        merge call reads the base again and holds B, never merging it on the old base's checks. (A is merged on GitHub
+        by hand: in the line, only its head lands.)"""
         from shepherdr_task import landing, merge_guard
-        a_lands = lambda *a, **k: self.land(self.a)   # noqa: E731
+        a_lands = lambda *a, **k: self.forge.merge("o/r", 1, "a1", "a@users.noreply.github.com") and None   # noqa: E731
         v = {"state": "OPEN", "headRefOid": "b1", "baseRefName": "main", "statusCheckRollup": GREEN}
         with mock.patch.object(E, "read", self.settings), mock.patch.object(landing, "write", a_lands), \
                 mock.patch.object(landing, "saved_first", lambda s, t: None), \
@@ -231,18 +236,26 @@ class LandOnlyUpToDate(Line):
         self.assertTrue(self.land(self.c).words.startswith(land_line.IN_LINE))
         self.assertEqual(self.landed(), [(1, "a1")])
 
-    def test_a_task_held_by_an_earlier_hold_leaves_the_line_and_a_turn_stays(self):
+    def test_a_task_held_by_an_earlier_hold_leaves_the_line_and_a_head_whose_check_failed_steps_aside(self):
+        """The landing queue that circled: a head that can't land never holds the rest. Its checks running after its
+        rebase keep its turn; a check failed there sends it back to its worker, and the next goes."""
         self.land(self.a)
         self.land(self.b)   # its turn: brought up to date
         self.land(self.c)   # in line behind it
+        running = [{**GREEN[0], "conclusion": "", "status": "IN_PROGRESS"}]
+        v = {"state": "OPEN", "headRefOid": "b1r", "baseRefName": "main", "statusCheckRollup": running}
+        with mock.patch.object(E, "read", self.settings):
+            merge_gate.decide(self.s, self.b, "b1r", v, forge=self.forge)
+        self.assertEqual(self.order(), ["Add search", "Tidy menus"], "its checks run on the rebased commit: still the head")
         red = [{**GREEN[0], "conclusion": "FAILURE"}]
         for t, head in ((self.b, "b1r"), (self.c, "c1")):
             v = {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "statusCheckRollup": red}
             with mock.patch.object(E, "read", self.settings):
                 held, _ = merge_gate.decide(self.s, t, head, v, forge=self.forge)
             self.assertEqual(held.reason, "checks")
-        self.assertTrue(self.b[land_line.KEY].get("turn"), "a check failed after its rebase: its turn stays while its worker fixes it")
-        self.assertNotIn(land_line.KEY, self.c, "out of line until nothing before this hold holds it")
+        self.assertEqual(self.order(), [], "out of line until nothing before this hold holds it, a head too")
+        self.c["state"] = "ready"
+        self.brought_up(self.land(self.c))   # the next goes: never behind one its worker fixes
 
     def test_a_ready_task_whose_merge_was_withdrawn_holds_no_line(self):
         self.land(self.a)
@@ -265,7 +278,7 @@ class LandOnlyUpToDate(Line):
         self.forge.queues.add(("o/r", "main"))
         self.assertIsNone(self.land(self.a))
         self.assertIsNone(self.land(self.b))
-        self.assertNotIn(land_line.KEY, self.b)
+        self.assertEqual(self.order(), [])
         self.assertEqual(self.trees.rebased, [])
 
     def test_off_both_land_as_before(self):
@@ -284,6 +297,149 @@ class LandOnlyUpToDate(Line):
         self.brought_up(self.land(self.b, mergeStateStatus="BEHIND"))
         self.assertIsNone(self.land(self.b))
         self.assertEqual(self.landed(), [(1, "a1"), (2, "b1r")])
+
+
+class NeverCircles(Line):
+    """The landing queue that circled (2026-12-05): three green, mergeable tasks of one repo each waited "3rd in line,
+    after" the next, five of another did the same, and nothing landed for hours until the Assistant merged them on
+    GitHub by hand. A scheduler's tick asks each Ready task's one merge call (merge_guard.pr_merge: the gate's decide,
+    then the line asked again right before GitHub's merge) in the list's order; green work lands one after another."""
+
+    def more(self, *names):
+        """Further tasks of the same list, branched from main's t0, green at their heads."""
+        for i, name in enumerate(names, start=len(self.s.data["tasks"]) + 1):
+            self.forge.pull[("o/r", i)] = {"repo": "o/r", "number": i, "state": "OPEN", "baseRefName": "main",
+                                           "headRefOid": f"h{i}"}
+            self.forge.parents[f"h{i}"] = ["t0"]
+            self.s.data["tasks"].append({**task(i, name), "worktree": f"/nowhere/SD-{i}"})
+
+    def tick(self, s=None, backwards=False):
+        """One scheduler pass: each Ready task with its merge on its way asks the one merge call. A failure goes back to
+        its worker (Working, as merge_gate.merge_failed does)."""
+        from shepherdr_task import landing, merge_guard
+        s = s or self.s
+        for t in (reversed if backwards else iter)(list(s.data["tasks"])):
+            if t["state"] != "ready" or t.get("attention") or t["id"] in getattr(self, "silent", ()):
+                continue
+            head = self.forge.pull[("o/r", t["pr"]["number"])]["headRefOid"]
+            v = {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "statusCheckRollup": GREEN}
+            with mock.patch.object(E, "read", self.settings), mock.patch.object(landing, "write", lambda *a, **k: None), \
+                    mock.patch.object(landing, "saved_first", lambda s, t: None), \
+                    mock.patch.object(merge_guard, "author_email", lambda t, s, call: ("a@users.noreply.github.com", None)):
+                ok, err, _ = merge_guard.pr_merge(t, head, v=v, s=s, forge=self.forge)
+            if ok:
+                t["state"], t["merged"] = "done", True
+            elif not merge_gate.merge_waits(err):
+                t["state"], t["back"] = "running", err
+        self.consistent(s)   # what the pass saves, as the person sees it
+
+    def consistent(self, s):
+        """Every row's place names a task really ahead of it, in one order: "Nth in line, after X" is at place N, and X
+        right before it. A circle can't pass."""
+        order = self.order(s)
+        for t in s.data["tasks"]:
+            wait = (t.get("pr") or {}).get("wait") or ""
+            if t["state"] == "ready" and wait.startswith(land_line.IN_LINE):
+                n = int("".join(ch for ch in wait[len(land_line.IN_LINE):].split(" ")[0] if ch.isdigit()))
+                after = wait.split(" in line, after ", 1)[1].split(".")[0]
+                self.assertEqual((order.index(t["title"]) + 1, order[n - 2]), (n, after), (t["title"], wait, order))
+
+    def until_landed(self, ticks=20, **kw):
+        for _ in range(ticks):
+            if all(t["state"] != "ready" for t in self.s.data["tasks"]):
+                break
+            self.tick(**kw)
+        return [n for n, _ in self.landed()]
+
+    def test_three_ready_tasks_land_one_after_another(self):
+        self.assertEqual(self.until_landed(), [1, 2, 3], "each in turn, with nobody touching them")
+        self.assertEqual(self.trees.rebased, ["SD-2", "SD-3"])
+        self.assertEqual(self.order(), [])
+
+    def test_five_ready_tasks_land_in_one_order(self):
+        self.more("Add filters", "Fix footer")
+        self.tick()
+        self.assertEqual(self.order(), ["Add search", "Tidy menus", "Add filters", "Fix footer"])
+        self.assertEqual(self.s.data["tasks"][4]["pr"]["wait"], "Waits its turn to land: 4th in line, after Add filters")
+        self.assertEqual(self.until_landed(), [1, 2, 3, 4, 5])
+
+    def test_a_head_cleared_to_land_keeps_its_place_at_the_merge_call(self):
+        """The cause: cleared by the gate, the head left the line, and the merge call's second ask put it at the end."""
+        self.land(self.a)
+        self.tick()   # Add search brought up to date (its turn), Tidy menus behind it
+        self.tick()
+        self.assertEqual([n for n, _ in self.landed()], [1, 2], "the head lands at the merge call, never sent back")
+
+    def test_a_head_that_fails_steps_aside_and_the_rest_go_on(self):
+        self.trees.conflicts.add(self.b["id"])
+        self.tick()
+        self.assertEqual(self.b["state"], "running", "its conflict goes to its worker, with its reason")
+        self.assertIn("conflicts with main's newest commit", self.b["back"])
+        self.assertEqual(self.until_landed(), [1, 3])
+        self.trees.conflicts.clear()
+        self.rebase(self.b, "b2")   # its worker resolved it and handed it in again: back in line, at the end
+        self.assertEqual(self.until_landed(), [1, 3, 2])
+
+    def test_a_stale_turn_of_a_task_that_went_away_is_taken_over(self):
+        self.land(self.a)
+        self.tick()   # Add search has the turn
+        self.assertTrue(self.b[land_line.KEY].get("turn"))
+        self.b["state"] = "stopped"   # it went away holding the turn: nobody waits on it
+        self.tick()
+        self.assertEqual(self.c[land_line.KEY].get("turn"), "merge-1", "Tidy menus takes the turn over")
+        self.assertNotIn(land_line.KEY, self.b)
+
+    def test_a_head_that_holds_the_line_past_its_limit_steps_aside_with_its_cause(self):
+        """VISION promise 1: a line that hasn't moved for longer than its limit says so, and heals itself."""
+        self.land(self.a)
+        clock = [land_line.now()]
+        with mock.patch.object(land_line, "now", lambda: clock[0]):
+            self.trees.busy.add(self.b["id"])   # its agent stays at work in its folder: it can't be brought up to date
+            self.tick()
+            self.assertEqual(self.b["pr"]["wait"], land_line.AT_WORK)
+            self.assertEqual(self.c["pr"]["wait"], "Waits its turn to land: 2nd in line, after Add search")
+            clock[0] += land_line.STALL + 1
+            self.tick()
+        self.assertEqual(self.order(), ["Tidy menus", "Add search"])
+        self.assertEqual(self.b["pr"]["wait"], "Waits its turn to land: 2nd in line, after Tidy menus. It held the head "
+                         f"for {land_line.STALL // 60000} minutes without landing and stepped aside: {land_line.AT_WORK}")
+        self.trees.busy.clear()
+        self.assertEqual(self.until_landed(), [1, 3, 2])
+
+    def test_a_head_whose_merge_is_never_asked_again_steps_aside_too(self):
+        """A head whose own merge call stops coming (its checks never finish, so the tick never reaches the gate) holds
+        no line past the limit: the limit runs from when it became the head."""
+        self.land(self.a)
+        clock = [land_line.now()]
+        with mock.patch.object(land_line, "now", lambda: clock[0]):
+            self.tick()   # Add search is the head, Tidy menus behind it
+            self.silent = {self.b["id"]}
+            self.b["pr"]["wait"] = "Checks are still running."
+            clock[0] += land_line.STALL + 1
+            self.tick()
+        self.assertEqual(self.order(), ["Tidy menus", "Add search"])
+        self.assertTrue(self.b["pr"]["wait"].endswith("stepped aside: Checks are still running."), self.b["pr"]["wait"])
+        self.silent = set()
+        self.assertEqual(self.until_landed(), [1, 3, 2])
+
+    def test_two_schedulers_ticking_in_turn_agree_on_one_order(self):
+        """Two schedulers on one list: each takes the list's lock, reads it, ticks and saves (store.Store), in any
+        task order; the line is read from the list, so both see the same one."""
+        import json
+        import tempfile
+        self.more("Add filters", "Fix footer")
+        path = os.path.join(tempfile.mkdtemp(), "tasks.json")
+        self.addCleanup(__import__("shutil").rmtree, os.path.dirname(path), True)
+        with open(path, "w") as f:
+            json.dump(self.s.data, f)
+        for n in range(12):
+            with open(path) as f:
+                s = S(json.load(f)["tasks"])
+            self.tick(s, backwards=bool(n % 2))
+            with open(path, "w") as f:
+                json.dump(s.data, f)
+        self.assertEqual(sorted(n for n, _ in self.landed()), [1, 2, 3, 4, 5], "all landed, none twice")
+        self.assertEqual(self.landed()[0][0], 1)
 
 
 class PreReadyOnTheRealTip(Line):

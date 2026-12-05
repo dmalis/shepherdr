@@ -279,7 +279,7 @@ def decide(s, t, head, v=None, accept=False, call=None, forge=None):
     on the task (base_wait, waits_why) as they did; the record and the merge itself are merge_guard.pr_merge's.
     forge: the GitHub port (GhCli(call) when None)."""
     from .github_port import GhCli
-    from .land_line import leave
+    from .land_line import held_before
     forge, before = _Once(forge or GhCli(call)), True
     for entry in HOLDS:
         if entry == READ:
@@ -291,7 +291,7 @@ def decide(s, t, head, v=None, accept=False, call=None, forge=None):
         words = held(s, t, head, v, accept, call, forge)
         if words:
             if before:
-                leave(t)   # out of the line to land while a hold before it holds it (#832)
+                held_before(t, words)   # out of the line to land while a hold before it holds it (#832)
             return Hold(reason, owner if merge_waits(words) else "worker", words, until), v
     return None, v
 
