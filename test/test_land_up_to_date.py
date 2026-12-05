@@ -705,6 +705,82 @@ class RebaseHere(unittest.TestCase):
         with store.Store(loc, write=False) as s:
             self.assertEqual(s.find("2")["pushed"]["sha"], new, "the merge is pinned to it, saved")
 
+    def refuse_pushes(self, refused=True):
+        """The remote refuses each push of the task's branch (its own pre-receive hook), or takes them again."""
+        hook = os.path.join(self.remote, "hooks", "pre-receive")
+        if not refused:
+            return os.remove(hook)
+        self.write(os.path.dirname(hook), "pre-receive", "#!/bin/sh\n! grep -q refs/heads/task/b\n")
+        os.chmod(hook, 0o755)
+
+    def merge_call(self, store, loc):
+        """One scheduler's merge call on the list on disk, GitHub as the remote has it, its checks green there.
+        -> (the gate's hold, GitHub's head after)."""
+        remote = self.git
+
+        class Remote(MemoryForge):
+            def tip(_, repo, branch):
+                return remote(self.remote, "rev-parse", branch)
+
+            def contains(_, repo, head, sha):
+                return remote(self.remote, "merge-base", sha, head) == sha
+
+        head = self.git(self.remote, "rev-parse", "task/b")
+        v = {"state": "OPEN", "headRefOid": head, "baseRefName": "main", "statusCheckRollup": GREEN}
+        with mock.patch.object(E, "read", lambda *a: E.Read({}, "ok")), \
+                mock.patch.object(github, "queue_entry", lambda t: None), store.Store(loc) as s:
+            held, _ = merge_gate.decide(s, s.find("2"), head, v, forge=Remote())
+        return held, self.git(self.remote, "rev-parse", "task/b")
+
+    def waits_to_push(self, held):
+        self.assertEqual((held.reason, held.owner), ("up-to-date", "shepherdr"), held.words)
+        self.assertTrue(held.words.startswith(land_line.PUSH_WAIT), held.words)
+
+    def test_a_push_that_failed_is_tried_again_until_it_goes_out(self):
+        """dmalis/shepherdr#1145: its folder held Herdr's own rebase, GitHub the commit before it, and the next try
+        read that as its worker's unpushed work and handed the task back."""
+        store, loc = self.on_disk()
+        tip = self.main_moves("one\nTWO\nthree\n")
+        self.refuse_pushes()
+        for _ in range(2):
+            held, there = self.merge_call(store, loc)
+            self.waits_to_push(held)
+            self.assertEqual(there, self.head)
+        self.refuse_pushes(False)
+        held, there = self.merge_call(store, loc)
+        self.assertTrue(held.words.startswith(land_line.UPDATED), held.words)
+        self.assertEqual(there, self.git(self.wt, "rev-parse", "HEAD"), "pushed: GitHub's checks run on it")
+        self.assertEqual(self.git(self.wt, "rev-parse", "HEAD~1"), tip, "on main's newest, its own commit on top")
+        self.assertEqual(self.merge_call(store, loc)[0], None, "and then it lands there")
+
+    def test_main_moving_while_the_push_is_still_failing_rebases_again_and_pushes_that(self):
+        store, loc = self.on_disk()
+        self.main_moves("one\nTWO\nthree\n")
+        self.refuse_pushes()
+        self.waits_to_push(self.merge_call(store, loc)[0])
+        tip = self.main_moves("one\nTWO\nTHREE\n")
+        self.waits_to_push(self.merge_call(store, loc)[0])
+        self.waits_to_push(self.merge_call(store, loc)[0])   # two rebases of Herdr's now stand between it and GitHub's
+        self.refuse_pushes(False)
+        held, there = self.merge_call(store, loc)
+        self.assertTrue(held.words.startswith(land_line.UPDATED), held.words)
+        self.assertEqual(there, self.git(self.wt, "rev-parse", "HEAD"))
+        self.assertEqual(self.git(self.wt, "rev-parse", "HEAD~1"), tip, "on main's newest, its own commit on top")
+
+    def test_its_agent_s_commit_after_a_failed_push_is_never_pushed_by_herdr(self):
+        store, loc = self.on_disk()
+        self.main_moves("one\nTWO\nthree\n")
+        self.refuse_pushes()
+        self.waits_to_push(self.merge_call(store, loc)[0])
+        self.write(self.wt, "more.txt", "more\n")
+        self.git(self.wt, "add", ".")
+        self.git(self.wt, "commit", "-q", "-m", "More")
+        self.refuse_pushes(False)
+        held, there = self.merge_call(store, loc)
+        self.assertEqual(held.owner, "worker", held.words)
+        self.assertIn("the commit that lands", held.words)
+        self.assertEqual(there, self.head, "nothing pushed")
+
     def test_a_conflict_is_left_as_it_was_for_its_worker(self):
         self.write(self.wt, "app.txt", "one\nmine\nthree\n")
         self.git(self.wt, "commit", "-qam", "Change two")
