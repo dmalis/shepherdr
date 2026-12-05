@@ -27,7 +27,7 @@ from .store import locate, read_list, Store, store_files
 from .queues import machine_hold, refresh_ext, set_hold, waiting_ext, waiting_for
 from .archive import archive_pass
 from . import task_tmp
-from . import after_merge
+from . import after_merge, merged_sweep
 from . import queue_stall  # dmalis/shepherdr#706
 from . import provider_stop  # dmalis/shepherdr#754
 from . import checkwait
@@ -232,20 +232,8 @@ def facts(s, t, report):
         else:
             pr.pop("closed", None)
         if v.get("state") == "MERGED":
-            if merge_held(s, t):
-                return
-            t["merged"] = True
-            if v.get("headRefOid"):
-                # dmalis/shepherdr#48: the commit GitHub merged, so a commit made here since is kept and offered
-                t["merged_head"], t["merged_head_by"] = v["headRefOid"], "github"
-            watch_main(s, t, (v.get("mergeCommit") or {}).get("oid"))
-            if t.get("merge_queued"):
-                # Herdr queued it: its base here catches up and its branch on GitHub goes, as a merge
-                # Herdr made itself would (merge_now()).
-                update_main(s, t)
-                drop_branch(s, t)
-            finish(s, t)
-            report["done"].append(t["id"])
+            # dmalis/shepherdr#1120: the one place a merge lands on its task (GitHub's merge time, when it was seen)
+            merged_sweep.land(s, t, v, report)
             return
         said = head_waits(t, v) if (ready := t["state"] == "ready") else None
         if t.get("landing_accepted"):
@@ -590,6 +578,8 @@ def tick_store(s, report):
         run_owed(s)  # dmalis/shepherdr#934: the repo's checks on its base's newest commit a merge waits for, lock let go
     with answered(found):
         tick_turn(s, report)
+    with guarded(report, "github_error", "merged"):
+        merged_sweep.sweep(s, report)  # dmalis/shepherdr#1120: every not-done task's merged pull request, each minute
     with guarded(report, "github_error", "other machines"):
         queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked after the starts, the lock let go
 
@@ -1181,7 +1171,8 @@ def folders_pass(report, folder):
         if not d or not os.path.isdir(d.get("folder") or "") or not (d.get("main_watch") or d.get("systemic") or any(
                 t.get("state") in ("queued", "scheduled", "ready") or (t.get("worktree") and t.get("state") == "running")
                 # dmalis/shepherdr#48: a merged task whose branch is kept: its commits after the merge are watched
-                or (t.get("worktree") and t.get("state") == "done" and t.get("merged")) for t in tasks)):
+                or (t.get("worktree") and t.get("state") == "done" and t.get("merged"))
+                or merged_sweep.asks(t) for t in tasks)):   # dmalis/shepherdr#1120: a not-done task's pull request
             continue
         with Store(locate(d["folder"])) as s:
             tick_store(s, report)

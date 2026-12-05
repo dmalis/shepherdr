@@ -19,7 +19,7 @@ _METHODS = {}       # repo: (at, "--squash" | "--merge" | "--rebase" | None)
 CHECK = """... on CheckRun { name status conclusion startedAt completedAt detailsUrl
         checkSuite { workflowRun { workflow { name } } } isRequired(pullRequestNumber: %(n)d) }
       ... on StatusContext { context state targetUrl createdAt isRequired(pullRequestNumber: %(n)d) }"""
-PR = """p_%(n)d: pullRequest(number: %(n)d) { number state mergeable headRefOid baseRefName baseRefOid mergeCommit { oid } reviewDecision
+PR = """p_%(n)d: pullRequest(number: %(n)d) { number state mergeable headRefOid baseRefName baseRefOid mergeCommit { oid } mergedAt reviewDecision
     mergeStateStatus updatedAt commits(last: 1) { nodes { commit {
       checkSuites(first: 50) { nodes { status workflowRun { databaseId } } }
       statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename
@@ -83,7 +83,7 @@ def _view(p):
     raw = [c for c in contexts.get("nodes") or [] if isinstance(c, dict)]
     v = {"state": p.get("state"), "mergeable": p.get("mergeable"), "headRefOid": p.get("headRefOid"),
          "baseRefName": p.get("baseRefName"), "baseRefOid": p.get("baseRefOid"),
-         "mergeCommit": p.get("mergeCommit"), "reviewDecision": p.get("reviewDecision") or "",
+         "mergeCommit": p.get("mergeCommit"), "mergedAt": p.get("mergedAt"), "reviewDecision": p.get("reviewDecision") or "",
          "mergeStateStatus": p.get("mergeStateStatus"), "updatedAt": p.get("updatedAt"),
          "statusCheckRollup": [_row(c) for c in raw]}
     if v["statusCheckRollup"]:
