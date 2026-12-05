@@ -294,10 +294,15 @@ test('a paused schedule says who paused it, since when and what resumes it', () 
   expect(line(row({ by: 'you', at }))).toEqual(['Paused by you since yesterday 9:30', 'Resume runs it again', false])
   expect(line(row({ by: 'agent', at }))).toEqual(['Paused by an agent since yesterday 9:30', 'Resume runs it again', false])
   expect(line(row({ by: 'unknown' }))).toEqual(['Paused · cause unknown', 'Resume runs it again', false])
-  // the audit's case: stopped with its space while the space is open and working
+  // the audit's case: stopped with its space while the space is open and working (dmalis/shepherdr#1119: Archive or
+  // Remove's stop lifts by itself and catches up once; one made by hand waits for Resume or Unarchive)
   expect(line(row({ by: 'space', at, spaceOpen: true }))).toEqual(['Stopped with its space since yesterday 9:30, but the space is open',
+    'Runs again by itself within minutes and catches up once on what it missed; Resume does it now', true])
+  expect(line(row({ by: 'space', at }))).toEqual(['Stopped with its space since yesterday 9:30',
+    'Unarchive its space to run it again; it catches up once on what it missed', false])
+  expect(line(row({ by: 'space', at, spaceOpen: true, hand: true }))).toEqual(['Stopped with its space by hand since yesterday 9:30, but the space is open',
     'Resume checks the space and runs it again; its Assistant can do it too', true])
-  expect(line(row({ by: 'space', at }))).toEqual(['Stopped with its space since yesterday 9:30', 'Unarchive its space to run it again', false])
+  expect(line(row({ by: 'space', at, hand: true }))).toEqual(['Stopped with its space by hand since yesterday 9:30', 'Unarchive its space to run it again', false])
   // a plan limit: when it resets, and once past it, that it resumes by itself or what still blocks it
   const stop = { at: new Date(2026, 10, 29, 10, 0).getTime(), agent: 'Claude Code', limit: true }
   const reset = new Date(2026, 11, 6, 0, 0).getTime()
