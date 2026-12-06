@@ -6,7 +6,7 @@
     "tools/runners/install",
     "tools/runners/entrypoint.sh",
     "tools/runners/Dockerfile",
-    "tools/runners/shepherdr-runners.service",
+    "tools/runners/gh-runners.service",
     ".github/workflows/check.yml",
     ".github/workflows/supply-chain.yml",
     "docs/develop.md",

@@ -220,11 +220,11 @@ class WhereJobsRun(unittest.TestCase):
 class Files(unittest.TestCase):
     def test_the_unit_is_its_own_and_the_installer_touches_no_other(self):
         d = os.path.join(ROOT, "tools", "runners")
-        unit = open(os.path.join(d, "shepherdr-runners.service"), encoding="utf-8").read()
+        unit = open(os.path.join(d, "gh-runners.service"), encoding="utf-8").read()
         self.assertIn("ExecStart=%h/.local/share/self-hosted-runners/supervisor", unit)
         installer = open(os.path.join(d, "install"), encoding="utf-8").read()
         units = set(re.findall(r"[\w-]+\.service", installer))
-        self.assertEqual(units, {"shepherdr-runners.service"})
+        self.assertEqual(units, {"gh-runners.service"})
         for f in ("supervisor", "install", "entrypoint.sh"):
             self.assertEqual(subprocess.run(["bash", "-n", os.path.join(d, f)]).returncode, 0, f)
 

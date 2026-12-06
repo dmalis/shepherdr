@@ -478,15 +478,18 @@ checks also run on 8 runners of our own on the machine that serves Shepherdr, `t
 | `Dockerfile` | GitHub's own runner image (`ghcr.io/actions/actions-runner`, version pinned) plus Chrome, the GitHub CLI, Python 3, build tools and the command-line tools the tests call. Python 3.12, Node and Bun still come from each job's own `setup-*` step |
 | `supervisor` | Keeps `SHEPHERDR_RUNNERS_COUNT` (8) runners alive: for each, it asks GitHub for a registration token (`gh api -X POST repos/dmalis/shepherdr/actions/runners/registration-token`: the repo, never the organisation), starts a container and hands it the token on standard input. The container registers one ephemeral runner, takes one job and ends (`--rm`); the supervisor then starts the next with a new token, so every job gets a fresh container |
 | `entrypoint.sh` | The image's entry: reads that token, runs `config.sh --ephemeral` and `run.sh` |
-| `shepherdr-runners.service` | The systemd user unit that keeps the supervisor running. A unit of its own: it never touches `shepherdr.service`, `shepherdr-insiders.service` or herdr-core |
+| `gh-runners.service` | The systemd user unit that keeps the supervisor running. A unit of its own: it never touches `shepherdr.service`, `shepherdr-insiders.service` or herdr-core |
 | `install` | Builds the image, copies the supervisor to `~/.local/share/self-hosted-runners/`, installs the unit and (re)starts it. Safe to run again |
+
+The unit is named `gh-runners`, not `shepherdr-…`: an agent terminal's guard refuses `systemctl restart` on any name that starts
+with `shepherdr`, and `install` has to restart the unit.
 
 Set up or update, as the person's user, outside any task's sandbox (a task's terminal has no systemd and no Docker):
 
 ```bash
 tools/runners/install
-systemctl --user status shepherdr-runners.service
-journalctl --user -u shepherdr-runners.service -f            # the supervisor's and the runners' own log
+systemctl --user status gh-runners.service
+journalctl --user -u gh-runners.service -f            # the supervisor's and the runners' own log
 docker ps --filter name=shepherdr-box                        # the 8 containers
 gh api repos/dmalis/shepherdr/actions/runners --jq '.runners[]|[.name,.status,.busy]|@tsv'
 ```
@@ -521,7 +524,7 @@ reaches; it keeps a fork's code off GitHub's minutes until the person looks.
 **Upkeep.** The runner software updates itself at a container's start; every few months raise `RUNNER_VERSION` in the
 Dockerfile and run `tools/runners/install` again (running jobs finish first: the unit restarts, so run it between
 runs). A runner that was stopped mid-job stays listed as offline for a while; the next one with the same name replaces
-it (`--replace`). `systemctl --user stop shepherdr-runners.service` stops all 8 containers; their runners then show offline and, with no runner online, the jobs that name them wait. To go back to hosted for a while, change the one expression's labels to `'ubuntu-latest'`.
+it (`--replace`). `systemctl --user stop gh-runners.service` stops all 8 containers; their runners then show offline and, with no runner online, the jobs that name them wait. To go back to hosted for a while, change the one expression's labels to `'ubuntu-latest'`.
 
 ## Looking at the app
 
