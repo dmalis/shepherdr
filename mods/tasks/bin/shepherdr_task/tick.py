@@ -41,7 +41,7 @@ from .merge_gate import merge_failed, merge_now, merge_waits, MERGE_FAILED, rest
 from .landing import CHECKS_WAIT
 from . import stack
 from .news import news_pass
-from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting
+from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, red_waits, resting
 from .systemic import dropped, systemic_pass
 from .waits import renewed, waits_now
 from .merge_wait import carry, head_waits, mergeable_now, stale_verdict, WAITING as GITHUB_CATCHING_UP
@@ -306,11 +306,17 @@ def facts(s, t, report):
                 pr["checked"] = now() - PR_EVERY + wait_every(t)
         with guarded(report, "github_error", s.ref(t)):
             pr_news(s, t, v, report)
+            pr = t["pr"]   # dmalis/shepherdr#1146: read again when a rebase let the task list go (Store.released)
             # back at work from Ready, its fix pushed: told to say ready again (with a check that failed on it)
             ready_again.nudge(s, t, v, report, problem) or ready_again.green_nudge(s, t, v, report, word, problem)
         # Kept up to date while it is back at work too (a fix pushed: the problem goes away), so its
         # agent going quiet with the problem still there reads Needs you (on_it()).
-        if problem and problem.startswith("Checks failing") and held_by_base(s, t, v):
+        red = red_waits(t, v) if problem and problem.startswith("Checks failing") else None
+        if red:
+            problem = None  # dmalis/shepherdr#1146: no failure of its agent's yet: its row says what it waits for
+            if pr.get("wait") != red:
+                pr["wait"], s.dirty = red, True
+        elif problem and problem.startswith("Checks failing") and held_by_base(s, t, v):
             problem = None  # SHEP-270: its base fails the same checks: no Needs you till it is green again
         w = t.get("fix_withdrawn")
         if w and problem == w.get("attention") and (v.get("headRefOid") or None) == w.get("head"):
