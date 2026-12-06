@@ -70,6 +70,11 @@ def cmd_receive(args):
     with a scheduler running here to send it; else taken back out, and said not kept."""
     from .news import send_or_hold
     got = send_or_hold(args.address, args.text, "news")
+    try:  # dmalis/shepherdr#1121: an answer to a request a task here waits on wakes it on the next pass
+        from . import wait_until
+        wait_until.received(args.text)
+    except Exception:  # noqa: BLE001  never stops the message
+        pass
     why = None
     if got == "held":
         try:

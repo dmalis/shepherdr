@@ -110,3 +110,35 @@ describe('a task the developer parked on purpose (answer --waits-on parked)', ()
     expect(taskReplies({ id: 'm', texts: ['Park it for now'] }, row(s(), 'PARK'))).toBeNull()
   })
 })
+
+describe('Waits wake when they clear (dmalis/shepherdr#1121): a wait on a condition Shepherdr re-checks', () => {
+  // "Fix the uninstall call flood" held for a Shepherdr fix being installed, with the wait only in chat: now its
+  // Assistant records it (answer --until install:<commit>) and the row shows whose step it is, since when, and what
+  // Shepherdr's last check found
+  const until = (deadline: number) => ({ whose: 'shepherdr' as const, what: 'Shepherdr at or after abcdef123456 installed', at: T0 + 10 * MIN,
+    until: { id: 'u1', kind: 'install' as const, ref: 'abcdef1234567890', at: T0 + 10 * MIN, deadline, checked: NOW - MIN, seen: 'installed is 0123456789ab, still before abcdef123456' } })
+
+  test('its owner, its age from when it was recorded, and its last check on the row; quiet before its deadline', () => {
+    const s = shown([waiting('FIX', { wait: answered('w-fix', T0 + 5 * MIN, until(NOW + 30 * MIN)) })])
+    const a = row(s, 'FIX').action!
+    expect(a.on).toBe('shepherdr')
+    expect(a.since).toBe(T0 + 10 * MIN)
+    expect(a.what).toBe('Shepherdr at or after abcdef123456 installed · installed is 0123456789ab, still before abcdef123456')
+    expect(a.late).toBeUndefined()
+    expect(needsCount(s)).toBe(0)
+  })
+
+  test("answered or not, it turns late at its own deadline, still Shepherdr's, never the developer's", () => {
+    const s = shown([waiting('FIX', { wait: answered('w-fix', T0 + 5 * MIN, until(NOW - MIN)) })])
+    expect(row(s, 'FIX').action?.late).toBe(true)
+    expect(row(s, 'FIX').action?.owner).toBe('shepherdr')
+    expect(needsCount(s)).toBe(0)
+  })
+
+  test('once it cleared it is an ordinary answered wait again: quiet, its words without the check', () => {
+    const on = until(NOW - MIN)
+    const s = shown([waiting('FIX', { wait: answered('w-fix', T0 + 5 * MIN, { ...on, until: { ...on.until, cleared: { at: NOW - MIN, what: 'installed' } } }) })])
+    expect(row(s, 'FIX').action?.late).toBeUndefined()
+    expect(row(s, 'FIX').action?.what).toBe('Shepherdr at or after abcdef123456 installed')
+  })
+})

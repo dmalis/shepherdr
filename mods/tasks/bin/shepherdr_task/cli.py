@@ -704,6 +704,9 @@ def main():
                    help=f"an answer to offer (up to {MAX_CHOICES}, at most {CHOICE_MAX} characters each)")
     c.add_argument("--context", help=f"what your Assistant needs to decide (the numbers, each option's cost), at most "
                                      f"{CONTEXT_MAX} characters: it reads it under the question")
+    c.add_argument("--until", help="what you wait for, which Shepherdr re-checks and wakes you on once it holds: "
+                                   "install:<commit> (Shepherdr at or after it installed), task:<key> (that task done) or "
+                                   "request:<space>/<id> (that project answers that request)")
     c = cmd("answer", lambda a: kept_writes.run("answer", a), "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
             "answer <task> --wait <id> \"<the answer>\", or --settled when nothing more is needed")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to its worker as typed news")
@@ -723,6 +726,10 @@ def main():
                         "take: it is theirs, under Needs you), task or project (another task's or project's change), or "
                         "shepherdr (a Shepherdr fix being installed), or parked (the person parked it on purpose: the words say "
                         "what resumes it). Tasks › Now groups it so; the words go to its worker")
+    c.add_argument("--until", help="with --waits-on shepherdr, task or project: what it waits for, which Shepherdr re-checks "
+                                   "and wakes its worker on once it holds: install:<commit> (Shepherdr at or after it "
+                                   "installed), task:<key> (that task done) or request:<space>/<id> (that project answers "
+                                   "that request)")
     c.add_argument("--land", choices=("merge", "follow-up", "fix", "hold"),
                    help="decides a handed-in task's landing when review isn't fully green (its decision wait): merge it; "
                         "merge it and file a follow-up (the words: the finding); one targeted fix (the words: the fix); "
@@ -1008,6 +1015,8 @@ def main():
     c = sub.add_parser("tell-assistant", help="message an Assistant or reply to a task terminal: tell-assistant vm-demo/t3 \"...\" (or name an Assistant's space)")
     c.add_argument("target", help="an Assistant's space or address, or a task message's from address (t3, vm-demo/t3, laptop>vm-x/t3)")
     c.add_argument("text")
+    c.add_argument("--answers", metavar="ID", help="this message answers that project's request (its id): a task there "
+                   "waiting with --until request:<this space>/<id> wakes on it")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=cmd_tell)
     # Assistant keeps its own calls: the service's one note per chat ask that is the Assistant's own call

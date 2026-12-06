@@ -54,6 +54,11 @@ def late(t, at=None):
     """#883: its open wait is past its deadline, not taken back and not a statement (whose deadline means nothing).
     No open wait, or one with no deadline, is never late."""
     w = wait_record.open_wait(t) or {}
+    u = wait_record.open_until(w)
+    if u:
+        # dmalis/shepherdr#1121: a wait on a condition Shepherdr re-checks is late by that condition's own deadline,
+        # answered or not: still not holding by then, its Assistant hears what the check found (news.late_wait)
+        return (now() if at is None else at) >= (u.get("deadline") or 0)
     settled = isinstance(w.get("up"), dict) and w["up"].get("settled")
     return bool(w.get("deadline")) and not settled and not w.get("statement") and (now() if at is None else at) >= w["deadline"]
 
