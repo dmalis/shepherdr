@@ -28,7 +28,7 @@ export function History({ id, name, close }: { id: string; name: string; close: 
           {runs.map((r) => {
             const t = taskOf(snap, r.task)
             // dmalis/shepherdr#229: a run its check settled started no task
-            const how = r.error ? `Did not start · ${r.error}` : r.checkFailed ? `Check failed · ${r.checkFailed}` : r.checked ? 'Nothing to do · checked first' : t ? (tstate(t) === 'done' || tstate(t) === 'archived' ? doneWords(t) : past ? withoutLeft(taskLine(t) || statusWord(t).word) : taskLine(t) || statusWord(t).word) : 'Done'
+            const how = r.error ? `Did not start · ${r.error}` : r.lifted ? `Resumed by itself · ${r.lifted}` : r.checkFailed ? `Check failed · ${r.checkFailed}` : r.checked ? 'Nothing to do · checked first' : t ? (tstate(t) === 'done' || tstate(t) === 'archived' ? doneWords(t) : past ? withoutLeft(taskLine(t) || statusWord(t).word) : taskLine(t) || statusWord(t).word) : 'Done'
             return <Row key={r.at} icon={r.checkFailed ? 'warn' : 'check'} label={clock(r.at)} sub={how} end={t ? <I n="right" c="s16" /> : undefined} disabled={!t} onClick={() => { close(); if (t) openTask(t.id) }} />
           })}
           {!runs.length && <div className="empty"><span>It has not run yet.</span></div>}

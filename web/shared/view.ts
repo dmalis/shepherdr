@@ -604,9 +604,15 @@ export function pauseLine(a: Automation, now = Date.now()): { word: string; rest
     case 'agent':
       return { word: 'Paused by an agent', rest: since, resumes: 'Resume runs it again' }
     case 'space':
+      // dmalis/shepherdr#1119: Archive or Remove's stop lifts by itself once the scheduler sees the space live
+      if (p.hand) {
+        return p.spaceOpen
+          ? { word: 'Stopped with its space by hand', rest: `${since}, but the space is open`, resumes: 'Resume checks the space and runs it again; its Assistant can do it too', warn: true }
+          : { word: 'Stopped with its space by hand', rest: since, resumes: 'Unarchive its space to run it again' }
+      }
       return p.spaceOpen
-        ? { word: 'Stopped with its space', rest: `${since}, but the space is open`, resumes: 'Resume checks the space and runs it again; its Assistant can do it too', warn: true }
-        : { word: 'Stopped with its space', rest: since, resumes: 'Unarchive its space to run it again' }
+        ? { word: 'Stopped with its space', rest: `${since}, but the space is open`, resumes: 'Runs again by itself within minutes and catches up once on what it missed; Resume does it now', warn: true }
+        : { word: 'Stopped with its space', rest: since, resumes: 'Unarchive its space to run it again; it catches up once on what it missed' }
     default:
       return { word: 'Paused', rest: ' · cause unknown', resumes: 'Resume runs it again' }
   }

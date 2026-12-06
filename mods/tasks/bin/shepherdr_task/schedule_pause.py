@@ -10,7 +10,9 @@ and says which holds, since when and what resumes it; `auto show`/`auto list` sa
 - **triage:** Triage paused its own schedule (`triage.paused_by`: "level" when switched Off, "quota" after a usage limit).
 - **you / agent:** `auto pause`, by the person (their shell or the app) or an agent (`paused_by`, written by mark()).
 - **space:** stopped with its space (`space_paused`: Archive or Remove, `space_pause_at`). Unarchive or Resume, which
-  checks the space first, runs it again: a space that is open again is the Assistant's to reconcile with Resume.
+  checks the space first, runs it again; Archive or Remove's stop also lifts by itself once the scheduler sees the space
+  live again (space_resume.lift_pass, dmalis/shepherdr#1119). A stop made by hand for the space (`space_pause_by`
+  "hand") waits for Unarchive or Resume.
 - **unknown:** paused with none of these kept (a pause from before causes were kept).
 """
 
@@ -73,6 +75,11 @@ def cause(a):
                 "resumes": "Resume runs it again"}
     if a.get("space_paused"):
         at = a.get("space_pause_at") or None
-        return {"by": "space", "at": at, "words": "Stopped with its space" + (f" since {_clock(at)}" if _clock(at) else ""),
-                "resumes": "Unarchive its space; if the space is open, Resume checks it and runs it again"}
+        since = f" since {_clock(at)}" if _clock(at) else ""
+        if a.get("space_pause_by") == "hand":
+            return {"by": "space", "at": at, "words": f"Stopped with its space by hand{since}",
+                    "resumes": "Unarchive its space; if the space is open, Resume checks it and runs it again"}
+        return {"by": "space", "at": at, "words": f"Stopped with its space{since}",
+                "resumes": ("Runs again by itself once the scheduler sees its space live (it looks every few minutes) and "
+                            "catches up once on what it missed; Unarchive its space, or Resume, does it now")}
     return None
