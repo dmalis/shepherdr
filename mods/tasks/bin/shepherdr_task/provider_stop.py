@@ -19,6 +19,7 @@ An older list's upstream marker alone (paused, `last_error` of kind "provider") 
 """
 
 import datetime
+import os
 import re
 
 RESTRICTED = ("Rate limited", "Signed out", "Provider refused it")  # provider.provider_error's reasons that bar a retry
@@ -289,10 +290,114 @@ def back(s, a, at):
             stop["still"] = still
             s.dirty = True
         return False
-    before = bool(stop.get("paused_before"))
+    lift(s, a, at, reset, agent)
+    return True
+
+
+def lift(s, a, at, reset=None, agent=None):
+    """Schedule a's plan-limit stop goes by itself, as on the person's Resume (the reset time passed, or a task carried on
+    after its limit): the schedule runs again unless it was paused before the stop."""
+    before = bool((of(a) or {}).get("paused_before"))
     clear(a, at)
     a["resumed"] = {"at": at, "reset": reset, "agent": agent}
     if not before and not a.get("recovery_paused"):
         a["paused"] = False
     s.dirty = True
+
+
+# ---- a plan limit's stop on a task: one recognition, and carrying on by itself (dmalis/shepherdr#1148) ----------------
+# docs/specs/limit-carry-on.md. A task is stopped by a plan's limit (stopped_by "limit") whether its log ends on the
+# provider's error line or its agent sits in Claude Code's usage-limit menu: tick.stopped_now reads both through
+# limit_stop. The switch After a plan limit: carry on by itself (tasks.limit_carry_on, on unless set off) lets
+# start_gate.carry_on_pass start it again once the reset time its own words state has passed. Nothing else decides it: no
+# turn is ever started to test an allowance.
+
+SETTING = "tasks.limit_carry_on"
+LABEL = "After a plan limit: carry on by itself"
+GRACE_MS = 60 * 1000          # after the reset time named in its words, before a task carries on
+LOOK_MS = 2 * 60 * 1000      # a look at one resting terminal's screen for the usage-limit menu: at most this often
+KEEP = 20                     # carry-ons kept on the task, newest last
+
+
+def menu_stop(menu):
+    """(by, why) for an agent's own menu on its screen (agent_menu.menu_of) when it is Claude Code's usage-limit menu, else
+    None: the stop an error line of the same limit makes, in the same words ("Out of allowance until 4pm (...)")."""
+    if not menu or menu.get("id") != "usage-limit":
+        return None
+    return "limit", "Out of allowance until " + menu["reset"] if menu.get("reset") else "Out of allowance"
+
+
+def carry_on_on(s, t):
+    """After a plan limit: carry on by itself, for t's repo (its own value, then Everywhere's): on unless set off. A settings
+    file that can't be trusted (lost, unreadable: effective_settings says "unreadable") or an error reading it is no yes: the
+    task stays stopped, as if it were set off, until the file reads again."""
+    try:
+        from . import effective_settings as E
+        e = E.effective(E.read(), E.Repo(s.loc["folder"], t.get("space")), SETTING)
+        return e.source != "unreadable" and e.value is not False
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def looked(key, every, at=None):
+    """Whether `key` (a look at one terminal's screen) is due: not done in the last `every` ms,
+    by any tick process (the service starts a fresh one every 15 s, so memory can't hold it): kept in a small file in the
+    task store. Records the time when it is due. A file that can't be read or written says due only once per process."""
+    import json
+    from .base import STORE
+    path = os.path.join(STORE, ".limit-looks.json")
+    at = at if at is not None else __import__("time").time() * 1000
+    try:
+        with open(path) as f:
+            seen = json.load(f)
+        seen = seen if isinstance(seen, dict) else {}
+    except Exception:  # noqa: BLE001: unreadable (or a test's guard): nothing seen
+        seen = {}
+    if at - float(seen.get(key) or 0) < every:
+        return False
+    seen = {k: v for k, v in seen.items() if at - float(v or 0) < 24 * 3600 * 1000}
+    seen[key] = at
+    try:
+        from . import durable
+        durable.write_json(path, seen)
+    except Exception:  # noqa: BLE001
+        pass
     return True
+
+
+def limit_reset(t):
+    """When task t's plan limit resets (ms), read once from its words and kept on the task with the stop it was read for
+    (t["limit"]["reset"]); None when its words name no time."""
+    lim = t.setdefault("limit", {})
+    if lim.get("for") != t.get("stopped_at"):
+        lim.clear()
+        lim["for"] = t.get("stopped_at")
+        lim["reset"] = reset_at(t.get("stopped_why"), t.get("stopped_at"))
+    return lim.get("reset")
+
+
+def carry_due(t, at):
+    """"reset" when task t, stopped by a plan's limit, may carry on now: the reset time its own stop's words state has
+    passed (plus GRACE_MS), and it wasn't carried on at that reset already; else None. Only the stop's own words say when:
+    Shepherdr never starts a turn to find out whether an allowance is back, and a stop that names no time waits for the person."""
+    if t.get("state") != "running" or t.get("stopped_by") != "limit":
+        return None
+    reset = limit_reset(t)
+    # a reset it already carried on at is spent: the same words again (the stop came back with them) wait for the person
+    if reset and at >= reset + GRACE_MS and not any(c.get("reset") == reset for c in t.get("carried_on") or []):
+        return "reset"
+    return None
+
+
+def carried(t, at, how, why, reset=None):
+    """One carry-on on the task: its list (with the reset time it acted on), and the words its row shows."""
+    t["carried_on"] = ((t.get("carried_on") or []) + [{"at": at, "how": how, "why": why, "reset": reset}])[-KEEP:]
+    t.pop("limit", None)
+
+
+def carried_lines(t):
+    """`shepherdr-task show`'s lines: each time Shepherdr carried this task on by itself after a plan limit."""
+    import time
+    return [f"carried on by itself: {time.strftime('%Y-%m-%d %H:%M', time.localtime(c['at'] / 1000))}, after its plan limit "
+            f"({c.get('why')}), its reset time had passed"
+            for c in t.get("carried_on") or []]

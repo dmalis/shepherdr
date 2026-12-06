@@ -83,6 +83,46 @@ def by_person(action, args=None):
     return action if person(args) else None
 
 
+class Released(str):
+    """A release by the person's chat yes (release_by): the action ("resume", "switch") as every `by` is, carrying their
+    words (`chat`: {id, words, at}), which `released` keeps on the task."""
+    chat = None
+
+
+CARRY_ON = "carry on"   # Shepherdr's own release of a plan limit's stop, allowed by the switch (start_gate.carry_on_pass)
+
+
+def release_by(s, t, action, args=None):
+    """`action` when the caller is the person, or when its Assistant names the person's own chat yes (--chat-yes <message
+    id>, checked as accept's and override's are: chat_yes.check, the words kept with it); else None. What a command that
+    lifts a provider's stop passes as `by`. An id that isn't the person's own message since the task stopped is refused
+    (Fail, nothing changed), never read as no yes."""
+    by = by_person(action, args)
+    if by:
+        return by
+    mid = getattr(args, "chat_yes", None)
+    if mid is None:
+        return None
+    from . import chat_yes
+    since = t.get("stopped_at") or t.get("started") or 0
+    chat = chat_yes.check(t, mid, question=chat_yes.Question(since, (), "restarted", "it stopped", "--chat-yes"))
+    by = Released(action)
+    by.chat = chat
+    return by
+
+
+def carry_hold(s, t, was_limit=False):
+    """Why Shepherdr's own carry-on (CARRY_ON) must not start task t, read now: its newest log ends on a provider's stop
+    that is not a plan's limit (a sign-out, a refusal: nothing to carry on past), or, with was_limit, its row's stop isn't
+    a plan's limit (a newer stop replaced it, or the agent went on by itself). Else None. The switch is no yes for those."""
+    stop = last_cut(s, t)[0] if t.get("agents") else None
+    if stop and stop[0] != "limit" and provider_stop.restricted(*stop):
+        return f"{stop_words(*stop)}, a stop a plan limit's carry-on doesn't lift: it waits for you to start it again"
+    if was_limit and t.get("stopped_by") != "limit":
+        return "its plan-limit stop is no longer the one that holds it"
+    return None
+
+
 def stop_words(by, why, agent=None, at=None):
     """"Stopped by Claude Code's plan limit since Tue 14:02", as a schedule's stop says it (provider_stop.words)."""
     return provider_stop.words({"provider_stop": {"by": by, "why": why, "at": at, **({"agent": agent} if agent else {})}})
@@ -181,7 +221,9 @@ def released(s, t, by):
     over = task_stop(s, t)
     a = schedule_of(s, t)
     stop = provider_stop.acted_on(a) if a else None  # the schedule's stop it went past: recheck binds to it
-    t["launch_by"] = {"by": by, "at": now(), **({"over": over} if over else {}), **({"stop": stop} if stop else {})}
+    chat = getattr(by, "chat", None)   # the person's chat yes (release_by): their words, kept with the release
+    t["launch_by"] = {"by": str(by), "at": now(), **({"over": over} if over else {}), **({"stop": stop} if stop else {}),
+                      **({"chat": chat} if chat else {})}
     t.pop("stop_hold", None)
     t.pop("stop_source", None)
     s.dirty = True
@@ -190,6 +232,9 @@ def released(s, t, by):
 def check_task(s, t, by=None, pressed=None):
     """The gate for task t's agent, read now. by: the person's own action (person()); "run now" stays bound to its
     stop (pressed). Raises Refused, recorded on the task."""
+    why = carry_hold(s, t) if by == CARRY_ON else None   # dmalis/shepherdr#1148: its release is for a plan limit's stop only
+    if why:
+        refuse(s, t, why)
     if by and by != "run now":
         released(s, t, by)
     else:
@@ -278,6 +323,8 @@ def recheck(s, t, by=None, pressed=None):
             s.dirty = True
             return task_stop(s, t, spent["stop"], own=True)
         return task_stop(s, t, pressed)
+    if by == CARRY_ON:
+        return carry_hold(s, t)
     if isinstance(t.get("stop_hold"), dict):
         return task_stop(s, t)
     a = schedule_of(s, t)

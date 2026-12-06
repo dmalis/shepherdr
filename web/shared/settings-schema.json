@@ -60,6 +60,7 @@
     {"key": "tasks.proof", "label": "Proof", "group": "working", "type": "bool", "default": false, "scopes": ["everywhere", "repo", "task"]},
     {"key": "tasks.build_to_last", "label": "Build to last", "group": "working", "type": "bool", "default": true, "scopes": ["everywhere", "repo"], "enforced": false},
     {"key": "tasks.recover_stopped", "label": "Recover stopped tasks", "group": "working", "type": "bool", "default": true, "scopes": ["everywhere", "repo"]},
+    {"key": "tasks.limit_carry_on", "label": "After a plan limit: carry on by itself", "group": "working", "type": "bool", "default": true, "scopes": ["everywhere", "repo"]},
     {"key": "tasks.review_rounds", "label": "Review rounds", "group": "review", "type": "int", "values": [[0, "Off"], [1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]], "default": 0, "when_on": 3, "scopes": ["everywhere", "repo", "task"]},
     {"key": "reviewer.agents", "label": "Reviewers", "group": "review", "type": "cli_list", "default": [], "scopes": ["everywhere", "repo"]},
     {"key": "tasks.review_continue", "label": "Later review rounds", "group": "review", "type": "bool", "default": true, "scopes": ["everywhere", "repo"]},

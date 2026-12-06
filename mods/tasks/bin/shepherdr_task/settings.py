@@ -63,7 +63,8 @@ DEFAULTS = {"tasks": {"merge": "checks",  # #603 (2026-12-03): Prototype's, on i
                       "build_to_last": True,  # dmalis/shepherdr#794: advice to build for the next change (build_to_last.py)
                       "recover_stopped": True,  # dmalis/shepherdr#1118: infrastructure stops start again (agent_state.py)
                       "command_output": 12000,  # dmalis/shepherdr#1147: a task's command output (starts_without.py)
-                      "review_continue": True},  # dmalis/shepherdr#1149: later review rounds continue the reviewer (review_continue.py)
+                      "review_continue": True,  # dmalis/shepherdr#1149: later review rounds continue the reviewer (review_continue.py)
+                      "limit_carry_on": True},  # dmalis/shepherdr#1148: a plan limit's stop carries on by itself (provider_stop.py)
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 # dmalis/shepherdr#1147: what a task's agent and a chat start without, the declaration's lists (starts_without.py); out of

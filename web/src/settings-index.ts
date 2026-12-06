@@ -76,6 +76,7 @@ export const INDEX: Entry[] = [
   d('tasks.command_output', 'Tasks', { words: 'bash output characters context tokens long', k: 'command_output' }),
   d('tasks.build_to_last', 'Tasks', { words: 'quality maintainable next change', k: 'build_to_last' }),
   d('tasks.recover_stopped', 'Tasks', { words: 'restart resume network dns crash stopped retry', k: 'recover_stopped' }),
+  d('tasks.limit_carry_on', 'Tasks', { words: 'plan limit usage allowance resume restart continue weekly reset', k: 'limit_carry_on' }),
   d('tasks.daily_note', 'Tasks', { words: 'summary digest morning landed', k: 'daily_note' }),
   { label: 'Late after', sec: 'Tasks', key: 'tasks.ask_after', words: 'wait waiting stall minutes', k: 'ask_after', project: true },
   // Review

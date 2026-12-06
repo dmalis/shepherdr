@@ -35,7 +35,7 @@ from . import cutoff, issue_link, main_breaks, merge_guard, ready_again, wait_re
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .agent_state import back_to_work, workers
-from .agent_word import agent_state, rests_clean, WORKING
+from .agent_word import agent_state, rests_clean, ASKING, RESTING, WORKING
 from .start_gate import begin, Held
 from .merge_gate import merge_failed, merge_now, merge_waits, MERGE_FAILED, restack
 from .landing import CHECKS_WAIT
@@ -963,6 +963,9 @@ def stopped_now(s, t, mine):
     for k in workers:
         if held_ask(k["address"]):
             continue
+        menu = limit_menu(t, k)   # dmalis/shepherdr#1148: Claude Code's usage-limit menu is the same stop as its error line
+        if menu:
+            return menu
         if not agent_log(t, k["address"]):
             refresh_sessions(s, t, [k])
         log = agent_log(t, k["address"])
@@ -975,6 +978,31 @@ def stopped_now(s, t, mine):
             continue  # it asks the person something: theirs to answer
         return cut_stop(cut)
     return None
+
+
+def limit_menu(t, k):
+    """(by, why) of a plan limit when worker k, blocked, shows Claude Code's usage-limit menu on its screen (the one
+    recognition: provider_stop.menu_stop), else None. Only read (agent_menu.menu_of): no key is pressed, nothing typed. A
+    screen that can't be read keeps a limit stop the task already has while its agent still waits there."""
+    st = k.get("status")
+    # Claude Code reports its own dialogs (this menu among them) as blocked, "dialog open" (harness.py): those are read, so a
+    # task's agent that asks a real question costs no screen read each pass. A menu its harness reports as resting (an idle
+    # terminal) is looked for too, but at most every LOOK_MS per terminal, across ticks (provider_stop.looked)
+    state = agent_state(k).state
+    if state is ASKING:
+        if isinstance(st, dict) and st.get("msg") not in (None, "dialog open"):
+            return None
+    elif state is not RESTING or not provider_stop.looked("look:" + str(k.get("address")), provider_stop.LOOK_MS):
+        return None
+    from .agent_menu import menu_of
+    from .news import screen_raw, screen_text
+    try:
+        text = screen_text(screen_raw(k["address"]))
+    except Exception:  # noqa: BLE001: a screen that can't be read is no menu
+        text = ""
+    if not text:
+        return (t["stopped_by"], t.get("stopped_why")) if t.get("stopped_by") == "limit" else None
+    return provider_stop.menu_stop(menu_of(text))
 
 
 def cut_stop(cut):
@@ -1200,6 +1228,7 @@ PASSES = (
     ("record_error", lambda report, folder: record_pass(report)),  # each running agent's session noted on its terminal; nothing started
     ("stopped_error", lambda report, folder: stopped_pass(report)),
     ("recover_error", later("start_gate", "recover_pass")),   # dmalis/shepherdr#1118: an infrastructure stop, recovered
+    ("carry_on_error", later("start_gate", "carry_on_pass")),   # dmalis/shepherdr#1148: a plan limit's stop, carried on
     ("reviewers_error", later("reviewers", "reviewer_pass")),   # #1439, #1450: a reviewer that never started or froze: its worker hears it
     ("archive_error", lambda report, folder: archive_pass(report, folder)),
     (None, folders_pass),

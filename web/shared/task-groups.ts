@@ -20,7 +20,7 @@ export const groupTitle = (g: TaskGroup) => GROUPS.find(([x]) => x === g)![1]
  *  for a task started before slice 2 that still keeps it (taskApplies) */
 export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
   ['starting', ['agent', 'checkout', 'base', 'vision']],
-  ['working', ['decides', 'proof', 'build_to_last', 'recover_stopped']],
+  ['working', ['decides', 'proof', 'build_to_last', 'recover_stopped', 'limit_carry_on']],
   ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green', 'review_continue']],
   ['landing', ['merge', 'main_breaks', 'land_up_to_date', 'ask_first', 'ban_risk', 'vision_changes']],
   ['telling', ['ask_after', 'daily_note']],
@@ -87,7 +87,7 @@ export const buildToLastOf = (v: unknown): boolean | null => (typeof v === 'bool
 export const RECOVER_KEY = 'recover_stopped'
 export const RECOVER_DEFAULT = true
 export const RECOVER_LABEL = 'Recover stopped tasks'
-export const RECOVER_HINT = 'A task stopped by a name lookup, network, core link, service restart or sandbox error starts again in its own worktree once the cause is gone: up to 3 tries, each listed on the task. Your Stop, a plan limit, a sign-in or an agent’s own crash always waits for you.'
+export const RECOVER_HINT = 'A task stopped by a name lookup, network, core link, service restart or sandbox error starts again in its own worktree once the cause is gone: up to 3 tries, each listed on the task. Your Stop, a sign-in or an agent’s own crash always waits for you; a plan limit has its own row below.'
 export const recoverOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 
 // ---- Later review rounds -------------------------------------------------------------------------------------------
@@ -112,6 +112,16 @@ export const LAND_UP_TO_DATE_DEFAULT = true
 export const LAND_UP_TO_DATE_LABEL = 'Land only up to date'
 export const LAND_UP_TO_DATE_HINT = 'Each task is brought up to date and checked again before it lands, one at a time: main stays green, landing is slower. Off: a task lands on its own checks, in parallel, unless GitHub’s own rule asks for it to be up to date.'
 export const landUpToDateOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
+
+// ---- After a plan limit ---------------------------------------------------------------------------------------------
+
+/** dmalis/shepherdr#1148: tasks.limit_carry_on, on unless set off. Enforced: shepherdr-task's tick starts a task its agent's
+ *  plan limit stopped again once the reset time its stop states has passed (provider_stop.py, start_gate.carry_on_pass) */
+export const LIMIT_KEY = 'limit_carry_on'
+export const LIMIT_DEFAULT = true
+export const LIMIT_LABEL = 'After a plan limit: carry on by itself'
+export const LIMIT_HINT = 'On: a task whose agent hit its plan’s limit starts again by itself in its own worktree once the reset time it was stopped with has passed (the task says so). Off: it waits for you. Never your usage credits: spending stays yours.'
+export const limitOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 
 // ---- Starting ------------------------------------------------------------------------------------------------------
 
