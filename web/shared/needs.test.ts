@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import RULE from './needs-rule.json'
 import { asked } from '../../test/e2e/snapshot.ts'
-import { HOLDS, SOURCES, acceptOf, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
+import { HOLDS, SOURCES, acceptOf, needsOf, needsYou, rule, tasksNeedingYou, whoseCall, type Hold, type RuleFacts, type Source } from './needs.ts'
 import { FIXES, compareWithToday } from './needs-compare.ts'
 import { maySettle } from './may-settle.ts'
 import { Position } from './protocol-gen.ts'
@@ -650,5 +650,60 @@ describe('Statements never ask: words that ask nothing are no one\'s wait (the s
     const s = snapOf({ tasks: [build({ wait: wait('ws', { kind: 'reply', deadline: T0 + 5 * MIN }) })], needs: [inferred('W')] })
     expect(needsOf(s, {}, LATER).map((n) => [n.source, n.level, n.owner, n.late])).toEqual([['wait', 1, 'assistant', true]])
     expect(group(s, LATER)).toBe('Waiting on an Assistant')
+  })
+})
+
+describe('Assistant keeps its own calls: a chat ask about a call its settings give the Assistant is its own wait', () => {
+  // the space's settings as the service sends them (snapshot.config): its repo's Approvals, Everywhere's otherwise
+  const config = (decides: 'assistant' | 'person') => ({ all: { decides: 'assistant' }, spaces: {}, repos: [{ key: '/shop', folder: '/shop', machine: null, name: 'shop', spaces: ['shop'], tasks: 1, own: ['decides'], decides }], secrets: [], plugins: [] })
+  const asking = (words: string, o: Partial<Snapshot> & { decides?: 'assistant' | 'person' | null } = {}) => {
+    const { decides = 'assistant', ...rest } = o
+    return snapOf({ places: [place({ asks: plainAskOf({ who: 'agent', text: words, at: T0 }, 7) })], last: { [ASSISTANT]: 7 }, ...(decides ? { config: config(decides) } : {}), ...rest } as Partial<Snapshot>)
+  }
+  const chatAction = (s: Snapshot) => attentionOf(s, NOW).actions.find((a) => a.id === 'chat:shop')
+
+  test("globerush: asked to Mark as done a task its Merge lands, it stays the Assistant's, quiet and uncounted", () => {
+    const s = asking('The uninstall fix is ready to land. Can you Mark as done the uninstall fix?', { tasks: [task('A', { status: 'merging' })] })
+    expect(whoseCall(s, 'shop', 'landing')).toBe('assistant')
+    expect(needsCount(s, 'shop')).toBe(0)
+    expect([chatAction(s)?.owner, chatAction(s)?.ownCall]).toEqual(['shepherdr', 'landing'])
+    expect(needsYou(s, {}, NOW)).toEqual([])
+  })
+
+  test("a landing the Merge gate holds for the developer's Accept stays theirs", () => {
+    const s = asking('Can you Mark as done the uninstall fix?', { tasks: [task('A', { status: 'ready', needsAt: T0 })] })
+    expect(whoseCall(s, 'shop', 'landing')).toBe('person')
+    expect(chatAction(s)?.owner).toBe('you')
+  })
+
+  test("a landing held for its Assistant's own landing decision is the Assistant's", () => {
+    const s = asking('Should I merge the uninstall fix?', { tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: "Waits for its Assistant's landing decision" })] })
+    expect(whoseCall(s, 'shop', 'landing')).toBe('assistant')
+  })
+
+  test('byrokko-auth: an optional device check follows Approvals', () => {
+    const words = 'The optional device check can only run on a phone. Should I skip it?'
+    expect(chatAction(asking(words))?.owner).toBe('shepherdr')
+    expect(chatAction(asking(words, { decides: 'person' }))?.owner).toBe('you')
+    expect(needsCount(asking(words, { decides: 'person' }), 'shop')).toBe(1)
+  })
+
+  test('cartboss-support: a restart is the Assistant’s, unless the recovery hold is on', () => {
+    const words = 'Jobs are on again. Do you want me to restart Deploy check and rollback?'
+    expect(chatAction(asking(words))?.ownCall).toBe('restart')
+    expect(needsCount(asking(words), 'shop')).toBe(0)
+    const held = asking(words, { automations: { shop: [{ name: 'nightly', pause: { by: 'recovery' } }] } } as unknown as Partial<Snapshot>)
+    expect(whoseCall(held, 'shop', 'restart')).toBe('person')
+    expect(needsCount(held, 'shop')).toBe(1)
+  })
+
+  test('a retry follows Approvals', () => {
+    expect(whoseCall(asking('Shall I retry the checks?'), 'shop', 'retry')).toBe('assistant')
+    expect(whoseCall(asking('Shall I retry the checks?', { decides: 'person' }), 'shop', 'retry')).toBe('person')
+  })
+
+  test("a product call, or a snapshot without settings, stays the developer's as before", () => {
+    expect(chatAction(asking('Which name do you prefer for the new page?'))?.owner).toBe('you')
+    expect(chatAction(asking('Can you Mark as done the uninstall fix?', { decides: null }))?.owner).toBe('you')
   })
 })

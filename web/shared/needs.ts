@@ -17,6 +17,7 @@ import { assistantLands, mergeHold } from './applies.ts'
 import { redAccept } from './main-breaks.ts'
 import { attentionOf, holds, inScope, type Action, type Attention } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
+import type { CallAbout } from './plain-ask.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
 import { readyWords, type ReadyWords } from './ready-words.ts'
 import type { Snapshot, Task } from './types.ts'
@@ -213,8 +214,54 @@ function factsOf(a: Action & { kind: Exclude<Action['kind'], 'review'> }, t: Tas
   }
 }
 
+/** the Merge gate's facts for one hold of a task's landing: a merge held for its Assistant's landing decision is the
+ *  Assistant's wait, not the developer's Accept (#883); every other hold is the gate's own */
+const holdFacts = (hold: Hold, t: Task | undefined): RuleFacts =>
+  hold === 'merge-accept' && assistantLands(t?.waitsWhy) ? { source: 'wait' } : { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
+
 type NeedsSnap = Parameters<typeof attentionOf>[0]
 const open = (t: Task) => !t.archived && t.status !== 'done'
+
+// ---- whose call a chat ask is ("Assistant keeps its own calls") ------------------------------------------------------
+// An Assistant that ends its turn asking the developer in chat (web/shared/plain-ask.ts) can hand them a call its
+// space's settings give the Assistant: Mark as done for a task its Merge lands, a retry, a restart, an optional check.
+// Such an ask is the Assistant's own wait, quiet, never Needs you (attention.ts). Whose it is comes from the rule above
+// and the Merge gate's own holds, never from a second rule:
+// - a landing: the developer's only while a task of the space has a hold of the gate's that is theirs (holdsOf with
+//   holdFacts, as its Ready card's needs); else its Merge lands it, or leaves the landing to its Assistant;
+// - a restart while the recovery hold is on (a schedule held by it): the developer's (only their Jobs on lifts it);
+// - a retry, a restart, an optional check: a decision, by the repo's Approvals (row 3 when Ask me, else row 4).
+// A snapshot without settings (a test, an older service) leaves every ask the developer's, as before: nothing that may
+// need them is hidden.
+
+/** the Approvals the space's tasks get: its repo's, else the space's own, else Everywhere's; none without settings */
+export function decidesFor(snap: Pick<Snapshot, 'config'>, place: string): Decides | undefined {
+  const c = snap.config
+  if (!c) return undefined
+  return c.repos?.find((r) => r.spaces?.includes(place))?.decides ?? c.spaces?.[place]?.decides ?? c.all?.decides ?? DECIDES_DEFAULT
+}
+
+/** a task at its landing for the gate: Ready (its hand-in), besides one On hold or whose red base names the Accept */
+const AT_LANDING: ReadonlySet<Task['status']> = new Set(['ready'])
+/** a decision, by Approvals: the rule's row 3 or 4 */
+const decision = (decides: Decides): Owner => rule({ source: 'chat', decision: true, decides })!.owner
+const RECOVERY_HOLD: NonNullable<NonNullable<ReturnType<typeof schedulesOf>[number]['pause']>['by']> = 'recovery'
+const CALLS: Record<CallAbout, (snap: NeedsSnap, place: string, decides: Decides) => Owner> = {
+  landing: (snap, place) => ((snap.tasks ?? []).some((t) => open(t) && taskInSpace(t, place) && (AT_LANDING.has(t.status) || !!t.settings?.onHold || !!redAccept(t))
+    && holdsOf(t).some((h) => rule(holdFacts(h, t))?.owner === 'person')) ? 'person' : 'assistant'),
+  restart: (snap, _, decides) => (schedulesOf(snap as Snapshot).some((s) => s.pause?.by === RECOVERY_HOLD) ? 'person' : decision(decides)),
+  retry: (_, __, decides) => decision(decides),
+  'optional-check': (_, __, decides) => decision(decides),
+}
+
+/** whose call a chat ask about this is in this space: the Assistant's, or the developer's */
+export function whoseCall(snap: NeedsSnap, place: string, about: CallAbout | undefined): Owner {
+  const decides = about && decidesFor(snap, place)
+  return about && decides ? CALLS[about](snap, place, decides) : 'person'
+}
+
+/** is a chat ask about this the space's Assistant's own call (whoseCall) */
+export const assistantsCall = (snap: NeedsSnap, place: string, about: CallAbout | undefined) => whoseCall(snap, place, about) !== 'person'
 
 /** the sources that go around today's rule, read from the task as it stands: each a quiet need of its own, so "what
  *  does this task wait for" has one answer (deep-modules.md, "Sources that bypass the rule") */
@@ -260,8 +307,7 @@ function withActionIds(snap: NeedsSnap, now: number): { needs: NeedRecord[]; fro
       // an id that stays when another hold on the same head clears
       const all = holdsOf(t)
       for (const hold of all) {
-        // a merge held for its Assistant's landing decision is the Assistant's wait, not the developer's Accept (#883)
-        const facts: RuleFacts = hold === 'merge-accept' && assistantLands(t?.waitsWhy) ? { source: 'wait' } : { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
+        const facts = holdFacts(hold, t)
         const r = rule(facts)
         if (r) push({ id: facts.hold ? holdId(hold, a, t) : `landing:${a.task}:${a.since}`, source: facts.source, ...(facts.hold ? { hold } : {}), ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
           place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: facts.hold ? CLOSES.hold : 'its Assistant decides its landing, or hands it up', card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) }, a.id)
