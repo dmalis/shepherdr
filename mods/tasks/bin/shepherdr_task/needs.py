@@ -339,7 +339,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     written (asked again with a new wait, it is a question of its own). Returns (the waits handed up, the waits not
     handed up before, the tasks' refs, the refs of the tasks whose wait it holds now, the question's lead, and
     [(ref, task, wait)] for each wait handed up now: the questions its record covers, 10d part 5)."""
-    from . import hand_up, overrides, review_slots
+    from . import hand_up, landing, overrides, review_slots
     wait, seen, where, handed, fresh, missed, kept, covered = getattr(args, "wait", None), [], {}, [], [], [], [], []
     for one in refs:
         with open_store(argparse.Namespace(folder=args.folder, id=one), write=False) as s:
@@ -350,6 +350,9 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
             # One ask for a setting change: a settings request open for the same change is the one card
             if twice := overrides.one_card(s, t, [title, body, *choices], "Nothing was handed up."):
                 raise Fail(twice)
+            # a landing decision its settings leave to its Assistant is never the developer's question
+            if theirs := landing.alert_refused(t, s.ref(t), wait):
+                raise Fail(theirs)
             seen += [w for w in [hand_up.handable(t, wait)] if w]
     if not seen:
         return [], [], list(where), [], None, []

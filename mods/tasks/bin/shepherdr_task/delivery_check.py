@@ -32,17 +32,24 @@ def found(to, k, typing_why, told_at):
     return TYPED if told_at else NOT_TYPED
 
 
-def step(w, now_found, idle, queued, at, retold=None):
+def step(w, now_found, idle, queued, at, retold=None, every=None):
     """(the wait's check as it is now, whether to send its line again). w: the open wait record (its `check` read);
     idle: its Assistant rests at its prompt; queued: a line of its question still waits in the news outbox; retold: when
-    its retry was typed in (ask_wait.retold_at), else None. Its `since` stays while it finds the same."""
+    its newest retry was typed in (ask_wait.retold_at), else None. every (ms): a landing decision request, its
+    Assistant's to answer and nobody else's (#1116): sent again under the same id each `every` after its last retry
+    went in, for as long as its Assistant rests with it unanswered; else one retry per wait. Its `since` stays while it
+    finds the same."""
     prev = w.get("check") if isinstance(w.get("check"), dict) else {}
     chk = {"found": now_found, "since": prev["since"] if prev.get("found") == now_found and prev.get("since") else at}
     if prev.get("retry"):
         chk["retry"] = prev["retry"]
     if retold:
         chk["resent"] = retold
-    again = not retold and not queued and bool(idle) and now_found in (TYPED, NOT_TYPED)
+    due = not retold or bool(every) and at - retold >= every
+    # a landing request with no Assistant to type it into is queued under its id all the same: it waits in the outbox
+    # (held, no agent) and goes to the next Assistant of its space, never dropped while nobody is there to answer
+    sendable = bool(idle) and now_found in (TYPED, NOT_TYPED) or bool(every) and now_found == NO_ASSISTANT
+    again = due and not queued and sendable
     if again:
         chk["retry"] = at
     return chk, again

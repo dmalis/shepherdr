@@ -11,9 +11,10 @@ Accept's caller guard (merge_gate.cmd_accept) and the merge queue (tick.refuse_q
 
 The holds that are the person's, whatever the switches, in this order:
 1. a reviewer its provider refused, or one skipped on the person's word, or a hand-in without review (#548, #730);
-2. Ask me first: a reviewer names one of `tasks.ask_first_for`'s items (or the built-in one: anything that could get an
-   agent or provider account banned) on its `Ask me first:` line, or gave no such line; or that list is set and no
-   reviewer verdict speaks for the commit;
+2. Ask me first: a reviewer names one of `tasks.ask_first_for`'s items (or the built-in one, anything that could get an
+   agent or provider account banned, while Ban risk is Ask me) on its `Ask me first:` line, or gave no such line; or
+   that list is set and no reviewer verdict speaks for the commit. Words the list doesn't hold, and ban risk under My
+   Assistant decides, are its Assistant's landing decision; ban risk under Off holds nothing, said so (whose());
 3. the vision file (vision_hold.py); 4. missing required proof (proof_hold.py); 5. Merge = Ask me first.
 
 Then the review result: passed lands. Not fully green (the rounds are used and a must-fix is left, or the last fix
@@ -301,22 +302,25 @@ def person_hold(s, t, head, carried=None):
     if review_on(s, t):
         if rec and "ask_first" in rec and rec["ask_first"] is None:
             return NO_LINE + "."
-        named = holding(s, t, named_this_run(t))   # an item named on an earlier commit holds until the person's Accept
-        if named and not ban_flags(s, t):   # Ban risk: My Assistant decides takes a flag that is ban risk alone
-            return f"{ASKED}: {'; '.join(named)}."
+        named = named_this_run(t)   # an item named on an earlier commit holds until the person's Accept
+        if holding(s, t, named):   # one of theirs: it holds for them, with every other item named beside it
+            return f"{ASKED}: {'; '.join(x for x in named if x not in dropped(s, t, named))}."
     if ask_first(s, t)[0] and not (rec and rec.get("verdict") in ("clear", "minor", "must_fix") and "ask_first" in rec):
         return NO_VERDICT + "."
     return None
 
 
-def holding(s, t, named):
-    """Of the Ask me first items a reviewer named, those that hold for the person: all of them, except that with Ban
-    risk off (dmalis/shepherdr#801) a ban-risk item named anyway holds nothing. person_hold and reviewed's words
-    (review_records.risk_words) both read it."""
-    return [x for x in named if not is_ban(s, t, x)] if ban_risk(s, t)[0] == "off" else list(named)
+# ---- whose a reviewer's Ask me first item is ---------------------------------------------------------------------
+# An item matches one of the person's own (their words, in quotes or not): theirs. It says ban risk (the built-in
+# item): Ban risk says whose (ask: theirs; decides: its Assistant's; off: nobody's, said so). Anything else, the
+# reviewer's own words for something the list doesn't hold ("session tokens", from a repo's rules): its Assistant's
+# landing decision, in the reviewer's words, never a hold of the person's they never listed ("Fix the uninstall call
+# flood" sat 1 h 39 min on one) and never dropped. The Assistant's request names the person's items and Ban risk, so
+# it holds for them (--land hold) when the words are one of theirs.
 
+OWN, BAN, UNKNOWN = "own", "ban", "unknown"
+PERSON, ASSISTANT = "person", "assistant"
 
-# ---- Ban risk: My Assistant decides (dmalis/shepherdr#730) ------------------------------------------------------
 
 def plain(x):
     """An item as words only: no quotes or markup around or in it, one space, lower case."""
@@ -324,62 +328,115 @@ def plain(x):
     return " ".join(x.split()).strip(" .,;:").lower()
 
 
-def is_ban(s, t, item):
-    """A reviewer's Ask me first item is the built-in ban-risk one: it says an account banned or ban risk (BAN_RE), or
-    is BUILT_IN itself, and names none of the person's own items (in quotes or not). An item it can't tell is the
-    person's: it holds for them."""
+def kind_of(s, t, item):
+    """OWN (it names one of the person's own items), BAN (it says an account banned or ban risk, BAN_RE, or is
+    BUILT_IN itself) or UNKNOWN; None for no words."""
     x = plain(item)
     if not x:
-        return False
+        return None
     # (?<!\w)…(?!\w), not \b: a phrase that starts or ends in punctuation ("ban risk (provider accounts)") still matches
     if any(re.search(r"(?<!\w)" + re.escape(plain(i)) + r"(?!\w)", x) for i in ask_first(s, t)[0] if plain(i)):
-        return False
-    return x == plain(BUILT_IN) or bool(BAN_RE.search(x))
+        return OWN
+    return BAN if x == plain(BUILT_IN) or BAN_RE.search(x) else UNKNOWN
 
+
+def is_ban(s, t, item):
+    """A reviewer's Ask me first item is the built-in ban-risk one, and names none of the person's own items."""
+    return kind_of(s, t, item) == BAN
+
+
+def whose(s, t, item):
+    """PERSON, ASSISTANT, or None (a ban-risk item while Ban risk is off: it holds nothing, dropped() says so)."""
+    k = kind_of(s, t, item)
+    if k == OWN:
+        return PERSON
+    if k == BAN:
+        return {"ask": PERSON, "decides": ASSISTANT}.get(ban_risk(s, t)[0])
+    return ASSISTANT if k == UNKNOWN else None
+
+
+def holding(s, t, named):
+    """Of the Ask me first items a reviewer named, those that hold for the person: their own, and ban risk while Ban
+    risk is Ask me. person_hold and reviewed's words (review_records.risk_words) both read it."""
+    return [x for x in named if whose(s, t, x) == PERSON]
+
+
+def dropped(s, t, named):
+    """Of the items named, those that hold nothing: ban risk while Ban risk is off (dmalis/shepherdr#801). Never
+    silent: reviewed's words and the hand-in (ban_said) name them."""
+    return [x for x in named if kind_of(s, t, x) and whose(s, t, x) is None]
+
+
+# ---- what goes to the Assistant (dmalis/shepherdr#730) ------------------------------------------------------------
 
 def ban_flags(s, t):
-    """With Ban risk: My Assistant decides and review on: the ban-risk items named this run, when nothing else was
-    (any other item holds for the person as before, ban risk with it), else []. These go to the Assistant."""
-    if not new(t) or ban_risk(s, t)[0] != "decides" or not review_on(s, t):
+    """With review on: the items named this run that are the Assistant's to decide (ban risk under My Assistant
+    decides, and words the list doesn't hold), when none named holds for the person (one of theirs holds it for them,
+    with the rest beside it), else []."""
+    if not new(t) or not review_on(s, t):
         return []
     named = named_this_run(t)
-    ban = [x for x in named if is_ban(s, t, x)]
-    return ban if ban and len(ban) == len(named) else []
+    if holding(s, t, named):
+        return []
+    return [x for x in named if whose(s, t, x) == ASSISTANT]
+
+
+def unknown_flags(s, t):
+    """Of ban_flags, those in the reviewer's own words that the list doesn't hold (not ban risk)."""
+    return [x for x in ban_flags(s, t) if kind_of(s, t, x) == UNKNOWN]
 
 
 def ban_mark(s, t):
-    """The newest review round this run whose reviewer flagged ban risk (its time), else None: a decision speaks only
-    for the flags it was shown, so a round that flags it again asks again, product files the same or not."""
+    """The newest review round this run whose reviewer flagged what its Assistant decides (its time), else None: a
+    decision speaks only for the flags it was shown, so a round that flags again asks again, product files the same or
+    not."""
     from .review_ledger import rounds_this_run
     for r in reversed(rounds_this_run(t)):
         for got in [r.get("ask_first")] + [x.get("ask_first") for x in r.get("slots") or [] if isinstance(x, dict)]:
-            if isinstance(got, list) and any(is_ban(s, t, x) for x in got):
+            if isinstance(got, list) and any(whose(s, t, x) == ASSISTANT for x in got):
                 return r.get("at") or 0
     return None
 
 
 def ban_covers(s, t, d):
-    """Decision (or request) d was made with this run's newest ban-risk flag before it."""
+    """Decision (or request) d was made with this run's newest flag before it."""
     return isinstance(d, dict) and bool(d.get("ban_risk")) and d.get("ban_at") == ban_mark(s, t)
 
 
 def ban_line(s, t):
-    """The reviewer's own Ask me first line that flagged ban risk this run (the newest), as it wrote it, else one made
-    of the items."""
+    """The reviewer's own Ask me first line that flagged what its Assistant decides this run (the newest), as it wrote
+    it, else one made of the items."""
     from .review_ledger import rounds_this_run
     for r in reversed(rounds_this_run(t)):
         for text in [r.get("text")] + [x.get("text") for x in r.get("slots") or [] if isinstance(x, dict)]:
             for line in reversed(str(text or "").splitlines()):
                 x = line.strip().strip("*_`> ").strip()
-                if x.lower().startswith(PROMPT_LINE.lower()) and any(is_ban(s, t, i) for i in parse(x) or []):
+                if x.lower().startswith(PROMPT_LINE.lower()) and any(whose(s, t, i) == ASSISTANT for i in parse(x) or []):
                     return " ".join(x.replace("**", "").split())[:400]
     ban = ban_flags(s, t)
     return f"{PROMPT_LINE} {'; '.join(ban)}" if ban else ""
 
 
+def flag_words(s, t, head, line):
+    """The request's first words for its flags: ban risk alone as before; words the list doesn't hold, in the
+    reviewer's own words, with what would make them the person's (their items, Ban risk: Ask me)."""
+    if not unknown_flags(s, t):
+        return (f"{s.name(t)}: its reviewer flagged a possible ban risk on {head[:7]}: \"{line}\" (Ban risk: My "
+                f"Assistant decides). Read it first; {BAN_HOLD_WHEN} (On hold for the person). ")
+    own = ask_first(s, t)[0]
+    ban = whose(s, t, BUILT_IN)   # ban risk's owner now: PERSON (Ask me), ASSISTANT (decides) or None (Off)
+    theirs = ([f"one of the developer's own Ask me first items ({'; '.join(own)})"] if own else []) + \
+        (["a possible ban risk (Ban risk: Ask me makes those the developer's)"] if ban == PERSON else [])
+    return (f"{s.name(t)}: its reviewer's Ask me first line on {head[:7]} names what the Ask me first list doesn't "
+            f"hold, in its own words: \"{line}\". Read it first: " +
+            (f"--land hold when it is {' or '.join(theirs)} (On hold for the person); " if theirs else "") +
+            (f"{BAN_HOLD_WHEN} (On hold for the person); " if ban == ASSISTANT else "") +
+            "otherwise its landing is yours like any other. ")
+
+
 def ban_open(s, t, head):
-    """A ban-risk flag that goes to the Assistant, and no decision of its to merge (merge or follow-up), shown that
-    flag, speaks for head: undecided, held, or decided before the flag was raised."""
+    """A flag that goes to the Assistant, and no decision of its to merge (merge or follow-up), shown that flag, speaks
+    for head: undecided, held, or decided before the flag was raised."""
     if not head or not ban_flags(s, t):
         return False
     d = decision(s, t, head)
@@ -387,8 +444,8 @@ def ban_open(s, t, head):
 
 
 def ban_held(s, t, head):
-    """The Assistant's --land hold, shown the ban-risk flag, for head: the On hold line, else None. It holds from its
-    answer on, at every merge point, before the worker hands in again."""
+    """The Assistant's --land hold, shown the flag, for head: the On hold line, else None. It holds from its answer on,
+    at every merge point, before the worker hands in again."""
     if not head or not ban_flags(s, t):
         return None
     d = decision(s, t, head)
@@ -399,8 +456,11 @@ def ban_held(s, t, head):
 
 BAN_HOLD_WHEN = ("--land hold when the change makes Shepherdr touch an agent's sign-in, tokens, config files, screens "
                  "or plan usage")
-BAN_UNBOUND = ("Waits for your Accept: its reviewer flagged a possible ban risk, and no landing decision of its "
-               "Assistant speaks for this commit")
+# ASSISTANT_LANDS starts every wait that is its Assistant's landing decision: the app reads it so (web/shared/applies.ts
+# assistantLands): "Waiting on Shepherdr", never the developer's Accept ("Fix the uninstall call flood" read as theirs)
+ASSISTANT_LANDS = "Waits for its Assistant's landing decision"
+BAN_UNBOUND = (ASSISTANT_LANDS + ": its reviewer's Ask me first line is its Assistant's to decide (a possible ban "
+               "risk, or words its list doesn't hold), and no decision of its speaks for this commit")
 BAN_LANDED = "landed on the Assistant's decision"
 
 
@@ -409,10 +469,21 @@ def ban_landed(d):
     return d["ban_risk"] if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in LANDS else None
 
 
+NOTES = ("Ban risk flagged: ", "Ask me first flagged: ", "Ban risk is off: ")   # the hand-in's lines (with_ban_note)
+
+
 def ban_said(s, t):
-    """"Ban risk flagged: <line>; landed on the Assistant's decision." for the commit handed in, else ""."""
-    line = ban_landed(decision(s, t, t["head"])) if t.get("head") and new(t) else None
-    return f"Ban risk flagged: {line}; {BAN_LANDED}." if line else ""
+    """"Ban risk flagged: <line>; landed on the Assistant's decision." (or "Ask me first flagged: …" for words its list
+    doesn't hold) for the commit handed in; with Ban risk off, the ban-risk items named anyway and that nothing waited
+    for them (never dropped silently); else ""."""
+    if not (t.get("head") and new(t)):
+        return ""
+    line = ban_landed(decision(s, t, t["head"]))
+    if line:
+        ban = all(kind_of(s, t, x) == BAN for x in parse(line) or [])
+        return f"{NOTES[0] if ban else NOTES[1]}{line}; {BAN_LANDED}."
+    off = dropped(s, t, named_this_run(t)) if review_on(s, t) else []
+    return f"{NOTES[2]}its reviewer named {'; '.join(off)}, and nothing waited for it." if off else ""
 
 
 def ban_words(s, t):
@@ -424,7 +495,7 @@ def ban_words(s, t):
 def with_ban_note(s, t, text):
     """ready's details (what the person's card and the Assistant read) with the ban-risk line once: swapped for this
     hand-in's (an earlier hand-in's goes), none when its Assistant decided none."""
-    keep = [x for x in str(text or "").split("\n") if not x.startswith("- Ban risk flagged: ")]
+    keep = [x for x in str(text or "").split("\n") if not x.startswith(tuple("- " + n for n in NOTES))]
     text = "\n".join(keep).rstrip()
     said = ban_said(s, t)
     return (f"{text}\n- {said}" if text else f"- {said}") if said else (text or None)
@@ -670,7 +741,7 @@ HANDED = "merge_handed"
 # the answers that land a task (merge it), as keep_decision stores them: one set, read everywhere
 LANDS = frozenset(("merge", "follow_up"))
 
-MERGE_UNBOUND = ("Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its "
+MERGE_UNBOUND = (ASSISTANT_LANDS + ": Merge is Your Assistant decides, and no decision of its "
                  "speaks for this commit and its base")
 
 
@@ -895,7 +966,9 @@ def at_ready(s, t, head, carried=None, rounds_left=False):
                 "green: Ask me)." + review_decide.asked_words(asked))
     a = request(s, t, head, state, ban, rounds_left)
     if green:
-        return (f"Your reviewer flagged a possible ban risk on {head[:7]}, and Ban risk is My Assistant decides, so "
+        return ((f"Your reviewer's Ask me first line on {head[:7]} names what the Ask me first list doesn't hold, so "
+                 if unknown_flags(s, t) else
+                 f"Your reviewer flagged a possible ban risk on {head[:7]}, and Ban risk is My Assistant decides, so ") +
                 f"Shepherdr decides before ready takes it: your Assistant has the decision (wait {a['id']}): merge it, "
                 "merge it and file a follow-up, one targeted fix, or hold it for the person. Its answer comes as a "
                 "<shepherdr-answer wait=\"" + a["id"] + "\"> message. Set your status line to \"Waiting for "
@@ -905,6 +978,48 @@ def at_ready(s, t, head, carried=None, rounds_left=False):
             f"before ready takes it: your Assistant has the decision (wait {a['id']}): merge it, merge it and file a "
             "follow-up, or one targeted fix. Its answer comes as a <shepherdr-answer wait=\"" + a["id"] + "\"> message. "
             "Set your status line to \"Waiting for Shepherdr's decision\" and end your turn; don't ask for a round.")
+
+
+# Its settings leave this landing to the Assistant: said plainly in every request, so it is never turned into a
+# question to the developer ("Fix the uninstall call flood" waited 1 h 39 min on "can I merge it?" in chat). Only
+# --land hold brings it to them, On hold on its card; `alert --task --wait` on it is refused (alert_refused).
+YOURS = ("This decision is yours: its settings leave its landing to you, and the developer's Accept is not needed. "
+         "Don't ask them in chat or hand it up with shepherdr-task alert; answer with --land (--land hold puts it On "
+         "hold for them when only they can decide).")
+ALERT_REFUSED = ("Not handed up: wait {wid} on {ref} is its landing decision, and its settings leave that to you, its "
+                 "Assistant; the developer's Accept is not needed. Answer it: shepherdr-task answer {ref} --wait {wid} "
+                 "--land merge | follow-up \"<finding>\" | fix \"<the one fix>\" | hold \"<why only they can decide>\" "
+                 "(hold puts it On hold on their card). Nothing was sent.")
+
+
+def alert_refused(t, ref, wait=None):
+    """`shepherdr-task alert --task <ref> [--wait <id>]` on a task whose open wait is a landing decision request (its
+    settings leave its landing to its Assistant: only a request of request()/red_request() is one): the refusal's
+    words, else None. The holds that are the developer's are never such a request (person_hold, the `ask` card), so
+    they still go to them."""
+    from . import hand_up, wait_record
+    w, a = wait_record.open_wait(t), t.get("ask") if isinstance(t.get("ask"), dict) else None
+    if not (w and a and a.get("landing") and w.get("id") == a.get("id")
+            and not a.get("outcome")):
+        return None
+    if wait and w["id"] not in hand_up.waits_of(wait):
+        return None   # it names another wait: late, as hand_up says
+    return ALERT_REFUSED.format(wid=w["id"], ref=ref)
+
+
+LATE = ("is late: its landing decision (wait {wid}) is yours and still unanswered past its Late after time; the "
+        "developer's Accept is not needed. Answer it now: shepherdr-task answer {ref} --wait {wid} --land <merge | "
+        "follow-up | fix | hold>")
+
+
+def late_words(t, ref=None):
+    """news' late line (news.late_wait) for a task whose open wait is its landing decision request: it says the
+    decision is the Assistant's and how to answer, never "hand it up"; else None (news' own words)."""
+    no = alert_refused(t, ref or "")
+    if not no:
+        return None
+    from . import wait_record
+    return LATE.format(wid=wait_record.open_wait(t)["id"], ref=ref or "<task>")
 
 
 def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks=None, checks_word=None):
@@ -949,8 +1064,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
            'its last fix after the rounds was never reviewed')
     line = ban_line(s, t) if ban else ""
     # dmalis/shepherdr#730: Ban risk: My Assistant decides: the reviewer's ban-risk line first, and when to hold
-    first = (f"{s.name(t)}: its reviewer flagged a possible ban risk on {head[:7]}: \"{line}\" (Ban risk: My Assistant "
-             f"decides). Read it first; {BAN_HOLD_WHEN} (On hold for the person). " if ban else f"{s.name(t)}: ")
+    first = flag_words(s, t, head, line) if ban else f"{s.name(t)}: "
     if ban and green:
         middle = f"Asked again: {why}. " if prev else ""
     elif merge and green:
@@ -961,7 +1075,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
     else:
         middle = f"{'Review' if ban else 'review'} isn't fully green on {head[:7]} ({why}). "
     told = review_slots.ask_words(t)
-    q = (first + middle + (f"{told} " if told else "") +
+    q = (first + middle + (f"{told} " if told else "") + YOURS + " " +
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
          f"the finding is filed through Feedback), " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, " +
@@ -1288,7 +1402,7 @@ def red_request(s, t, head, names, merged=True):
     q = (f"{s.name(t)}: " + (f"a check failed on {head[:7]} after your decision to merge it: {names}. It never merges "
                              "with a red check, so decide again: " if merged else
                              f"its checks finished on {head[:7]}, and some failed: {names}. It never merges with a red "
-                             "check, so decide: ") +
+                             "check, so decide: ") + YOURS + " " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, " +
           ("through a review round, since rounds are left), " if left else "no review round), ") if one_fix else "") +
          "--land hold \"<why>\" (On hold for the developer, your why on its card): "
@@ -1458,7 +1572,8 @@ def answer(s, t, wid, how, words, by):
                   bool(a.get("landing_merge")), bool(a.get("landing_rounds_left")))
     green = result(s, t, head) in ("off", "passed")
     return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is" + (
-                ", its reviewer's ban-risk flag settled" if green and a.get("ban_risk") else
+                (", its reviewer's ban-risk flag settled" if all(is_ban(s, t, x) for x in parse(a["ban_risk"]) or [])
+                 else ", its reviewer's Ask me first line settled") if green and a.get("ban_risk") else
                 "" if green else ", its last fix not reviewed again") + ". Say ready again.)",
             "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
                          "ready again; don't file it yourself.)",
@@ -1508,6 +1623,38 @@ def policy(s, t, merge):
             t["on_hold"] = {"why": d.get("words") or UNDECIDED, "at": now(), "head": head, "next": ON_HOLD_NEXT}
             p = "ask" if would else p
     return p
+
+
+def rejudge(s, t):
+    """A Ready task's hold saved for the person at ready (landing_held) is judged again on each read of its pull
+    request (tick.py), never kept as it was: a hold an older rule saved ("Fix the uninstall call flood": words its list
+    didn't hold, held for the person) goes to its Assistant as its landing decision, opened now (a request stands in
+    Ready: wait_record.standing); once that decision lands it, Merge's own policy is set, so it merges with no worker
+    saying ready again. A hold that is still the person's keeps today's words. -> the request opened, else None."""
+    held, head = t.get("landing_held"), t.get("head")
+    if not (new(t) and DECIDING_STATES.get(t.get("state")) and isinstance(held, dict) and head and held.get("head") == head
+            and not t.get("merged") and not accepted(t, head)):
+        return None
+    if any(f.get("head") == head for f in fixes(t)):
+        return None   # its Assistant asked for one fix at this commit: its worker (or the next one) makes it first
+    from .settings import merge_policy
+    was = held.get("why")
+    p = policy(s, t, merge_policy(s, t))
+    now_held = t.get("landing_held") or {}
+    if now_held.get("why") != was:
+        if t.get("waits_why") == was:
+            # the card and the app's Merge row read waits_why: today's words, never the old rule's "Waits for you"
+            t["waits_why"] = now_held.get("why")
+        s.dirty = True
+    if not now_held and p in ("auto", "checks") and t.get("pr"):
+        t["auto_merge"] = p   # nothing of the person's left, its Assistant's decision (or none needed) lands it
+        s.dirty = True
+        return None
+    if now_held and ban_open(s, t, head) and not open_request(t, head, base_of(t), point(s, t, head), s):
+        # it stays Ready, its request standing there (wait_record.standing): the answer lands it on the next read
+        # with no worker needed (one may be gone); the news pass tells and retries it as any landing request
+        return request(s, t, head, result(s, t, head), True, has_rounds_left(s, t))
+    return None
 
 
 def card_words(t):

@@ -9,6 +9,7 @@ import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSetting
 import { ASK_AFTER_DEFAULT, ASK_AFTER_LABEL, LATE_IS_NOT_YOURS, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, DECIDES_LABEL, DECIDES_OLD, decidesOf } from './decides.ts'
 import { MERGE_WORDS } from './merge-words.ts'
+import { WAITING_ON } from './needs-words.ts'
 import { addedWords, type Field, whoSet } from './overrides.ts'
 import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_OLD, BAN_LABEL, banOf, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type BanRisk, type NotGreen } from './landing.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
@@ -361,8 +362,11 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const ww = t.waitsWhy ?? ''
     const ask = /only when you say so/.test(ww)
     const from = ask ? mergeWhere(ww) : 'unknown'
-    push('merge', assistantLands(ww) ? { value: MERGE_WORDS.decides!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.decides!, from), ...(hold ? { hold } : {}) }
+    push('merge', mergeDecides(ww) ? { value: MERGE_WORDS.decides!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.decides!, from), ...(hold ? { hold } : {}) }
       : ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
+      // #1116: its landing is its Assistant's to decide (a ban-risk flag, words its list doesn't hold): whom it waits on,
+      // never "Waits for you"; what Merge was set to when it said ready isn't kept in that line
+      : assistantLands(ww) ? { value: WAITING_ON, from, kept: true, when: 'ready', note: 'Its landing decision is with Shepherdr; what Merge was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
       : f.holds?.proof ? { value: MERGE_WORDS.checks, from, kept: true, when: 'ready', ...today('', from), ...(hold ? { hold } : {}) }
         : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
   }
@@ -471,6 +475,9 @@ const ITSELF = new Set(['Merging', 'Merges once its checks pass'])
 /** dmalis/shepherdr#882: a Ready task's saved line says its merge waits for its checks, then its Assistant's landing
  *  decision (landing.py WAITING_FOR_CHECKS, MERGE_UNBOUND): Merge is Your Assistant decides, and the wait is its */
 export const assistantLands = (ww?: string) => /^(Waits for its Assistant['’]s landing decision|Waiting for checks: its Assistant decides)/.test(ww ?? '')
+/** of those, the ones Merge's own Your Assistant decides made (MERGE_UNBOUND, WAITING_FOR_CHECKS): a ban-risk flag's
+ *  wait (BAN_UNBOUND, Ban risk: My Assistant decides) is its Assistant's too, under any Merge */
+export const mergeDecides = (ww?: string) => /^(Waits for its Assistant['’]s landing decision: Merge is Your Assistant decides|Waiting for checks: its Assistant decides)/.test(ww ?? '')
 
 export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed'>): string | undefined {
   if (t.status === 'done') return undefined
