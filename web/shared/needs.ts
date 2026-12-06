@@ -193,6 +193,9 @@ function factsOf(a: Action & { kind: Exclude<Action['kind'], 'review'> }, t: Tas
       // layer 11b: a command the guard held for the developer is a prompt: row 1, theirs alone (may_settle)
       return a.alert?.prompt ? { source: 'prompt' } : { source: 'alert', up: 'asked' }
     case 'wait':
+      // Statements never ask: words that ask nothing are no need of anyone's while its agent may still go on; idle past
+      // its limit, a stall (the agent moves again), never a wait on the Assistant or the person
+      if (a.statement) return a.statement === 'stalled' ? { source: 'stall' } : null
       return { source: a.handUp ? 'hand-up' : 'wait', ...(a.up ? { up: a.up } : a.owner === 'you' ? { up: 'unclaimed' as const } : {}) }
     case 'chat':
       // fix "words-raise-nothing" (Feedback d712b176f6): an ask read off an Assistant's plain words is no need; its

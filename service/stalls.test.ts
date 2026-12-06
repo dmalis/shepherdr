@@ -564,6 +564,26 @@ test("#883: a kept row of an earlier wait never lends its cause or age: the stal
   expect(rows.map((w) => [w.task, w.since, w.cause])).toEqual([["SHOP-44", first, "Waiting for Shepherdr's decision"]]);
 });
 
+test("Statements never ask: words that ask nothing are no overdue wait within their limit; idle past it, a stall that names them", async () => {
+  const now = Date.now();
+  // watchremote: "Then I'll hand in", kept as a statement (shepherdr_task/wait_record.py statement()), Late after 15 minutes
+  const said = (n: number, first: number) => ({ id: `SHOP-${n}`, name: `Build ${n}`, place: "shop", status: "need", state: "need", needsAt: first,
+    report: { msg: "Then I'll hand in" }, wait: { id: `w${n}`, gen: 1, kind: "reply", first, deadline: first + 15 * MIN, statement: true } });
+  const tasks = [said(61, now - 8 * MIN), said(62, now - 94 * MIN)];
+  const snap: any = attend({ places: [{ id: "shop", name: "shop", shepherdr: "running" }], machines: [], alerts: [], tasks,
+    needs: tasks.map((t) => ({ id: "attention", chat: `${t.id}/worker`, place: "shop", task: t.id, at: t.needsAt, text: t.report.msg, assistantFirst: true })) } as any, now);
+  const s = scratch();
+  // the tick keeps an overdue row of each, past the list's own 5 minutes
+  writeFileSync(stallsAt(s), withWaits([
+    wait("wait:w61", "waiting", 8 * MIN, { what: "Build 61", cause: "Then I'll hand in", task: "shop#61" }),
+    wait("wait:w62", "waiting", 94 * MIN, { what: "Build 62", cause: "Then I'll hand in", task: "shop#62" }),
+  ]));
+  const st = make(s);
+  await st.read();
+  const rows = ((st.apply(snap, [61, 62].map((id) => ({ ref: `SHOP-${id}`, slug: "shop", id, folder: "/w/shop", machine: null })), now) as any).stalls?.waits ?? []) as any[];
+  expect(rows.map((w) => [w.task, w.since, w.cause])).toEqual([["SHOP-62", now - 94 * MIN, "Its agent stopped after saying “Then I'll hand in”"]]);
+});
+
 // ---- an answered wait closes its overdue row ------------------------------------------------------------------------
 
 test("an answered wait is no overdue row, though the tick's kept row still names it; a newer unanswered one is its own", async () => {

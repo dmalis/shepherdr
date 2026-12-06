@@ -1,9 +1,9 @@
 // Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): red only for a record of an action only the
 // person can take. A reply wait read from a worker's words that ask nothing ("Already fixed, to close: #287 …") is its
-// Shepherdr's, quiet: its deadline never hands it to the person. A hand-up, or no Shepherdr running in its space, still
-// does. Made-up data.
+// no one's (Statements never ask): never the person's, never a wait on Shepherdr, never late; past its limit with its
+// agent idle, a stall that is nobody's turn. Only a hand-up makes it the person's. Made-up data.
 import { expect, test } from "bun:test";
-import { attend } from "./attention.ts";
+import { attend, nextHandUp } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { waitRecordOf } from "./wait-record.ts";
 import { projectAttention, yours } from "../web/shared/attention.ts";
@@ -29,10 +29,11 @@ test("the record says it is a statement only for a reply wait that says so", () 
   expect("statement" in waitRecordOf({ ...raw, statement: undefined }, "reply")!).toBe(false);
 });
 
-test("a statement past its deadline stays its Shepherdr's: quiet, never counted, never pushed", () => {
+test("a statement past its deadline is a stall that is nobody's: never late, never counted, never pushed", () => {
   const snap = attend(structuredClone(snapOf(rec({ statement: true }))), NOW, new Map());
   const a = actionOf(snap)!;
-  expect([a.owner, a.up, "deadline" in a]).toEqual(["shepherdr", undefined, false]);
+  expect([a.owner, a.up, a.statement, "deadline" in a, "late" in a]).toEqual(["shepherdr", undefined, "stalled", false, false]);
+  expect(snap.tasks[0].action?.statement).toBe("stalled");
   expect(yours(snap)).toEqual([]);
   expect([...alertsOf(snap).keys()].filter((k) => String(k).includes("5a7e0e17c0ffee00"))).toEqual([]);
 });
@@ -49,9 +50,17 @@ test("a statement its Shepherdr handed up is the person's at once", () => {
   expect(yours(snap).map((a) => [a.id, a.up, a.what])).toEqual([["wait:5a7e0e17c0ffee00", "asked", "Should this go out today?"]]);
 });
 
-test("a statement with no Shepherdr running in its space is the person's at once: nothing is silent", () => {
+test("a statement with no Shepherdr running in its space is still no one's: a stall once past its limit, never a question", () => {
   const s = snapOf(rec({ statement: true }));
   s.places = [place("p:box:root", { home: true }), place("p:box:shop", { shepherdr: "stopped" })];
   const snap = attend(structuredClone(s), NOW, new Map());
-  expect(yours(snap).map((a) => [a.id, a.up])).toEqual([["wait:5a7e0e17c0ffee00", "no-shepherdr"]]);
+  expect(yours(snap)).toEqual([]);
+  expect(actionOf(snap)?.statement).toBe("stalled");
+});
+
+test("within its limit a statement keeps its deadline only so the service wakes when it passes", () => {
+  const snap = attend(structuredClone(snapOf(rec({ statement: true, deadline: NOW + 5 * min }))), NOW, new Map());
+  expect(actionOf(snap)).toMatchObject({ owner: "shepherdr", statement: "working", deadline: NOW + 5 * min });
+  expect(nextHandUp(snap.attention!.actions)?.at).toBe(NOW + 5 * min);
+  expect(yours(snap)).toEqual([]);
 });
