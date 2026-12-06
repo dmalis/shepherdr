@@ -236,7 +236,7 @@ def any_untold(d):
 # The settings are the developer's: no agent writes them. The card's Set is the developer's own write through Settings'
 # own path (service/next.ts setConfig), so a setting is asked for only where that path can set it: these keys.
 SETTABLE = ("tasks.review_rounds", "tasks.must_fix", "tasks.merge", "tasks.decides", "tasks.proof",
-            "tasks.review_not_green", "tasks.ban_risk")
+            "tasks.review_not_green", "tasks.ban_risk", "tasks.land_up_to_date")
 ON, OFF_WORDS = ("on", "true", "yes"), ("off", "false", "no")
 
 

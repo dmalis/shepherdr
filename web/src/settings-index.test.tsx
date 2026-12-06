@@ -8,6 +8,7 @@ import { snapshot } from '../demo/data.ts'
 import { getState, setUI, type Registry, type SettingsSection } from './kernel.ts'
 import { warmLater } from './later.tsx'
 import { Section } from './settings.tsx'
+import SCHEMA from '../shared/settings-schema.json'
 import { findSettings, INDEX, isPart, scoreOf, type Entry } from './settings-index.ts'
 
 const labels = (q: string, entries: Entry[] = INDEX) => findSettings(q, entries).map((e) => `${e.sec} › ${e.label}`)
@@ -75,6 +76,41 @@ test('every indexed row is on its section’s page, at the scope it is indexed f
   expect(missing).toEqual([])
   setUI({ settings: null })
   Object.assign(getState(), { snap: null })
+})
+
+// dmalis/shepherdr#1154 (VISION promise 8: a switch is shown, never hidden): Land only up to date was declared, enforced
+// and set from nowhere. Every setting the declaration lets a person set Everywhere or per project, on the pages of a
+// task's life (Tasks, Review, Merge and landing), is a row of Settings, found by the index (whose own test above fails
+// when an indexed row isn't on its page). The groups outside these pages are not held to it: Agents and Machine are
+// pickers and cards, Moving Stable up is Channels' page, and Advanced is the settings file's own (docs/settings.md).
+const PAGES = ['starting', 'working', 'review', 'landing', 'telling']
+/** declared and set Everywhere or per project, shown nowhere yet: each a switch the person can't find. This list only
+ *  shrinks: a key that gets its row leaves it (the next test fails until it does), and a new key never joins it. */
+const NOT_SHOWN_YET: Record<string, string> = {
+  'tasks.brief_review': 'Brief review before start',
+  'tasks.understand_first': 'Understand first (advice)',
+  'tasks.autopilot': 'Autopilot (advice)',
+  'tasks.review_final_check': 'Final check (advice; replaced on the page by When review isn’t fully green)',
+  'tasks.review_timing': 'Review timing',
+  'tasks.review_timing_low': 'Review timing for low risk',
+  'tasks.review_timing_medium': 'Review timing for medium risk',
+  'tasks.review_timing_high': 'Review timing for high risk',
+  'tasks.deploy': 'Deploy',
+  'tasks.issue_required': 'An issue for each task',
+}
+const onPages = (SCHEMA.settings as { key: string; group: string; scopes?: string[]; retired?: boolean }[])
+  .filter((r) => PAGES.includes(r.group) && !r.retired && (r.scopes ?? []).some((s) => s === 'everywhere' || s === 'repo'))
+
+test('every setting a person can set on the task pages is a row of Settings, so a switch is never hidden', () => {
+  const shown = new Set(INDEX.map((e) => e.key))
+  expect(onPages.filter((r) => !shown.has(r.key) && !(r.key in NOT_SHOWN_YET)).map((r) => r.key)).toEqual([])
+  expect(shown.has('tasks.land_up_to_date')).toBe(true)
+})
+
+test('a setting that got its row leaves the not-shown-yet list, and every name on it is declared', () => {
+  const shown = new Set(INDEX.map((e) => e.key))
+  const declared = new Set(onPages.map((r) => r.key))
+  expect(Object.keys(NOT_SHOWN_YET).filter((k) => shown.has(k) || !declared.has(k))).toEqual([])
 })
 
 test('every row a plugin page names for search is on that page, at the scope search offers it', async () => {

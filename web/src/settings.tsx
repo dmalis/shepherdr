@@ -24,7 +24,7 @@ import { MainBreaksRow, Source } from './main-breaks-row.tsx'
 import { BanRiskRow } from './ban-risk-row.tsx'
 import { laterView } from './later.tsx'
 import { StartRows } from './start-rows.tsx'
-import { RECOVER_HINT, RECOVER_KEY, RECOVER_LABEL, BUILD_TO_LAST_ADVICE, BUILD_TO_LAST_HINT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
+import { LAND_UP_TO_DATE_HINT, LAND_UP_TO_DATE_KEY, LAND_UP_TO_DATE_LABEL, RECOVER_HINT, RECOVER_KEY, RECOVER_LABEL, BUILD_TO_LAST_ADVICE, BUILD_TO_LAST_HINT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
 import { About } from './about.tsx'
 import { SecretList } from './secrets-list.tsx'
 import { AGENT_USAGE, notRead } from '@core/agent-usage.js'
@@ -234,6 +234,10 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
       </SRow>
       {/* fork #730: while a task's base branch is red on GitHub, Shepherdr merges nothing into it without the person's own Accept (GitHub's merge queue can land one first) */}
       <MainBreaksRow place={place} lv={lv} own={own} />
+      {/* fork #1154: a task lands only while it has its base's newest commit (layer 8); off, tasks land in parallel */}
+      <SRow label={<>{LAND_UP_TO_DATE_LABEL}<Own place={place} own={own(LAND_UP_TO_DATE_KEY)} k={LAND_UP_TO_DATE_KEY} /><small>{LAND_UP_TO_DATE_HINT}</small></>}>
+        <Tgl label={LAND_UP_TO_DATE_LABEL} on={lv.landUpToDate !== false} onChange={(v) => void set(place, LAND_UP_TO_DATE_KEY, v)} />
+      </SRow>
       <AskFirstRow place={place} lv={lv} own={own} />
       {/* fork #730: a reviewer's ban-risk flag waits for the person's Accept, or the Assistant decides its landing */}
       <BanRiskRow place={place} lv={lv} own={own} />

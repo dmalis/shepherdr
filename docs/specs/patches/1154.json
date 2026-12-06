@@ -1,0 +1,22 @@
+{
+  "issue": 1154,
+  "name": "Land only up to date: shown in Settings, set from a card",
+  "files": [
+    "web/shared/task-groups.ts",
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "web/src/settings.tsx",
+    "web/src/settings-index.ts",
+    "service/next.ts",
+    "service/person-asks.ts",
+    "mods/tasks/bin/shepherdr_task/person_ask.py",
+    "templates/assistant.md",
+    "docs/settings.md"
+  ],
+  "tests": [
+    "service/land-up-to-date.test.ts",
+    "service/person-asks.test.ts",
+    "web/src/settings-index.test.tsx",
+    "test/test_person_ask.py"
+  ]
+}
