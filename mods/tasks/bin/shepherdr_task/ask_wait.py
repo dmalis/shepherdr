@@ -23,8 +23,9 @@ ASK_ID = re.compile(r"[0-9a-f]{16}")   # asks.cmd_ask: secrets.token_hex(8)
 TYPED_OPEN = re.compile(r'<shepherdr-news [^>]*\bask="typed"[^>]*>')
 WAIT_ATTR = re.compile(r'\bwait="([0-9a-f]{16})"')
 PAUSE_S = 2
-# why it returned: the answer came (done, as helper_wait's WHY), the time ran out, the ask closed unanswered
-WHY = {"done": 0, "timeout": 3, "gone": 4}
+# why it returned: the answer came (done, as helper_wait's WHY), the time ran out, a message to the caller ended the
+# wait before it (#1144: a wait lasts up to 9 minutes), the ask closed unanswered
+WHY = {"done": 0, "timeout": 3, "message": 3, "gone": 4}
 
 
 def record_path():
@@ -259,9 +260,11 @@ def held_words(got):
 
 
 def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
-    """Polls the ask until it is answered or closed, or timeout seconds: its last look, with "why"."""
+    """Polls the ask until it is answered or closed, or timeout seconds, or a message to the caller: its last look, with
+    "why" (and "messages", who wrote, when one ended it). Its pauses are an hc wait on the caller's own terminal."""
+    from . import helper_wait
     clock, sleep = clock or time.monotonic, sleep or time.sleep
-    end, last = clock() + timeout, None
+    end, last, woke = clock() + timeout, None, []
     from .base import now as wall
     since, found = wall(), find(ask_id)
     ref = found[3] if found else None
@@ -285,9 +288,13 @@ def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
             return {**got, "why": "done"}
         if got["state"] == "closed":
             return {**got, "why": "gone"}
+        if woke:
+            return {**got, "why": "message", "messages": [helper_wait.sender(m["from"]) for m in woke]}
         if clock() >= end:
             return {**got, "why": "timeout"}
-        sleep(min(PAUSE_S, max(0.1, end - clock())))
+        came = helper_wait.pause(min(PAUSE_S, max(0.1, end - clock())), sleep)
+        if came:
+            woke.append(came)
 
 
 def _with_arrived(got, ref, since):
@@ -301,6 +308,9 @@ def _with_arrived(got, ref, since):
 
 def line(got, timeout):
     st = got.get("state")
+    if got.get("why") == "message":
+        return (f"wait-for: a message for you ended the wait: your question is still {held_words(got) or st}. Read your "
+                "message, then wait again (or end your turn): the answer comes as a <shepherdr-answer> message.")
     if st == "answered":
         return "wait-for: answered: its words are in the JSON's \"answer\" (they come as a <shepherdr-answer> message too)."
     if st == "settled":

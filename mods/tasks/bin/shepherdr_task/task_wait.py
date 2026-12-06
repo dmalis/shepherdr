@@ -8,6 +8,8 @@ GitHub (the tick already reads its pull request, so this spends none of the acco
 - **done:** it landed (its pull request merged, or a task with no pull request finished): exit 0, rebase now.
 - **gone:** it closed without landing (its pull request closed, or the task was archived or removed): exit 4.
 - **timeout:** still open after --timeout seconds: exit 3, wait again (or end your turn).
+- **message:** a message to you (the person's words, an answer, news) ended the wait before its time was up (#1144, a
+  wait lasts up to 9 minutes): exit 3, wait again. Its pauses are an hc wait on your own terminal (helper_wait.pause).
 
 It names the task by its title in what it says (never its key, SHEP-322). One on another machine isn't read here: it
 says so (exit 1). Reads only: it never writes a task list."""
@@ -22,7 +24,7 @@ from .base import Fail
 
 KEY = re.compile(r"[A-Za-z]+[0-9]*-[0-9]+")   # a task's key as store.parse_ref reads one (SHOP-4)
 PAUSE_S = 5   # a task list changes at most once a tick: a look every few seconds is plenty
-WHY = {"done": 0, "timeout": 3, "gone": 4}
+WHY = {"done": 0, "timeout": 3, "message": 3, "gone": 4}
 # what wait-for says of the task (its own words, not the contract's), and the task list's state it reads as landed
 LANDED, CLOSED, OPEN, UNKNOWN = "landed", "closed", "open", "unknown"
 DONE = "done"   # a task list's finished state (store.py)
@@ -75,22 +77,31 @@ def look(key, folder=None):
 
 
 def wait(key, timeout, folder=None, clock=None, sleep=None):
-    """Polls the task until it lands or closes, or timeout seconds: its last look, with "why"."""
+    """Polls the task until it lands or closes, or timeout seconds, or a message to the caller (#1144): its last look,
+    with "why" (and "messages", who wrote, when one ended it)."""
+    from . import helper_wait
     clock, sleep = clock or time.monotonic, sleep or time.sleep
-    end = clock() + timeout
+    end, woke = clock() + timeout, []
     while True:
         got = look(key, folder)
         st = got["state"]
         if st in (UNKNOWN, CLOSED, LANDED):
             return {**got, "why": "done" if st == LANDED else "gone"}
+        if woke:
+            return {**got, "why": "message", "messages": [helper_wait.sender(m["from"]) for m in woke]}
         if clock() >= end:
             return {**got, "why": "timeout"}
-        sleep(min(PAUSE_S, max(0.1, end - clock())))
+        came = helper_wait.pause(min(PAUSE_S, max(0.1, end - clock())), sleep)
+        if came:
+            woke.append(came)
 
 
 def line(got, timeout):
     name = f"\"{got['title']}\"" if got.get("title") else "that task"
     st = got["state"]
+    if got.get("why") == "message":
+        return (f"wait-for: a message for you ended the wait: {name} hasn't landed yet; it is still "
+                f"{got.get('status') or 'open'}. Read your message, then wait again.")
     if st == LANDED:
         return f"wait-for: {name} landed: rebase on its base now."
     if st == CLOSED:
@@ -110,5 +121,7 @@ def cmd_wait_for_task(args, timeout):
     say(f"wait-for: waiting until {name} lands (its pull request merges) or closes, at most {timeout} s.")
     got = wait(args.name, timeout, folder)
     print(json.dumps(got), flush=True)
-    say(line(got, timeout))
+    from .helper_wait import came_in  # #833: what came in meanwhile, and from whom
+    more = came_in(got)
+    say(f"{line(got, timeout)} {more}" if more else line(got, timeout))
     return WHY[got["why"]]

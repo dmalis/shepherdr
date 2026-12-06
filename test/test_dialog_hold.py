@@ -287,6 +287,32 @@ class AnAskFromQueuedToAnswered(unittest.TestCase):
         with self.assertRaises(Exception):
             self.wait_for(mine="shop#8")
 
+    def woken(self, then=None):
+        """The asking worker's terminal t26 gets a message during its first pause (herdr-core's wait on it says so)."""
+        def hc(*args):
+            if args[0] == "get":
+                return None
+            if then:
+                then()
+            return {"ended": False, "reason": "message", "from": None}
+        return mock.patch.object(helper_wait, "hc", hc), mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"})
+
+    def test_a_message_ends_the_ask_wait_at_once(self):
+        # dmalis/shepherdr#1144: the person's words or news end a 9-minute wait for an answer well before its limit
+        hc, env = self.woken()
+        with hc, env:
+            code, got = self.wait_for(timeout=540)
+        self.assertEqual((code, got["why"], got["state"]), (3, "message", "queued"))
+
+    def test_the_answer_typed_to_it_ends_the_wait_as_done(self):
+        def answered():
+            self.task["ask"]["outcome"] = {"how": "answered", "at": 9000}
+            self.task["said_to"] = [{"at": 9000, "how": "answer", "by": "assistant", "wait": ASK, "words": "Keep it."}]
+        hc, env = self.woken(answered)
+        with hc, env:
+            code, got = self.wait_for(timeout=540)
+        self.assertEqual((code, got["why"], got["answer"]), (0, "done", "Keep it."))
+
     def test_wait_for_an_ask_that_closed_unanswered(self):
         self.task["ask"]["outcome"] = {"how": "moved-on", "at": 9000}
         code, got = self.wait_for()

@@ -282,8 +282,14 @@ WORKER_MD_BEFORE_ONE = WORKER_MD_BEFORE_FOREGROUND.replace(FOREGROUND_OLD, FOREG
 # each exit 3), as every notice and refusal says it; templates/worker.md says the same (ONE_RULE). Nothing here
 # rewrites a template at a task's start for it: an untouched installed one is updated by the installer's hash check.
 ONE_OLD = FOREGROUND_RULE + ", or when it returns"   # #562's sentence, which the built-in words had
+# dmalis/shepherdr#1144: one wait blocks up to 9 minutes (wait_words.worker_rule now says so). #584's words, as the
+# shipped template and the built-in had them until then, are kept here as they were: an unedited template still saying
+# them gets today's (instructions(), OLD_WORKERS).
+ONE_584 = ("Wait for it with `shepherdr-task wait-for <its name> --timeout 90` in the foreground, again on each exit 3 "
+           "until it says done (it fits a CLI's 2-minute command limit, so it is never moved to the background; `hc wait` "
+           "alone can end at its startup or on a message to you; again on a timeout")
 ONE_RULE = worker_rule() + ", or when it returns"
-WORKER_MD_BEFORE_NAME = WORKER_MD_BEFORE_ONE.replace(ONE_OLD, ONE_RULE)
+WORKER_MD_BEFORE_NAME = WORKER_MD_BEFORE_ONE.replace(ONE_OLD, ONE_584 + ", or when it returns")
 # 3.2.27: Shepherdr's own words say Shepherdr, not Herdr (Herdr is the Herdr app's and herdr-core's name)
 OUR_NAME = (("one Herdr task", "one Shepherdr task"), ("Herdr task's work", "Shepherdr task's work"),
             ("from Herdr's default", "from Shepherdr's default"), ("Herdr tells you", "Shepherdr tells you"),
@@ -320,7 +326,8 @@ FIRST_TURN_OLD = (", or when it returns at once at turn 0 while `hc read <its na
                   "begun its first turn; still at turn 0 after a timeout, `hc read <its name>` to see why:")
 FIRST_TURN_RULE = (" while it says working or starting; only when it says start screen or stopped, `hc read <its name>` "
                    "to see why:")
-WORKER_MD = WORKER_MD_BEFORE_FIRST_TURN.replace(FIRST_TURN_OLD, FIRST_TURN_RULE)
+WORKER_MD_BEFORE_NINE = WORKER_MD_BEFORE_FIRST_TURN.replace(FIRST_TURN_OLD, FIRST_TURN_RULE)   # the 90 s wait (#584)
+WORKER_MD = WORKER_MD_BEFORE_NINE.replace(ONE_584, worker_rule())
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -421,7 +428,7 @@ OLD_WORKER_READY = """You work on one Herdr task. Stay within the task's scope a
 - When the work is finished, run the `shepherdr-task ready` command given at the end of your brief, with a short summary. That puts the task in Ready for the person, who accepts it. Never mark a task done yourself.
 """
 OLD_WORKER_MD = OLD_WORKER_READY.split("- When the work is finished")[0]
-OLD_WORKERS = (WORKER_MD_BEFORE_FIRST_TURN, WORKER_MD_BEFORE_NAME, WORKER_MD_BEFORE_FOREGROUND, WORKER_MD_BEFORE_WHEN, WORKER_MD_BEFORE_SOCKETS, WORKER_MD_BEFORE_WAITFOR, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
+OLD_WORKERS = (WORKER_MD_BEFORE_NINE, WORKER_MD_BEFORE_FIRST_TURN, WORKER_MD_BEFORE_NAME, WORKER_MD_BEFORE_FOREGROUND, WORKER_MD_BEFORE_WHEN, WORKER_MD_BEFORE_SOCKETS, WORKER_MD_BEFORE_WAITFOR, WORKER_MD_BEFORE_STARTUP, WORKER_MD_BEFORE_TRUST,WORKER_MD_BEFORE_LIMIT_ROUNDS, WORKER_MD_BEFORE_TURN0, WORKER_MD_BEFORE_NOROUND, WORKER_MD_BEFORE_LIMIT, WORKER_MD_BEFORE_OPTIONS, WORKER_MD_BEFORE_REPLIES, WORKER_MD_BEFORE_DELTA, WORKER_MD_BEFORE_TESTS, WORKER_MD_BEFORE_ROW, WORKER_MD_BEFORE_CLOCK, WORKER_MD_BEFORE_LIVE, WORKER_MD_BEFORE_WAIT, WORKER_MD_BEFORE_ASK, WORKER_MD_BEFORE_OFTEN, WORKER_MD_BEFORE_SUGGEST, WORKER_MD_BEFORE_COMMAND, WORKER_MD_BEFORE_FEEDBACK, WORKER_MD_BEFORE_SUBAGENTS, WORKER_MD_BEFORE_LEFT, WORKER_MD_BEFORE_DETAILS, WORKER_MD_BEFORE_CUT, WORKER_MD_BEFORE_ESTIMATE, WORKER_MD_BEFORE_SUMMARY, WORKER_MD_BEFORE_GATE, WORKER_MD_BEFORE_TEMPLATES, WORKER_MD_BEFORE_NEWS, OLD_WORKER_READY, OLD_WORKER_MD, OLD_WORKER_MD.replace(OLD_WORKER_MD.split("\n")[0], OLD_WORKER_FIRST), OLD_WORKER_REVIEW)
 
 
 TEMPLATE_HEADS = {

@@ -19,6 +19,7 @@ from .store import Busy, open_store
 from .kept_writes import Missed, turn_wait
 from . import wait_record
 from .wait_record import WAITS_ON_WORDS
+from .wait_words import LIMIT  # #1144: the time limit a wait-for command needs
 
 ASK_MAX = 300
 # #833 (Feedback 60): a decision's context (its numbers, each option's cost) beside the one-line question, which stays
@@ -230,7 +231,8 @@ def cmd_ask(args):
     replaced = f' It replaces your open question (wait {had["id"]}), which closed without an answer.' if had else ""
     say(args, {"ask": ask, "wait": ask["id"], "task": ref, **({"replaced": had["id"]} if had else {})},
         f'{name}: asked your Assistant (wait {ask["id"]}): queued, it goes once your Assistant can take it '
-        f'(`shepherdr-task wait-for {ask["id"]}` says when, and returns the answer).{replaced} End your turn now: its '
+        f'(`shepherdr-task wait-for {ask["id"]}` in the foreground says when, and returns the answer; {LIMIT}).{replaced} '
+        f'End your turn now: its '
         f'answer comes as a <shepherdr-answer wait="{ask["id"]}"> message.')
 
 

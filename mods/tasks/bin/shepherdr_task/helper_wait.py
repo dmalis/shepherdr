@@ -9,9 +9,12 @@ screen (trust, sign-in) is never answered: it waits as hc wait does. Only a help
 herdr-core's documented `hc wait` and `hc get`; the fix itself belongs in herdr-core's wait.
 
 hc wait also ends when someone types into the waiting worker (its schema, terminal.wait: "A message to the caller also
-ends it: ended false, reason message, from = sender"), the reviewer still mid-turn (#257, #421, #278). That message is
-the worker's next input once the wait returns (hc's skill: "it is not output to fetch"), so wait-for waits on through
-it and says, when it returns, how many came in and from whom.
+ends it: ended false, reason message, from = sender"), the reviewer still mid-turn (#257, #421, #278). wait-for first
+waited on through it (the message is the worker's next input once the wait returns), then a wait was only 90 s long.
+dmalis/shepherdr#1144: one wait now blocks up to 9 minutes, so the person's words, an answer or news must end it at
+once: it returns with why "message" (exit 3, wait again: nothing it waits on has ended, never read as done) and says
+how many came in and from whom. Its pauses (at a startup idle, and in task_wait and ask_wait between two looks) are
+themselves an hc wait on the caller's own terminal, which a message ends too; with no terminal of its own it sleeps.
 
 dmalis/shepherdr#562: it never returns in silence. It says on stderr that it waits as it starts (a run in the
 background then shows that line, not an empty output that reads as "returned"), and whenever it returns, one plain
@@ -38,7 +41,7 @@ PAUSE_S = 2  # before waiting again on an agent still at its startup idle, or af
 
 # Why wait-for returned, and its exit code for each (1: shepherdr-task refused, 2: a wrong command line, as everywhere).
 # Ended from outside: 128 + the signal, as a shell says it (130 Ctrl-C, 143 terminated, 129 hangup).
-WHY = {"done": 0, "timeout": 3, "gone": 4, "stopped": 5, "blocked": 6}
+WHY = {"done": 0, "timeout": 3, "message": 3, "gone": 4, "stopped": 5, "blocked": 6}
 STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
 
 
@@ -82,6 +85,19 @@ def a_message(res):
     return res.get("reason") == "message" and not res.get("ended")
 
 
+def pause(seconds, sleep=time.sleep):
+    """Pauses up to seconds, which a message to the caller ends at once (#1144): an hc wait on the caller's own terminal
+    (its HC_TERMINAL_ID), whose answer says who wrote. Returns {"from": sender} when one came in, else None. With no
+    terminal of its own, or an hc wait that fails or answers at once for another reason, it sleeps instead."""
+    me = os.environ.get("HC_TERMINAL_ID")
+    res = hc("wait", me, "--timeout", str(max(1, math.ceil(seconds)))) if me else None
+    if res and a_message(res):
+        return {"from": res.get("from")}
+    if not res or res.get("reason") != "timeout":
+        sleep(seconds)
+    return None
+
+
 def sender(addr):
     """Who sent a message: its address and, when hc knows it, its name (from = null: sent from outside a terminal)."""
     t = hc("get", addr) if addr else None
@@ -91,7 +107,7 @@ def sender(addr):
 def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
     """hc wait on name until it really stops, or timeout seconds: hc's last answer, with "startup": how many startup
     idles it waited through, "still_startup" when it was still at one when the time ran out, "messages" (who
-    messaged the caller meanwhile) and "still_working" when a message was the last thing before the time ran out."""
+    messaged the caller meanwhile) and "woken" when a message ended the wait before its time was up."""
     end, seen, messages = clock() + timeout, 0, []
     from .base import now
     since = now()
@@ -117,7 +133,7 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
                 got["first_turn"] = first
         # feedback a3272533e0: a later turn's timeout says since when it works and its last step, never "still working"
         # alone
-        if got["why"] == "timeout" and got.get("turn") and clock() < end + READ_S:
+        if got["why"] in ("timeout", "message") and got.get("turn") and clock() < end + READ_S:
             act = activity(hc("get", res.get("terminal") or name), text)
             if act:
                 got["activity"] = act
@@ -131,9 +147,11 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         if res is None:
             raise Fail(f"hc wait {name} failed: is it a terminal of yours? (hc ls shows them)")
         if a_message(res):
+            # #1144: a wait of minutes ends at once on a message to the caller, never as done: its turn didn't end
             messages.append(res.get("from"))
-            # round 2: a message while it waits on a prompt or its menu keeps that block, never "still working"
-            still = {"still_blocked": True} if blocked(res) else {"still_working": True}
+            if blocked(res):   # round 2: a message while it waits on a prompt or its menu keeps that block
+                return out(res, still_blocked=True)
+            return out(res, woken=True, **({"still_startup": True} if at_startup(res) else {}))
         elif at_startup(res):
             seen += 1
             still = {"still_startup": True}
@@ -148,8 +166,11 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         # #562: back only once the whole time is up, never a pause before it
         if clock() >= end:
             return out(res, **still)
-        if not checked_in(res):  # hc's wait blocks by itself; a startup idle or a message answers at once
-            sleep(min(PAUSE_S, end - clock()))
+        if not checked_in(res):  # hc's wait blocks by itself; a startup idle or a prompt answers at once
+            woke = pause(min(PAUSE_S, end - clock()), sleep)
+            if woke:   # a message came in during the pause: it ends the wait too
+                messages.append(woke["from"])
+                return out(res, **still, woken=True)
             if clock() >= end:
                 return out(res, **still)
 
@@ -171,15 +192,19 @@ def gone(res):
 def why(got, menu=None):
     """Why the wait returned, a WHY key: done (its turn ended, on its own menu too), timeout (the time ran out, it
     still at work or starting), gone (it exited or was ended), blocked (the time ran out while it waits mid-turn on a
-    prompt or its own menu, the person's to answer: it goes on once answered, never "stopped"), stopped (it stopped
-    mid-turn on its own: an error it reported, a word wait-for doesn't know)."""
+    prompt or its own menu, the person's to answer: it goes on once answered, never "stopped"), message (a message to
+    the caller ended the wait before its time was up: nothing waited on has ended, read it and wait again), stopped (it
+    stopped mid-turn on its own: an error it reported, a word wait-for doesn't know)."""
     if gone(got):
         return "gone"
-    if got.get("still_blocked") or (menu and (got.get("status") not in ("idle", "done") or got.get("still_working"))):
+    ended = got.get("status") in ("idle", "done")
+    if got.get("still_blocked") or (menu and (not ended or got.get("still_working") or got.get("woken"))):
         return "blocked"
+    if got.get("woken") and (not ended or got.get("still_startup")):   # at its startup idle it hasn't ended a turn
+        return "message"
     if got.get("still_working") or got.get("still_startup") or got.get("still_blocked") or got.get("reason") == "timeout":
         return "timeout"
-    return "done" if got.get("status") in ("idle", "done") else "stopped"
+    return "done" if ended else "stopped"
 
 
 def line(name, got, timeout, secs):
@@ -200,6 +225,11 @@ def line(name, got, timeout, secs):
         doing = ("is still starting (turn 0)" if got.get("still_startup")
                  else f"is still working{activity_words(got.get('activity'), n)}")
         said = f"timeout: the {timeout} s ran out and {name} {doing}. Nothing ended: wait for it again."
+    elif w == "message":
+        doing = ("is still starting (turn 0)" if got.get("still_startup")
+                 else f"is still working{activity_words(got.get('activity'), n)}")
+        said = (f"message: a message for you ended the wait {after}: {name} {doing}. Nothing ended: read your message, "
+                "then wait for it again.")
     elif w == "blocked":
         on = "its own menu" if got.get("menu") else "a prompt"
         last = (got.get("screen") or "").split("\n")[-1].strip()
@@ -321,7 +351,10 @@ def note(name, out, menu=None):
         # its turn ended (it may have given its findings), or it stopped mid-turn on the menu
         said.append(menu_note(name, menu, findings=out.get("status") in ("idle", "done") and not out.get("still_working")))
     first = None if menu else out.get("first_turn")
-    if first:
+    if out.get("woken") and out.get("why") == "message" and not menu:
+        doing = "still starting (turn 0)" if out.get("still_startup") else f"still working{activity_words(out.get('activity'), out.get('turn') or 0)}"
+        said.append(f"{name} is {doing}: a message ended the wait, not its turn. Read it, then wait for it again.")
+    elif first:
         step = next_step(first["state"], name)
         dot = ". " if step.startswith("`") else ": "
         said.append(f"{name} {first['words']}{dot}{step}")
