@@ -458,7 +458,7 @@ def main():
     cmd("where", cmd_where, "the task folder and store for a folder", id=False)
     c = cmd("list", cmd_list, "list tasks", id=False)
     c.add_argument("--all", action="store_true", help="every folder's tasks on this machine")
-    c.add_argument("--archived", action="store_true", help="the archived tasks instead (Done ones archive themselves after a week), latest first")
+    c.add_argument("--archived", action="store_true", help="the archived tasks instead (Done ones archive themselves after Archive after (days), 3 by default), latest first")
     from . import applied_once  # layer 9d: --re, applied once per operation of its message
     c = cmd("add", applied_once.wrap("add", lambda a: a.title, cmd_add), "add a task; prints its id", id=False)
     applied_once.options(c)

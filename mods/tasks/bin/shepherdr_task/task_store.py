@@ -31,6 +31,7 @@ def set_archived(t, by=None, at=None):
     if by:
         t["archived_by"] = by
         t.pop("unarchived", None)
+        t.pop("unarchived_by", None)
     return True
 
 

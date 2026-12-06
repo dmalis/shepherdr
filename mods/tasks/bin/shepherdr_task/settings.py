@@ -46,7 +46,7 @@ def template_file(role):
     return os.path.join(TEMPLATES, template_name(role) + ".md")
 DEFAULTS = {"tasks": {"merge": "checks",  # #603 (2026-12-03): Prototype's, on its own when checks pass (MERGE_DEFAULT)
                       "review_rounds": 0, "must_fix": "major", "worktrees": True,
-                      "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": False, "base": "", "branch": "",
+                      "start_notes": "", "finish_notes": "", "archive_after": 3, "proof": False, "base": "", "branch": "",
                       "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [],
                       "decides": "assistant",  # Approvals (dmalis/shepherdr#551, #603): Auto, who_decides.DEFAULT
                       "vision": "VISION.md",  # dmalis/shepherdr#581: the Project vision plugin's file (vision.DEFAULT)

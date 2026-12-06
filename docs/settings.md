@@ -379,7 +379,7 @@ edits the file, or edit it yourself.
 | `agents.reactions` | Agents react to some of your messages with an emoji |
 | `agents.suggestions` | Suggested replies: an agent ends a message with one to three replies you can send with a tap, only when they save you a step (it asks something, offers options or there is a clear next action; never after a message that only reports, never a bare "Ok" or "Thanks"), or one per option (up to five) when it asks a question with options; each at most 30 characters, what a phone's bubble holds (one far longer isn't shown) |
 | `agents.feedback`, `agents.feedback_repo`, `agents.feedback_note` | Agents offer once to file a problem with Shepherdr, where, and one line shown with every post before Post it (empty: none) |
-| `tasks.archive_after` | Days before a Done task is archived |
+| `tasks.archive_after` | Archive after (days): days after done before a Done task is archived (3 unless set; 0 or "off": never). Everywhere or per repo; not on the web app's Settings page yet, so ask your Assistant to change it |
 | `tasks.worktrees` | Off: tasks work in the folder itself |
 | `tasks.worktree_root` | The folder new task worktrees go in |
 | `tasks.base` | A repo's base branch |

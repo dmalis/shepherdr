@@ -986,7 +986,7 @@ DATA = json.loads(r'''{
    "label": "Archive after (days)",
    "group": "advanced",
    "type": "int",
-   "default": 7,
+   "default": 3,
    "scopes": [
     "everywhere",
     "repo"
