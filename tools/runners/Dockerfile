@@ -31,9 +31,9 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && apt-get update && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --chown=runner:docker entrypoint.sh /home/runner/entrypoint.sh
-RUN chmod 755 /home/runner/entrypoint.sh
+# the base image's working folder is the runner's own (its WORKDIR), so these paths are relative to it
+COPY --chown=runner:docker entrypoint.sh ./entrypoint.sh
+RUN chmod 755 ./entrypoint.sh
 
 USER runner
-WORKDIR /home/runner
-ENTRYPOINT ["/home/runner/entrypoint.sh"]
+ENTRYPOINT ["./entrypoint.sh"]
