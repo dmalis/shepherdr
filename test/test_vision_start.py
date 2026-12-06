@@ -332,6 +332,9 @@ def ours_out(out, at):
     from shepherdr_task import launch
     assert out[at] == "--settings", out
     st = json.loads(out[at + 1])
+    # dmalis/shepherdr#1143: and its prompt hook, for the news that waited
+    [held] = st["hooks"].pop("UserPromptSubmit")
+    assert held["hooks"][0]["command"].endswith(" _held-news 2>/dev/null || true"), held
     assert st == {"hooks": {"PermissionRequest": [{"hooks": [
         {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": launch.CLAUDE_ASK_TIMEOUT}]}]}}, st
     return out[:at] + out[at + 2:]

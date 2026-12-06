@@ -571,8 +571,14 @@ class CarryOver(unittest.TestCase):
         new = {k["labels"].get("shepherdr.role") or "worker": k for k in self.terms[co.SESSION].values()}
         # dmalis/shepherdr#670: started before its question hook waited a day, the Assistant gets it in its own --settings
         from shepherdr_task.launch import ASK_WAIT_COMMAND
+        argv = new["coordinator"]["argv"]
+        got = json.loads(argv[argv.index("--settings") + 1])
+        # dmalis/shepherdr#1143: and its prompt hook, for the news that waited
+        [held] = got["hooks"].pop("UserPromptSubmit")
+        self.assertTrue(held["hooks"][0]["command"].endswith(" _held-news 2>/dev/null || true"), held)
         wait = json.dumps({"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": ASK_WAIT_COMMAND, "timeout": 86400}]}]}})
-        self.assertEqual(new["coordinator"]["argv"], self.LAUNCH[:6] + ["claude", "--settings", wait, "--model", "opus", "--resume", "aaa"])
+        self.assertEqual(json.dumps(got), wait)
+        self.assertEqual(argv[:6] + argv[6:8] + argv[9:], self.LAUNCH[:6] + ["claude", "--settings", "--model", "opus", "--resume", "aaa"])
         self.assertEqual(new["worker"]["argv"][-2:], ["--resume", "bbb"])
         self.assertEqual(new["worker"]["labels"], {"shepherdr.task": "shop#3", "shepherdr.task.space": "sp1"}, "same labels, its old record left behind")
         self.assertEqual((new["worker"]["cwd"], new["worker"]["name"], new["worker"]["keep"]), ("/w/shop", "n-t2", True))
