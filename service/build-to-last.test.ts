@@ -42,7 +42,7 @@ test("#794: on by default, set and Reset for Everything and a repo, a repo's own
 });
 
 test("#794: a Working row after Proof, shown as advice, in What applies here and Settings › Tasks", () => {
-  expect(GROUP_ROWS.find(([g]) => g === "working")![1]).toEqual(["decides", "proof", "build_to_last"]);
+  expect(GROUP_ROWS.find(([g]) => g === "working")![1].slice(0, 3)).toEqual(["decides", "proof", "build_to_last"]);
   const tsx = readFileSync(join(import.meta.dir, "../web/src/settings.tsx"), "utf8");
   const body = tsx.slice(tsx.indexOf("\nfunction TaskRows("));
   expect(body.indexOf("<Tgl label={BUILD_TO_LAST_LABEL}")).toBeGreaterThan(body.indexOf('<Tgl label="Proof"'));

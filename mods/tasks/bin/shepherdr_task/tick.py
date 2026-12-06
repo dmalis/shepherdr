@@ -1197,6 +1197,7 @@ def ended_pass(report, folder=None):
 PASSES = (
     ("record_error", lambda report, folder: record_pass(report)),  # each running agent's session noted on its terminal; nothing started
     ("stopped_error", lambda report, folder: stopped_pass(report)),
+    ("recover_error", later("start_gate", "recover_pass")),   # dmalis/shepherdr#1118: an infrastructure stop, recovered
     ("reviewers_error", later("reviewers", "reviewer_pass")),   # #1439, #1450: a reviewer that never started or froze: its worker hears it
     ("archive_error", lambda report, folder: archive_pass(report, folder)),
     (None, folders_pass),

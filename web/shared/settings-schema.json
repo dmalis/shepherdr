@@ -56,6 +56,7 @@
     {"key": "tasks.autopilot", "label": "Autopilot", "group": "starting", "type": "bool", "default": true, "scopes": ["everywhere", "repo"], "enforced": false},
     {"key": "tasks.proof", "label": "Proof", "group": "working", "type": "bool", "default": false, "scopes": ["everywhere", "repo", "task"]},
     {"key": "tasks.build_to_last", "label": "Build to last", "group": "working", "type": "bool", "default": true, "scopes": ["everywhere", "repo"], "enforced": false},
+    {"key": "tasks.recover_stopped", "label": "Recover stopped tasks", "group": "working", "type": "bool", "default": true, "scopes": ["everywhere", "repo"]},
     {"key": "tasks.review_rounds", "label": "Review rounds", "group": "review", "type": "int", "values": [[0, "Off"], [1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]], "default": 0, "when_on": 3, "scopes": ["everywhere", "repo", "task"]},
     {"key": "reviewer.agents", "label": "Reviewers", "group": "review", "type": "cli_list", "default": [], "scopes": ["everywhere", "repo"]},
     {"key": "tasks.review_final_check", "label": "Final check", "group": "review", "type": "bool", "default": false, "scopes": ["everywhere", "repo"], "enforced": false},
