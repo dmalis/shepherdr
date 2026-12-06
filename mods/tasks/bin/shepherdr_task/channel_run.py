@@ -118,35 +118,18 @@ def allowed(root, main, schedule_id):
                for r in (_json(allow_path(root)) or {}).get("schedules") or [])
 
 
-def install_grant(s, t):
-    """What the execution boundary lets this task's own start write beyond its task, only for a run, on Stable, of a
-    schedule the person let install a channel (the install step): each channel's root whole, and Stable's pipeline
-    state (layout.FORK_SYNC). Never Stable's data root, which holds every task's worktree and the store; [] for any
-    other task (docs/boundary.md, "The install run")."""
+def install_run(s, t):
+    """Whether this task is the install step: a run, on Stable, of a schedule the person let install a channel
+    (`shepherdr insiders allow`). Its own start, never its reviewer's or any other task's, runs outside the execution
+    boundary (launch.bounded): it stops and starts the channel's service and scheduler and writes its unit, templates
+    and root, which the wall hides (no user bus, no core, a read-only home, its own process namespace) and what it
+    installs runs outside the wall as the service anyway. Turned down: a wider grant inside the wall (the unit's whole
+    folder, the user bus and Stable's units with it; the installer's scheduler check can't see the scheduler from the
+    wall's process namespace) and the machine policy's `rw` (root's, and the same two gaps). docs/boundary.md, "The
+    install run". False in a channel's own root: its runs install nothing."""
     a = t.get("automation")
-    if a is None or layout.is_root() or not any(allowed(layout.channel_root(n), s.loc.get("folder"), a) for n in layout.CHANNELS):
-        return []
-    return ([layout.channel_root(n) for n in layout.CHANNELS] + [os.path.join(os.path.expanduser("~"), *layout.FORK_SYNC)]
-            + install_services())
-
-
-def install_services():
-    """What the install run needs besides the roots to stop and start a channel's service and scheduler from inside the
-    wall, which hides /run/user and makes the home read-only (incident 2026-12-06: the boot guard's write was refused,
-    `systemctl --user` found no bus and `hc` no core, so no install could run): the unit's folder and the templates'
-    (the installer writes both), the user bus's two sockets (systemctl --user: the private one, else the bus) and each
-    channel's own core socket (never Stable's). Paths that don't exist are left out where the grant is applied
-    (launch.boundary_paths). docs/boundary.md, "The install run", says what this turns down."""
-    from .channel_install import Root
-    run = channel_core.xdg().get("XDG_RUNTIME_DIR")
-    out = []
-    for n in layout.CHANNELS:       # the places the installer writes are its Root's own (unit, templates), not named twice
-        r = Root(layout.channel_root(n), os.path.expanduser("~"))
-        out += [os.path.dirname(r.unit), r.templates]
-    if run:
-        out += [os.path.join(run, "bus"), os.path.join(run, "systemd", "private")]
-        out += [os.path.join(run, "herdr-core", c["session"] + ".sock") for c in layout.CHANNELS.values()]
-    return out
+    return not (a is None or layout.is_root()) and any(
+        allowed(layout.channel_root(n), s.loc.get("folder"), a) for n in layout.CHANNELS)
 
 
 # ---- the runner ----------------------------------------------------------------------------------

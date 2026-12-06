@@ -521,9 +521,9 @@ class Bounded(unittest.TestCase):
         self.assertIn('inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), '
                       'folder_for(s, task),', src)
         # #1029 (Codex 6): the creation-only record, never worktree_made, which older reuses wrote too
-        # the install step's own run writes what only it owns; its reviewer (role) never (#1042)
-        self.assertIn('rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"), '
-                      'view=view)', src)
+        # the install step's own run is outside the wall; its reviewer (role) never is (#1042, incident 2026-12-06)
+        self.assertIn('install = not role and channel_run.install_run(s, task)', src)
+        self.assertIn('rw=[tmp], made=task.get("worktree_own"), view=view, unwalled=install)', src)
         self.assertIn("*low_priority(inner, name)]", src)
         self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
         here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
@@ -1213,54 +1213,38 @@ class InstallRun(unittest.TestCase):
         self.store = mock.Mock(loc={"folder": self.project})
 
     def grant(self, task):
-        return self.channel_run.install_grant(self.store, task)
+        return self.channel_run.install_run(self.store, task)
 
-    def run_dir(self):
-        return os.environ["XDG_RUNTIME_DIR"]
-
-    def services(self):
-        """What the install step needs to stop and start a channel's service and scheduler from inside the wall
-        (incident 2026-12-06): the user bus, the channel's core, and the folders its installer writes outside its root."""
-        run = self.run_dir()
-        return [os.path.join(self.home, ".config", "systemd", "user"),                    # its unit and boot guard
-                os.path.join(self.home, ".config", "herdr-core", "templates"),            # its templates
-                os.path.join(run, "bus"), os.path.join(run, "systemd", "private"),        # systemctl --user
-                os.path.join(run, "herdr-core", "shepherdr-insiders.sock")]               # hc kill / ls / run of its core
-
-    def test_the_install_run_gets_the_install_steps_folders(self):
-        self.assertEqual(self.grant({"id": 9, "automation": 4}), [self.insiders, self.stable_state, *self.services()])
-
-    def test_the_install_run_never_gets_stables_own_core_or_its_unit(self):
-        got = self.grant({"id": 9, "automation": 4})
-        self.assertNotIn(os.path.join(self.run_dir(), "herdr-core", "shepherdr.sock"), got)
-        self.assertNotIn(os.path.join(self.home, ".config", "systemd", "user", "shepherdr.service"), got)
+    def test_the_install_run_is_the_run_of_the_allowed_schedule(self):
+        self.assertTrue(self.grant({"id": 9, "automation": 4}))
 
     def test_a_task_agent_and_another_schedules_run_get_nothing(self):
-        self.assertEqual(self.grant({"id": 9}), [])                         # a task agent
-        self.assertEqual(self.grant({"id": 9, "automation": 7}), [])        # another schedule's run
+        self.assertFalse(self.grant({"id": 9}))                         # a task agent
+        self.assertFalse(self.grant({"id": 9, "automation": 7}))        # another schedule's run
         self.store.loc = {"folder": os.path.join(self.t, "other")}
-        self.assertEqual(self.grant({"id": 9, "automation": 4}), [])        # schedule 4 of another project
+        self.assertFalse(self.grant({"id": 9, "automation": 4}))        # schedule 4 of another project
 
     def test_never_from_a_channels_own_root(self):   # Insiders' own scheduler: its runs install nothing
         with mock.patch.dict(os.environ, {self.layout.ROOT_VAR: self.insiders}):
-            self.assertEqual(self.grant({"id": 9, "automation": 4}), [])
+            self.assertFalse(self.grant({"id": 9, "automation": 4}))
 
-    def test_the_wall_gets_it_and_still_not_stables_data_root(self):
-        from shepherdr_task import base
+    def test_only_the_install_runs_own_start_is_outside_the_wall(self):
+        """Incident 2026-12-06: inside the wall the install step could not stop or start Insiders. Its own start, and
+        only that, goes unwalled; any other task, and the install run's reviewer (launch passes `unwalled` only for
+        `not role`, checked in test_every_start_goes_through_it), stays walled."""
         self.opts["boundary"] = "required"
         task = os.path.join(self.t, "task")
         os.makedirs(task)
         with mock.patch.object(self.launch, "boundary_runner", return_value=["/r"]), \
                 mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '{"ok": true}', "")):
-            def rw(t):
-                argv = self.launch.bounded(["claude"], task, rw=self.grant(t), made=task)
-                return [argv[i + 1] for i, w in enumerate(argv) if w == "--rw"]
-            run, agent = rw({"id": 9, "automation": 4}), rw({"id": 9})
-        self.assertIn(self.insiders, run)
-        self.assertIn(self.stable_state, run)
-        self.assertNotIn(self.insiders, agent)
-        self.assertNotIn(self.stable_state, agent)
-        self.assertNotIn(base.WHERE.roots["data"], run)
+            def start(t, role=None):
+                return self.launch.bounded(["claude"], task, made=task, unwalled=bool(not role and self.grant(t)))
+            install = start({"id": 9, "automation": 4})
+            agent, other, reviewer = start({"id": 9}), start({"id": 9, "automation": 7}), start({"id": 9, "automation": 4}, "reviewer")
+        self.assertEqual(install, ["claude"])
+        for walled in (agent, other, reviewer):
+            self.assertEqual(walled[:2], ["/r", "run"])
+            self.assertEqual(walled[-1], "claude")
 
 
 class Cleanup(unittest.TestCase):
