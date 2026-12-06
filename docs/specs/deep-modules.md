@@ -1067,6 +1067,9 @@ the message. What follows is the first plan's, kept as that spec's starting poin
 - **Files:**
   - Built: `launch_gate.py` (275 lines: `check_task` `:159`, `check_first` `:190`, `start` `:201`, `task_start`
     `:213`, `assistant_start` `:219`, `recheck` `:225`), with its guard `OneLaunchGate` (`test/test_repo.py:838`).
+  - Built: `start_preflight.py` (#1122), the gate's preflight: what a brief and settings need for their checks (a
+    program, Docker, Postgres, a socket, the boundary hiding one), said at once with who provides it. Advice, never a
+    hold: a brief is read by its words, and a worker can do the rest first. `start_gate.preflight` is its one caller.
   - The other holds: `automations.py` (`starts_runs` `:1028`, inlined again in `automations_pass` `:1036`),
     `schedule_gate.py` (`gate` `:151`, `settle` `:378`), `tick.py` (`stop_at_start` `:1094`, `launch_held` `:1118`,
     `stop_holds` `:1126`), `queues.py` (`waiting_ext` `:157`, `waiting_for` `:219`, `queue_reason` `:227`,

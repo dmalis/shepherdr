@@ -698,6 +698,31 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.assertIn("ready", said)
         self.assertEqual(self.task.get("reviews") or [], before, "no round recorded")
         self.assertEqual([c for c in self.hc.calls if c[:3] == ["hc", "run", "--bg"]], [], "no reviewer started")
+        self.assertIn("If its work is an artifact, publish it", said)
+
+    def test_a_research_task_is_reviewed_on_its_artifact_at_one_version(self):
+        """Checks preflight before start (#1122): a research task in a worktree with Herdr starting reviewers asked
+        twice how to review its work, then handed in without a round. reviewed now names its artifact, pinned by
+        version, and the one command that records its round there; that command records it on that version."""
+        from shepherdr_task import proof
+        arts = [{"id": "map-1", "title": "Migration map", "version": 3, "task": "SHEP-1", "at": 5, "files": ["index.html"]}]
+        with mock.patch.object(proof, "artifacts_of", lambda folder: arts), \
+                mock.patch.object(proof, "artifact_anywhere", lambda ref: None):
+            with self.assertRaises(Fail) as e:
+                self.reviewed()
+            said = str(e.exception)
+            for w in ("its artifact Migration map (map-1, v3)", "Start your reviewer yourself",
+                      "reviewed SHEP-1", "--proof map-1 --report", "Nothing was recorded now"):
+                self.assertIn(w, said)
+            self.assertEqual(self.task.get("reviews") or [], [], "nothing recorded on its say-so")
+            self.assertEqual([c for c in self.hc.calls if c[:3] == ["hc", "run", "--bg"]], [], "Herdr starts none")
+            # what it names records the round on that version, never on a commit
+            self.assertFalse(review_records.cmd_reviewed(argparse.Namespace(
+                id="SHEP-1", json=False, folder=None, report="clean", commit=None, proof="map-1")))
+            commands.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None, report="clean", commit=None,
+                                                     proof="map-1"))
+        [r] = self.task["reviews"]
+        self.assertEqual((r.get("head"), r["artifact"]), (None, {"id": "map-1", "title": "Migration map", "version": 3}))
 
     def test_show_prints_the_whole_launch(self):
         self.commit("fixed")
