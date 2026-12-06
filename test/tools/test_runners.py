@@ -113,7 +113,7 @@ class Supervisor(unittest.TestCase):
         self.wait_for("a run", lambda: any(c.startswith("run ") for c in self.read("docker-calls")))
         self.stop(p)
         run = next(c for c in self.read("docker-calls") if c.startswith("run "))
-        for want in ("--cpus 4", "--memory 12g", "--memory-swap 12g", "--pids-limit", "-e RUNNER_LABELS=shepherdr-box",
+        for want in ("--cpus 4", "--memory 12g", "--memory-swap 12g", "--pids-limit", "--cgroup-parent gh-runners.slice", "-e RUNNER_LABELS=shepherdr-box",
                      "-e RUNNER_REPO=dmalis/shepherdr", "shepherdr-runner:local"):
             self.assertIn(want, run)
         for never in ("-v ", "--volume", "--mount", "docker.sock", "--privileged", "--network host", "--net host", "--pid host",
@@ -299,7 +299,11 @@ class Files(unittest.TestCase):
         d = os.path.join(ROOT, "tools", "runners")
         unit = open(os.path.join(d, "gh-runners.service"), encoding="utf-8").read()
         self.assertIn("ExecStart=%h/.local/share/self-hosted-runners/supervisor", unit)
+        slice_ = open(os.path.join(d, "gh-runners.slice"), encoding="utf-8").read()
+        self.assertRegex(slice_, r"(?m)^MemoryMax=\d+G$")
+        self.assertIn("MemorySwapMax=0", slice_)
         installer = open(os.path.join(d, "install"), encoding="utf-8").read()
+        self.assertIn("gh-runners.slice", installer)
         units = set(re.findall(r"[\w-]+\.service", installer))
         # the old name appears only in the refusal that asks the person to move it over (Install, below)
         self.assertEqual(units, {"gh-runners.service", "shepherdr-runners.service"})

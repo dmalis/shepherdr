@@ -2,7 +2,7 @@
 # tools/runners/install: sets up (or updates) the self-hosted runners on this machine. Safe to run again.
 #   1. builds the runner image (tools/runners/Dockerfile) as shepherdr-runner:local;
 #   2. copies the supervisor to ~/.local/share/self-hosted-runners/ (its own folder: the unit never points into a checkout);
-#   3. installs gh-runners.service as a systemd user unit, enables it and (re)starts it.
+#   3. installs gh-runners.slice (the containers' total memory cap) and gh-runners.service as systemd user units, enables it and (re)starts it.
 # It touches no other unit, and never Shepherdr, herdr-core or their sessions. Needs docker (rootless is fine) and, for
 # the supervisor, `gh` signed in with admin rights on the repo. See docs/develop.md, "Self-hosted runners".
 set -eu
@@ -23,6 +23,7 @@ docker build -t "$image" "$here"
 mkdir -p "$dest" "$units"
 install -m 755 "$here/supervisor" "$dest/supervisor"
 install -m 644 "$here/gh-runners.service" "$units/gh-runners.service"
+install -m 644 "$here/gh-runners.slice" "$units/gh-runners.slice"
 if [ -n "${SHEPHERDR_RUNNERS_NO_SYSTEMD:-}" ]; then exit 0; fi
 systemctl --user daemon-reload
 systemctl --user enable gh-runners.service

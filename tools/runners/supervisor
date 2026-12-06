@@ -18,6 +18,7 @@
 #   SHEPHERDR_RUNNERS_IMAGE    the local runner image (tools/runners/Dockerfile) (shepherdr-runner:local)
 #   SHEPHERDR_RUNNERS_CPUS     CPUs a container may use                          (4)
 #   SHEPHERDR_RUNNERS_MEMORY   memory a container may use (no swap on top)       (12g)
+#   SHEPHERDR_RUNNERS_SLICE    the systemd slice every container goes in (its MemoryMax caps them together) (gh-runners.slice)
 #   SHEPHERDR_RUNNERS_LABELS   labels beside GitHub's own self-hosted,Linux,X64  (shepherdr-box)
 #   SHEPHERDR_RUNNERS_NAME     runners are named <it>-<slot>                     (shepherdr-box)
 #   SHEPHERDR_RUNNERS_LOCK     a second supervisor on the same lock exits at once ($XDG_RUNTIME_DIR/gh-runners.lock)
@@ -30,6 +31,7 @@ count=${SHEPHERDR_RUNNERS_COUNT:-8}
 image=${SHEPHERDR_RUNNERS_IMAGE:-shepherdr-runner:local}
 cpus=${SHEPHERDR_RUNNERS_CPUS:-4}
 memory=${SHEPHERDR_RUNNERS_MEMORY:-12g}
+slice=${SHEPHERDR_RUNNERS_SLICE:-gh-runners.slice}
 labels=${SHEPHERDR_RUNNERS_LABELS:-shepherdr-box}
 name=${SHEPHERDR_RUNNERS_NAME:-shepherdr-box}
 lock=${SHEPHERDR_RUNNERS_LOCK:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/gh-runners.lock}
@@ -52,6 +54,7 @@ slot() {
     printf '%s\n' "$token" | docker run --rm -i --init \
       --name "$name-$n" \
       --cpus "$cpus" --memory "$memory" --memory-swap "$memory" --pids-limit 4096 --shm-size 1g \
+      --cgroup-parent "$slice" \
       -e "RUNNER_REPO=$repo" -e "RUNNER_NAME=$name-$n" -e "RUNNER_LABELS=$labels" \
       "$image"
     log "runner $n: container ended (exit $?)"

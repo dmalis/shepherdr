@@ -479,6 +479,7 @@ checks also run on 8 runners of our own on the machine that serves Shepherdr, `t
 | `supervisor` | Keeps `SHEPHERDR_RUNNERS_COUNT` (8) runners alive: for each, it asks GitHub for a registration token (`gh api -X POST repos/dmalis/shepherdr/actions/runners/registration-token`: the repo, never the organisation), starts a container and hands it the token on standard input. The container registers one ephemeral runner, takes one job and ends (`--rm`); the supervisor then starts the next with a new token, so every job gets a fresh container |
 | `entrypoint.sh` | The image's entry: reads that token, runs `config.sh --ephemeral`, sets the job-started hook and runs `run.sh` |
 | `job-started-hook.sh` | The runner's own rule for each job it is given, before any step: this repo's push, schedule, manual run or pull request from its own branch passes; anything else fails the job |
+| `gh-runners.slice` | The memory cap on all the containers together (`MemoryMax=36G`, no swap), so a busy hour kills a test job and never Shepherdr or herdr-core on this machine's ~59 GB |
 | `gh-runners.service` | The systemd user unit that keeps the supervisor running. A unit of its own: it never touches `shepherdr.service`, `shepherdr-insiders.service` or herdr-core |
 | `install` | Builds the image, copies the supervisor to `~/.local/share/self-hosted-runners/`, installs the unit and (re)starts it. Safe to run again |
 
@@ -506,7 +507,7 @@ gh api repos/dmalis/shepherdr/actions/runners --jq '.runners[]|[.name,.status,.b
 
 **What a container has.** No host mount (no home, no `~/.config`, no secrets), no Docker socket, no added capability,
 no host network or PID namespace; its own network namespace (Docker's bridge); `--cpus 4`, `--memory 12g` with no swap
-on top (the flow check runs ~250 processes at once and was killed at 6g), `--pids-limit 4096`, `--shm-size 1g` (Chrome). The registration token is in the supervisor's memory and the
+on top (the flow check runs ~250 processes at once and was killed at 6g), `--cgroup-parent gh-runners.slice` (all eight together: 36G), `--pids-limit 4096`, `--shm-size 1g` (Chrome). The registration token is in the supervisor's memory and the
 pipe to the container only: on this machine never in a file, an argument list (`ps`, `docker inspect`), the container's
 environment or a log (inside, `config.sh` gets it as an argument for the seconds it runs). The job's own `GITHUB_TOKEN` is the one GitHub gives each run. Docker here is rootless, so root in a container
 is still this user's own unprivileged subuid on the host. Once, after changing Docker's setup, check that a container
