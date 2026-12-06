@@ -658,6 +658,9 @@ class Pins(unittest.TestCase):
         tree = ast.parse(settings)
         defaults = next(n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
                         and any(isinstance(x, ast.Name) and x.id == "DEFAULTS" for x in n.targets))
+        # a default read from the declaration (a call, e.g. _declared_default) isn't a literal: only its key matters here
+        defaults = ast.fix_missing_locations(type("NoCalls", (ast.NodeTransformer,), {
+            "visit_Call": lambda self, n: ast.copy_location(ast.Constant(None), n)})().visit(defaults))
         tasks = ast.literal_eval(defaults)["tasks"]
         self.assertIn("worktree_root", tasks)
         self.assertIn('["tasks"].get("worktree_root")', self.source("mods", "tasks", "bin", "shepherdr_task", "launch.py"))
