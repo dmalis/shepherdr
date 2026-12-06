@@ -349,10 +349,27 @@ class RoundTwoOnTheTasksOwnRepo(unittest.TestCase):
         self.assertEqual(self.task["reviews"][-1]["continued_words"],
                          "started a fresh reviewer: its last session's log is no longer on this machine")
 
+    def test_a_reviewer_stopped_by_a_limit_after_its_verdict_is_not_resumed(self):
+        self.round_one()
+        stop = [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t9"}},
+                {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t9", "last_agent_message": None,
+                                                  "error": {"message": "You've hit your usage limit. Try again at 3:00 PM.",
+                                                            "codex_error_info": "usage_limit_exceeded"}}}]
+        with open(self.task["reviews"][-1]["log"], "a") as f:
+            for r in stop:
+                f.write(json.dumps(r) + "\n")
+        self.commit("the fix")
+        self.reviewed()
+        call, row = self.hc.calls[-1], self.task["review_launches"][-1]
+        self.assertNotIn("resume", call)
+        self.assertEqual(row["fresh_why"], "its last reviewer's session ended on its provider's stop, so it isn't resumed")
+
     def test_a_cli_that_wont_resume_fails_the_launch_and_the_next_one_is_fresh_with_its_why(self):
         _, call, row = self.round_two()
         self.hc.terms[row["address"]].update(state="finished", turn=0, status={"state": "idle"})   # exited, no new turn
         v, text = self.reviewed()
+        self.assertIn("its CLI wouldn't resume the last round's session", text)
+        self.assertIn("as a fresh reviewer, and its record says why", text)
         self.assertEqual((row["state"], row["why"], row.get("resume_failed")), ("failed", "not this launch", True))
         self.assertEqual(self.task["review_unresumable"], [SID])
         self.assertEqual(len(self.task.get("reviews") or []), 1, "no round used")

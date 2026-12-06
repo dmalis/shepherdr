@@ -999,9 +999,12 @@ def cmd_reviewed(args):
                 out.update(failed=why, refused=True)
             else:
                 said = (row.get("exit") or {}).get("tail") if why == COULDNT_RUN else None
+                gone = ("its CLI wouldn't resume the last round's session (dmalis/shepherdr#1149), which is never tried again"
+                        if row.get("resume_failed") else WHY.get(why, why))
                 text = (f"{s.name(t)}: your reviewer {row.get('name')} (commit {row['sha'][:7]}) ended without its findings: "
-                        f"{WHY.get(why, why)}{f' ({said})' if said else ''}. It is no review round. Run {again} to start it "
-                        "once more; if that one fails too, ask the person with your question tool, saying what failed.")
+                        f"{gone}{f' ({said})' if said else ''}. It is no review round. Run {again} to start it "
+                        + ("as a fresh reviewer, and its record says why" if row.get("resume_failed") else "once more")
+                        + "; if that one fails too, ask the person with your question tool, saying what failed.")
                 out.update(failed=why)
             v = view(s, t)
         else:
