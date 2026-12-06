@@ -1,9 +1,8 @@
 // dmalis/shepherdr#1147: what a role's Claude Code agent starts without (Settings › Tasks › Starting "Task agents start
 // without", Settings › Agents "Chats start without", Settings › Tasks › Working "Command output in context"). The
 // lists' entries and their words are shepherdr-task's (mods/tasks/bin/shepherdr_task/starts_without.py applies them at
-// launch); their defaults and the output's choices are the declaration's (web/shared/settings-schema.json).
-import SCHEMA from './settings-schema.json'
-import { declaredDefault } from './settings-schema.ts'
+// launch); their defaults and the output's choices are the declaration's (read through web/shared/settings-schema.ts).
+import { declaredDefault, declaredValues } from './settings-schema.ts'
 
 export const STARTS_WITHOUT_KEY = 'starts_without'   // tasks.starts_without
 export const COMMAND_OUTPUT_KEY = 'command_output'   // tasks.command_output
@@ -23,7 +22,7 @@ export const COMMAND_OUTPUT_HINT = 'The most command output a task’s agent kee
 export const STARTS_WITHOUT_DEFAULT = declaredDefault('tasks.starts_without') as string[]
 export const CHATS_DEFAULT = declaredDefault('agents.chats_start_without') as string[]
 export const COMMAND_OUTPUT_DEFAULT = declaredDefault('tasks.command_output') as number
-export const COMMAND_OUTPUT_CHOICES = (SCHEMA.settings.find((r) => r.key === 'tasks.command_output') as unknown as { values: [number, string][] }).values
+export const COMMAND_OUTPUT_CHOICES = declaredValues('tasks.command_output') as [number, string][]
 
 /** why an entry is not one, or null */
 export function entryProblem(s: string): string | null {
