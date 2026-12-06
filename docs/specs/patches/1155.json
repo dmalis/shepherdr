@@ -1,0 +1,15 @@
+{
+  "issue": 1155,
+  "name": "CI: Check finishes in about 10 minutes (few, fuller jobs; docs-only changes skip the browser and installer tests)",
+  "files": [
+    ".github/workflows/check.yml",
+    "tools/ci-scope",
+    "tools/ci-each",
+    "docs/develop.md"
+  ],
+  "tests": [
+    "test/tools/test_check_workflow.py",
+    "test/tools/test_ci_tools.py",
+    "test/tools/test_gate.py"
+  ]
+}
