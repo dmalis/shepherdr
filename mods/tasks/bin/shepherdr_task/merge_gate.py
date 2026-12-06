@@ -17,7 +17,7 @@ from .github import (
     remote_of, update_main, watch_main,
 )
 from .launch import base_ref, current_base
-from .merge_wait import after_refusal, blocked_waits, head_waits, mergeable_waits, pinned, WAITING as GITHUB_CATCHING_UP
+from .merge_wait import after_refusal, blocked_waits, carry, head_waits, mergeable_waits, pinned, WAITING as GITHUB_CATCHING_UP
 from .output import say, view
 from .settings import merge_policy, space_base
 from .store import open_store
@@ -455,6 +455,8 @@ def _merge_now(s, t, accept=False):
         return None
     if v.get("state") != "MERGED":
         from . import vision_hold  # dmalis/shepherdr#616: the person's Accept of the very push its card showed held
+        from .github_port import GhCli
+        carry(s, t, v, GhCli(gh))   # its base merged into the commit pushed, on GitHub: pinned to that head now
         vpin = vision_hold.pin(t, v, accept)
         said = None if vpin else head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
         from . import landing  # dmalis/shepherdr#923: the person's Accept binds this head (once GitHub shows the one
