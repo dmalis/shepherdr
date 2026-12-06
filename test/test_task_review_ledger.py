@@ -49,7 +49,7 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         w562 = worker.replace(worker_rule(), templates.FOREGROUND_RULE)   # the shipped wait sentence as #562 left it
         self.assertNotEqual(w562, worker)
         for words in (templates.WORKER_MD, worker):
-            self.assertIn("Wait for it with `shepherdr-task wait-for <its name> --timeout 90` in the foreground, again on "
+            self.assertIn("Wait for it with `shepherdr-task wait-for <its name> --timeout 540` in the foreground, again on "
                           "each exit 3 until it says done (", words)
         for words in (templates.WORKER_MD, worker, w562):
             self.assertNotIn("--timeout 600", words)
@@ -1236,7 +1236,7 @@ class ReviewerAtItsStartScreen(unittest.TestCase):
         self.assertEqual(to, "t1")
         for words in ('Codex is waiting on its start screen ("Asks to trust this folder")', "hasn't read your prompt",
                       "the person's to answer", "card for it under Needs you", "Never press keys in it yourself",
-                      "don't start another reviewer", "I left it running", " wait-for shop-t5-review --timeout 90`"):
+                      "don't start another reviewer", "I left it running", " wait-for shop-t5-review --timeout 540`"):
             self.assertIn(words, msg)
         self.assertNotIn("froze", msg)
         # it waits on the person for as long as it takes: never ended, never told again

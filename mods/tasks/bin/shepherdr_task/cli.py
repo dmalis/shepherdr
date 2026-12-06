@@ -584,21 +584,26 @@ def main():
                                 "ask printed it): it says when it is queued and delivered, and returns its answer; or "
                                 "another task's key (SHOP-4): it returns once that task lands or closes")
     from .wait_words import WAIT_S  # #584: the one wait, in the same words everywhere
-    c.add_argument("--timeout", type=int, default=WAIT_S, help=f"seconds to wait at most (default {WAIT_S}: it fits a "
-                                                              "CLI's 2-minute command limit; run it again on exit 3)")
+    c.add_argument("--timeout", type=int, default=WAIT_S, help=f"seconds to wait at most (default {WAIT_S}, 9 minutes: it fits "
+                                                              "the 10 minutes a command may take, so give the command a 10-minute "
+                                                              "time limit; run it again on exit 3)")
     # dmalis/shepherdr#562: it never returns in silence; helper_wait.WHY holds these codes
     c.formatter_class = argparse.RawDescriptionHelpFormatter
     c.epilog = ("It prints hc's last answer as JSON (its \"why\" says why), and on stderr a line as it starts and one plain\n"
-                "line saying why it returned. Run it in the foreground, and again on each exit 3 until it says done.\n"
-                "A message to you never ends it: its last line gives the words Shepherdr recorded, with their sender,\n"
-                "and for one only herdr-core saw, where to read it (#833). A prompt or its own menu (a\n"
-                "rate-limit switch) doesn't end it either: it goes on once the person answers. Its screen is read\n"
+                "line saying why it returned. Run it in the foreground, and again on each exit 3 until it says done, with a 10-minute\n"
+                "time limit on the command (Claude Code's Bash `timeout` 600000: the wait lasts up to 9 minutes).\n"
+                "A message to you (the person's words, an answer, news) ends it at once, as why \"message\", exit 3: nothing it\n"
+                "waits on has ended, so read the message and wait again. Its last line gives the words Shepherdr\n"
+                "recorded, with their sender, and for one only herdr-core saw, where to read it (#833). A prompt or its\n"
+                "own menu (a rate-limit switch) doesn't end it: it goes on once the person answers. Its screen is read\n"
                 "once as it returns, at most 10 s past the time. Before a reviewer's first turn ends, the line says what\n"
                 "its agent word says: working since a time (wait again), on its start screen (the person's to answer),\n"
                 "starting (wait again) or stopped (`hc read` it).\n\n"
                 "Exit codes:\n"
                 "  0    done: its turn ended (read its answer)\n"
                 "  3    timeout: the time ran out while it still works or starts (wait again)\n"
+                "  3    message: a message to you ended the wait first; nothing it waits on has ended (read it,\n"
+                "       then wait again)\n"
                 "  4    gone: it exited or was ended\n"
                 "  5    stopped: it stopped mid-turn on an error it reported: `hc read` it\n"
                 "  6    blocked: the time ran out while it waits mid-turn on a prompt or its own menu, the\n"

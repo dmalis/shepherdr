@@ -332,8 +332,7 @@
   "line: w == \"done\"": 1,
   "line: w == \"gone\"": 1,
   "note: out.get(\"status\") in (\"idle\", \"done\")": 1,
-  "why: got.get(\"status\") in (\"idle\", \"done\")": 1,
-  "why: got.get(\"status\") not in (\"idle\", \"done\")": 1
+  "why: got.get(\"status\") in (\"idle\", \"done\")": 1
  },
  "mods/tasks/bin/shepherdr_task/home.py": {
   "cmd_home: what == \"pass\"": 1,

@@ -327,8 +327,9 @@ else:
 '''
 
 
-# A fake hc for wait-for's real CLI runs: `get` answers a live terminal, `wait` answers wait.json, or sleeps when it
-# holds {"sleep": s} (a reviewer still at work); every call is logged in calls.log beside it.
+# A fake hc for wait-for's real CLI runs: `get` answers a live terminal, `wait` answers wait.json (after its "after"
+# seconds, when it holds that), or sleeps when it holds {"sleep": s} (a reviewer still at work; "asked": the --timeout
+# it was given); every call is logged in calls.log beside it.
 WAIT_HC = r'''#!/usr/bin/env python3
 import json, os, sys, time
 d = os.path.dirname(os.path.abspath(__file__))
@@ -342,8 +343,9 @@ if a[:1] == ["get"]:
 elif a[:1] == ["wait"]:
     with open(os.path.join(d, "wait.json")) as f:
         res = json.load(f)
+    time.sleep(res.pop("after", 0))
     if "sleep" in res:
-        time.sleep(res["sleep"])
+        time.sleep(float(a[a.index("--timeout") + 1]) if res["sleep"] == "asked" else res["sleep"])
         res = {"ended": False, "reason": "timeout", "status": "working", "turn": 0, "terminal": "t2"}
     print(json.dumps(res))
 elif a[:1] == ["read"]:

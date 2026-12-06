@@ -112,7 +112,7 @@ class CatchUpBeforeReview(Words):
         line = self.brief({**self.task(1, "A"), "mode": "here"})
         self.assertNotIn("Catch up before you review", line)
         self.assertIn("` in the foreground, again on each exit 3", line)  # #562: it fits a CLI's 2-minute command limit
-        self.assertIn(" wait-for <its name> --timeout 90` in the foreground, again on each exit 3 until it says done, not a bare `hc wait`", line)
+        self.assertIn(" wait-for <its name> --timeout 540` in the foreground, again on each exit 3 until it says done (give that command a 10-minute time limit: Bash `timeout` 600000), not a bare `hc wait`", line)
 
     def test_review_off_says_neither(self):
         line = self.brief(self.task(1, "A"), on=False)
@@ -142,7 +142,7 @@ class WaitFor(Words):
         for text in texts:
             self.assertFalse(re.search(r"`hc wait [^`]", text), text)
         for notice in self.notices():
-            self.assertIn(" wait-for shop-t5-review --timeout 90`", notice)
+            self.assertIn(" wait-for shop-t5-review --timeout 540`", notice)
         self.assertIn("`hc run`/`shepherdr-task wait-for`/`hc read`/", texts[1])
 
 
@@ -195,7 +195,7 @@ class SettingsBlockParses(unittest.TestCase):
             self.assertEqual([shlex.split(PLACEHOLDER.sub("1", ln))[1] for ln in lines], ["wait-for"], text)
             got = parse(lines[0])
             self.assertIsInstance(got, argparse.Namespace, got)
-            self.assertEqual((got.cmd, got.timeout), ("wait-for", 90))
+            self.assertEqual((got.cmd, got.timeout), ("wait-for", 540))
 
 
 class BriefCheck(unittest.TestCase):
