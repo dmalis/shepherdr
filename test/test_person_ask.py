@@ -656,7 +656,10 @@ class SettingRequest(unittest.TestCase):
                                   # #603: each a change from Shepherdr's defaults (checks, Proof off, Approvals Auto)
                                   ("merge=Your Assistant decides", "tasks.merge", "decides"),
                                   ("proof=on", "tasks.proof", True),
-                                  ("decides=person", "tasks.decides", "person")):
+                                  ("decides=person", "tasks.decides", "person"),
+                                  # #1154: a switch the person said yes to, asked by its key or by its row's label
+                                  ("land_up_to_date=off", "tasks.land_up_to_date", False),
+                                  ("Land only up to date=no", "tasks.land_up_to_date", False)):
             out = self.asked(f"Change {key}?", setting=given)
             self.assertEqual((out["setting"]["key"], out["setting"]["value"]), (key, value), given)
 

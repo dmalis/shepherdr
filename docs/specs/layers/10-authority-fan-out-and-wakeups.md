@@ -981,7 +981,7 @@ switch: it is a kind of the Assistant's own question card (`person-asks`, #756),
   recommends. The settings stay the developer's: no agent writes them, so the card's yes is the developer's own write.
 - **Raise:** `shepherdr-task alert "<the question>" --ask --setting <key>=<value> [--body "<why>"]`, from a space's
   Assistant only (`person_ask.py`). The key is a project setting the card can set through Settings' own write
-  (`SETTABLE`: Review rounds, Must fix, Merge, Who decides, Proof, When review isn't fully green, Ban risk); the value is
+  (`SETTABLE`: Review rounds, Must fix, Merge, Who decides, Proof, When review isn't fully green, Ban risk, Land only up to date); the value is
   read by its declaration (`effective_settings`). It is kept on the space's task list as before, with
   `setting: {key, value, was}`: `was` is the project's value when asked (the list's folder, `Repo(folder)`). A value
   it already has asks nothing; an open request for the same key in the space is the same card, asked again.

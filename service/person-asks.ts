@@ -56,7 +56,7 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
 
 // #928: a setting request's setting, in its Settings row's words (the declaration's adapter, settings-schema.ts). These are the keys
 // shepherdr-task asks for (person_ask.py SETTABLE): the ones Settings' own write sets (the card's Set).
-export const SETTABLE = ["tasks.review_rounds", "tasks.must_fix", "tasks.merge", "tasks.decides", "tasks.proof", "tasks.review_not_green", "tasks.ban_risk"] as const;
+export const SETTABLE = ["tasks.review_rounds", "tasks.must_fix", "tasks.merge", "tasks.decides", "tasks.proof", "tasks.review_not_green", "tasks.ban_risk", "tasks.land_up_to_date"] as const;
 
 const scalar = (v: unknown): v is string | number | boolean => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
 

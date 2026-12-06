@@ -877,7 +877,7 @@
   "enrich: t.status === \"done\"": 3,
   "enrich: t.status === \"ready\"": 3,
   "enrich: x.idle === \"none\"": 1,
-  "setConfig: [\"review\", \"reviewBoth\", \"merge\", \"proof\", \"review_rounds\", \"must_fix\", \"ask_after\", \"vision\", \"vision_changes\", \"decides\", NOT_GREEN_KEY, ASK_FIRST_KEY, BAN_KEY, REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, RECOVER_KEY, STARTS_WITHOUT_KEY, COMMAND_OUTPUT_KEY, REVIEW_CONTINUE_KEY, MAIN_BREAKS_KEY].includes(key)": 2,
+  "setConfig: [\"review\", \"reviewBoth\", \"merge\", \"proof\", \"review_rounds\", \"must_fix\", \"ask_after\", \"vision\", \"vision_changes\", \"decides\", NOT_GREEN_KEY, ASK_FIRST_KEY, BAN_KEY, REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, RECOVER_KEY, STARTS_WITHOUT_KEY, COMMAND_OUTPUT_KEY, REVIEW_CONTINUE_KEY, LAND_UP_TO_DATE_KEY, MAIN_BREAKS_KEY].includes(key)": 2,
   "setConfig: key === \"merge\"": 1,
   "setConfig: key === \"review\"": 1
  },

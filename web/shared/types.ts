@@ -2162,6 +2162,8 @@ export interface LevelConfig {
   commandOutput?: number
   /** dmalis/shepherdr#1149, Review: Later review rounds (tasks.review_continue), on unless set off: round 2 and later continue the reviewer */
   reviewContinue?: boolean
+  /** dmalis/shepherdr#1154, Merge and landing: Land only up to date (tasks.land_up_to_date), on unless set off */
+  landUpToDate?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2173,7 +2175,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge' | 'daily' | 'stopped'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last' | 'recover_stopped' | 'review_continue'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last' | 'recover_stopped' | 'review_continue' | 'land_up_to_date'
   label: string
   value: string
   from: AppliesFrom

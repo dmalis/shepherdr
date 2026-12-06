@@ -14,6 +14,8 @@ import { visionChangesShown } from './vision-row.tsx'
 export interface Entry {
   label: string
   sec: string
+  /** the declared setting it is the row of (web/shared/settings-schema.ts's declaredRow), where it has one: the test that no switch is hidden reads it */
+  key?: string
   /** words that aren't in the label but find it ("dark" finds Theme) */
   words?: string
   /** its row id where it has a source (`Own`'s k, the sources' `from` key): Changed only reads it */
@@ -34,7 +36,7 @@ const declared = (key: string) => {
   if (!row) throw new Error(`settings-index: ${key} isn't declared`)
   return row.label
 }
-const d = (key: string, sec: string, more: Omit<Entry, 'label' | 'sec'> = {}): Entry => ({ label: declared(key), sec, ...more })
+const d = (key: string, sec: string, more: Omit<Entry, 'label' | 'sec'> = {}): Entry => ({ label: declared(key), sec, key, ...more })
 
 const REVIEWERS = declaredRow('reviewer.agents')!.label
 
@@ -62,10 +64,10 @@ export const INDEX: Entry[] = [
   // Tasks: Approvals and the Preset at the top (#603, layer 17a), then Starting, Working, Telling you
   d('tasks.decides', 'Tasks', { words: 'who decides approve auto ask me assistant questions cards', k: 'decides' }),
   d('tasks.preset', 'Tasks', { words: 'prototype live product mvp defaults strict careful', k: 'preset' }),
-  { label: 'Task agent', sec: 'Tasks', words: 'model effort speed worker claude codex', k: 'agents.Tasks' },
+  { label: 'Task agent', sec: 'Tasks', key: 'worker', words: 'model effort speed worker claude codex', k: 'agents.Tasks' },
   d('tasks.worktrees', 'Tasks', { words: 'branch checkout git', k: 'worktrees' }),
   d('tasks.base', 'Tasks', { words: 'main branch', k: 'base', project: true, under: declaredRow('tasks.worktrees')!.label }),
-  { label: 'Before the agent starts', sec: 'Tasks', words: 'setup command install bun npm', k: 'setup' },
+  { label: 'Before the agent starts', sec: 'Tasks', key: 'tasks.setup', words: 'setup command install bun npm', k: 'setup' },
   d('tasks.start_notes', 'Tasks', { words: 'notes steps brief first', k: 'start_notes' }),
   d('tasks.finish_notes', 'Tasks', { words: 'notes steps brief last done', k: 'finish_notes' }),
   d('tasks.vision', 'Tasks', { words: 'vision.md direction file', k: 'vision' }),
@@ -75,11 +77,11 @@ export const INDEX: Entry[] = [
   d('tasks.build_to_last', 'Tasks', { words: 'quality maintainable next change', k: 'build_to_last' }),
   d('tasks.recover_stopped', 'Tasks', { words: 'restart resume network dns crash stopped retry', k: 'recover_stopped' }),
   d('tasks.daily_note', 'Tasks', { words: 'summary digest morning landed', k: 'daily_note' }),
-  { label: 'Late after', sec: 'Tasks', words: 'wait waiting stall minutes', k: 'ask_after', project: true },
+  { label: 'Late after', sec: 'Tasks', key: 'tasks.ask_after', words: 'wait waiting stall minutes', k: 'ask_after', project: true },
   // Review
   // the rest of Review shows while review is on: Reviewers is its switch
   d('reviewer.agents', 'Review', { words: 'review second agent codex claude off two', k: 'reviewers' }),
-  { label: 'Reviewer agent', sec: 'Review', words: 'model effort reviews run on', k: 'agents.Reviews', under: REVIEWERS },
+  { label: 'Reviewer agent', sec: 'Review', key: 'reviewer', words: 'model effort reviews run on', k: 'agents.Reviews', under: REVIEWERS },
   d('tasks.review_rounds', 'Review', { words: 'rounds how many', k: 'review_rounds', under: REVIEWERS }),
   d('tasks.must_fix', 'Review', { words: 'blocker major minor findings', k: 'must_fix', under: REVIEWERS }),
   d('tasks.review_continue', 'Review', { words: 'later rounds continue resume same reviewer fresh session tokens', k: 'review_continue', under: REVIEWERS }),
@@ -87,11 +89,12 @@ export const INDEX: Entry[] = [
   // Merge and landing
   d('tasks.merge', 'Merge and landing', { words: 'land landing auto checks pass accept', k: 'merge' }),
   d('tasks.main_breaks', 'Merge and landing', { words: 'red ci failing hold', k: 'main_breaks' }),
+  d('tasks.land_up_to_date', 'Merge and landing', { words: 'rebase behind stale parallel queue line newest base commit', k: 'land_up_to_date' }),
   d('tasks.ask_first_for', 'Merge and landing', { words: 'phrases hold accept', k: 'ask_first_for' }),
   d('tasks.ban_risk', 'Merge and landing', { words: 'ban account terms', k: 'ban_risk' }),
   d('tasks.vision_changes', 'Merge and landing', { words: 'vision.md accept', k: 'vision_changes', shown: (snap, place) => visionChangesShown(snap, levelAt(snap.config, place)) }),
   // Agents and models
-  { label: 'Chats', sec: 'Agents and models', words: 'assistant model effort chats run on', k: 'agents.Chats' },
+  { label: 'Chats', sec: 'Agents and models', key: 'coordinator', words: 'assistant model effort chats run on', k: 'agents.Chats' },
   { label: 'Tasks', sec: 'Agents and models', words: 'worker model effort tasks run on', k: 'agents.Tasks' },
   { label: 'Reviews', sec: 'Agents and models', words: 'reviewer model effort reviews run on', k: 'agents.Reviews' },
   d('agents.codex_perm', 'Agents and models', { words: 'sandbox full access read only approve' }),
@@ -101,7 +104,7 @@ export const INDEX: Entry[] = [
   d('agents.may_install', 'Agents and models', { words: 'install update restart undo rollback service', shown: (_snap, place) => place !== 'all' && !place.startsWith('repo:') }),
   // the rest: their sections are the result
   { label: 'Secrets', sec: 'Secrets', words: 'api key token password vault env' },
-  { label: 'Start limits', sec: 'Machines', words: 'memory disk processor load busy' },
+  { label: 'Start limits', sec: 'Machines', key: 'machine.start_memory', words: 'memory disk processor load busy' },
   { label: 'Add a machine', sec: 'Machines', words: 'link computer server vm' },
   { label: 'Usage', sec: 'Usage', words: 'plan limits elevenlabs quota' },
   { label: 'This device', sec: 'About', words: 'version build update' },

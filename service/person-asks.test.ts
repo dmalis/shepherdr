@@ -228,6 +228,14 @@ test("#928: a setting request carries its setting in its Settings row's words, i
   expect([settingAnswer(by.r1!, true), settingAnswer(by.r1!, false)]).toEqual(["Set Review rounds to 2.", "Keep Review rounds at 1."]);
 });
 
+test("#1154: a card may ask for Land only up to date: its row's words, and Settings' own write of it", () => {
+  const { asks } = personAsksOf([listOf([ask({ id: "r6", setting: { key: "tasks.land_up_to_date", value: false, was: true } })])]);
+  const s = asks[0]!.setting!;
+  expect([s.label, s.valueWords, s.wasWords]).toEqual(["Land only up to date", "Off", "On"]);
+  expect(settingAct(s)).toEqual({ type: "config", place: "repo:/w/shop", key: "land_up_to_date", value: false });
+  expect([settingAnswer(s, true), settingAnswer(s, false)]).toEqual(["Set Land only up to date to Off.", "Keep Land only up to date at On."]);
+});
+
 test("#928: a setting request is the developer's on every surface, as any question card is: one count, one push", () => {
   const s = surfaces(snapOf({ personAsks: readAsks([listOf([ask({ setting: { key: "tasks.review_rounds", value: 2, was: 1 } })])]) }));
   expect([s.count, s.space, s.badge, s.glance, s.pushes.length]).toEqual([1, 1, 1, 1, 1]);

@@ -22,7 +22,7 @@ export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
   ['starting', ['agent', 'checkout', 'base', 'vision']],
   ['working', ['decides', 'proof', 'build_to_last', 'recover_stopped']],
   ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green', 'review_continue']],
-  ['landing', ['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes']],
+  ['landing', ['merge', 'main_breaks', 'land_up_to_date', 'ask_first', 'ban_risk', 'vision_changes']],
   ['telling', ['ask_after', 'daily_note']],
 ]
 
@@ -103,6 +103,15 @@ export const REVIEW_CONTINUE: [boolean, string][] = [[true, 'Continue the review
 export const REVIEW_CONTINUE_COST = 'Costs less: round 2 and later resume the reviewer’s session, so nothing is read twice.'
 export const REVIEW_CONTINUE_RISK = 'Risks: it may hold on to what it read before. Fresh gives new eyes.'
 export const reviewContinueOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
+// ---- Land only up to date ------------------------------------------------------------------------------------------
+
+/** dmalis/shepherdr#1154: tasks.land_up_to_date, on unless set off. Enforced: shepherdr-task's merge gate lands a task
+ *  only while its branch has its base's newest commit (land_line.py, layer 8). Merge and landing's row, after When main breaks */
+export const LAND_UP_TO_DATE_KEY = 'land_up_to_date'
+export const LAND_UP_TO_DATE_DEFAULT = true
+export const LAND_UP_TO_DATE_LABEL = 'Land only up to date'
+export const LAND_UP_TO_DATE_HINT = 'Each task is brought up to date and checked again before it lands, one at a time: main stays green, landing is slower. Off: a task lands on its own checks, in parallel, unless GitHub’s own rule asks for it to be up to date.'
+export const landUpToDateOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 
 // ---- Starting ------------------------------------------------------------------------------------------------------
 

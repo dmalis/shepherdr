@@ -8,6 +8,7 @@ import { snapshot } from '../demo/data.ts'
 import { getState, setUI, type Registry, type SettingsSection } from './kernel.ts'
 import { warmLater } from './later.tsx'
 import { Section } from './settings.tsx'
+import SCHEMA from '../shared/settings-schema.json'
 import { findSettings, INDEX, isPart, scoreOf, type Entry } from './settings-index.ts'
 
 const labels = (q: string, entries: Entry[] = INDEX) => findSettings(q, entries).map((e) => `${e.sec} › ${e.label}`)
@@ -75,6 +76,50 @@ test('every indexed row is on its section’s page, at the scope it is indexed f
   expect(missing).toEqual([])
   setUI({ settings: null })
   Object.assign(getState(), { snap: null })
+})
+
+// dmalis/shepherdr#1154 (VISION promise 8: a switch is shown, never hidden): Land only up to date was declared, enforced
+// and set from nowhere. Every setting the declaration lets a person set (Everywhere, per project, per space or per
+// machine) is a row of Settings, found by the index (whose own test above fails when an indexed row isn't on its page),
+// or is named below with where it is shown instead, or that it is not shown yet.
+/** declared and set somewhere, with no row of its own in the index: where it is shown instead, or NOT SHOWN. This list
+ *  only shrinks: a key that gets its row leaves it (the next test fails until it does), and a new key never joins it. */
+const NOT_INDEXED: Record<string, string> = {
+  // not shown anywhere yet: each a switch the person can't find (follow-ups)
+  'tasks.brief_review': 'NOT SHOWN: Brief review before start',
+  'tasks.understand_first': 'NOT SHOWN: Understand first (advice)',
+  'tasks.autopilot': 'NOT SHOWN: Autopilot (advice)',
+  'tasks.review_final_check': 'NOT SHOWN: Final check (advice; its page row was replaced by When review isn’t fully green)',
+  'tasks.review_timing': 'NOT SHOWN: Review timing',
+  'tasks.review_timing_low': 'NOT SHOWN: Review timing for low risk',
+  'tasks.review_timing_medium': 'NOT SHOWN: Review timing for medium risk',
+  'tasks.review_timing_high': 'NOT SHOWN: Review timing for high risk',
+  'tasks.deploy': 'NOT SHOWN: Deploy',
+  'tasks.issue_required': 'NOT SHOWN: An issue for each task',
+  // Advanced: the settings file's own (docs/settings.md), or a plugin's page; not checked row by row here
+  'tasks.branch': 'Advanced', 'tasks.worktree_root': 'Advanced', 'tasks.accept_command': 'Advanced', 'tasks.archive_after': 'Advanced',
+  'tasks.claude_flags': 'Advanced', 'tasks.codex_flags': 'Advanced', 'tasks.review_records': 'Advanced', 'tasks.takes_asks': 'Advanced',
+  'automations.enabled': 'Advanced', 'rebuild.effective_settings': 'Advanced',
+  // a plugin's own settings page, named for search by that page (the plugin-page test below)
+  'alerts': 'Space alerts: the space page', 'agents.reactions': 'Reactions plugin page', 'agents.suggestions': 'Suggested replies plugin page',
+  'agents.feedback': 'Feedback plugin page', 'agents.feedback_repo': 'Feedback plugin page',
+  'channels.promote_hours': 'Channels page', 'channels.promote_e2e': 'Channels page',
+  // the Machines page's cards, found by its Start limits row
+  'machine.start_load': 'Start limits row', 'machine.start_disk': 'Start limits row', 'machine.low_priority': 'Machines card',
+  'machine.worker_memory': 'Machines card', 'machine.home': 'Machines card',
+}
+const everySet = (SCHEMA.settings as { key: string; scopes?: string[]; retired?: boolean }[]).filter((r) => !r.retired && (r.scopes ?? []).some((s) => s !== 'task'))
+
+test('every setting a person can set is a row of Settings or named as shown elsewhere, so a switch is never hidden', () => {
+  const shown = new Set(INDEX.map((e) => e.key))
+  expect(everySet.filter((r) => !shown.has(r.key) && !(r.key in NOT_INDEXED)).map((r) => r.key)).toEqual([])
+  expect(shown.has('tasks.land_up_to_date')).toBe(true)
+})
+
+test('a setting that got its row leaves the not-indexed list, and every name on it is declared', () => {
+  const shown = new Set(INDEX.map((e) => e.key))
+  const declared = new Set(everySet.map((r) => r.key))
+  expect(Object.keys(NOT_INDEXED).filter((k) => shown.has(k) || !declared.has(k))).toEqual([])
 })
 
 test('every row a plugin page names for search is on that page, at the scope search offers it', async () => {

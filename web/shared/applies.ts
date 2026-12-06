@@ -15,7 +15,7 @@ import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_OLD, BAN_LABEL, banOf, it
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
-import { REVIEW_CONTINUE, REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE_LABEL, reviewContinueOf, RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
+import { LAND_UP_TO_DATE_DEFAULT, LAND_UP_TO_DATE_KEY, LAND_UP_TO_DATE_LABEL, landUpToDateOf, REVIEW_CONTINUE, REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE_LABEL, reviewContinueOf, RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -203,6 +203,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const mb = valueOf(l, 'tasks', MAIN_BREAKS_KEY)
   const mbv = mainBreaksOf(mb.v)
   row({ id: MAIN_BREAKS_KEY, label: MAIN_BREAKS_LABEL, value: MAIN_BREAKS.find(([v]) => v === (mbv ?? MAIN_BREAKS_DEFAULT))![1], from: mbv ? mb.from : 'default', when: 'merge' })
+  // dmalis/shepherdr#1154: read at each merge itself (land_line.py), never kept on the task
+  const lu = valueOf(l, 'tasks', LAND_UP_TO_DATE_KEY)
+  const luv = landUpToDateOf(lu.v)
+  row({ id: 'land_up_to_date', label: LAND_UP_TO_DATE_LABEL, value: onOff(luv ?? LAND_UP_TO_DATE_DEFAULT), from: luv === null ? 'default' : lu.from, when: 'merge' })
   const p = valueOf(l, 'tasks', 'proof')
   // #603: off unless set (Prototype's)
   row({ id: 'proof', label: 'Proof', value: onOff(has(p.v) && p.v !== false), from: p.from, when: 'brief-ready' })
