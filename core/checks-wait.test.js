@@ -1,6 +1,8 @@
 // dmalis/shepherdr#42: what a Ready task waits for while its checks run. The cases are shared with shepherdr-task's
 // checkwait.py (test/test_task_delivery.py ChecksWait), so both say the same words.
 import { expect, test } from "bun:test";
+// the cases' clock times are read in UTC, as test_task_delivery.py ChecksWait reads them
+process.env.TZ = "UTC";
 import { readFileSync } from "node:fs";
 import { checksWait, runWords, waitWords } from "./checks-wait.js";
 import { readyWait, onHoldLine, UNQUEUE_FAILED, MERGED_FINISHING } from "./tasks.js";
@@ -11,7 +13,8 @@ const { cases } = JSON.parse(readFileSync(new URL("./checks-wait.cases.json", im
 // the cases' times are minutes (kept as text too: then text in ms)
 const scale = (v) => (typeof v === "string" ? (Number.isFinite(Number(v)) ? String(Number(v) * MIN) : v) : v * MIN);
 const inMs = (task) => ({ ...task, pr: { ...task.pr, ...(task.pr.runs ? { runs: task.pr.runs.map((r) => ({ ...r,
-  ...(r.at ? { at: scale(r.at) } : {}), ...(r.end ? { end: scale(r.end) } : {}), ...(r.typ ? { typ: scale(r.typ) } : {}) })) } : {}) } });
+  ...(r.at ? { at: scale(r.at) } : {}), ...(r.end ? { end: scale(r.end) } : {}), ...(r.typ ? { typ: scale(r.typ) } : {}) })) } : {}),
+  ...(task.pr.runs_cut?.qa ? { runs_cut: { ...task.pr.runs_cut, qa: scale(task.pr.runs_cut.qa) } } : {}) } });
 
 for (const c of cases) {
   test(`checks wait: ${c.name}`, () => {
