@@ -176,7 +176,7 @@ def answer_id(ref, ask_id):
     return f"answer:{live_id(ref, ask_id)}"
 
 
-def answers_typed(text):
+def answers_typed(text, to=None):
     """The held queue typed text into a worker's terminal: each <shepherdr-answer> in it that the store holds as the
     answer to its ask (settle wrote it) gets one try on its worker's mark (typed), tied to the ask's id. A store that
     can't record it, or no such answer: nothing, and the send stands. Behind safe-delivery too."""
@@ -186,7 +186,10 @@ def answers_typed(text):
     for ref, ask_id in dict.fromkeys(ANSWER_OPEN.findall(str(text or ""))):
         try:
             if outbox.state(answer_id(ref, ask_id)):
-                outbox.typed(answer_id(ref, ask_id), f"worker:{ref}")
+                # (task "Delivered once the agent acts": into terminal `to`, known in its log by its wait id, so
+                # receipts.py confirms it once the worker took it, whether or not its wait-for returns it)
+                outbox.typed(answer_id(ref, ask_id), f"worker:{ref}", **({"to": to} if to else {}),
+                             logged_as=f'wait="{ask_id}"')
         except (outbox.Refused, durable.NotSaved):
             pass
 

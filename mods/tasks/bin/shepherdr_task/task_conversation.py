@@ -110,7 +110,11 @@ def typed(ref, terminal, space=None, brief=None, storage=None):
         return None
     if brief is not None and env["payload"]["brief"]["rev"] != _rev(brief):
         return None
-    return outbox.typed(had[-1]["id"], worker_of(ref), to=terminal, storage=storage)
+    # (task "Delivered once the agent acts": with the words its worker's log shows it by, its first message there,
+    # so receipts.py confirms it once the worker took it up)
+    from .receipts import words_of
+    return outbox.typed(had[-1]["id"], worker_of(ref), to=terminal, logged_as=words_of(brief) if brief else None,
+                        storage=storage)
 
 
 def ensure(ref, t, space, storage=None):
