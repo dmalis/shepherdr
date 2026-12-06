@@ -995,6 +995,9 @@ export interface SecretAsk {
   by?: { ref: string; title?: string; chat: string }
   /** why the agent needs it, in its words */
   why?: string
+  /** several agents on one machine ask for the same name: one box answers them all; who each is and why it needs it,
+   *  oldest first */
+  askers?: { who: string; why?: string }[]
   /** where it may be kept, the agent's space first: a level's id (p:<machine>:<space>, m:<machine>, all) and its name */
   levels: { id: string; label: string }[]
   /** saved: where, by its level's name */
