@@ -318,6 +318,12 @@ class Files(unittest.TestCase):
         self.assertIn("ACTIONS_RUNNER_HOOK_JOB_STARTED=$PWD/job-started-hook.sh", e)
         self.assertIn("job-started-hook.sh", open(os.path.join(ROOT, "tools", "runners", "Dockerfile"), encoding="utf-8").read())
 
+    def test_the_tool_cache_is_where_github_keeps_it(self):
+        """setup-python's Python has /opt/hostedtoolcache/... baked in as its libpython rpath (see the Dockerfile)."""
+        d = open(os.path.join(ROOT, "tools", "runners", "Dockerfile"), encoding="utf-8").read()
+        self.assertIn("ENV AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache", d)
+        self.assertIn("chown runner:docker /opt/hostedtoolcache", d)
+
     def test_the_image_has_no_system_libpython(self):
         """A system libpython3.12 (python3-dev brings it) is loaded by setup-python's Python once `env -i` drops
         LD_LIBRARY_PATH, a different patch version: it segfaults (exit -11) in the tests that run under `env -i`."""

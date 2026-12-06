@@ -34,6 +34,12 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && rm -rf /var/lib/apt/lists/*
 
 # the base image's working folder is the runner's own (its WORKDIR), so these paths are relative to it
+# The tool cache where GitHub's own images keep it. setup-python's Python is built with its library folder baked in as an
+# rpath (/opt/hostedtoolcache/Python/<v>/x64/lib); anywhere else it finds libpython only through LD_LIBRARY_PATH, which
+# the tests drop (`env -i`): "cannot open shared object file", or a system libpython of another patch version.
+ENV AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache
+RUN mkdir -p /opt/hostedtoolcache && chown runner:docker /opt/hostedtoolcache
+
 COPY --chown=runner:docker entrypoint.sh job-started-hook.sh ./
 RUN chmod 755 ./entrypoint.sh ./job-started-hook.sh
 
