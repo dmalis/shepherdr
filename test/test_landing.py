@@ -1962,8 +1962,10 @@ class OneApprovalRecord(Base):
     def refused_merge(self, a):
         """The developer's Accept of a, GitHub refusing its merge (a conflict): back to its worker (merge_gate.merge_failed,
         its worker told). -> whether GitHub was asked to merge it."""
-        from shepherdr_task import merge_gate
-        with mock.patch.object(merge_gate, "tell", lambda s, t, msg, args=None: ("w1", False)):
+        from shepherdr_task import merge_gate, merge_wait
+        # a real conflict: its head doesn't merge cleanly here either, so it isn't #1146's wait for GitHub to catch up
+        with mock.patch.object(merge_gate, "tell", lambda s, t, msg, args=None: ("w1", False)), \
+                mock.patch.object(merge_wait, "merges_here", lambda s, t, head: False):
             return self.accept(self.view(a), commit=a, into="main",
                                merge=(False, "", "Pull request is not mergeable: the merge commit cannot be cleanly created"))
 

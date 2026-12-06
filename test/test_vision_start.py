@@ -335,6 +335,7 @@ def ours_out(out, at):
     st = json.loads(out[at + 1])
     st.pop("skillOverrides", None)
     st.pop("env", None)
+    st.get("hooks", {}).pop("UserPromptSubmit", None)   # chats' held news (#1143): test_chat_wakes.py
     assert st == {"hooks": {"PermissionRequest": [{"hooks": [
         {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": launch.CLAUDE_ASK_TIMEOUT}]}]}}, st
     return out[:at] + out[at + 2:]
