@@ -12,6 +12,7 @@
 import { useEffect, useId, useState } from 'react'
 import { MUST_FIX, ROUNDS } from '@core/settings.js'
 import type { LevelConfig } from '@shared/types.ts'
+import { REVIEW_CONTINUE, REVIEW_CONTINUE_COST, REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE_LABEL, REVIEW_CONTINUE_RISK } from '@shared/task-groups.ts'
 import { askFirstHint, ASK_FIRST_KEY, BAN_DEFAULT, ITEMS_MAX, itemsOf, itemsWords, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_HINT, NOT_GREEN_KEY } from '@shared/landing.ts'
 import { tryAct } from './kernel.ts'
 import { SRow } from './settings-rows.tsx'
@@ -41,6 +42,11 @@ export function ReviewRows({ place, lv, own }: { place: string; lv: LevelConfig;
       </SRow>
       <SRow label={<>Must fix<Own place={place} own={own('must_fix')} k="must_fix" /></>} wrap>
         <Seg label="Must fix" values={must.map((w) => w[1])} value={m[1]} onChange={(v) => void set(place, 'must_fix', must.find((w) => w[1] === v)![0])} />
+      </SRow>
+      {/* fork #1149: round 2 and later resume the reviewer's session (on by default), or start a fresh one each round */}
+      <SRow label={<>{REVIEW_CONTINUE_LABEL}<Own place={place} own={own(REVIEW_CONTINUE_KEY)} k={REVIEW_CONTINUE_KEY} /><small>{REVIEW_CONTINUE_COST}</small><small>{REVIEW_CONTINUE_RISK}</small></>} wrap>
+        <Seg label={REVIEW_CONTINUE_LABEL} values={REVIEW_CONTINUE.map((w) => w[1])} value={REVIEW_CONTINUE.find(([v]) => v === (lv.reviewContinue ?? REVIEW_CONTINUE_DEFAULT))![1]}
+          onChange={(v) => void set(place, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE.find((w) => w[1] === v)![0])} />
       </SRow>
       <SRow label={<>When review isn’t fully green<Own place={place} own={own(NOT_GREEN_KEY)} k={NOT_GREEN_KEY} /><small>{NOT_GREEN_HINT[ng[0]]}</small></>} wrap>
         <Seg label="When review isn’t fully green" values={NOT_GREEN.map((w) => w[1])} value={ng[1]}

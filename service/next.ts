@@ -21,7 +21,7 @@ import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { ASK_FIRST_KEY, BAN_DEFAULT, BAN_KEY, banOf, cardOf, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf, redMergeOf } from "../web/shared/main-breaks.ts";
-import { RECOVER_DEFAULT, RECOVER_KEY, recoverOf, BASE_KEY, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
+import { REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, reviewContinueOf, RECOVER_DEFAULT, RECOVER_KEY, recoverOf, BASE_KEY, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { landedOf } from "./landing-ask.ts";
@@ -212,6 +212,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   if (startsWithout) own.push(STARTS_WITHOUT_KEY);
   const commandOutput = commandOutputOf(t[COMMAND_OUTPUT_KEY]);
   if (commandOutput !== null) own.push(COMMAND_OUTPUT_KEY);
+  const reviewContinue = reviewContinueOf(t[REVIEW_CONTINUE_KEY]);  // fork #1149
+  if (reviewContinue !== null) own.push(REVIEW_CONTINUE_KEY);
   const textOf = (k: string, was?: string) => (text(k)?.trim() ? text(k)! : was ?? "");
   if (preset) own.push("preset");
   const byPreset = Object.fromEntries(Object.entries(base.byPreset ?? {}).filter(([id]) => !own.includes(id)));
@@ -253,6 +255,7 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       recoverStopped: recoverStopped ?? base.recoverStopped ?? RECOVER_DEFAULT,
       startsWithout: startsWithout ?? base.startsWithout ?? STARTS_WITHOUT_DEFAULT,
       commandOutput: commandOutput ?? base.commandOutput ?? COMMAND_OUTPUT_DEFAULT,
+      reviewContinue: reviewContinue ?? base.reviewContinue ?? REVIEW_CONTINUE_DEFAULT,
       preset: preset ?? base.preset ?? PRESET_DEFAULT,
       ...(gatesSet.length ? { gatesSet } : {}),
       ...(Object.keys(byPreset).length ? { byPreset } : {}),
@@ -463,7 +466,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
   const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY, BAN_KEY,
-    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, RECOVER_KEY, STARTS_WITHOUT_KEY, COMMAND_OUTPUT_KEY, MAIN_BREAKS_KEY].includes(key) || key === PRESET_KEY;
+    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, RECOVER_KEY, STARTS_WITHOUT_KEY, COMMAND_OUTPUT_KEY, REVIEW_CONTINUE_KEY, MAIN_BREAKS_KEY].includes(key) || key === PRESET_KEY;
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -540,7 +543,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     const v = typeof value === "string" ? value.trim() : "";
     if (v && !(SC as any).branchShape(v)) throw new Error((SC as any).BASE.missing(v));
     task(BASE_KEY, v || null);
-  } else if (key === WORKTREES_KEY || key === DAILY_NOTE_KEY || key === BUILD_TO_LAST_KEY || key === RECOVER_KEY) {
+  } else if (key === WORKTREES_KEY || key === DAILY_NOTE_KEY || key === BUILD_TO_LAST_KEY || key === RECOVER_KEY || key === REVIEW_CONTINUE_KEY) {
     if (value !== null && typeof value !== "boolean") throw new Error("Not one of its choices.");
     task(key, value);
   } else if (key === "review") {

@@ -443,6 +443,7 @@ export function ReviewCard({ t, ctx, flat }: { t: Task; ctx: 'thread' | 'pin'; f
       <span className="s">{where}</span>
       {(said.summary || !ended) && <span>{said.summary || 'Ready for you to look at.'}</span>}
       {t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
+      {t.reviewContinued && <span className="s">{t.reviewContinued}</span>}
       {said.details && (
         <button type="button" className="fold" aria-expanded={more} onClick={() => setMore(!more)}>
           <I n={more ? 'down' : 'right'} c="s16" />

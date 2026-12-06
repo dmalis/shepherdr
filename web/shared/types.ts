@@ -595,6 +595,8 @@ export interface Task {
   /** dmalis/shepherdr#601: its Reviewer switch didn't take effect when its brief was written (signed out, too old, not
    *  installed): the switch, what was asked, what runs instead and why, in one line (shepherdr-task's brief_reviewer_fallback) */
   reviewerNotice?: string
+  /** dmalis/shepherdr#1149: which review rounds continued their reviewer’s session, or started fresh and why (review_continue.words) */
+  reviewContinued?: string
   /** dmalis/shepherdr#741: its reviewers that wait for the person while it works or waits (refused, maybe by their
    *  provider; ended without findings; start never confirmed; can't run here): who and why, never started again on
    *  their own (service/reviewer-held.ts); agent: for its Try again, exit: how an empty end ended (#775) */
@@ -2158,6 +2160,8 @@ export interface LevelConfig {
    *  context (tasks.command_output, characters; 0: Claude Code's own) */
   startsWithout?: string[]
   commandOutput?: number
+  /** dmalis/shepherdr#1149, Review: Later review rounds (tasks.review_continue), on unless set off: round 2 and later continue the reviewer */
+  reviewContinue?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2169,7 +2173,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge' | 'daily' | 'stopped'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last' | 'recover_stopped'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last' | 'recover_stopped' | 'review_continue'
   label: string
   value: string
   from: AppliesFrom

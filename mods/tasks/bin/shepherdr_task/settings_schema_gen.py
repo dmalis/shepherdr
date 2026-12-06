@@ -496,6 +496,17 @@ DATA = json.loads(r'''{
    ]
   },
   {
+   "key": "tasks.review_continue",
+   "label": "Later review rounds",
+   "group": "review",
+   "type": "bool",
+   "default": true,
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
+  {
    "key": "tasks.review_final_check",
    "label": "Final check",
    "group": "review",
