@@ -34,6 +34,11 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && rm -rf /var/lib/apt/lists/*
 
 # the base image's working folder is the runner's own (its WORKDIR), so these paths are relative to it
+# runner keeps passwordless sudo (steps that apt-get install), but not the `sudo` group: Ubuntu's /etc/bash.bashrc prints a
+# "To run a command as administrator" hint to every interactive bash of a user in that group, into the tests' output
+RUN gpasswd -d runner sudo \
+    && echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner && chmod 440 /etc/sudoers.d/runner
+
 # The tool cache where GitHub's own images keep it. setup-python's Python is built with its library folder baked in as an
 # rpath (/opt/hostedtoolcache/Python/<v>/x64/lib); anywhere else it finds libpython only through LD_LIBRARY_PATH, which
 # the tests drop (`env -i`): "cannot open shared object file", or a system libpython of another patch version.

@@ -324,6 +324,11 @@ class Files(unittest.TestCase):
         self.assertIn("ENV AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache", d)
         self.assertIn("chown runner:docker /opt/hostedtoolcache", d)
 
+    def test_the_runner_user_is_not_in_the_sudo_group_but_keeps_sudo(self):
+        d = open(os.path.join(ROOT, "tools", "runners", "Dockerfile"), encoding="utf-8").read()
+        self.assertIn("gpasswd -d runner sudo", d)
+        self.assertIn("/etc/sudoers.d/runner", d)
+
     def test_the_image_has_no_system_libpython(self):
         """A system libpython3.12 (python3-dev brings it) is loaded by setup-python's Python once `env -i` drops
         LD_LIBRARY_PATH, a different patch version: it segfaults (exit -11) in the tests that run under `env -i`."""
