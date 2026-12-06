@@ -17,7 +17,9 @@
 import type { DeliveryCheck, HandUp, Need, PersonAsk, Snapshot, Task, TriageCard, WaitsOn } from './types.ts'
 import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
-import { asksYou } from './plain-ask.ts'
+import { asksYou, type CallAbout } from './plain-ask.ts'
+// Needs owns whose call a chat ask is; it reads this file's actions in turn, so neither calls the other while loading
+import { assistantsCall } from './needs.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 import { askWords } from './overrides.ts'
 import { NOT_RUNNING, stalledBy } from './needs-words.ts'
@@ -70,6 +72,10 @@ export interface Action {
    *  held behind someone's unsent words in its message box): a stall, shown with its cause, still Shepherdr's and never
    *  counted. What its delivery check found (shepherdr_task/delivery_check.py) */
   stalled?: DeliveryCheck
+  /** Statements never ask: a reply wait read from its worker's words that ask nothing (WaitRecord.statement). Nobody's:
+   *  never Needs you, never Waiting on anyone, never late. 'working' while within its limit (its deadline, only so the
+   *  service wakes when it passes); 'stalled' once its agent stayed idle past it: a stall that is nobody's turn */
+  statement?: 'working' | 'stalled'
   /** fork "Needs you 6b": one question over several tasks: every task it holds (task is the first) */
   tasks?: string[]
   /** fork "Needs you 6b": the hand-up it is, its words and choices for its card */
@@ -83,6 +89,9 @@ export interface Action {
   /** fork "Shepherdr's asks in Needs you": a chat's ask read off its plain words (web/shared/plain-ask.ts): what is
    *  its question */
   plain?: true
+  /** "Assistant keeps its own calls": a chat ask about a call its space's settings give its Assistant (a landing, a
+   *  retry, a restart, an optional check: web/shared/needs.ts whoseCall): its own wait, quiet, never the developer's */
+  ownCall?: CallAbout
   /** dmalis/shepherdr#756: the Assistant's own question it is */
   personAsk?: PersonAsk
   /** the name of the machine it is on while that machine can't be read: its last known row stays, saying so, and it
@@ -95,7 +104,7 @@ export interface Action {
 
 /** what a task's own row, header and status say: its lead action (its oldest of yours that isn't a queued question,
  *  else Shepherdr's wait) */
-export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stalled' | 'stale' | 'on'>>
+export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stalled' | 'stale' | 'on' | 'statement'>>
 
 export interface Attention {
   /** when it was worked out (ms) */
@@ -111,7 +120,7 @@ export const ALERT_FRESH_MS = 15 * 60_000
 /** a memory guard's alert is over once its machine's memory is back under this (shepherdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
-type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks'>>
+type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks' | 'config' | 'automations'>>
 
 /** the task a chat belongs to (a task's chats are <task id>/<agent>) */
 const taskOfChat = (snap: Pick<Snapshot, 'tasks'>, chat?: string) =>
@@ -175,6 +184,9 @@ export const needId = (n: Pick<Need, 'chat' | 'id'>) => `need:${n.chat}:${n.id}`
 const needWhat = (n: Need) => n.question?.title || (n.secret ? `Asks for ${n.secret.name}` : '') || n.text || 'Waits for you'
 
 /** a task's wait as words: why it stopped, its own last line, else what it waits for */
+/** Statements never ask: a statement wait past its limit, its agent idle since: what stopped, in its own words */
+export const statementStall = (words: string) => `Its agent stopped after saying “${words}”`
+
 function waitWhat(t: Task, n?: Need): string {
   if (t.stopped) return t.stopped.why || (t.stopped.by === 'limit' ? "It hit its plan's limit" : 'Its agent stopped')
   return t.report?.msg || n?.text || 'Waits for a reply'
@@ -269,8 +281,11 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     if (asking.has(p.chat)) continue
     // fork "Shepherdr's asks in Needs you": or it ended its turn asking in plain words, its question unanswered
     const plain = p.needs || carded.has(p.id) ? null : asksYou(p, snap.last)
+    // "Assistant keeps its own calls": an ask about a call its space's settings give it (a landing, a retry, a restart,
+    // an optional check) stays its own wait, quiet (Needs decides whose: web/shared/needs.ts whoseCall)
+    const own = !p.needs && !!plain?.about && assistantsCall(snap, p.id, plain.about)
     if (p.needs || plain)
-      add({ id: `chat:${p.id}`, owner: 'you', kind: 'chat', what: plain?.what ?? 'Waits for you', since: plain?.at ?? 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
+      add({ id: `chat:${p.id}`, owner: own ? 'shepherdr' : 'you', kind: 'chat', ...(own ? { ownCall: plain!.about! } : {}), what: plain?.what ?? 'Waits for you', since: plain?.at ?? 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
   for (const t of snap.tasks) {
     if (!open(t)) continue
@@ -350,8 +365,11 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const ask = rec?.up && !rec.up.settled ? rec.up : undefined
     // Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): a worker's words that ask nothing (a
     // statement) wait on no one: its deadline never makes it late
-    const timed = !!rec && !rec.up?.settled && !rec.statement
-    const due = timed && now >= rec.deadline
+    // dmalis/shepherdr#1121: a wait on a condition Shepherdr re-checks (WaitsOn.until) is late by that condition's own
+    // deadline, answered or not, never by Late after: an install can take an hour
+    const until = rec?.on?.until && !rec.on.until.cleared ? rec.on.until : undefined
+    const timed = !!rec && !rec.up?.settled && !rec.statement || !!until
+    const due = timed && now >= (until ? until.deadline : rec!.deadline)
     // a record that never lands (its scheduler stopped) holds it quiet a moment only: then it is late, as one whose
     // deadline passed (the service wakes for that moment too)
     // counted from when the service first saw it so (service/attention.ts stamps it), never from the task's own older
@@ -373,14 +391,28 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const id = ask ? `wait:${ask.lead}` : rec ? `wait:${rec.id}` : `wait:${t.id}:${since}`
     const had = out.get(id)
     if (had) { had.tasks = [...(had.tasks ?? [had.task!]), t.id]; continue }
+    // Statements never ask (watchremote's "Then I'll hand in", under Needs for over 1.5 h): a worker's words that ask
+    // nothing wait on no one, with or without a Shepherdr in its space: its task reads Working, never Needs you, never
+    // Waiting on anyone, never late. Past its limit (its Late after) with its agent still idle, it is a stall that is
+    // nobody's turn ("its agent stopped after saying …", since its words), so it is never silent (VISION promise 1). Only
+    // its Assistant's own word makes it a wait again: a hand-up standing (the person's) or whose step it is (`on`).
+    // Turned down: making it the person's when no Shepherdr runs, which made a progress sentence a question.
+    if (rec?.statement && !ask && !on && !t.stopped) {
+      const said = now >= rec.deadline
+      // since its words, not since an earlier wait of the same run ("One wait, one since"'s began): it stopped after them
+      add({ id, owner: 'shepherdr', kind: 'wait', what: said ? statementStall(waitWhat(t, n)) : waitWhat(t, n), since: rec.first, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
+        card: null, ...(n ? { need: n } : {}), gen: rec.gen, ...(said ? {} : { deadline: rec.deadline }), statement: said ? 'stalled' : 'working', ...(stale ? { stale } : {}) })
+      continue
+    }
     // with no Shepherdr running, the need says so first: nobody else will settle it (VISION promise 6). #883: its words
     // are the question it waits on (the hand-up's, else its typed ask's: a landing decision's), never only the worker's
     // own "Waiting for Shepherdr's decision", so a row never says one thing while counted as another
-    const what = ask?.what || on?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
+    // dmalis/shepherdr#1121: a condition says what Shepherdr's last check of it found, beside its words
+    const what = (until && !ask ? [on?.what, until.seen].filter(Boolean).join(' · ') : '') || ask?.what || on?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
     const elsewhere = on && !THEIRS[on.whose] && !up ? on.whose as Exclude<WaitsOn['whose'], 'developer'> : undefined
-    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since: elsewhere && elsewhere in PARKED_SINCE ? on!.at : since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
+    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since: until && elsewhere ? until.at : elsewhere && elsewhere in PARKED_SINCE ? on!.at : since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
       card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}), ...(elsewhere ? { on: elsewhere } : {}),
-      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(stalled ? { stalled } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
+      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: until ? until.deadline : rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(stalled ? { stalled } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
   }
   // #883: a typed ask no wait here holds (its worker at work again, or a later wait over it) is the person's only with
   // no Shepherdr running in its space, as a wait's: projected once here, so the tray, the counts, push and Glance agree
@@ -495,7 +527,7 @@ export function withActions<S extends AttentionSnap>(snap: S, attention: Attenti
     const a = leadOf(attention, t.id)
     const { action: _old, ...rest } = t
     if (!a) return rest as Task
-    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stalled ? { stalled: a.stalled } : {}), ...(a.stale ? { stale: a.stale } : {}), ...(a.on ? { on: a.on } : {}) }
+    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stalled ? { stalled: a.stalled } : {}), ...(a.stale ? { stale: a.stale } : {}), ...(a.on ? { on: a.on } : {}), ...(a.statement ? { statement: a.statement } : {}) }
     return { ...rest, action } as Task
   })
   return { ...snap, tasks, attention }

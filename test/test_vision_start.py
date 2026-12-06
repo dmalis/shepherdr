@@ -328,10 +328,14 @@ class Settings(Base):
 
 def ours_out(out, at):
     """A started Assistant's argv without the --settings its start gives it right after its claude word (at): its
-    question hook's day (dmalis/shepherdr#670, launch.assistant_ask_wait), checked here."""
+    question hook's day (dmalis/shepherdr#670, launch.assistant_ask_wait), checked here. What chats start without
+    (dmalis/shepherdr#1147) has its own tests (test_task_starts_without.py): left out here."""
     from shepherdr_task import launch
     assert out[at] == "--settings", out
     st = json.loads(out[at + 1])
+    st.pop("skillOverrides", None)
+    st.pop("env", None)
+    st.get("hooks", {}).pop("UserPromptSubmit", None)   # chats' held news (#1143): test_chat_wakes.py
     assert st == {"hooks": {"PermissionRequest": [{"hooks": [
         {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": launch.CLAUDE_ASK_TIMEOUT}]}]}}, st
     return out[:at] + out[at + 2:]

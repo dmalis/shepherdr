@@ -489,6 +489,194 @@ class BanRiskSwitch(Base):
             self.decide("fix", "drop the auth file read")
         self.assertNotIn("outcome", self.task["ask"])
 
+    def test_an_item_off_an_empty_list_is_the_assistants_to_land(self):
+        """"Fix the uninstall call flood" sat 1 h 39 min: the person's own list was empty, so its reviewer was asked only
+        about ban risk, and named "session tokens" (its repo's AGENTS.md wants such a change reviewed). That item was held
+        for the person's Accept, though Ban risk: My Assistant decides and When review isn't fully green: merge anyway
+        left its landing to the Assistant. With no item of the person's, whatever a reviewer names is its reading of
+        the built-in item: its Assistant's landing decision."""
+        self.decides()
+        self.task["brief_landing"]["not_green"] = "merge"
+        a = self.round("1. blocker: a reinstall can break.\nAsk me first: session tokens\nVerdict: must fix")
+        why = self.ready()
+        self.assertIn("your Assistant has the decision", why)
+        ask = self.task["ask"]
+        self.assertEqual(ask["landing"], a)
+        self.assertIn("\"Ask me first: session tokens\"", ask["q"])
+        # it says plainly whose it is, and the Assistant can't hand it up to the developer by accident
+        self.assertIn("This decision is yours: its settings leave its landing to you, and the developer's Accept is "
+                      "not needed.", ask["q"])
+        self.assertLess(ask["q"].index("This decision is yours"), ask["q"].index("Decide its landing"))
+        self.assertIn("is its landing decision", landing.alert_refused(self.task, "SD-1", ask["id"]))
+        # late: its Assistant is nudged again with how to answer, never told to hand it up
+        from shepherdr_task import news
+        self.task["wait"]["deadline"] = 1
+        mark, words = news.late_wait(self.task, "SD-1")
+        self.assertEqual(mark, f"late-wait:{ask['id']}:{self.task['wait'].get('gen', 1)}")
+        self.assertIn(f"shepherdr-task answer SD-1 --wait {ask['id']} --land", words)
+        self.assertIn("the developer's Accept is not needed", words)
+        self.assertNotIn("hand it up", words)
+        self.assertNotIn("landing_held", self.task)
+        # undecided, it waits for its Assistant, never for the person's Accept
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        self.assertIn(landing.BAN_UNBOUND, self.task["waits_why"])
+        self.assertNotIn(landing.ASKED, self.task["waits_why"])
+        # the words the app reads as its Assistant's wait ("Waiting on Shepherdr"), never the developer's Accept
+        # (web/shared/applies.ts assistantLands, which web/shared/applies.test.ts checks with these same words)
+        self.assertTrue(self.task["waits_why"].startswith("Waits for its Assistant's landing decision: "))
+        self.assertNotIn("your Accept", self.task["waits_why"])
+        self.decide("merge")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "auto", "it lands on its Assistant's decision, no Accept waited for")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+
+    OLD_HOLD = "Waits for you to merge it: its reviewer says it touches what you asked to see first: session tokens."
+
+    def saved_hold(self, items=()):
+        """A Ready task as the old rule left "Fix the uninstall call flood": its reviewer named "session tokens", and
+        ready saved that as the person's hold."""
+        self.decides(items)
+        self.task["brief_landing"]["not_green"] = "merge"
+        a = self.round("1. blocker: a reinstall can break.\nAsk me first: session tokens\nVerdict: must fix")
+        self.head()
+        self.task.update(state="ready", landing_held={"head": a, "why": self.OLD_HOLD}, waits_why=self.OLD_HOLD)
+        return a
+
+    def test_a_hold_saved_by_the_old_rule_is_judged_again_and_lands_on_its_assistants_decision(self):
+        """the tick's next read of its pull request (rejudge) opens its Assistant's decision, the task still Ready and
+        its wait the Assistant's; the answer lands it on the read after, no worker needed (one may be gone), no state
+        put back by hand"""
+        a = self.saved_hold()
+        asked = landing.rejudge(self.store, self.task)
+        self.assertTrue(asked and asked["landing"] == a, "its Assistant's landing decision, opened now")
+        self.assertIn(landing.YOURS, asked["q"])
+        self.assertTrue(self.task["landing_held"]["why"].startswith(landing.ASSISTANT_LANDS + ": "), "never the person's")
+        self.assertEqual(self.task["waits_why"], self.task["landing_held"]["why"], "its card and Merge row: today's words")
+        self.assertEqual(self.task["state"], "ready", "Ready, its request standing")
+        self.assertIsNone(landing.rejudge(self.store, self.task), "asked once")
+        self.assertNotIn("auto_merge", self.task, "nothing merges before its answer")
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        # its Assistant answers; the next read lands it as Merge says, no Accept and no worker waited for
+        self.decide("merge")
+        self.assertIsNone(landing.rejudge(self.store, self.task))
+        self.assertNotIn("landing_held", self.task)
+        self.assertEqual(self.task["auto_merge"], "checks")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+
+    def test_a_saved_hold_answered_with_one_fix_is_not_asked_again_before_the_fix(self):
+        """round 2: --land fix on a re-judged hold: the fix is its worker's (or the next one's) first; the next read
+        opens no second decision on the same commit"""
+        self.saved_hold()
+        asked = landing.rejudge(self.store, self.task)
+        self.decide("fix", "keep the reinstall path working")
+        self.task["ask"]["outcome"] = {"how": "land"}   # as asks.cmd_answer marks it
+        self.assertIsNone(landing.rejudge(self.store, self.task), "no second decision on the same commit")
+        self.assertEqual(self.task["ask"]["id"], asked["id"])
+        self.assertIsNone(landing.alert_refused(self.task, "SD-1"), "no landing request open again")
+        self.assertNotIn("auto_merge", self.task, "and nothing merges before the fix")
+
+    def test_a_saved_hold_answered_with_its_worker_back_lands_too(self):
+        """a worker that is there says ready again on the answer: the same landing, by ready's own policy"""
+        a = self.saved_hold()
+        landing.rejudge(self.store, self.task)
+        self.decide("merge")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("checks"), "checks")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+
+    def test_a_ready_task_s_standing_request_is_late_and_asked_again_like_any_wait(self):
+        """its request stands: past its Late after the news pass reads it late, with how to answer, whatever the task
+        shows (Ready, or Working while its checks run)"""
+        from shepherdr_task import news
+        self.saved_hold()
+        asked = landing.rejudge(self.store, self.task)
+        self.task["wait"]["deadline"] = 1
+        for shown in ("ready", "working"):
+            with self.subTest(shown=shown), mock.patch.object(
+                    news, "view", lambda s, t, live=None, helpers=(): {"status": shown, "needs": None, "why": None}):
+                v, event, stall = news.news_state(self.store, self.task, [])
+                self.assertEqual(stall[0], f"late-wait:{asked['id']}:{self.task['wait'].get('gen', 1)}")
+                self.assertIn("--land", stall[1])
+
+    def test_a_saved_hold_that_is_still_the_persons_stays(self):
+        self.saved_hold(["session tokens"])
+        self.assertIsNone(landing.rejudge(self.store, self.task))
+        self.assertEqual(self.task["landing_held"]["why"], f"{landing.ASKED}: session tokens.")
+        self.assertEqual(self.task["waits_why"], f"{landing.ASKED}: session tokens.")
+        self.assertEqual(self.task["state"], "ready")
+        self.assertNotIn("landing", self.task.get("ask") or {})
+        self.assertNotIn("auto_merge", self.task)
+
+    def outcome(self, ban, items, line):
+        """One round whose reviewer's Ask me first line is `line`, under Ban risk `ban` and the person's own `items`:
+        "assistant" (a landing decision request opened at ready), "person" (held for their Accept, its why) or
+        "nobody" (it lands as Merge says)."""
+        self.setUp()
+        self.decides(items)
+        self.task["brief_landing"]["ban_risk"] = ban
+        self.round(f"Nothing at or above major.\nAsk me first: {line}\nVerdict: nothing to fix")
+        why = self.ready()
+        if why:
+            self.assertIn("your Assistant has the decision", why)
+            self.assertIn(f"\"Ask me first: {line}\"", self.task["ask"]["q"], "the reviewer's own words")
+            return "assistant"
+        self.assertNotIn("landing", self.task.get("ask") or {})
+        if self.policy("auto") == "ask":
+            return "person", self.task["landing_held"]["why"]
+        return "nobody"
+
+    def test_the_switch_matrix_for_words_the_list_may_not_hold(self):
+        """Ban risk (decides, ask, off) x the person's own items (none, related, unrelated), the reviewer naming
+        "session tokens": one of theirs holds for them; words the list doesn't hold are always its Assistant's landing
+        decision, in the reviewer's words, never a hold they never listed and never dropped."""
+        for ban in ("decides", "ask", "off"):
+            for items, want in (((), "assistant"), (["session tokens"], "person"), (["billing"], "assistant")):
+                with self.subTest(ban=ban, items=items):
+                    got = self.outcome(ban, items, "session tokens")
+                    # Off with no items of theirs: no reviewer is asked for the line (#801); one it gives anyway is
+                    # read all the same, never discarded
+                    self.assertEqual(bool(landing.prompt_words(self.store, self.task)), not (ban == "off" and not items))
+                    if want == "person":
+                        self.assertEqual(got, ("person", f"{landing.ASKED}: session tokens."))
+                    else:
+                        self.assertEqual(got, "assistant")
+                        q = self.task["ask"]["q"]
+                        self.assertIn("names what the Ask me first list doesn't hold", q)
+                        self.assertIn(landing.YOURS, q)
+                        # what makes it theirs is named, so the Assistant holds it for them when it is
+                        self.assertEqual("billing" in q, bool(items))
+                        self.assertEqual("Ban risk: Ask me" in q, ban == "ask")
+
+    def test_the_switch_matrix_for_ban_risk(self):
+        """A ban-risk line: My Assistant decides -> its Assistant; Ask me -> the person; Off -> nobody, said in the
+        hand-in and in reviewed's words (never dropped silently). The person's own items beside it change nothing."""
+        for items in ((), ["billing"]):
+            for ban, want in (("decides", "assistant"), ("ask", "person"), ("off", "nobody")):
+                with self.subTest(ban=ban, items=items):
+                    got = self.outcome(ban, items, BAN_ITEM)
+                    self.assertEqual(got if isinstance(got, str) else got[0], want)
+                    if want == "nobody":   # asked or given unasked: said as holding nothing, never dropped silently
+                        self.assertEqual(landing.ban_said(self.store, self.task),
+                                         f"Ban risk is off: its reviewer named {BAN_ITEM}, and nothing waited for it.")
+                        words = review_records.risk_words({"ask_first": [BAN_ITEM]}, self.store, self.task)
+                        self.assertIn("Ban risk is off, so it holds nothing.", words)
+
+    def test_mixed_flags(self):
+        """One of the person's own beside anything holds for them, every item listed; ban risk beside words the list
+        doesn't hold goes to the Assistant under My Assistant decides, to the person under Ask me; under Off the words
+        go to the Assistant, the ban-risk item said as holding nothing."""
+        got = self.outcome("decides", ["billing"], "billing; session tokens")
+        self.assertEqual(got, ("person", f"{landing.ASKED}: billing; session tokens."))
+        self.assertEqual(self.outcome("decides", (), f"{BAN_ITEM}; session tokens"), "assistant")
+        self.assertIn("names what the Ask me first list doesn't hold", self.task["ask"]["q"])
+        got = self.outcome("ask", (), f"{BAN_ITEM}; session tokens")
+        self.assertEqual(got[0], "person")
+        self.assertIn(BAN_ITEM, got[1])
+        self.assertEqual(self.outcome("off", ["billing"], f"{BAN_ITEM}; session tokens"), "assistant")
+        words = review_records.risk_words({"ask_first": [BAN_ITEM, "session tokens"]}, self.store, self.task)
+        self.assertIn("your Assistant decides its landing, not the person.", words)
+        self.assertIn(f"Ban risk is off, so {BAN_ITEM} holds nothing.", words)
+
     def test_another_item_named_with_it_still_holds_for_the_person(self):
         self.decides(["billing"])
         self.round("Nothing at or above major.\nAsk me first: billing; " + BAN_ITEM + "\nVerdict: nothing to fix")
@@ -667,7 +855,9 @@ class BanRiskOff(Base):
         self.assertEqual(self.policy("auto"), "auto", "Merge's own: no Accept waited for")
         self.assertNotIn("landing_held", self.task)
         self.assertIsNone(landing.merge_hold(self.store, self.task, a))
-        self.assertEqual(landing.ban_words(self.store, self.task), "", "the hand-in says nothing of it")
+        # #1116: a line its reviewer gave unasked is said as holding nothing, never dropped silently
+        self.assertIn("Ban risk is off: its reviewer named", landing.ban_words(self.store, self.task))
+        self.assertIn("nothing waited for it", landing.ban_words(self.store, self.task))
         self.assertNotIn("Ban risk flagged", landing.text(landing.record(self.store, self.task, a)))
 
     def test_the_persons_item_named_beside_it_still_holds(self):
@@ -1772,8 +1962,10 @@ class OneApprovalRecord(Base):
     def refused_merge(self, a):
         """The developer's Accept of a, GitHub refusing its merge (a conflict): back to its worker (merge_gate.merge_failed,
         its worker told). -> whether GitHub was asked to merge it."""
-        from shepherdr_task import merge_gate
-        with mock.patch.object(merge_gate, "tell", lambda s, t, msg, args=None: ("w1", False)):
+        from shepherdr_task import merge_gate, merge_wait
+        # a real conflict: its head doesn't merge cleanly here either, so it isn't #1146's wait for GitHub to catch up
+        with mock.patch.object(merge_gate, "tell", lambda s, t, msg, args=None: ("w1", False)), \
+                mock.patch.object(merge_wait, "merges_here", lambda s, t, head: False):
             return self.accept(self.view(a), commit=a, into="main",
                                merge=(False, "", "Pull request is not mergeable: the merge commit cannot be cleanly created"))
 

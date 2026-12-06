@@ -6,11 +6,12 @@ import os
 import re
 import select
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 
 from . import durable
-from .base import guard, hc_json, now, run, STORE
+from .base import guard, hc_json, json_dict, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
     agent_log, agent_running, asking, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
@@ -49,6 +50,184 @@ NEWS = os.path.join(STORE, ".news.json")
 NEWS_SETTLE_MS = 5000          # a line waits this long for others of the same moment
 NEWS_KEEP_MS = 6 * 3600000     # undelivered (no Assistant to tell) this long: dropped
 QUIET_MS = 20 * 60000          # Working with nothing happening this long: stalled
+
+
+# ---- what wakes a space's chat (dmalis/shepherdr#1143) -------------------------------------------------------------
+# Most of a chat's spend followed a wake it had nothing to do with. rides() is the one list of the news that waits for
+# its Assistant's next real wake instead of waking it alone (a setting notice waits too: ride_setting); every other
+# line, and every other message, wakes it. A line that waits is kept in RIDING and goes with the next batch typed in, or
+# with a prompt of any other kind through the chat's own UserPromptSubmit hook (prompt_news; launch.assistant_ask_wait
+# gives it). It is never dropped, for its age or its task going: only a newer word on the same task replaces it. Only a
+# chat whose hook has run waits (can_wait): a Codex one, one running from before this and one on another machine are
+# told at once. Chosen: the hook; turned down: waiting for the next news alone, which would leave a chat on an old
+# setting when the person writes to it.
+RIDING = os.path.join(STORE, ".riding.json")  # {"hooked": {terminal: when its hook last ran}, "lines": [waiting]}
+ATTENTION_TAG = re.compile(r'<shepherdr-news [^>]*\bneeds="attention"')
+PROMPT_ROOM = 9000   # Claude Code keeps a hook's words whole up to 10,000 characters: the rest waits for the next prompt
+HOOK_WAIT_S = 1      # the hook's wait for RIDING; held by a pass typing these very lines, it adds nothing
+PROMPT_HEAD = "Shepherdr's news that waited for this turn, oldest first. None of it needs an answer on its own:"
+
+
+# THE one list: the events whose line may wait, each with when it does (its task, its line's words)
+RIDING_NEWS = {
+    "working-again": lambda t, text: True,
+    # a wait Shepherdr handles (checks, a conflict, a start that can't be): late, it is a stall, which wakes
+    "waiting": lambda t, text: bool(ATTENTION_TAG.match(text)),
+    # nothing unproven, and nothing it found for the developer to hear
+    "done": lambda t, text: not (t.get("unproven") or t.get("closed_alone") and str(t.get("summary") or "").strip()),
+}
+
+
+def rides(event, text, t, urgent_now):
+    """Whether a news line (its event and words) about task t waits for the next real wake: never an urgent task's."""
+    return not urgent_now and event in RIDING_NEWS and RIDING_NEWS[event](t, text)
+
+
+@contextmanager
+def _riding(wait=None):
+    """RIDING under its lock, saved when changed; None when the lock isn't free within wait seconds."""
+    with durable.Lock(RIDING + ".lock", wait) as lock:
+        if not lock.held:
+            yield None
+            return
+        d = json_dict(RIDING)
+        d.setdefault("hooked", {})
+        d.setdefault("lines", [])
+        before = json.dumps(d, sort_keys=True)
+        yield d
+        if json.dumps(d, sort_keys=True) != before:
+            durable.write_json(RIDING, d)
+
+
+def can_wait(address, k, ride=None):
+    """Whether lines for the Assistant at `address` (k: its hc get) may wait for its next wake: here on this machine, a
+    CLI whose prompt hook has run in that terminal."""
+    ride = json_dict(RIDING) if ride is None else ride
+    return bool(k) and "/" not in address and not is_codex(k) and address in (ride.get("hooked") or {})
+
+
+def _superseded(waiting, x):
+    """Whether line x is a newer word on a waiting line's task (as an unsent line is replaced in the outbox)."""
+    return (waiting["key"] == x["key"] and not x.get("ask") and x["event"] not in APART
+            and (waiting["event"] == x["event"] or x["event"] != "stalled"))
+
+
+def _is_setting(x):
+    """A waiting setting notice (ride_setting's): the one kind that names the terminal it is for."""
+    return "to" in x
+
+
+def _still_for(x, address, k):
+    """A setting notice is said only to the chat it was made for, while that chat's label still says what it did: told
+    otherwise since (a new session's note), it is dropped."""
+    if not _is_setting(x):
+        return True
+    from .assistant_settings import LABEL
+    return x["to"] == address and ((k or {}).get("labels") or {}).get(LABEL) == x["was"]
+
+
+def ride_setting(address, space, text, was, labels, recorded=()):
+    """A setting notice for the Assistant at `address` waiting for its next wake, in place of one still waiting. was: its
+    settings label now; labels: what its labels say once it was told; recorded: its Delivery records (layer 10d)."""
+    key = f"setting:{address}"
+    with _riding() as ride:
+        old = next((x for x in ride["lines"] if x["key"] == key), None)
+        item = {"key": key, "event": "setting", "space": space, "to": address, "text": text, "was": was,
+                "labels": labels, "recorded": [list(r) for r in recorded], "at": old["at"] if old else now()}
+        ride["lines"] = [item if x is old else x for x in ride["lines"]] + ([] if old else [item])
+
+
+def drop_setting(address):
+    """No setting notice waits for it any more: set back, or told another way."""
+    key = f"setting:{address}"
+    if any(x["key"] == key for x in json_dict(RIDING).get("lines") or []):
+        with _riding() as ride:
+            ride["lines"] = [x for x in ride["lines"] if x["key"] != key]
+
+
+def _noted(address, lines):
+    """The lines that went: a setting notice's labels now say it was told."""
+    for x in lines:
+        for name, value in (x.get("labels") or {}).items():
+            run(["hc", "label", address, f"{name}={value}"])
+
+
+def _recorded(lines):
+    return [tuple(r) for x in lines for r in x.get("recorded") or []]
+
+
+def prompt_news(terminal, prompt="", emit=None):
+    """What the chat's UserPromptSubmit hook adds to a prompt in `terminal`: the lines waiting for its space's chat, in
+    the order they came, as many as fit; "" for any other agent. Notes that its hook runs (can_wait). A line leaves
+    RIDING only once emit (the hook's answer, written out) has gone through, so a failure on the way loses none: it is
+    said again with the next prompt."""
+    k = hc_json("get", terminal) if terminal else None
+    if not k or not is_assistant(k):
+        return ""
+    from .assistant_settings import _claim, _typed, _untried
+    claimed = []
+    with _riding(HOOK_WAIT_S) as ride:
+        if ride is None:
+            return ""
+        ride["hooked"][terminal] = now()
+        ride["hooked"] = dict(sorted(ride["hooked"].items(), key=lambda x: x[1])[-50:])
+        if str(prompt).lstrip().startswith("/"):
+            return ""   # a command of the CLI's own may ask the model nothing: what's added to it would be lost
+        mine = {sp: coordinator_in(sp) == terminal for sp in {x["space"] for x in ride["lines"]}}
+        taken, stale, size = [], [], 0
+        for x in sorted((x for x in ride["lines"] if mine[x["space"]]), key=lambda x: x["at"]):
+            if not _still_for(x, terminal, k):
+                stale.append(x)
+                continue
+            if taken and size + len(x["text"]) > PROMPT_ROOM:
+                break
+            if x.get("recorded") and not _claim(_recorded([x]), terminal, {}, claimed):
+                _untried(claimed, {})
+                claimed = []
+                continue
+            taken.append(x)
+            size += len(x["text"]) + 1
+        ride["lines"] = [x for x in ride["lines"] if x not in stale]
+    if not taken:
+        return ""
+    text = "\n".join([PROMPT_HEAD] + [x["text"] for x in taken])
+    try:
+        if emit:
+            emit(text)
+    except Exception:  # nothing went out: all of it is still waiting
+        _untried(claimed, {})
+        raise
+    with _riding(10) as ride:   # (a lock not had: it is said twice, never lost)
+        if ride is not None:
+            ride["lines"] = [x for x in ride["lines"] if x not in taken]
+    try:  # what the lines say went is bookkeeping: its failure never un-says them
+        _typed(_recorded(taken), {})
+        _noted(terminal, taken)
+        try:  # kept for the main machine's home Assistant, as a typed batch is
+            from .home import log_news
+            news_ = [x for x in taken if not _is_setting(x)]
+            if news_:
+                log_news([{"at": now(), "space": news_[0]["space"], "folder": news_[0].get("folder"), "to": terminal,
+                           "lines": [x["text"] for x in news_]}])
+        except Exception:  # never stops the news
+            pass
+    except Exception:  # never stops the news
+        pass
+    return text
+
+
+def cmd_held_news(args):
+    """`shepherdr-task _held-news`: an Assistant's UserPromptSubmit hook (Claude Code's JSON on stdin, its answer on
+    stdout). It never fails a prompt."""
+    def emit(said_):
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                                            "additionalContext": said_}}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    try:
+        data = json.loads(sys.stdin.read(1 << 20) or "{}")
+        prompt_news(os.environ.get("HC_TERMINAL_ID"), data.get("prompt") or "", emit)
+    except Exception:  # a hook never fails a prompt
+        return
 
 
 def activity(task, live):
@@ -230,7 +409,12 @@ def news_state(s, t, live, helpers=()):
         event = None if v.get("stopped_by") == "you" else "failed"
     elif event == "needs-you" and v["needs"] != "asks":
         event = "waiting"  # #114: the Assistant's to handle first, never "needs you" (as service/compat.ts assistantFirst)
-    stall = stall_of(t, v, live) if v["status"] == "working" else late_wait(t) if event == "waiting" else None
+    from .landing import alert_refused
+    # #1116: an open landing request, unanswered: late by its own deadline whatever the task shows (Working while its checks
+    # run, Ready), so its retry is never skipped
+    standing = bool(alert_refused(t, ""))
+    stall = late_wait(t, s.ref(t)) if standing else stall_of(t, v, live) if v["status"] == "working" else \
+        late_wait(t, s.ref(t)) if event == "waiting" else None
     return v, event, stall
 
 
@@ -241,12 +425,25 @@ LATE_WAIT = ("is late: its wait is past its Late after time. Settle it, or hand 
              "only the person can decide")
 
 
-def late_wait(t):
-    """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None."""
+def late_wait(t, ref=None):
+    """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None.
+    dmalis/shepherdr#1121: a wait on a condition says what it waits for, whose step that is, since when, and what the
+    last check found (the news pass re-checked it just before), never only the generic words."""
     w = wait_record.open_wait(t) or {}
     up = w.get("up")
     handed = isinstance(up, dict) and up and not up.get("settled")
-    return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
+    if handed or not assistant_wait.late(t):
+        return None
+    mark = f"late-wait:{w['id']}:{w.get('gen', 1)}"
+    u = wait_record.open_until(w)
+    if not u:
+        from .landing import late_words   # a landing decision is the Assistant's to answer, never to hand up
+        return mark, late_words(t, ref) or LATE_WAIT
+    from .wait_until import owner_words
+    return mark, (f"is late: it waits until {wait_record.until_words(u)}, {owner_words(u)}'s step, for "
+                  f"{minutes(max(0, now() - (u.get('at') or 0)) // 60_000)}; Shepherdr checked it just now: "
+                  f"{u.get('seen') or 'not yet known'}. It wakes its worker on its own once that holds: see whether "
+                  "it is stuck, and tell its worker if it can go on without it")
 
 
 # #965: the developer's own words, typed into an Assistant's message box and never sent, held every message to it for
@@ -310,6 +507,9 @@ def respace(s, t, key, outbox, told_in):
     return changed
 
 
+LANDING_AGAIN_MS = 5 * 60_000   # a landing request's retries, at the least this far apart (Late after "right away" too)
+
+
 def delivery_checked(s, t, ask, space, outbox):
     """#965: the late typed ask's delivery checked (delivery_check.py), kept on its wait as `check`. True: send its line
     again now (until one retry is typed in: ask_wait.retold)."""
@@ -324,11 +524,39 @@ def delivery_checked(s, t, ask, space, outbox):
     queued = any(ask_of(x) == ask["id"] and real_space(x.get("space")) for x in outbox)
     idle = bool(k) and agent_state(k).state is RESTING
     w = wait_record.open_wait(t)
-    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]))
+    every = None
+    if ask.get("landing"):   # #1116: its Assistant's to answer: asked again each Late after, never only once
+        every = max(wait_record.ask_after_ms(settings_for(s, bare(t["space"]))), LANDING_AGAIN_MS)
+    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]), every)
     if w.get("check") != chk:
         w["check"] = chk
         s.dirty = True
     return again
+
+
+def late_resend(s, t, mark, space, outbox, key):
+    """dmalis/shepherdr#1121: its late line's owner (its space's Assistant) checked and kept on the wait (`late`,
+    delivery_check.late_step); the words to add to the line sent once more now, else None."""
+    from . import delivery_check as dc
+    from .agent_word import RESTING
+    from .launch import real_space
+    w = wait_record.open_wait(t)
+    if not w:
+        return None
+    to = coordinator_in(space) if real_space(space) else None
+    k = hc_json("get", to) if to else None
+    live = bool(k) and k.get("state") == "live"
+    owner = dc.owner_of(k, typing(to, k) if live else None, live and agent_state(k).state is RESTING)
+    queued = any(x.get("key") == key and x.get("stall") == mark for x in outbox)
+    at = now()
+    changed, again = dc.late_step(w, mark, owner, queued, at,
+                                  wait_record.ask_after_ms(settings_for(s, t.get("space"))))
+    s.dirty = changed or s.dirty
+    if not again:
+        return None
+    told = (w.get("late") or {}).get("told") or at
+    return dc.RESENT.format(ago=minutes(max(0, at - told) // 60_000),
+                            owner="was idle at its prompt" if owner == dc.OWNER_IDLE else "was not running")
 
 
 def news_pass(report, folder=None):
@@ -353,6 +581,8 @@ def news_pass(report, folder=None):
     looked = {}  # dmalis/shepherdr#536: what this pass read of each task, for how a stall of it ended (stall_history.py)
     from .overdue import Found
     overdue = Found(full=not folder)  # dmalis/shepherdr#597: every wait this pass read, for the app's overdue list
+    from . import wait_until
+    facts = wait_until.Facts()  # dmalis/shepherdr#1121: each wait condition's source read once a pass
     for path in store_files(folder):
         d = read_list(path)
         if not d or not os.path.isdir(d.get("folder") or ""):
@@ -387,6 +617,13 @@ def news_pass(report, folder=None):
                 workers, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])
                 live = [k for k in workers if agent_running(k)]
                 helpers = [k for k in helpers if agent_running(k)]
+                # dmalis/shepherdr#1121: what its wait waits for re-checked first: once it holds, its worker is woken
+                # (one held answer, gated on this save) and nothing about it is late
+                if s.write:
+                    try:
+                        s.dirty = wait_until.step(s, t, facts) or s.dirty
+                    except Exception:  # never stops the news: checked again next pass
+                        pass
                 v, event, stall = news_state(s, t, live, helpers)
                 # dmalis/shepherdr "Needs you 6a": its inferred wait kept here, with its id, generation, first and deadline
                 # (wait_record.py); a new question in the same status is a new wait. Not while herdr-core can't be read.
@@ -560,8 +797,20 @@ def news_pass(report, folder=None):
                         and delivery_checked(s, t, ask, told_in(bare(t["space"])), outbox):
                     retry = ask_line(s, t)  # its outbox line says so (retry), and its delivery is kept apart
                     lines.append(("waiting", retry))
+                late_again = None
                 if stall and stall[0] != (prev or {}).get("stall"):
                     lines.append(("stalled", news_line(s, t, v, "stalled", stall[1])))
+                    if s.write and str(stall[0]).startswith("late-wait:") and wait_record.open_wait(t):
+                        from .delivery_check import late_told
+                        s.dirty = late_told(wait_record.open_wait(t), stall[0], now()) or s.dirty
+                elif s.write and stall and str(stall[0]).startswith("late-wait:") and retry is None \
+                        and not (ask and wait == ask["id"]) and not t.get("quiet"):
+                    # dmalis/shepherdr#1121: told already; its Assistant idle or gone a Late after later: once more,
+                    # the same line under the same mark (#965 does this for a typed ask, above)
+                    again = late_resend(s, t, stall[0], told_in(bare(t["space"])), outbox, key)
+                    if again:
+                        late_again = news_line(s, t, v, "stalled", stall[1] + again)
+                        lines.append(("stalled", late_again))
                 # dmalis/shepherdr#45: a prompt herdr-core told its Assistant about, answered (answered.py)
                 answered = prompt_answered(t, v, live)
                 if answered:
@@ -593,7 +842,9 @@ def news_pass(report, folder=None):
                                                            and ask_of(x) in ((mark,) if text is apart else (None, mark)))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), "urgent": marks[key],
-                                   **({"retry": True} if retry is not None and text is retry else {}),
+                                   **({"retry": True} if (retry is not None and text is retry)
+                                      or (late_again is not None and text is late_again) else {}),
+                                   **({"ride": True} if rides(ev, text, t, marks[key]) else {}),
                                    **({"ask": mark, "wait": mark} if mark else
                                       {"wait": wait} if wait and ev in ("waiting", "failed") else {})})
             ids = {str(t["id"]) for t in s.data["tasks"]}
@@ -621,15 +872,16 @@ def news_pass(report, folder=None):
         confirm(now())  # a typed ask an Assistant was started again with: delivered once it took it up
     except Exception:  # never stops the news
         pass
-    for space in dict.fromkeys(x["space"] for x in outbox):
+    waiting_for = [x["space"] for x in json_dict(RIDING).get("lines") or []]  # #1143: lines held for a wake
+    for space in dict.fromkeys([x["space"] for x in outbox] + waiting_for):
         batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown
                  and not (ask_of(x) and x["key"] not in current)]  # (an ask's line: only once a pass read its task)
-        if not batch:
+        if not batch and space not in waiting_for:
             continue
-        if now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:
+        if batch and now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:
             continue
         to = coordinator_in(space)
-        if not to:
+        if not to and batch:
             try:  # layer 7's outbox: a typed ask here is held, "no live Assistant reachable", visible to its worker
                 from .ask_outbox import unreachable
                 unreachable(batch)
@@ -648,7 +900,7 @@ def news_pass(report, folder=None):
             ask_closed.sent(state, done, True, now())
             outbox[:] = [x for x in outbox if x not in done]
             batch = [x for x in batch if x not in done]
-        if not batch:
+        if not batch and space not in waiting_for:
             continue
         # layer 7's outbox (switch on): no typed ask's line is typed before its row is committed; one not recorded
         # waits in the outbox for the next pass
@@ -658,42 +910,97 @@ def news_pass(report, folder=None):
         except Exception:  # never stops the news
             unrecorded = []
         batch = [x for x in batch if x not in unrecorded]
-        if not batch:
-            continue
-        # dmalis/shepherdr#119: urgent tasks' lines first, each marked as its task is now, led by what urgent means
-        # for a running chat not told yet
-        batch = urgent.first(batch, marks, k)
-        lead = urgent.lead(k, batch) if to else None
-        # dmalis/shepherdr#646: a closed question's line never goes to the held queue (a shell found in front after all);
-        # nor, switched on, a typed ask's (layer 7: the held queue drops it with its terminal or after six hours)
-        keep = ask_closed.never_held(batch)
-        try:
-            from .ask_outbox import never_held
-            keep += never_held(batch)
-        except Exception:  # never stops the news
-            pass
-        got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch]),
-                        unheld=[x["text"] for x in keep]) if to else False
-        if got:
-            urgent.told(to, lead)
-            ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
-            from .ask_wait import told as ask_told
-            ask_told(batch, got, now())  # a typed ask's line typed in: wait-for <its id> says delivered
-            # held: what was held leaves the outbox; a closed question's line stays there, its one way to its Assistant
-            batch = [x for x in batch if not (got == "held" and x in keep)]
-            outbox[:] = [x for x in outbox if x not in batch]
-            report["news"].append({"to": to, "lines": [x["text"] for x in batch]})
-            # Kept for the main machine's home Assistant, which keeps every machine's overview.
+        with _riding() as ride:
+            # #1143: a line that needn't wake it (rides()) is queued first, whether or not the rest goes out now, so
+            # the person's next turn carries it as well as this send
+            if to and can_wait(to, k, ride):
+                for x in batch:
+                    if x.get("ride"):
+                        ride["lines"] = [h for h in ride["lines"] if not _superseded(h, x)] + [x]
+                outbox[:] = [x for x in outbox if not (x in batch and x.get("ride"))]
+                batch = [x for x in batch if not x.get("ride")]
+                if not batch:
+                    continue
+            if not to:
+                continue
+            ride["lines"] = [x for x in ride["lines"] if x["space"] != space or _still_for(x, to, k)]
+            # what waited goes with this one, older than every line in it
+            waiting = sorted((x for x in ride["lines"] if x["space"] == space and not any(_superseded(x, n) for n in batch)),
+                             key=lambda x: x["at"])
+            if not batch and not waiting:
+                continue
+            # dmalis/shepherdr#119: urgent tasks' lines first, each marked as its task is now, led by what urgent means
+            # for a running chat not told yet
+            batch = urgent.first(batch, marks, k)
+            lead = urgent.lead(k, batch)
+            if lead and any(f'name="{urgent.KEY}"' in x["text"] for x in waiting):
+                lead = None   # its row waits already
+            # dmalis/shepherdr#646: a closed question's line never goes to the held queue (a shell found in front after all);
+            # nor, switched on, a typed ask's (layer 7: the held queue drops it with its terminal or after six hours)
+            keep = ask_closed.never_held(batch)
             try:
-                from .home import log_news
-                log_news([{"at": now(), "space": space, "folder": batch[0].get("folder"), "to": to, "lines": [x["text"] for x in batch]}])
+                from .ask_outbox import never_held
+                keep += never_held(batch)
             except Exception:  # never stops the news
                 pass
-            # Read before the news: a <no-reply> to it leaves it read (news_read()).
-            # (its own name: `read` is the lists this pass read, which keep() and record() take below)
-            turn_read = (k.get("labels") or {}).get(READ) if k else None
-            if k and str(turn_read) == str(k.get("turn")) and to not in quiet:
-                quiet[to] = {"turn": k.get("turn"), "at": now()}
+            from .assistant_settings import _claim, _typed, _untried
+            refused = []   # a waiting line whose delivery claim a save refused stays waiting: the rest still goes
+            while True:
+                sendable = [x for x in waiting if x not in refused]
+                if not batch and not sendable:
+                    got = False
+                    break
+                # in the order they came, urgent tasks' lines first
+                lines = [x for x in batch if x.get("urgent")] + sorted(
+                    sendable + [x for x in batch if not x.get("urgent")], key=lambda x: x["at"])
+                # what waits is never the held queue's (it drops what it holds): it stays waiting until it really went
+                unheld = [part for x in sendable for part in x["text"].split("\n")] + [x["text"] for x in keep]
+                records, claimed, bad, more = _recorded(sendable), [], [], {}
+                if records:
+                    def claim(sendable=sendable, claimed=claimed, bad=bad):
+                        for x in sendable:
+                            if x.get("recorded") and not _claim(_recorded([x]), to, report, claimed):
+                                bad.append(x)
+                                return False
+                        return True
+                    more["claim"] = claim
+                got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in lines]), unheld=unheld, **more)
+                if records:
+                    if got in (True, "restarted"):
+                        _typed(records, report)
+                    else:
+                        _untried(claimed, report)
+                if not got and bad and (batch or len(sendable) > 1):
+                    refused += bad
+                    continue
+                break
+            if got:
+                # (a shell found in front after all: what waited stays, only the batch went to the held queue)
+                held = got == "held"
+                went = [] if held else sendable
+                ride["lines"] = [x for x in ride["lines"] if x["space"] != space or x in waiting and x not in went]
+                _noted(to, went)
+                urgent.told(to, lead)
+                ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
+                from .ask_wait import told as ask_told
+                ask_told(batch, got, now())  # a typed ask's line typed in: wait-for <its id> says delivered
+                # held: what was held leaves the outbox; a closed question's line stays there, its one way to its Assistant
+                batch = [x for x in batch if not (held and x in keep)]
+                outbox[:] = [x for x in outbox if x not in batch]
+                told_ = [x for x in lines if x in went or x in batch]
+                report["news"].append({"to": to, "lines": [x["text"] for x in told_]})
+                # Kept for the main machine's home Assistant, which keeps every machine's overview.
+                try:
+                    from .home import log_news
+                    log_news([{"at": now(), "space": space, "folder": next((x["folder"] for x in told_ if x.get("folder")), None),
+                               "to": to, "lines": [x["text"] for x in told_]}])
+                except Exception:  # never stops the news
+                    pass
+                # Read before the news: a <no-reply> to it leaves it read (news_read()).
+                # (its own name: `read` is the lists this pass read, which keep() and record() take below)
+                turn_read = (k.get("labels") or {}).get(READ) if k else None
+                if k and str(turn_read) == str(k.get("turn")) and to not in quiet:
+                    quiet[to] = {"turn": k.get("turn"), "at": now()}
     # Settings changed for a space: its running Assistant told once, in one message (assistant_settings.py).
     try:
         from .assistant_settings import settings_pass
@@ -1454,7 +1761,7 @@ def held_pass(report, only=None):
                     from .ask_wait import ids_in, note
                     note(ids_in(text), now())  # a typed ask's line held, typed in now: wait-for says delivered
                     from .ask_outbox import answers_typed
-                    answers_typed(text)  # layer 9d, U2's mark (#861): an answer typed into its worker, tied to its ask
+                    answers_typed(text, addr)  # layer 9d, U2's mark (#861): an answer typed into its worker, tied to its ask
                     items[:] = [x for x in items if x not in batch]
                     went += [request_id(x.get("text")) for x in batch]
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})

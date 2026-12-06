@@ -15,6 +15,7 @@ import re
 import secrets
 import subprocess
 import time
+from types import SimpleNamespace
 
 from . import durable
 from .base import hc_json, HOME, now, run, SHELLS, STORE
@@ -332,7 +333,8 @@ def restart_assistant(k, message):
     conversation isn't known. This machine's terminals only. -> the new address, or None."""
     from .guard import assistant_argv   # dmalis/shepherdr#247: guarded, as a fresh Assistant
     from .launch import assistant_ask_wait, clean_env, mcp_wrap
-    from .vision_start import stock_start, with_vision
+    from . import starts_without
+    from .vision_start import folder_of, stock_start, with_vision
     addr = str((k or {}).get("address") or "")
     if not addr or "/" in addr:
         return None
@@ -363,7 +365,10 @@ def restart_assistant(k, message):
         from .launch_gate import Refused, assistant_start
         try:
             if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
-                argv = mcp_wrap(resume_argv(rec["kind"], list(rec["argv"]), rec["session"], message), cwd)
+                # dmalis/shepherdr#1147: what chats start without now, before mcp_wrap, which reads it
+                argv = starts_without.apply(resume_argv(rec["kind"], list(rec["argv"]), rec["session"], message), "chat",
+                                            SimpleNamespace(loc={"folder": folder_of(cwd)}), space_of(k), cwd)
+                argv = mcp_wrap(argv, cwd)
                 argv = with_vision(argv, cwd, space_of(k))   # dmalis/shepherdr#620: a fresh copy of its vision, by its flag
                 argv = assistant_ask_wait(argv)   # dmalis/shepherdr#670: its question hook's day, started before it or not
                 r = assistant_start([*base, "--label", f"shepherdr.agent={rec['kind']}", "--", *clean_env(assistant_argv(argv))],

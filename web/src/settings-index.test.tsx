@@ -23,7 +23,7 @@ test('a label that starts with the words comes first, then a word inside a label
 })
 
 test('every word of the query must be found, in any order, whatever its case or accents', () => {
-  expect(labels('ROUNDS review')).toEqual(['Review › Review rounds'])
+  expect(labels('ROUNDS review')).toEqual(['Review › Review rounds', 'Review › Later review rounds'])   // #1149: its label has both words
   expect(labels('review rounds nothing')).toEqual([])
   expect(scoreOf({ label: 'When review isn’t fully green', sec: 'Review' }, 'isnt')).toBeGreaterThan(0)
 })

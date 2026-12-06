@@ -9,12 +9,13 @@ import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSetting
 import { ASK_AFTER_DEFAULT, ASK_AFTER_LABEL, LATE_IS_NOT_YOURS, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, DECIDES_LABEL, DECIDES_OLD, decidesOf } from './decides.ts'
 import { MERGE_WORDS } from './merge-words.ts'
+import { WAITING_ON } from './needs-words.ts'
 import { addedWords, type Field, whoSet } from './overrides.ts'
 import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_OLD, BAN_LABEL, banOf, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type BanRisk, type NotGreen } from './landing.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
-import { RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
+import { REVIEW_CONTINUE, REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE_LABEL, reviewContinueOf, RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -177,6 +178,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   row({ id: 'review', label: REVIEWERS_LABEL, value: reviewersWords(reviewersOf({ review: n > 0, reviewBoth: two })), from: rvFrom, when: 'brief' })
   row({ id: 'rounds', label: 'Review rounds', value: n > 0 ? rounds(n) : `${rounds(ROUNDS_DEFAULT)} when a task turns review on`, from: n > 0 ? rr.from : 'default', when: 'brief' })
   const mf = valueOf(l, 'tasks', 'must_fix')
+  // dmalis/shepherdr#1149: read by shepherdr-task at each review round after the first
+  const rc = valueOf(l, 'tasks', REVIEW_CONTINUE_KEY)
+  const rcv = reviewContinueOf(rc.v)
+  row({ id: 'review_continue', label: REVIEW_CONTINUE_LABEL, value: REVIEW_CONTINUE.find(([v]) => v === (rcv ?? REVIEW_CONTINUE_DEFAULT))![1], from: rcv === null ? 'default' : rc.from, when: 'round' })
   row({ id: 'must_fix', label: 'Must fix', value: MUST[String(mf.v)] ?? MUST.major!, from: MUST[String(mf.v)] ? mf.from : 'default', when: 'round' })
   // fork #730: the landing switches (landing.py not_green, ask_first), which replaced Final check and Shepherdr may add
   // for new tasks; tasks started before keep theirs (taskApplies)
@@ -361,8 +366,11 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const ww = t.waitsWhy ?? ''
     const ask = /only when you say so/.test(ww)
     const from = ask ? mergeWhere(ww) : 'unknown'
-    push('merge', assistantLands(ww) ? { value: MERGE_WORDS.decides!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.decides!, from), ...(hold ? { hold } : {}) }
+    push('merge', mergeDecides(ww) ? { value: MERGE_WORDS.decides!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.decides!, from), ...(hold ? { hold } : {}) }
       : ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
+      // #1116: its landing is its Assistant's to decide (a ban-risk flag, words its list doesn't hold): whom it waits on,
+      // never "Waits for you"; what Merge was set to when it said ready isn't kept in that line
+      : assistantLands(ww) ? { value: WAITING_ON, from, kept: true, when: 'ready', note: 'Its landing decision is with Shepherdr; what Merge was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
       : f.holds?.proof ? { value: MERGE_WORDS.checks, from, kept: true, when: 'ready', ...today('', from), ...(hold ? { hold } : {}) }
         : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
   }
@@ -401,7 +409,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   if (w && w.deadline > 0 && w.first > 0 && w.deadline >= w.first) {
     const mine = owner?.owner === 'you'
     const hold = mine ? (owner!.up === 'asked' ? 'Shepherdr handed it to you' : owner!.up === 'no-shepherdr' ? 'Yours now: no Shepherdr runs in its space' : 'This wait is yours now')
-      : owner?.deadline ? (owner.late ? `Late since ${clock(owner.deadline)}` : owner.deadline > now ? `Late at ${clock(owner.deadline)} if Shepherdr hasn't settled it` : undefined) : undefined
+      : owner?.deadline && !w.statement ? (owner.late ? `Late since ${clock(owner.deadline)}` : owner.deadline > now ? `Late at ${clock(owner.deadline)} if Shepherdr hasn't settled it` : undefined) : undefined
     const note = mine ? undefined : w.statement ? 'Its agent asked nothing, so it is never late' : w.up?.settled ? 'Answered, so its time no longer counts' : LATE_IS_NOT_YOURS
     push('ask_after', { value: askAfterWords(Math.round((w.deadline - w.first) / 60_000)), from: 'unknown', kept: true, ...(hold ? { hold } : {}), ...(note ? { note } : {}) })
   } else push('ask_after', null)
@@ -471,6 +479,9 @@ const ITSELF = new Set(['Merging', 'Merges once its checks pass'])
 /** dmalis/shepherdr#882: a Ready task's saved line says its merge waits for its checks, then its Assistant's landing
  *  decision (landing.py WAITING_FOR_CHECKS, MERGE_UNBOUND): Merge is Your Assistant decides, and the wait is its */
 export const assistantLands = (ww?: string) => /^(Waits for its Assistant['’]s landing decision|Waiting for checks: its Assistant decides)/.test(ww ?? '')
+/** of those, the ones Merge's own Your Assistant decides made (MERGE_UNBOUND, WAITING_FOR_CHECKS): a ban-risk flag's
+ *  wait (BAN_UNBOUND, Ban risk: My Assistant decides) is its Assistant's too, under any Merge */
+export const mergeDecides = (ww?: string) => /^(Waits for its Assistant['’]s landing decision: Merge is Your Assistant decides|Waiting for checks: its Assistant decides)/.test(ww ?? '')
 
 export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed'>): string | undefined {
   if (t.status === 'done') return undefined

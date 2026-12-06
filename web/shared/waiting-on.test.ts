@@ -32,7 +32,7 @@ describe("Needs you lists only what is the developer's; a wait shows whom it wai
     const a = deciding('BD-201', 'data', NOW - 57 * MIN)
     const b = deciding('AU-15', 'auth', NOW - 41 * MIN)
     const c = deciding('SHOP-9', 'shop', NOW - 34 * MIN)
-    const d = deciding('SHOP-4', 'shop', NOW - 20 * MIN, { report: { msg: 'Done; waiting for steps 2-4' } as Task['report'], wait: wait('w-SHOP-4', NOW - 20 * MIN, { statement: true }) })
+    const d = deciding('SHOP-4', 'shop', NOW - 20 * MIN, { report: { msg: 'Done; waiting for steps 2-4' } as Task['report'], wait: wait('w-SHOP-4', NOW - 20 * MIN, { deadline: NOW + 10 * MIN }) })
     return snapOf([a, b, c, d], [a, b, c, d].map(inferred))
   }
 

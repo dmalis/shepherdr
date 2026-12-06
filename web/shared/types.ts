@@ -326,6 +326,24 @@ export interface WaitsOn {
   whose: 'developer' | 'task' | 'project' | 'shepherdr' | 'parked'
   what: string
   at: number
+  /** dmalis/shepherdr#1121: what it waits for, typed, which Shepherdr re-checks and wakes its worker on once it holds
+   *  (shepherdr_task/wait_record.py, wait_until.py) */
+  until?: WaitUntil
+}
+
+/** dmalis/shepherdr#1121: a wait's condition: Shepherdr at or after a commit installed, another task done, another
+ *  project's answer to a request. Its owner is its wait's `whose`, its age from `at`; late from `deadline` while it
+ *  doesn't hold; `seen` is what Shepherdr's last check found (at `checked`), `cleared` when it held and woke its worker */
+export interface WaitUntil {
+  id: string
+  kind: 'install' | 'task' | 'request'
+  ref: string
+  by?: 'assistant' | 'worker'
+  at: number
+  deadline: number
+  checked?: number
+  seen?: string
+  cleared?: { at: number; what: string }
 }
 
 /** #965: a late typed ask's delivery, as shepherdr-task checked it: no live Shepherdr to type it into; held behind
@@ -577,6 +595,8 @@ export interface Task {
   /** dmalis/shepherdr#601: its Reviewer switch didn't take effect when its brief was written (signed out, too old, not
    *  installed): the switch, what was asked, what runs instead and why, in one line (shepherdr-task's brief_reviewer_fallback) */
   reviewerNotice?: string
+  /** dmalis/shepherdr#1149: which review rounds continued their reviewer’s session, or started fresh and why (review_continue.words) */
+  reviewContinued?: string
   /** dmalis/shepherdr#741: its reviewers that wait for the person while it works or waits (refused, maybe by their
    *  provider; ended without findings; start never confirmed; can't run here): who and why, never started again on
    *  their own (service/reviewer-held.ts); agent: for its Try again, exit: how an empty end ended (#775) */
@@ -637,6 +657,8 @@ export interface SchedulePause {
   still?: { title?: string; at?: number }
   triage?: 'level' | 'quota'
   spaceOpen?: boolean
+  /** dmalis/shepherdr#1119: stopped for its space by hand (no Archive or Remove): it never lifts by itself */
+  hand?: boolean
 }
 
 export interface Automation {
@@ -666,7 +688,7 @@ export interface Automation {
   /** its next runs by its time rule, in words ("Tomorrow 9:00"); none while paused or without one */
   next: string[]
   /** its latest runs, newest first: when (ms), and the task it added or why it couldn't */
-  runs?: { at: number; task?: string; error?: string; checked?: boolean; checkFailed?: string }[]
+  runs?: { at: number; task?: string; error?: string; checked?: boolean; checkFailed?: string; lifted?: string }[]
   /** dmalis/shepherdr#350: it checks first (--check); and its latest settled check, when one is recorded: when (ms), how
    *  it ended and a line of what it said (why it failed, couldn't start or waits) */
   checks?: boolean
@@ -995,6 +1017,9 @@ export interface SecretAsk {
   by?: { ref: string; title?: string; chat: string }
   /** why the agent needs it, in its words */
   why?: string
+  /** several agents on one machine ask for the same name: one box answers them all; who each is and why it needs it,
+   *  oldest first */
+  askers?: { who: string; why?: string }[]
   /** where it may be kept, the agent's space first: a level's id (p:<machine>:<space>, m:<machine>, all) and its name */
   levels: { id: string; label: string }[]
   /** saved: where, by its level's name */
@@ -2131,6 +2156,12 @@ export interface LevelConfig {
   buildToLast?: boolean
   /** dmalis/shepherdr#1118, Working: Recover stopped tasks (tasks.recover_stopped), on unless set off */
   recoverStopped?: boolean
+  /** dmalis/shepherdr#1147, Starting: Task agents start without (tasks.starts_without) and Working: Command output in
+   *  context (tasks.command_output, characters; 0: Claude Code's own) */
+  startsWithout?: string[]
+  commandOutput?: number
+  /** dmalis/shepherdr#1149, Review: Later review rounds (tasks.review_continue), on unless set off: round 2 and later continue the reviewer */
+  reviewContinue?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2142,7 +2173,7 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge' | 'daily' | 'stopped'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last' | 'recover_stopped'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'ban_risk' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note' | 'build_to_last' | 'recover_stopped' | 'review_continue'
   label: string
   value: string
   from: AppliesFrom
@@ -2304,6 +2335,9 @@ export interface Config {
   /** fork #784: Settings › Agents › Trust task folders (agents.codex_trust_tasks): Everywhere's, and the spaces that set
    *  their own */
   codexTrust?: { all: boolean; spaces: Record<string, boolean> }
+  /** dmalis/shepherdr#1147: Settings › Agents › Chats start without (agents.chats_start_without): Everywhere's, and the
+   *  spaces that set their own */
+  chatsStartWithout?: { all: string[]; spaces: Record<string, string[]> }
   /** layer 11f: Settings › Agents › Shepherdr may install and restart itself (agents.may_install): the spaces that
    *  turned it on, and each space's last run it let through ("`<command>`, 5 Dec 14:02"), by the space's id */
   mayInstall?: { spaces: Record<string, boolean>; last: Record<string, string> }

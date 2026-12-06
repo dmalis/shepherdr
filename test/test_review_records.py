@@ -23,6 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import review_log, review_records, review_since, review_slots, sessions  # noqa: E402
+from shepherdr_task import settings as settings_mod  # noqa: E402
 from cmdspace import commands  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 
@@ -265,6 +266,14 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         p = mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"})
+        p.start()
+        self.addCleanup(p.stop)
+        # dmalis/shepherdr#1149: later rounds continue their reviewer by default; these tests read the fresh reviewer's
+        # prompt, so they keep it off (test_review_continue.py has the switch on, and reads what a continued round is told)
+        self.no_continue = os.path.join(self.root, "settings-fresh.json")
+        with open(self.no_continue, "w") as f:
+            json.dump({"everywhere": {"tasks": {"review_continue": False}}}, f)
+        p = mock.patch.object(settings_mod, "SETTINGS", self.no_continue)
         p.start()
         self.addCleanup(p.stop)
 
@@ -698,6 +707,31 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.assertIn("ready", said)
         self.assertEqual(self.task.get("reviews") or [], before, "no round recorded")
         self.assertEqual([c for c in self.hc.calls if c[:3] == ["hc", "run", "--bg"]], [], "no reviewer started")
+        self.assertIn("If its work is an artifact, publish it", said)
+
+    def test_a_research_task_is_reviewed_on_its_artifact_at_one_version(self):
+        """Checks preflight before start (#1122): a research task in a worktree with Herdr starting reviewers asked
+        twice how to review its work, then handed in without a round. reviewed now names its artifact, pinned by
+        version, and the one command that records its round there; that command records it on that version."""
+        from shepherdr_task import proof
+        arts = [{"id": "map-1", "title": "Migration map", "version": 3, "task": "SHEP-1", "at": 5, "files": ["index.html"]}]
+        with mock.patch.object(proof, "artifacts_of", lambda folder: arts), \
+                mock.patch.object(proof, "artifact_anywhere", lambda ref: None):
+            with self.assertRaises(Fail) as e:
+                self.reviewed()
+            said = str(e.exception)
+            for w in ("its artifact Migration map (map-1, v3)", "Start your reviewer yourself",
+                      "reviewed SHEP-1", "--proof map-1 --report", "Nothing was recorded now"):
+                self.assertIn(w, said)
+            self.assertEqual(self.task.get("reviews") or [], [], "nothing recorded on its say-so")
+            self.assertEqual([c for c in self.hc.calls if c[:3] == ["hc", "run", "--bg"]], [], "Herdr starts none")
+            # what it names records the round on that version, never on a commit
+            self.assertFalse(review_records.cmd_reviewed(argparse.Namespace(
+                id="SHEP-1", json=False, folder=None, report="clean", commit=None, proof="map-1")))
+            commands.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None, report="clean", commit=None,
+                                                     proof="map-1"))
+        [r] = self.task["reviews"]
+        self.assertEqual((r.get("head"), r["artifact"]), (None, {"id": "map-1", "title": "Migration map", "version": 3}))
 
     def test_show_prints_the_whole_launch(self):
         self.commit("fixed")
@@ -856,7 +890,7 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         said = review_records.still_running_words(self.store, self.task)
         self.assertIn(f"Your reviewer shep-1-review is still at work on review round 1 (commit {a[:7]})", said)
         self.assertIn("Don't start another: wait for it with", said)
-        self.assertIn("wait-for shep-1-review --timeout 90", said)
+        self.assertIn("wait-for shep-1-review --timeout 540", said)
         # the new worker (another terminal) records it: the same launch, round 1
         self.answer(row, "Verdict: nothing to fix")
         with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t2"}):
@@ -1251,7 +1285,7 @@ class IssuesRestartsRefusalsAndDesign(unittest.TestCase):
         v, text = self.reviewed(design=d)
         row = self.launch()
         self.assertIn("started your design reviewer shep-1-review-design", text)
-        self.assertIn("wait-for shep-1-review-design --timeout 90", text)
+        self.assertIn("wait-for shep-1-review-design --timeout 540", text)
         hc = self.start_args()
         self.assertEqual(hc[hc.index("--name") + 1], "shep-1-review-design")
         self.assertIn("shepherdr.role=reviewer", hc)

@@ -25,6 +25,7 @@ space's schedules could never run again.
 """
 
 import json
+import os
 import secrets
 import shlex
 
@@ -195,9 +196,10 @@ def resume(args):
         if provider_stop.acted_on(a) not in (None, pressed):
             raise Refused(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
                           "nothing was changed: look at it again, then resume it.")
-        still = None
+        still, missed = None, None
         if stopped:
-            for k in ("space_paused", "space_pause_mark", "space_pause_at", *HELD):
+            missed = a.pop("missed", None)  # dmalis/shepherdr#1119: caught up once below, as a stop lifted by itself is
+            for k in ("space_paused", "space_pause_mark", "space_pause_at", "space_pause_by", *HELD):
                 a.pop(k, None)
             a["space_back"] = mark()  # a check asked before this comes back with an answer for then (schedule_gate)
             if a.get("paused"):
@@ -211,6 +213,8 @@ def resume(args):
             a["paused"] = False
             schedule_pause.unmark(a)  # dmalis/shepherdr#1098
         a["next_run"] = au.next_run(a.get("every"), now)
+        if missed and missed.get("whys") and not still:
+            catch_up(a, [tuple(w) for w in missed["whys"]], missed.get("since") or now, now)
         s.dirty = True
         place = f" in the space {space_words(v, bare(space))}" if stopped and space else ""
         msg = (f"{_quoted(a)} is back{place}, but it is {still}: resume it again to run it." if still
@@ -258,7 +262,129 @@ class Move:
             return ""
         if not args.parent:
             a.pop("parent", None)
+        a.pop("missed", None)  # dmalis/shepherdr#1119: missed in the space it left, never caught up in another
         # its new space counts for its whole past, as the move checked it (space_check's stopped_at)
         a["space_pause_at"] = 0
         return (f"\nIt moved to the space {self.name} and is still stopped: resume it to run it there "
                 f"({_cmd(s, a, 'resume')}).")
+
+
+# ---- by itself: a space live again lifts the stop its schedules took from it (dmalis/shepherdr#1119) ---------------
+# Archive or Remove stops a space's schedules, and only Unarchive or Resume brought them back. A space that ends up live
+# without either (its close saved but the archive never written, the space restored after a crash) left them stopped
+# for good: "Install each merge" ran for nobody for a day. The scheduler's round asks the same check Resume does
+# (space_check, no close of it still being saved, the same save under space_close's lock) and lifts the stop itself.
+# Kept: the schedule's own pause (the person's, an agent's, Triage's, the recovery hold), its provider's stop, and a stop
+# made by hand for the space (`auto pause --space <id> --all` without a close: space_pause_by "hand"), which only
+# Unarchive or Resume lifts. What it missed while stopped (`missed`, automations_pass) is run once (`catch_up`), one run
+# naming every reason, after Unarchive and Resume too; each lift by itself is a row of its runs (nothing: "lifted").
+# Turned down: leaving it to an Assistant's Resume (it stalled a day), or a run per missed event (a day of merges
+# would be a day of installs).
+
+LOOK_AGAIN_MS = {"archived": 30 * 60_000, "removed": 30 * 60_000}  # an answer that only Unarchive changes
+LOOK_AGAIN_DEFAULT_MS = 5 * 60_000  # "Can't check the space", or a close still being saved: asked again this soon
+_looked = {}  # bare space id -> (when this scheduler last asked, its answer's state)
+
+
+def inherited(a):
+    """Whether `a` is stopped with its space by Archive or Remove (or by a stop from before who made it was kept), so
+    its space being live again lifts it by itself."""
+    return bool(a.get("space_paused")) and bool(a.get("space")) and a.get("space_pause_by") != "hand"
+
+
+def lift_pass(report):
+    """The scheduler's round, before the folders: each space some schedules took a stop from, checked as Resume checks
+    it (at most once per LOOK_AGAIN_MS); live, their stop is lifted (see above). One space's failure never stops the
+    rest."""
+    from . import logs
+    found = {}
+    for p in au.store_files():
+        d = au.read_list(p)
+        if not d or not os.path.isdir(d.get("folder") or ""):
+            continue
+        for a in d.get("automations") or []:
+            if inherited(a):
+                found.setdefault(bare(a["space"]), []).append((d["folder"], a.get("id"), snapshot(a), a.get("space_pause_at") or 0))
+    for space in [k for k in _looked if k not in found]:
+        _looked.pop(space)
+    for space, rows in found.items():
+        try:
+            _lift_space(space, rows, report)
+        except Exception as e:  # SaveError too: the next look tries again
+            logs.error("a space's schedules couldn't be lifted", cause=e, space=space)
+
+
+def _lift_space(space, rows, report):
+    now = au.now()
+    last = _looked.get(space)
+    if last and now - last[0] < LOOK_AGAIN_MS.get(last[1], LOOK_AGAIN_DEFAULT_MS):
+        return
+    closes = space_close.of(space)
+    _looked[space] = (now, "closing" if closes["open"] else "unknown")
+    if closes["open"]:
+        return  # Archive or Remove still under way: a check could read the space live before its state is written
+    # outside every list's lock: it reads another machine. Its whole stop counts (the earliest), as Resume's does
+    v = space_check.check(space, now, stopped_at=min(at for *_, at in rows))
+    _looked[space] = (now, v["state"])
+    if v["state"] != "live":
+        return
+    with space_close.held():
+        if space_close.of(space) != closes:
+            return  # closed or reopened meanwhile: asked again next look
+        try:
+            space_check.still(v["seen"])
+        except Fail:
+            return
+        for folder in dict.fromkeys(f for f, *_ in rows):
+            want = {aid: snap for f, aid, snap, _ in rows if f == folder}
+            with au.Store(au.locate(folder)) as s:
+                for a in s.data.get("automations") or []:
+                    # changed since it was read (an edit, a pause, stopped again): its next look decides
+                    if a.get("id") in want and snapshot(a) == want[a["id"]] and inherited(a):
+                        lift(s, a, space_words(v, space), au.now(), report)
+    _looked.pop(space, None)
+
+
+def catch_up(a, whys, since, now):
+    """After a stop from its space is lifted (by itself or Unarchive): its next round runs what it missed, with what that
+    round hears, as one run (automations_pass). Its own pause or its provider's stop holds it still: then nothing is
+    kept, and its Resume runs it at its next time. -> that hold (schedule_pause.cause), or None."""
+    from .schedule_gate import kept
+    held = schedule_pause.cause(a)
+    if held:
+        return held
+    a["catch_up"] = {"since": since, "whys": []}
+    kept(a["catch_up"], whys)
+    rule = a.get("every") or {}
+    if whys and rule.get("kind") == "once" and au.next_run(rule, now) is None:
+        a["spent"] = True  # its time passed while stopped: it leaves the list once its catch-up run is done
+    return None
+
+
+def lift(s, a, name, now, report):
+    """Its space is live again: the stop it took from the space goes, and what it missed meanwhile waits for one run."""
+    from . import logs
+    missed = a.pop("missed", None) or {}
+    whys = [tuple(w) for w in missed.get("whys") or []]
+    for k in HELD:  # what a check, a fold or a gap held from before its stop: the same space, so it catches up too
+        x = a.pop(k, None)
+        whys += [tuple(w) for w in (x or {}).get("whys") or []] if isinstance(x, dict) else []
+    stopped_at = a.get("space_pause_at") or None
+    for k in ("space_paused", "space_pause_mark", "space_pause_at", "space_pause_by"):
+        a.pop(k, None)
+    a["space_back"] = mark()  # a check asked before this comes back with an answer for then (schedule_gate)
+    rule = a.get("every") or {}
+    if rule and rule.get("kind") != "once":
+        a["next_run"] = au.next_run(rule, now)
+    held = catch_up(a, whys, missed.get("since") or stopped_at or now, now)
+    n = len((a.get("catch_up") or {}).get("whys") or [])
+    said = (f"Its space {name} is live again, so the stop it took from it was lifted by itself"
+            + (f"; it is still {held['words'][0].lower()}{held['words'][1:]}" if held else
+               f"; one run catches up on what it missed ({n} reason{'' if n == 1 else 's'})" if n else ""))
+    a["runs"] = (a.get("runs") or [])[-(au.RUNS_KEPT - 1):] + [{"at": now, "why": "its space is live again",
+                                                                 "nothing": "lifted", "said": said}]
+    a["resumed"] = {"at": now, "by": "space"}
+    s.dirty = True
+    report.setdefault("lifted", []).append({"folder": s.loc["folder"], "automation": au.auto_ref(s, a), "said": said})
+    logs.info("a schedule's space is live again: its stop lifted", folder=s.loc["folder"], schedule=a.get("id"),
+              missed=n, still=bool(held))

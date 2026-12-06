@@ -19,7 +19,7 @@ import { SH } from "../core/paths.js";
 import { capture } from "./spawn.ts";
 import { HOME, where } from "./paths.ts";
 import type { Snapshot, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
-import { lateWait, stallCauseOf, withShepherdr } from "../web/shared/view.ts";
+import { lateWait, stallCauseOf, statementStalled, withShepherdr } from "../web/shared/view.ts";
 
 /** shepherdr-task's stalls file in its task store, in a folder of its own (shepherdr_task/stalls.py STALLS) */
 export const STALLS_FILE = ".stall-view/stalls.json";
@@ -359,8 +359,9 @@ export class Stalls {
       for (const w of list) {
         const r = w.task ? byKey.get(`${m ?? ""}|${w.task}`) : null;
         const t = r ? tasks.get(r.machine ? `${r.machine}:${r.ref}` : r.ref) : undefined;
-        // a wait Shepherdr settles comes from the projection below, never from its kept row
-        if ((t && SETTLES.has(w.kind) && withShepherdr(t)) || now < w.since + LIMITS[w.kind]) continue;
+        // a wait Shepherdr settles comes from the projection below, never from its kept row; so does a statement's
+        // (Statements never ask: a wait on no one, a stall only once its agent stayed idle past its limit)
+        if ((t && SETTLES.has(w.kind) && (withShepherdr(t) || !!t.action?.statement)) || now < w.since + LIMITS[w.kind]) continue;
         if (TASK_KINDS.has(w.kind)) {
           // a task's own wait needs its task in the snapshot: one removed, done or archived waits on nothing
           if (!t || t.archived || t.status === "done") continue;
@@ -391,7 +392,8 @@ export class Stalls {
     // says after "Waiting on Shepherdr since"), one row per task (its stop first). Only an open task has a wait's action.
     // #965: a stalled one's cause is what its delivery check found
     for (const t of snap.tasks) {
-      if (listed.has(t.id) || !lateWait(t)) continue;
+      // Statements never ask: its agent idle past its limit after words that asked nothing, a stall that is nobody's
+      if (listed.has(t.id) || !(lateWait(t) || statementStalled(t))) continue;
       out.push({ id: `|late-wait:${t.action!.id}`, kind: "waiting", what: t.name, since: t.action!.since, cause: stallCauseOf(t) ?? (t.action!.what || null), task: t.id,
         ...(t.place ? { place: t.place } : {}) });
     }

@@ -2116,8 +2116,10 @@ class FlowCheck(unittest.TestCase):
         fix = run("review-fix")
         self.assertIn("(round 2 of 2, not recorded yet)", fix["out"])
         [rv2] = fix["sends"]
-        # dmalis/shepherdr#578: every earlier round, with the commit it read and its verdict
-        self.assertIn("Round 1, on commit <sha>, verdict: must fix. Its findings (its reviewer's own words):\n1. major: the "
+        # dmalis/shepherdr#578: every earlier round, with the commit it read and its verdict; with Later review rounds on
+        # (#1149, the default) round 1's reviewer is resumed and gets its own findings back to check each is fixed
+        self.assertIn("You continue your review of this task's change, read-only: round 2 of 2.", rv2["argv"][-1])
+        self.assertIn("Your own findings in round 1, on commit <sha>, verdict: must fix:\n1. major: the "
                       "login still says broken on retry.", rv2["argv"][-1])
         self.assertIn("review round 2 of 2 recorded", run("review-fixed")["out"])
         self.assertEqual(self.row_of("records", "review-fixed").get("review"), "passed")

@@ -276,7 +276,7 @@ def cmd_unarchive(args):
     with open_store(args) as s:
         t = s.find(args.id)
         was = bool(t.get("archived"))
-        unarchive(s, t)
+        unarchive(s, t, by="you")   # Auto-archive Done tasks: the pass keeps it back from now on
         v = view(s, t)
     say(args, v, f"{s.name(t)} is back in its list." if was else f"{s.name(t)} isn't archived.")
 

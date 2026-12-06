@@ -41,10 +41,10 @@ from .merge_gate import merge_failed, merge_now, merge_waits, MERGE_FAILED, rest
 from .landing import CHECKS_WAIT
 from . import stack
 from .news import news_pass
-from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting
+from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, red_waits, resting
 from .systemic import dropped, systemic_pass
 from .waits import renewed, waits_now
-from .merge_wait import head_waits, mergeable_now, WAITING as GITHUB_CATCHING_UP
+from .merge_wait import carry, head_waits, mergeable_now, stale_verdict, WAITING as GITHUB_CATCHING_UP
 from .scheduler import SCHEDULER
 from .revive import record_pass
 
@@ -235,7 +235,9 @@ def facts(s, t, report):
             # dmalis/shepherdr#1120: the one place a merge lands on its task (GitHub's merge time, when it was seen)
             merged_sweep.land(s, t, v, report)
             return
-        said = head_waits(t, v) if (ready := t["state"] == "ready") else None
+        if (ready := t["state"] == "ready") and carry(s, t, v):
+            report.setdefault("carried", []).append(s.ref(t))   # its base merged in on GitHub: its merge pinned there
+        said = head_waits(t, v) if ready else None
         if t.get("landing_accepted"):
             from . import landing   # dmalis/shepherdr#923: what GitHub shows now, before any wait (its commit once it
             # is the one pushed): an Accept for another commit or branch ends with the merge it asked for, Working too
@@ -246,6 +248,8 @@ def facts(s, t, report):
             # lasts, its merge on its own says so (merge_now()), never held by what GitHub says of the other commit
             pr["checked"] = now() - PR_EVERY + wait_every(t)
             t["_pr_fresh"] = said != GITHUB_CATCHING_UP
+            if stale_verdict(t, v.get("headRefOid")):
+                s.dirty = True   # a red verdict of an older commit: its merge asks again, and says why it can't
             return
         v = mergeable_now(s, t, v)  # dmalis/shepherdr#97: GitHub's answer for the commit before its push is no conflict
         # merging by itself: only the base branch's required checks count (#1221), for its news too (a red optional
@@ -286,7 +290,8 @@ def facts(s, t, report):
         if (v.get("mergeable") or "").upper() == "MERGEABLE" and v.get("headRefOid"):
             pr["mergeable_head"] = v["headRefOid"]  # #1151: its later brief UNKNOWNs are no wait
         from . import landing   # dmalis/shepherdr#882: Merge is Your Assistant decides: its checks finished, it decides
-        asked = landing.checks_done(s, t, v, word, missing)
+        # a hold saved for the person at ready is judged again by today's rule (#1116), never kept as it was
+        asked = landing.rejudge(s, t) or landing.checks_done(s, t, v, word, missing)
         if asked:
             report.setdefault("landing", []).append({"task": s.ref(t), "wait": asked["id"]})
         if t["state"] == "ready":
@@ -301,11 +306,17 @@ def facts(s, t, report):
                 pr["checked"] = now() - PR_EVERY + wait_every(t)
         with guarded(report, "github_error", s.ref(t)):
             pr_news(s, t, v, report)
+            pr = t["pr"]   # dmalis/shepherdr#1146: read again when a rebase let the task list go (Store.released)
             # back at work from Ready, its fix pushed: told to say ready again (with a check that failed on it)
             ready_again.nudge(s, t, v, report, problem) or ready_again.green_nudge(s, t, v, report, word, problem)
         # Kept up to date while it is back at work too (a fix pushed: the problem goes away), so its
         # agent going quiet with the problem still there reads Needs you (on_it()).
-        if problem and problem.startswith("Checks failing") and held_by_base(s, t, v):
+        red = red_waits(t, v) if problem and problem.startswith("Checks failing") else None
+        if red:
+            problem = None  # dmalis/shepherdr#1146: no failure of its agent's yet: its row says what it waits for
+            if pr.get("wait") != red:
+                pr["wait"], s.dirty = red, True
+        elif problem and problem.startswith("Checks failing") and held_by_base(s, t, v):
             problem = None  # SHEP-270: its base fails the same checks: no Needs you till it is green again
         w = t.get("fix_withdrawn")
         if w and problem == w.get("attention") and (v.get("headRefOid") or None) == w.get("head"):
@@ -1196,6 +1207,7 @@ PASSES = (
     ("switch_offer_error", later("switch_offer", "offer_pass")),     # dmalis/shepherdr#730: each repo's Assistant offers its switches
     ("news_error", lambda report, folder: news_pass(report, folder)),
     ("reconcile_error", later("reconcile", "sweep_pass")),   # layer 10d: the stored questions' safety sweep (settlement)
+    ("receipts_error", later("receipts", "receipt_pass")),   # what was typed into an agent: Delivered once its log shows it took it
     ("replies_error", later("machines", "replies_pass")),
     ("ended_error", lambda report, folder: ended_pass(report, folder)),
     ("logs_error", lambda report, folder: lost_logs_pass(report, folder)),

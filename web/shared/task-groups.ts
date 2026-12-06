@@ -21,7 +21,7 @@ export const groupTitle = (g: TaskGroup) => GROUPS.find(([x]) => x === g)![1]
 export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
   ['starting', ['agent', 'checkout', 'base', 'vision']],
   ['working', ['decides', 'proof', 'build_to_last', 'recover_stopped']],
-  ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green']],
+  ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green', 'review_continue']],
   ['landing', ['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes']],
   ['telling', ['ask_after', 'daily_note']],
 ]
@@ -89,6 +89,20 @@ export const RECOVER_DEFAULT = true
 export const RECOVER_LABEL = 'Recover stopped tasks'
 export const RECOVER_HINT = 'A task stopped by a name lookup, network, core link, service restart or sandbox error starts again in its own worktree once the cause is gone: up to 3 tries, each listed on the task. Your Stop, a plan limit, a sign-in or an agent’s own crash always waits for you.'
 export const recoverOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
+
+// ---- Later review rounds -------------------------------------------------------------------------------------------
+
+/** dmalis/shepherdr#1149 (docs/specs/review-continue.md): tasks.review_continue, on unless set off, Everywhere or a repo.
+ *  On, review round 2 and later resume the session of the reviewer that gave the round before; Off, each round starts
+ *  a fresh reviewer. Enforced: shepherdr-task's review_continue.py reads it at each round. */
+export const REVIEW_CONTINUE_KEY = 'review_continue'
+export const REVIEW_CONTINUE_DEFAULT = true
+export const REVIEW_CONTINUE_LABEL = 'Later review rounds'
+/** [value, its words] */
+export const REVIEW_CONTINUE: [boolean, string][] = [[true, 'Continue the reviewer'], [false, 'Fresh reviewer']]
+export const REVIEW_CONTINUE_COST = 'Costs less: round 2 and later resume the reviewer’s session, so nothing is read twice.'
+export const REVIEW_CONTINUE_RISK = 'Risks: it may hold on to what it read before. Fresh gives new eyes.'
+export const reviewContinueOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 
 // ---- Starting ------------------------------------------------------------------------------------------------------
 

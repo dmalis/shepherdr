@@ -10,6 +10,7 @@
 // reads and writes it there, keeps their settings in step (service/sync.ts) and doesn't share /shepherdr.
 import { useSession, SESSION } from "./session.ts";
 import { capture, spawn } from "./spawn.ts";
+import { OwnCalls } from "./own-calls.ts";
 import { busyCloses, closeDone, openClose, scheduleOp, scheduleTool } from "./schedule-tool.ts";
 useSession();
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, watchFile } from "node:fs";
@@ -244,7 +245,7 @@ const chatOfAddress = (a: string) => { for (const [k, v] of ((compat as any).cha
 // the badge, the glance feed and push all count
 // layer 7: each machine's alert rows, shown beside the labels (service/alert-rows.ts)
 readRowsFrom(() => model.needRows());
-const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts([...hub.terminals.values(), ...rowTerminals(hub.terminals)], snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); handUpAnswer.stamp(snap, sendState); } catch (err) { log.error("attention failed", { cause: err }); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
+const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts([...hub.terminals.values(), ...rowTerminals(hub.terminals)], snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); ownCalls.stamp(snap); keepTyped(snap); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); handUpAnswer.stamp(snap, sendState); } catch (err) { log.error("attention failed", { cause: err }); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
 // what waits on you now, as the last alerts said it: the app icon's count and the tags of the alerts that may stay (the
 // service worker asks after a notification's button did something: GET /api/waiting)
 let waitingNow = { count: 0, tags: [] as string[] };
@@ -262,6 +263,8 @@ const lastWords = (key: string) => {
   return m ? { who: m.kind === "user" ? "you" as const : "agent" as const, text: m.text as string, ...(m.kind === "agent" ? { suggests: m.suggests as string[] | undefined } : {}) } : null;
 };
 // fork "Shepherdr's asks in Needs you": each idle Shepherdr chat's newest words, read once a turn (service/plain-ask.ts)
+// Assistant keeps its own calls: one note per chat ask Needs made the Assistant's own (service/own-calls.ts)
+const ownCalls = new OwnCalls((args) => { try { void spawn([ownCommand("shepherdr-task"), ...args], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => {}); } catch {} });
 const plainAsks = new PlainAsks((k) => compat.addrOf(k), (a) => withForeground(a, hub.terminals.get(a)), (a) => new ChatReader({ sh: (s: string, args: string[], on: string | null) => sh(hub, s, args, on) }, a), () => model.rebuild());
 // SHEP-447: an unread Assistant chat's newest words, for the glance feed's chats: Chats reads a chat only while someone
 // follows it, so each unread one is read once per new turn (followed until read, then let go) and its words kept

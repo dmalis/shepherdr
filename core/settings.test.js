@@ -54,7 +54,7 @@ test("Backup's warning and Web's state", () => {
 test("Reactions are on by default, in the core and shepherdr-task", () => {
   expect(S.DEFAULTS.agents.reactions).toBe(true);
   expect(S.DEFAULTS.assistant).toBeUndefined();
-  expect(read("mods/tasks/bin/shepherdr_task/settings.py")).toContain('"agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}');
+  expect(read("mods/tasks/bin/shepherdr_task/settings.py")).toContain('"agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr",');
   expect(S.REACTIONS.title).toBe("Reactions");
 });
 

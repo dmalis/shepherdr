@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import RULE from './needs-rule.json'
 import { asked } from '../../test/e2e/snapshot.ts'
-import { HOLDS, SOURCES, acceptOf, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
+import { HOLDS, SOURCES, acceptOf, needsOf, needsYou, rule, tasksNeedingYou, whoseCall, type Hold, type RuleFacts, type Source } from './needs.ts'
 import { FIXES, compareWithToday } from './needs-compare.ts'
 import { maySettle } from './may-settle.ts'
 import { Position } from './protocol-gen.ts'
@@ -12,6 +12,7 @@ import { plainAskOf } from './plain-ask.ts'
 import { attentionOf, taskAlerts, withActions } from './attention.ts'
 import { needsCount, nowGroups, statusWord, taskLine } from './view.ts'
 import { openQuestions } from './open-questions.ts'
+import { day } from '../../core/tasks.js'
 import { snapshot as demoDay } from '../demo/data.ts'
 import type { Need, Place, Snapshot, Task, WaitRecord } from './types.ts'
 
@@ -593,5 +594,116 @@ describe("#928: an Assistant's request for a project setting is under Needs you,
 
   test('answered or withdrawn, it is gone (the service lists only the open ones)', () => {
     expect(needsYou(snapOf({ personAsks: [] }), {}, NOW)).toEqual([])
+  })
+})
+
+describe('Statements never ask: words that ask nothing are no one\'s wait (the stall sweep, watchremote)', () => {
+  // WatchRemote MVP build got its typed answer, then said "Then I'll hand in": shepherdr-task kept that as a statement
+  // (wait_record.py statement()), and it still stood under Needs for over 1.5 hours. Expected values are written from
+  // the brief: never Needs you, never Waiting on anyone, never late; idle past its limit, a stall that is nobody's.
+  const MIN = 60_000
+  const SAID = "Then I'll hand in"
+  const build = (o: Partial<Task> = {}) => task('W', { status: 'need', needsAt: T0, report: { msg: SAID } as Task['report'],
+    wait: wait('ws', { kind: 'reply', deadline: T0 + 5 * MIN, statement: true }), ...o })
+  const at = (s: Snapshot, now: number) => withActions(s, attentionOf({ ...s, attention: undefined }, now))
+  const row = (s: Snapshot, now: number) => at(s, now).tasks.find((t) => t.id === 'W')!
+  const group = (s: Snapshot, now: number) => nowGroups(at(s, now).tasks).find((g) => g.tasks.some((t) => t.id === 'W'))?.name
+  const running = () => snapOf({ tasks: [build()], needs: [inferred('W')] })
+  const noAssistant = () => snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [build()], needs: [inferred('W')] })
+  const WITHIN = T0 + 2 * MIN
+  const LATER = T0 + 94 * MIN
+
+  for (const [name, s] of [['with its Assistant running', running], ['with no Assistant in its space', noAssistant]] as const) {
+    test(`within its limit it reads Working, ${name}: no need, nothing counted`, () => {
+      expect(needsOf(s(), {}, WITHIN)).toEqual([])
+      expect(needsYou(s(), {}, WITHIN)).toEqual([])
+      expect(needsCount(at(s(), WITHIN))).toBe(0)
+      expect(group(s(), WITHIN)).toBe('Working')
+      expect(statusWord(row(s(), WITHIN))).toEqual({ word: 'Working', tone: 'mute' })
+      expect(taskLine(row(s(), WITHIN))).toBe(SAID)
+    })
+
+    test(`idle 1 h 34 m later it is a stall that is nobody's, ${name}: never late, never Needs you, never Waiting on anyone`, () => {
+      expect(needsOf(s(), {}, LATER).map((n) => [n.id, n.source, n.level, n.late])).toEqual([['wait:ws', 'stall', 1, undefined]])
+      expect(needsYou(s(), {}, LATER)).toEqual([])
+      expect(needsCount(at(s(), LATER))).toBe(0)
+      expect(group(s(), LATER)).toBe('Working')
+      expect(statusWord(row(s(), LATER))).toEqual({ word: 'Stalled', tone: 'warn' })
+      expect(taskLine(row(s(), LATER))).toBe(`Stalled since ${day(T0)} · Its agent stopped after saying “${SAID}”`)
+    })
+  }
+
+  test('its stall dates from its words, not from an earlier question of the same run of waits (One wait, one since)', () => {
+    const s = snapOf({ tasks: [build({ wait: wait('ws', { kind: 'reply', began: T0 - 30 * MIN, deadline: T0 + 5 * MIN, statement: true }) })], needs: [inferred('W')] })
+    expect(taskLine(row(s, LATER))).toBe(`Stalled since ${day(T0)} · Its agent stopped after saying “${SAID}”`)
+  })
+
+  test('its Assistant\'s own word still counts: a hand-up is the person\'s, whose step it is keeps its dependency', () => {
+    const up = snapOf({ tasks: [build({ wait: wait('ws', { kind: 'reply', deadline: T0 + 5 * MIN, statement: true, up: { at: T0 + MIN, what: 'Deploy with which credentials?', lead: 'ws' } }) })], needs: [inferred('W')] })
+    expect(needsYou(up, {}, LATER).map((n) => [n.id, n.source, n.why])).toEqual([['wait:ws', 'hand-up', 'Deploy with which credentials?']])
+    const dep = snapOf({ tasks: [build({ wait: wait('ws', { kind: 'reply', deadline: T0 + 5 * MIN, statement: true, on: { whose: 'project', what: 'The deploy credentials', at: T0 + MIN } }) })], needs: [inferred('W')] })
+    expect(group(dep, LATER)).toBe('Waiting on another task or project')
+    expect(needsYou(dep, {}, LATER)).toEqual([])
+  })
+
+  test('a wait whose words ask something is unchanged: late, its Assistant\'s (#883)', () => {
+    const s = snapOf({ tasks: [build({ wait: wait('ws', { kind: 'reply', deadline: T0 + 5 * MIN }) })], needs: [inferred('W')] })
+    expect(needsOf(s, {}, LATER).map((n) => [n.source, n.level, n.owner, n.late])).toEqual([['wait', 1, 'assistant', true]])
+    expect(group(s, LATER)).toBe('Waiting on an Assistant')
+  })
+})
+
+describe('Assistant keeps its own calls: a chat ask about a call its settings give the Assistant is its own wait', () => {
+  // the space's settings as the service sends them (snapshot.config): its repo's Approvals, Everywhere's otherwise
+  const config = (decides: 'assistant' | 'person') => ({ all: { decides: 'assistant' }, spaces: {}, repos: [{ key: '/shop', folder: '/shop', machine: null, name: 'shop', spaces: ['shop'], tasks: 1, own: ['decides'], decides }], secrets: [], plugins: [] })
+  const asking = (words: string, o: Partial<Snapshot> & { decides?: 'assistant' | 'person' | null } = {}) => {
+    const { decides = 'assistant', ...rest } = o
+    return snapOf({ places: [place({ asks: plainAskOf({ who: 'agent', text: words, at: T0 }, 7) })], last: { [ASSISTANT]: 7 }, ...(decides ? { config: config(decides) } : {}), ...rest } as Partial<Snapshot>)
+  }
+  const chatAction = (s: Snapshot) => attentionOf(s, NOW).actions.find((a) => a.id === 'chat:shop')
+
+  test("globerush: asked to Mark as done a task its Merge lands, it stays the Assistant's, quiet and uncounted", () => {
+    const s = asking('The uninstall fix is ready to land. Can you Mark as done the uninstall fix?', { tasks: [task('A', { status: 'merging' })] })
+    expect(whoseCall(s, 'shop', 'landing')).toBe('assistant')
+    expect(needsCount(s, 'shop')).toBe(0)
+    expect([chatAction(s)?.owner, chatAction(s)?.ownCall]).toEqual(['shepherdr', 'landing'])
+    expect(needsYou(s, {}, NOW)).toEqual([])
+  })
+
+  test("a landing the Merge gate holds for the developer's Accept stays theirs", () => {
+    const s = asking('Can you Mark as done the uninstall fix?', { tasks: [task('A', { status: 'ready', needsAt: T0 })] })
+    expect(whoseCall(s, 'shop', 'landing')).toBe('person')
+    expect(chatAction(s)?.owner).toBe('you')
+  })
+
+  test("a landing held for its Assistant's own landing decision is the Assistant's", () => {
+    const s = asking('Should I merge the uninstall fix?', { tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: "Waits for its Assistant's landing decision" })] })
+    expect(whoseCall(s, 'shop', 'landing')).toBe('assistant')
+  })
+
+  test('byrokko-auth: an optional device check follows Approvals', () => {
+    const words = 'The optional device check can only run on a phone. Should I skip it?'
+    expect(chatAction(asking(words))?.owner).toBe('shepherdr')
+    expect(chatAction(asking(words, { decides: 'person' }))?.owner).toBe('you')
+    expect(needsCount(asking(words, { decides: 'person' }), 'shop')).toBe(1)
+  })
+
+  test('cartboss-support: a restart is the Assistant’s, unless the recovery hold is on', () => {
+    const words = 'Jobs are on again. Do you want me to restart Deploy check and rollback?'
+    expect(chatAction(asking(words))?.ownCall).toBe('restart')
+    expect(needsCount(asking(words), 'shop')).toBe(0)
+    const held = asking(words, { automations: { shop: [{ name: 'nightly', pause: { by: 'recovery' } }] } } as unknown as Partial<Snapshot>)
+    expect(whoseCall(held, 'shop', 'restart')).toBe('person')
+    expect(needsCount(held, 'shop')).toBe(1)
+  })
+
+  test('a retry follows Approvals', () => {
+    expect(whoseCall(asking('Shall I retry the checks?'), 'shop', 'retry')).toBe('assistant')
+    expect(whoseCall(asking('Shall I retry the checks?', { decides: 'person' }), 'shop', 'retry')).toBe('person')
+  })
+
+  test("a product call, or a snapshot without settings, stays the developer's as before", () => {
+    expect(chatAction(asking('Which name do you prefer for the new page?'))?.owner).toBe('you')
+    expect(chatAction(asking('Can you Mark as done the uninstall fix?', { decides: null }))?.owner).toBe('you')
   })
 })

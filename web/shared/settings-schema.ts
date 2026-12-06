@@ -18,6 +18,11 @@ export function declaredDefault(key: string): unknown {
 }
 
 /** #928: a declared setting's key and its Settings row's label, or undefined when the declaration has none */
+/** a declared row's values ([value, words] pairs), or [] when it has none */
+export function declaredValues(key: string): [unknown, string][] {
+  return ((SCHEMA.settings as { key: string; values?: [unknown, string][] }[]).find((r) => r.key === key)?.values) ?? []
+}
+
 export function declaredRow(key: unknown): { key: string; label: string } | undefined {
   const row = SCHEMA.settings.find((r) => r.key === key)
   return row && { key: row.key, label: row.label }

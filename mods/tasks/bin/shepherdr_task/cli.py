@@ -21,9 +21,11 @@ from .commands import (
 from .tick import cmd_tick
 from .automations import auto_list, cmd_auto, cmd_scheduler, cmd_track, EVENTS, HOW
 from .machines import cmd_assistants, cmd_machines, cmd_outbox, cmd_sync_auto, cmd_tell
+from .own_call import cmd_own_call
 from .flags import cmd_flags
 from .home import cmd_home
 from .assistant_settings import cmd_session_note
+from .news import cmd_held_news
 from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
 from .wait_record import WAITS_ON
 from .sandbox import cmd_sandbox
@@ -458,7 +460,7 @@ def main():
     cmd("where", cmd_where, "the task folder and store for a folder", id=False)
     c = cmd("list", cmd_list, "list tasks", id=False)
     c.add_argument("--all", action="store_true", help="every folder's tasks on this machine")
-    c.add_argument("--archived", action="store_true", help="the archived tasks instead (Done ones archive themselves after a week), latest first")
+    c.add_argument("--archived", action="store_true", help="the archived tasks instead (Done ones archive themselves after Archive after (days), 3 by default), latest first")
     from . import applied_once  # layer 9d: --re, applied once per operation of its message
     c = cmd("add", applied_once.wrap("add", lambda a: a.title, cmd_add), "add a task; prints its id", id=False)
     applied_once.options(c)
@@ -582,21 +584,26 @@ def main():
                                 "ask printed it): it says when it is queued and delivered, and returns its answer; or "
                                 "another task's key (SHOP-4): it returns once that task lands or closes")
     from .wait_words import WAIT_S  # #584: the one wait, in the same words everywhere
-    c.add_argument("--timeout", type=int, default=WAIT_S, help=f"seconds to wait at most (default {WAIT_S}: it fits a "
-                                                              "CLI's 2-minute command limit; run it again on exit 3)")
+    c.add_argument("--timeout", type=int, default=WAIT_S, help=f"seconds to wait at most (default {WAIT_S}, 9 minutes: it fits "
+                                                              "the 10 minutes a command may take, so give the command a 10-minute "
+                                                              "time limit; run it again on exit 3)")
     # dmalis/shepherdr#562: it never returns in silence; helper_wait.WHY holds these codes
     c.formatter_class = argparse.RawDescriptionHelpFormatter
     c.epilog = ("It prints hc's last answer as JSON (its \"why\" says why), and on stderr a line as it starts and one plain\n"
-                "line saying why it returned. Run it in the foreground, and again on each exit 3 until it says done.\n"
-                "A message to you never ends it: its last line gives the words Shepherdr recorded, with their sender,\n"
-                "and for one only herdr-core saw, where to read it (#833). A prompt or its own menu (a\n"
-                "rate-limit switch) doesn't end it either: it goes on once the person answers. Its screen is read\n"
+                "line saying why it returned. Run it in the foreground, and again on each exit 3 until it says done, with a 10-minute\n"
+                "time limit on the command (Claude Code's Bash `timeout` 600000: the wait lasts up to 9 minutes).\n"
+                "A message to you (the person's words, an answer, news) ends it at once, as why \"message\", exit 3: nothing it\n"
+                "waits on has ended, so read the message and wait again. Its last line gives the words Shepherdr\n"
+                "recorded, with their sender, and for one only herdr-core saw, where to read it (#833). A prompt or its\n"
+                "own menu (a rate-limit switch) doesn't end it: it goes on once the person answers. Its screen is read\n"
                 "once as it returns, at most 10 s past the time. Before a reviewer's first turn ends, the line says what\n"
                 "its agent word says: working since a time (wait again), on its start screen (the person's to answer),\n"
                 "starting (wait again) or stopped (`hc read` it).\n\n"
                 "Exit codes:\n"
                 "  0    done: its turn ended (read its answer)\n"
                 "  3    timeout: the time ran out while it still works or starts (wait again)\n"
+                "  3    message: a message to you ended the wait first; nothing it waits on has ended (read it,\n"
+                "       then wait again)\n"
                 "  4    gone: it exited or was ended\n"
                 "  5    stopped: it stopped mid-turn on an error it reported: `hc read` it\n"
                 "  6    blocked: the time ran out while it waits mid-turn on a prompt or its own menu, the\n"
@@ -702,6 +709,9 @@ def main():
                    help=f"an answer to offer (up to {MAX_CHOICES}, at most {CHOICE_MAX} characters each)")
     c.add_argument("--context", help=f"what your Assistant needs to decide (the numbers, each option's cost), at most "
                                      f"{CONTEXT_MAX} characters: it reads it under the question")
+    c.add_argument("--until", help="what you wait for, which Shepherdr re-checks and wakes you on once it holds: "
+                                   "install:<commit> (Shepherdr at or after it installed), task:<key> (that task done) or "
+                                   "request:<space>/<id> (that project answers that request)")
     c = cmd("answer", lambda a: kept_writes.run("answer", a), "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
             "answer <task> --wait <id> \"<the answer>\", or --settled when nothing more is needed")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to its worker as typed news")
@@ -721,6 +731,10 @@ def main():
                         "take: it is theirs, under Needs you), task or project (another task's or project's change), or "
                         "shepherdr (a Shepherdr fix being installed), or parked (the person parked it on purpose: the words say "
                         "what resumes it). Tasks › Now groups it so; the words go to its worker")
+    c.add_argument("--until", help="with --waits-on shepherdr, task or project: what it waits for, which Shepherdr re-checks "
+                                   "and wakes its worker on once it holds: install:<commit> (Shepherdr at or after it "
+                                   "installed), task:<key> (that task done) or request:<space>/<id> (that project answers "
+                                   "that request)")
     c.add_argument("--land", choices=("merge", "follow-up", "fix", "hold"),
                    help="decides a handed-in task's landing when review isn't fully green (its decision wait): merge it; "
                         "merge it and file a follow-up (the words: the finding); one targeted fix (the words: the fix); "
@@ -1006,8 +1020,18 @@ def main():
     c = sub.add_parser("tell-assistant", help="message an Assistant or reply to a task terminal: tell-assistant vm-demo/t3 \"...\" (or name an Assistant's space)")
     c.add_argument("target", help="an Assistant's space or address, or a task message's from address (t3, vm-demo/t3, laptop>vm-x/t3)")
     c.add_argument("text")
+    c.add_argument("--answers", metavar="ID", help="this message answers that project's request (its id): a task there "
+                   "waiting with --until request:<this space>/<id> wakes on it")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=cmd_tell)
+    # Assistant keeps its own calls: the service's one note per chat ask that is the Assistant's own call
+    c = sub.add_parser("own-call", help=argparse.SUPPRESS)
+    c.add_argument("--space", required=True)
+    c.add_argument("--key", required=True)
+    c.add_argument("--about", required=True)
+    c.add_argument("words")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=cmd_own_call)
     c = cmd("fix", cmd_fix, "ask the task's agent to fix what keeps its pull request from merging")
     agent_opts(c)
     c.add_argument("--space")
@@ -1054,6 +1078,8 @@ def main():
     c.add_argument("terminal")
     c.add_argument("--source")  # the hook's: startup, resume, clear, compact or fork
     c.set_defaults(fn=cmd_session_note, json=False)
+    c = sub.add_parser("_held-news")  # an Assistant's UserPromptSubmit hook: the news that waited for its next turn
+    c.set_defaults(fn=cmd_held_news, json=False)
     c = sub.add_parser("_hold-news")  # feedback's report, queued for its Assistant in the background (feedback.queue_news)
     c.add_argument("to")
     c.add_argument("text")

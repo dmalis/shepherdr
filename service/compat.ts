@@ -42,6 +42,7 @@ import { rowWho } from "../web/shared/kinds.ts";
 import * as AGc from "../core/agents.js";
 import { midTurn } from "./agent-state.ts";
 import { boxWatch } from "./box-watch.ts";
+import { askLevels } from "./secrets.ts";
 const { liveAgent } = AGc as any;
 
 const { ago } = T as any;
@@ -354,15 +355,27 @@ export class Compat {
   agents: { info(addr: string, reader: any): Promise<unknown>; restart(addr: string, reader: any, pick: any, route?: ReturnType<Compat["taskOf"]>): Promise<string>; revive?(addr: string, reader: any): Promise<string>; choices(machine: string | null): Promise<unknown>; ownDefaults(): Promise<{ claude: unknown; codex: unknown }> } | null = null;
 
   /** Agents' secret asks (service/secrets.ts), set by main. */
-  secrets: { asks(): { address: string; name: string; why: string; id: string; at: number }[]; endsOf?(address: string): { id: string; name: string; at: number; how: string }[] } | null = null;
+  secrets: { asks(): { address: string; name: string; why: string; id: string; at: number }[]; endsOf?(address: string): { id: string; name: string; at: number; how: string }[];
+    box?(a: { address: string; name: string }): { askers: { address: string; why: string }[]; levels: { id: string; label: string }[] } } | null = null;
 
-  /** A secret ask as 2.1's masked card: kept for this space, this machine, or Everywhere. */
+  /** A secret ask as 2.1's masked card: kept for this space, this machine, or Everywhere. Several agents on one machine
+   *  asking for the same name share one box (Secrets.box): each one's reason is listed, and only places that reach
+   *  them all are offered. */
   secretAsk(a: { address: string; name: string; why: string }) {
     const t: any = (this as any).terminalsOf?.(a.address);
-    const sp = ["shepherdr.space", "shepherdr.task.space", "shepherdr.coordinator.space"].map((k) => t?.labels?.[k]).find(Boolean);
-    const m = a.address.includes("/") ? a.address.split("/")[0] : "";
+    const box = this.secrets?.box?.(a);
+    // who asks: a task by its title, an Assistant by its space's name, else its terminal's name
+    const who = (address: string) => {
+      const row = this.rows.find((r) => r.worker === address);
+      if (row?.title) return row.title;
+      const sp = (this.spaceList ?? []).find((x: any) => x.assistant === address);
+      if (sp?.name) return `${sp.name} Assistant`;
+      const x: any = (this as any).terminalsOf?.(address);
+      return String(x?.name || address);
+    };
     return { id: `secret:${a.address}:${a.name}`, name: a.name, ...(a.why ? { why: a.why } : {}),
-      levels: [...(sp ? [{ id: `p:${m}:${sp}`, label: "This space" }] : []), { id: `m:${m}`, label: m || "This computer" }, { id: "all", label: "Everywhere" }] };
+      ...(box && box.askers.length > 1 ? { askers: box.askers.map((x) => ({ who: who(x.address), ...(x.why ? { why: x.why } : {}) })) } : {}),
+      levels: box?.levels ?? askLevels(a.address, t?.labels) };
   }
 
   /** The reader of a chat someone follows now (service/chats.ts), set by main. */
@@ -540,6 +553,7 @@ export class Compat {
         ...(r.proof ? { proof: r.proof } : {}),
         ...(r.review ? { review: r.review } : {}),
         ...(r.reviewerNotice ? { reviewerNotice: r.reviewerNotice } : {}),
+        ...(r.reviewContinued ? { reviewContinued: r.reviewContinued } : {}),
         ...(r.reviewerHeld ? { reviewerHeld: r.reviewerHeld } : {}),
         // the task's browser (agent-browser), relayed for this machine's tasks
         ...(r.machine ? { browser: { ready: false, hint: `This task runs on ${r.machine}. Its browser can be watched only on that machine for now.` } } : { browser: { ready: true } }),
@@ -585,9 +599,14 @@ export class Compat {
       needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, question: this.question(a, key) });
     }
 
-    for (const a of this.secrets?.asks() ?? []) {
+    // one row per secret box: several agents on one machine asking for the same name show once, at the oldest ask
+    const boxes = new Set<string>();
+    for (const a of [...(this.secrets?.asks() ?? [])].sort((p, q) => p.at - q.at)) {
       const key = keyOf.get(a.address);
       if (!key) continue;
+      const one = `${a.address.includes("/") ? a.address.split("/")[0] : ""}:${a.name}`;
+      if (boxes.has(one)) continue;
+      boxes.add(one);
       const task = key.endsWith("/worker") ? key.slice(0, -7) : undefined;
       const place = task ? tasks.find((x) => x.id === task)?.place ?? "" : places.find((p) => p.chat === key)?.id ?? "";
       needs.push({ id: a.id, chat: key, place, ...(task ? { task } : {}), at: a.at, secret: this.secretAsk(a) });

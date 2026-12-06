@@ -1003,6 +1003,29 @@ class Next32(unittest.TestCase):
             self.run_cmd(self.commands.cmd_archive, id="2")
         self.assertIn("stop it first", str(e.exception))
 
+    def test_the_pass_archives_done_tasks_but_not_ones_unarchived_by_hand_or_waited_on(self):
+        """Auto-archive Done tasks: a Done task is archived Archive after (days) after it's done, unless the person
+        unarchived it or an open task in its list waits after it."""
+        import shepherdr_task.archive as archive
+        long_ago = 1000
+        for title in ("Plain", "Brought back", "Waited on"):
+            self.add(title)
+        for n in (1, 2, 3):
+            self.change(n, state="done", done_at=long_ago, merged=True)
+        self.add("Next", after="3")
+        self.change(2, archived=long_ago)
+        self.run_cmd(self.commands.cmd_unarchive, id="2")
+        self.assertEqual(self.task(2)["unarchived_by"], "you")
+        report = {}
+        with self.mock.patch.object(archive, "busy_task_keys", lambda: set()), \
+                self.mock.patch.object(archive, "now", lambda: self.task(2)["unarchived"] + 4 * 86400000), \
+                self.mock.patch.object(archive, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            archive.archive_pass(report)
+        self.assertEqual([bool(self.task(n).get("archived")) for n in (1, 2, 3)], [True, False, False])
+        # archived by hand again, the person's earlier unarchive no longer holds it back
+        self.run_cmd(self.commands.cmd_archive, id="2")
+        self.assertNotIn("unarchived_by", self.task(2))
+
     def test_move_to_another_space_only_before_it_starts(self):
         self.add("Later", space="sp1")
         self.assertEqual(self.task(1)["space"], "sp1")
@@ -2223,6 +2246,162 @@ class SpaceResume(unittest.TestCase):
         del cores.cores["C-mini"]["shepherdr.node"]["links"]["vm-box"]
         self.assertEqual(self.cli("edit", "1", "--space", "vm-box/sp2")[0], 0)  # no other machine by that name there
         self.assertEqual(self.saved()[0]["space"], "sp2")
+
+
+class SpaceLift(unittest.TestCase):
+    """dmalis/shepherdr#1119: a schedule stopped with its space by Archive or Remove runs again by itself once the
+    scheduler sees that space live (the check Resume makes, faked at its one seam: SpaceCores), and catches up once on
+    what it missed. Through the scheduler's own round (automations.one_pass) on a real list on disk, a fixed clock and
+    counted starts; the round's other steps are stood in for."""
+    run_cmd, tick_at, task = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task
+    auto, add = Schedules32.auto, Schedules32.add
+    stop_space, seed, saved = SpaceResume.stop_space, SpaceResume.seed, SpaceResume.saved
+    MIN = 60_000
+
+    def setUp(self):
+        SpaceResume.setUp(self)
+        import shepherdr_task.space_resume as space_resume
+        space_resume._looked.clear()
+        self.addCleanup(space_resume._looked.clear)
+        self.cores = SpaceCores(self)
+
+    def runner(self, minutes):
+        """One round of the scheduler, `minutes` after T0: what it fired, as (schedule, why)."""
+        import contextlib
+        self.clock = self.T0 + minutes * self.MIN
+        report = {"started": [], "done": [], "attention": [], "fired": []}
+        m, au = self.mock, self.au
+        patches = [m.patch.object(au, "STORE", self.store_mod.STORE), m.patch.object(au, "SEEN", os.path.join(self.tmp, "seen.json")),
+                   m.patch.object(au, "store_files", lambda folder=None: self.store_mod.store_files(folder)),
+                   m.patch.object(au, "feeds_for", lambda lists: {}), m.patch.object(au, "tick_store", lambda s, r: None),
+                   m.patch.object(au, "stopped_pass", lambda r: None), m.patch.object(au, "ROUND_AFTER", ())]
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            au.one_pass(report)
+        self.report = report
+        return [(f["automation"], f["why"]) for f in report["fired"]]
+
+    def show(self, n=1):
+        return self.auto("show", id=str(n))
+
+    def merge(self, *refs):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            for r in refs:
+                s.find(r).update(state="done", merged=True)
+            s.dirty = True
+
+    def test_a_space_live_again_lifts_the_stop_by_itself_and_its_missed_times_run_once(self):
+        self.seed()  # every 30 minutes from 8:30, stopped with its space
+        self.cores.archived = ["sp1"]
+        self.assertEqual(self.runner(40), [])  # 8:45: its 8:30 is missed, kept
+        self.assertEqual(self.runner(70), [])  # 9:15: and its 9:00
+        a, _ = self.saved()
+        self.assertTrue(a["space_paused"])
+        self.assertEqual([w[0] for w in a["missed"]["whys"]], ["time"])
+        v = self.show()
+        self.assertEqual(v["pause"]["by"], "space")
+        self.assertIn("Runs again by itself once the scheduler sees its space live", v["pause"]["resumes"])
+        self.cores.archived = []  # Unarchive's state written, but its resume of the schedules never came
+        self.assertEqual(self.runner(80), [])  # an archived answer is asked again only after 30 minutes
+        self.assertEqual(self.saved()[0]["space_paused"], True)
+        self.assertEqual(self.runner(101), [("APP-A1", "caught up: time")])  # 9:46: lifted, and one run for both
+        self.assertEqual([x[2] for x in self.started], ["sp1"])
+        a, tasks = self.saved()
+        for k in ("space_paused", "space_pause_at", "space_pause_by", "missed", "catch_up"):
+            self.assertNotIn(k, a)
+        self.assertEqual((a["paused"], tasks), (False, 1))
+        self.assertEqual(a["next_run"], self.T0 + 115 * self.MIN)  # 10:00, its own time again
+        v = self.show()
+        self.assertEqual((v["active"], v.get("pause"), v["resumed"]["by"]), (True, None, "space"))
+        lifted = v["runs"][-2]
+        self.assertEqual((lifted["nothing"], lifted["ended"], lifted.get("task")), ("lifted", "lifted", None))
+        self.assertIn("Its space \"Shop\" is live again, so the stop it took from it was lifted by itself; one run catches "
+                      "up on what it missed (1 reason)", lifted["said"])
+        self.assertEqual(v["runs"][-1]["why"], "caught up: time")
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertIn("Caught up: this one run covers everything this schedule missed", s.find("APP-1")["prompt"])
+        self.assertEqual(self.runner(110), [])
+        self.assertEqual(self.runner(116), [("APP-A1", "time")])  # then on its own time, as before the stop
+
+    def test_merges_missed_while_stopped_are_caught_up_in_one_run(self):
+        """Install each merge's case: stopped with its space, merges came in, and the space was open all along."""
+        self.auto("add", title="Install each merge", prompt="Install.", when="when a task is merged", space="sp1")
+        refs = [self.add(f"Fix {n}", here=True)["ref"] for n in (1, 2, 3)]
+        self.assertEqual(self.runner(0), [])  # the first look only records
+        self.cores.archived = ["sp1"]
+        self.stop_space("sp1")
+        self.merge(refs[0], refs[1])
+        self.assertEqual(self.runner(5), [])
+        self.assertEqual([w[0] for w in self.saved()[0]["missed"]["whys"]], [f"merged: {refs[0]}", f"merged: {refs[1]}"])
+        self.cores.archived = []
+        self.merge(refs[2])
+        self.assertEqual(self.runner(36), [("APP-A1", f"caught up: merged: {refs[0]}; merged: {refs[1]}; merged: {refs[2]}")])
+        self.assertEqual(len(self.started), 1)
+        self.assertEqual(self.runner(40), [])
+
+    def test_merges_seen_only_after_the_lift_still_make_one_run(self):
+        """No round looked while it was stopped (a list from before this fix): what its first round hears is one run."""
+        self.auto("add", title="Install each merge", prompt="Install.", when="when a task is merged", space="sp1")
+        refs = [self.add(f"Fix {n}", here=True)["ref"] for n in (1, 2)]
+        self.assertEqual(self.runner(0), [])
+        self.stop_space("sp1", ago=0)
+        self.merge(*refs)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0].pop("space_pause_by")  # stopped before who stopped it was kept
+            s.dirty = True
+        self.assertEqual(self.runner(1), [("APP-A1", f"caught up: merged: {refs[0]}; merged: {refs[1]}")])
+        self.assertEqual(len(self.started), 1)
+
+    def test_its_own_pause_and_a_stop_by_hand_stay(self):
+        self.cores.doc["spaces"].append({"id": "sp2", "name": "Back office", "folder": "/y", "machine": None})
+        self.auto("add", title="Mine", prompt="Go.", when="every 30 minutes", space="sp1")
+        self.auto("pause", id="1")
+        self.stop_space("sp1")
+        self.auto("add", title="By hand", prompt="Go.", when="every 30 minutes", space="sp2")
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("pause", space="sp2", all=True)  # no close: a stop made for the space by hand
+        self.assertEqual(self.runner(40), [])
+        mine, by_hand = self.show(1), self.show(2)
+        self.assertEqual((mine["space_paused"], mine["paused"], mine["pause"]["by"]), (False, True, "you"))
+        self.assertIn("lifted by itself; it is still paused by you", mine["runs"][-1]["said"])
+        self.assertNotIn("catch_up", self.saved(1)[0])
+        self.assertEqual((by_hand["space_paused"], by_hand["pause"]["words"][:30]), (True, "Stopped with its space by hand"))
+        self.assertEqual(self.runner(100), [])
+        self.assertEqual(self.started, [])
+
+    def test_unarchive_and_resume_catch_up_once_too(self):
+        self.seed()
+        self.cores.archived = ["sp1"]
+        self.assertEqual(self.runner(40), [])
+        self.cores.archived = []
+        SpaceResume.unarchive(self, "sp1", busy="")
+        self.assertEqual(self.runner(41), [("APP-A1", "caught up: time")])
+        self.stop_space("sp1", ago=0)
+        self.cores.archived = ["sp1"]
+        self.assertEqual(self.runner(80), [])  # its 9:00 missed
+        self.cores.archived = []
+        code, v = SpaceResume.cli(self, "resume", "1")
+        self.assertEqual(code, 0, v)
+        self.assertEqual(self.runner(81), [("APP-A1", "caught up: time")])
+        self.assertEqual(len(self.started), 2)
+
+    def test_a_close_still_being_saved_or_a_space_not_live_keeps_it_stopped(self):
+        self.seed()
+        self.cores.archived = ["sp1"]
+        self.assertEqual(self.runner(40), [])
+        self.cores.archived = []
+        self.stop_space("sp1", saved=False, ago=0)  # Archive again, its state not written yet
+        self.cores.calls.clear()
+        self.assertEqual(self.runner(75), [])
+        self.assertEqual(self.cores.calls, [])  # not even asked: a check could read it live before the archive lands
+        self.assertTrue(self.saved()[0]["space_paused"])
+        self.cores.doc["spaces"] = []  # removed
+        with self.mock.patch.object(self.au, "store_files", lambda folder=None: self.store_mod.store_files(folder)):
+            self.auto("pause", space="sp1", all=True, close="run1:1", saved=True)
+        self.assertEqual(self.runner(81), [])
+        self.assertTrue(self.saved()[0]["space_paused"])
+        self.assertEqual(self.started, [])
 
 
 class StartAfter(unittest.TestCase):
@@ -6743,6 +6922,11 @@ class PausedSaysWhy(unittest.TestCase):
         self.schedule(paused=False, space_paused=True, space_pause_at=self.T0)
         pause = self.auto("show", id=a["ref"])["pause"]
         self.assertEqual((pause["by"], pause["words"]), ("space", f"Stopped with its space since {when}"))
+        # dmalis/shepherdr#1119: Archive or Remove's stop (or one from before who stopped it was kept) lifts by itself
+        self.assertIn("Runs again by itself once the scheduler sees its space live", pause["resumes"])
+        self.schedule(space_pause_by="hand")
+        pause = self.auto("show", id=a["ref"])["pause"]
+        self.assertEqual(pause["words"], f"Stopped with its space by hand since {when}")
         self.assertIn("if the space is open, Resume checks it", pause["resumes"])
 
     def test_reset_words_read_as_times(self):

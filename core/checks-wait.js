@@ -1,10 +1,12 @@
 // A Ready task waiting on its pull request's checks (dmalis/shepherdr#42): what it waits for, in words, from the checks'
 // real state, never "Merging" while nothing merges. shepherdr-task's tick keeps each check on the task (task.pr.runs: its
 // name, state, when it started and ended, and typ: how long the same check took on this repo's earlier pull requests,
-// shepherdr_task/checkwait.py); this reads them. The same words as checkwait.py's line() (core/checks-wait.cases.json).
+// shepherdr_task/checkwait.py); this reads them. A queued check's at is when GitHub queued it (dmalis/shepherdr#1138). The same words as checkwait.py's line() (core/checks-wait.cases.json).
 //
 // As GitHub's merge box and Vercel's deployments: "1 of 2 passed", the time left where it's known, a check that failed
 // or runs far past its usual time named, and what happens once they're done.
+
+import { day } from "./tasks.js";
 
 const MIN = 60000;
 // a check this far past its usual time (or this long with no usual time known) is slow, and named
@@ -30,12 +32,12 @@ export function checksWait(task, now = Date.now()) {
   }));
   const c = pr.runs_cut && typeof pr.runs_cut === "object" ? pr.runs_cut : {};
   return waitWords({ runs, more: !!pr.runs_more, auto: !!task.auto_merge, back: pr.wait === BACK,
-    failed: pr.checks === "failed", cut: { p: num(c.p), o: num(c.o), f: num(c.f) }, approval: !!pr.needs_approval,
+    failed: pr.checks === "failed", cut: { p: num(c.p), o: num(c.o), q: num(c.q), qa: num(c.qa), f: num(c.f) }, approval: !!pr.needs_approval,
     held: !!pr.runs_held, base: task.base || "main" }, now);
 }
 
 /** The words for checks as checksWait() keeps them, at a time: the page asks again, with the same facts, as the minutes
- *  pass. runs: the rows kept; cut: how many past them passed, are open, failed ({ p, o, f }); back: the tick sent it
+ *  pass. runs: the rows kept; cut: how many past them passed, are open, of those queued (qa: since when), failed ({ p, o, q, qa, f }); back: the tick sent it
  *  back to its agent (a failure counts only then: a new hand-in's rows of the commit before are gone); failed: GitHub
  *  says one failed; held: its base fails them too, so its agent isn't asked; approval: a review still needed. */
 export function waitWords(facts, now = Date.now()) {
@@ -54,14 +56,22 @@ export function waitWords(facts, now = Date.now()) {
     return { ...base, state: "failed", line: `${which} · back to its agent to fix`,
       next: "Its agent gets the failure to fix, then hands it in again." };
   }
+  // dmalis/shepherdr#1138: all or most of the open checks wait for a runner at GitHub: how many, and since when
+  const cq = Math.min(num(cut.q), co);
+  const queued = open.filter((r) => r.state === "queued");
+  const running = open.length - queued.length + co - cq;
+  const first = Math.min(...queued.filter((r) => r.at).map((r) => r.at), ...(num(cut.qa) && cq ? [num(cut.qa)] : []));
+  const waits = (queued.length || cq) && queued.length + cq >= running
+    ? `${queued.length + cq} queued at GitHub${Number.isFinite(first) ? ` since ${day(first, now)}` : ""}` : "";
   const slow = open.find((r) => r.state === "running" && r.at && now - r.at > (r.typical ? Math.max(2 * r.typical, r.typical + SLOW_OVER) : SLOW_NONE));
   if (slow) {
     const ran = Math.round((now - slow.at) / MIN);
-    return { ...base, state: "slow", line: `“${slow.name}” is taking longer than usual · ${ran} min so far${slow.typical ? `, usually ${Math.max(1, Math.round(slow.typical / MIN))}` : ""}`,
+    return { ...base, state: "slow", line: `“${slow.name}” is taking longer than usual · ${ran} min so far${slow.typical ? `, usually ${Math.max(1, Math.round(slow.typical / MIN))}` : ""}${waits ? ` · ${waits}` : ""}`,
       next: "Herdr keeps waiting for it. GitHub shows why it's slow." };
   }
   const next = auto ? (approval ? "It merges by itself once they pass and it's approved." : "It merges by itself once they pass.") : "Once they pass, it's yours to merge.";
   if (!base.total) return { ...base, state: "running", line: "Waiting for GitHub's checks", next };
+  if (waits) return { ...base, state: "running", next, line: `Waiting for GitHub's checks · ${passed} passed${running ? `, ${running} running` : ""}, ${waits}` };
   const count = more || !(open.length || co) ? `${passed} passed, more to come` : `${passed} of ${base.total} passed`;
   const left = co ? "" : leftOf(open, now);
   return { ...base, state: "running", line: `Waiting for GitHub's checks · ${count}${left ? ` · ${left}` : ""}`, next };

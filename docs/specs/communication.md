@@ -627,6 +627,16 @@ Every kind has a delivery class in `kinds.json`, and the class decides what ente
   read, the prior findings with the worker's answer to each, and the checks the worker ran.
 - **Empty is omitted.** An escalation list with nothing on it, a "Next:" block the agent already has: not sent.
 
+**Built ahead of Delivery** (dmalis/shepherdr#1143), for a space's Assistant: its task news and setting notices.
+`news.rides()` is the one list of what waits (working-again, a wait Shepherdr handles, a done with nothing unproven or
+found; setting notices too); every other line wakes. What waits goes, older first, with the next typed batch, or with
+any other turn through the Assistant's `UserPromptSubmit` hook (`shepherdr-task _held-news`); only a newer line of the
+same task replaces it. An Assistant without the hook (Codex, one started before, one on another machine) is told at
+once (a Codex Assistant too: giving it the same prompt hook is a follow-up, and the measured spend was Claude's). A line leaves
+the wait only once the hook's answer is written out, and a setting whose delivery claim a save refused never holds the
+rest back. Chosen: the hook; turned down: waiting for the next news alone, which would leave an Assistant on an old setting
+when the developer writes to it. Delivery's next-turn class takes this over.
+
 **The budget.** Task G's test replays a recorded day of traffic (and the fixtures) through the filter and counts, per
 task and per Assistant day, before and after. Each line is checked once the task that builds its fix has landed (the
 last column), and from then on it fails when the line goes over; a line whose task hasn't landed is reported, not
@@ -902,7 +912,7 @@ baseline shows a delay a person would feel.
 |---|---|---|
 | Task starts, schedules and event triggers, review completion, news, stopped agents, cleanup | The Python scheduler every 15 s, with a 500 ms look for its wake file; the service's tick every 15 s and 2 s after a task-agent change (`automations.py`, `start_after.py`, `service/jobs.ts`) | Task commits, Agent state events, a child's exit and schedule deadlines, reconciled by key. The 15 s round becomes the sweep |
 | An agent's or reviewer's start, prompts, exit, session discovery | Start screens and sign-in every 2.5 s (`service/watch.ts`); a per-agent watcher every 5 s (`automations.py`); a 5 min freeze limit (`reviewers.py`); shell attach in 100 ms steps (`service/shells.ts`) | herdr-core's status, turn, foreground and exit events. An output change triggers one targeted screen read, only for a prompt the harness can't report. A watch on the session-log folder, on its own machine |
-| `wait-for` on a question or a helper | Questions reread every 2 s (`ask_wait.py`); helpers re-arm 2 s after startup idle, a prompt or an interruption (`helper_wait.py`); briefs ask for 90 s commands | A subscription by conversation or review-attempt id. A command returns "still open" only at its harness's own limit, and the wait stays live |
+| `wait-for` on a question or a helper | Questions reread every 2 s and another task's key every 5 s (`ask_wait.py`, `task_wait.py`), each pause an `hc wait` on the caller's own terminal that a message ends at once (`helper_wait.pause`); helpers re-arm 2 s after startup idle or a prompt (`helper_wait.py`); a message to the caller ends any of them as why "message" (exit 3); briefs ask for one 540 s command with a 10-minute time limit (#1144) | A subscription by conversation or review-attempt id. A command returns "still open" only at its harness's own limit, and the wait stays live |
 | Held sends and first messages | Held sends 1 s, an Assistant on an offline machine 15 s, first idle 2 s, a revived Assistant 500 ms, send settling 400 ms per look (`service/actions.ts`, `core/send.js`) | Delivery, woken when the hold's cause changes. herdr-core checks eligibility at the moment of typing |
 | Hook questions and chat logs | The hook every 300 ms (`hooks/ask-hook.sh`); its receipt in 50 ms steps; local requests every 4 s beside a watch, remote every 3 s, machine discovery every 6 s (`service/asks.ts`); followed chats every 1 s (`service/chats.ts`); plain asks at 2 and 6 s (`service/plain-ask.ts`) | The hook's request and answer as a conversation, woken by its commit. Log watches for chats. Typed asks instead of plain ones |
 | Task lists, repository facts, remote jobs | The model every 10 s with a page, 2 min without (`service/model.ts`); git facts after 60 s; home every 60 s (`home.py`); remote job results 200 ms to 1 s (`link.py`) | Owner commits; a `.git` watch on the owning machine; a durable job-completion record |
@@ -1117,6 +1127,13 @@ counts.
   cover the log from the earliest of them. A later try that missed can't rule out an earlier one that landed.
 - For a recipient on another machine the evidence is read there, by that machine's Shepherdr, and reported back
   ([Other machines](#other-machines)).
+- **Evidence 2 is looked for with no page open, on every send path** (task "Delivered once the agent acts", #1100).
+  The page's sends: box-watch (`service/box-watch.ts`) keeps each one's agent log read until its receipt, held ones
+  too, and a held one its log shows taken leaves the held line, never typed again. shepherdr-task's sends (a task's
+  brief, an answer typed into its worker): each try keeps its terminal and the words its log shows it by
+  (`outbox.typed(to, logged_as)`), and the tick's receipt pass (`shepherdr_task/receipts.py`) confirms it once that
+  log holds them with the agent acting after them. Turned down: a log read only while a page shows its chat (a send
+  made and left was never confirmed).
 
 **For the developer as recipient** the mark is simpler: Delivered when a page showed it or a device took its push,
 and the conversation closes when they answer.

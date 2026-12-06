@@ -69,7 +69,9 @@ export const INDEX: Entry[] = [
   d('tasks.start_notes', 'Tasks', { words: 'notes steps brief first', k: 'start_notes' }),
   d('tasks.finish_notes', 'Tasks', { words: 'notes steps brief last done', k: 'finish_notes' }),
   d('tasks.vision', 'Tasks', { words: 'vision.md direction file', k: 'vision' }),
+  d('tasks.starts_without', 'Tasks', { words: 'skills mcp plugins context tokens cheaper name-only hide', k: 'starts_without' }),
   d('tasks.proof', 'Tasks', { words: 'evidence screenshot artifact', k: 'proof' }),
+  d('tasks.command_output', 'Tasks', { words: 'bash output characters context tokens long', k: 'command_output' }),
   d('tasks.build_to_last', 'Tasks', { words: 'quality maintainable next change', k: 'build_to_last' }),
   d('tasks.recover_stopped', 'Tasks', { words: 'restart resume network dns crash stopped retry', k: 'recover_stopped' }),
   d('tasks.daily_note', 'Tasks', { words: 'summary digest morning landed', k: 'daily_note' }),
@@ -80,6 +82,7 @@ export const INDEX: Entry[] = [
   { label: 'Reviewer agent', sec: 'Review', words: 'model effort reviews run on', k: 'agents.Reviews', under: REVIEWERS },
   d('tasks.review_rounds', 'Review', { words: 'rounds how many', k: 'review_rounds', under: REVIEWERS }),
   d('tasks.must_fix', 'Review', { words: 'blocker major minor findings', k: 'must_fix', under: REVIEWERS }),
+  d('tasks.review_continue', 'Review', { words: 'later rounds continue resume same reviewer fresh session tokens', k: 'review_continue', under: REVIEWERS }),
   d('tasks.review_not_green', 'Review', { words: 'green red merge anyway ask', k: 'review_not_green', under: REVIEWERS }),
   // Merge and landing
   d('tasks.merge', 'Merge and landing', { words: 'land landing auto checks pass accept', k: 'merge' }),
@@ -92,6 +95,7 @@ export const INDEX: Entry[] = [
   { label: 'Tasks', sec: 'Agents and models', words: 'worker model effort tasks run on', k: 'agents.Tasks' },
   { label: 'Reviews', sec: 'Agents and models', words: 'reviewer model effort reviews run on', k: 'agents.Reviews' },
   d('agents.codex_perm', 'Agents and models', { words: 'sandbox full access read only approve' }),
+  d('agents.chats_start_without', 'Agents and models', { words: 'skills mcp plugins context tokens cheaper name-only hide assistant', k: 'chats_start_without' }),
   d('agents.codex_trust_tasks', 'Agents and models', { words: 'trust folder codex', k: 'codex_trust_tasks' }),
   // layer 11f: a space's own only (may-install-row.tsx)
   d('agents.may_install', 'Agents and models', { words: 'install update restart undo rollback service', shown: (_snap, place) => place !== 'all' && !place.startsWith('repo:') }),

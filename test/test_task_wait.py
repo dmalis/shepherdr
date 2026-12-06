@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -58,6 +59,41 @@ class WaitForATask(unittest.TestCase):
         with mock.patch.object(tw.time, "sleep", sleep):
             code, got, _ = self.wait(timeout=60)
         self.assertEqual((code, got["state"], len(looks)), (0, "landed", 2))
+
+    def in_a_terminal(self, answer):
+        """The waiting worker's own terminal t26: its pauses are herdr-core's wait on it, answered by answer(seconds)."""
+        from shepherdr_task import helper_wait
+        waits = []
+
+        def hc(*args):
+            if args[0] == "get":
+                return None
+            waits.append(args)
+            return answer(int(args[3]))
+        for p in (mock.patch.object(helper_wait, "hc", hc), mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"})):
+            p.start()
+            self.addCleanup(p.stop)
+        return waits
+
+    def test_a_message_to_the_waiting_worker_ends_it_at_once(self):
+        # dmalis/shepherdr#1144: the person's words, an answer or news end a 9-minute wait well before its limit
+        waits = self.in_a_terminal(lambda s: {"ended": False, "reason": "message", "from": None})
+        code, got, err = self.wait(timeout=540)
+        self.assertEqual((code, got["why"], got["state"], got["messages"]), (3, "message", "open", [{"from": None}]))
+        self.assertEqual(waits, [("wait", "t26", "--timeout", "5")])
+        self.assertIn('a message for you ended the wait: "Landing rules" hasn\'t landed yet', err)
+        self.assertIn("from the person", err)
+
+    def test_with_no_message_it_blocks_up_to_its_limit(self):
+        import shepherdr_task.task_wait as tw
+        ticks = [0.0]
+
+        def waited(seconds):
+            ticks[0] += seconds
+            return {"ended": False, "reason": "timeout", "status": "working"}
+        self.in_a_terminal(waited)
+        got = tw.wait(self.ref, 540, self.folder, clock=lambda: ticks[0], sleep=lambda s: self.fail("slept as well"))
+        self.assertEqual((got["why"], ticks[0]), ("timeout", 540))
 
     def test_closed_without_landing_or_archived_is_gone(self):
         self.edit(state="done", closed_unmerged=True)

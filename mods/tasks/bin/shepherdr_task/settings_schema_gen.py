@@ -336,6 +336,81 @@ DATA = json.loads(r'''{
    "enforced": false
   },
   {
+   "key": "tasks.starts_without",
+   "label": "Task agents start without",
+   "group": "starting",
+   "type": "list",
+   "default": [
+    "name-only:update-config",
+    "name-only:keybindings-help",
+    "name-only:fewer-permission-prompts",
+    "name-only:schedule",
+    "name-only:loop",
+    "name-only:claude-approvals",
+    "name-only:plugin-authoring",
+    "name-only:artifact-design",
+    "name-only:artifact-diagramming",
+    "name-only:artifact-capabilities",
+    "name-only:init",
+    "name-only:ship",
+    "name-only:steward"
+   ],
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
+  {
+   "key": "agents.chats_start_without",
+   "label": "Chats start without",
+   "group": "agents",
+   "type": "list",
+   "default": [
+    "name-only:keybindings-help",
+    "name-only:claude-approvals",
+    "name-only:plugin-authoring",
+    "name-only:artifact-design",
+    "name-only:artifact-diagramming",
+    "name-only:artifact-capabilities",
+    "name-only:init",
+    "name-only:ship",
+    "name-only:steward"
+   ],
+   "scopes": [
+    "everywhere",
+    "space"
+   ]
+  },
+  {
+   "key": "tasks.command_output",
+   "label": "Command output in context",
+   "group": "working",
+   "type": "int",
+   "values": [
+    [
+     8000,
+     "8,000"
+    ],
+    [
+     12000,
+     "12,000"
+    ],
+    [
+     30000,
+     "30,000"
+    ],
+    [
+     0,
+     "Claude Code’s own"
+    ]
+   ],
+   "default": 12000,
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
+  {
    "key": "tasks.proof",
    "label": "Proof",
    "group": "working",
@@ -415,6 +490,17 @@ DATA = json.loads(r'''{
    "group": "review",
    "type": "cli_list",
    "default": [],
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
+  {
+   "key": "tasks.review_continue",
+   "label": "Later review rounds",
+   "group": "review",
+   "type": "bool",
+   "default": true,
    "scopes": [
     "everywhere",
     "repo"
@@ -986,7 +1072,7 @@ DATA = json.loads(r'''{
    "label": "Archive after (days)",
    "group": "advanced",
    "type": "int",
-   "default": 7,
+   "default": 3,
    "scopes": [
     "everywhere",
     "repo"

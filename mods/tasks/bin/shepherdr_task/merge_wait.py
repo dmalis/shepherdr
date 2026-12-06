@@ -9,6 +9,7 @@ while; the scheduler's retry carries on. What stays unexplained past that is sti
 before the required checks pass on the commit it merges."""
 
 import json
+import re
 from urllib.parse import quote
 
 from . import github
@@ -34,6 +35,78 @@ def head_waits(task, v):
         return WAITING
     return (f"its pull request is at {(head or 'no commit')[:9]} on GitHub, not at {p['sha'][:9]}, the commit pushed "
             "for it. Run ready again to push its branch.")
+
+
+CARRY = "carry"   # pr's {head}: the head GitHub showed that carry() asked about, once per head
+
+
+def stale_verdict(task, head):
+    """A red verdict read at an older commit than GitHub's head now (attention_head) belongs to that commit: dropped,
+    so what GitHub says of this head decides (dmalis/shepherdr: green heads stayed "Checks failing" for an hour, their
+    merge never asked again). Its place in line to land is kept (land_line.keep). -> True when one was dropped."""
+    from . import land_line
+    was = task.get("attention_head")
+    if not head or not was or was == head or not str(task.get("attention") or "").startswith("Checks failing"):
+        return False
+    for k in ("attention", "attention_at", "attention_head", "merge_failed", "merge_failed_at"):
+        task.pop(k, None)
+    land_line.keep(task)
+    return True
+
+
+def carry(s, task, v, forge=None):
+    """GitHub shows a head Herdr never pushed that is the commit it pushed with its base merged in, cleanly and nothing
+    else (GitHub's Update branch, or anyone's clean merge of the base): the same change on a newer base, as Herdr's own
+    rebase makes (land_line.bring_up). Its merge is pinned to that head from now on: `pushed` is it, moved_heads carries
+    its landing decision and review rounds to it (review_ledger.moved_reviewed), the person's Accept of the old commit
+    moves with it, and a red verdict read at the old commit is dropped (stale_verdict). Without this the tick waited for
+    "ready again" on every pass, its old red verdict shown, and never merged. Asked once per head (pr's CARRY). Turned
+    down: taking any newer head (a commit added on top is new work its hand-in never named), and GitHub's rebase kind of
+    Update branch (its commits aren't here to compare). -> True when it carried it now."""
+    p, head, pr = task.get("pushed") or {}, v.get("headRefOid"), task.get("pr") or {}
+    repo = pr.get("repo")
+    if not p.get("sha") or not head or head == p["sha"] or v.get("state") != "OPEN" or not repo \
+            or (pr.get(CARRY) or {}).get("head") == head:
+        return False
+    if forge is None:
+        from .github_port import GhCli
+        forge = GhCli()
+    c = forge.commit(repo, head)
+    if c is None:
+        return False   # GitHub didn't answer: asked again on the next read
+    pr[CARRY] = {"head": head}
+    if s is not None:
+        s.dirty = True
+    parents = c.get("parents") or []
+    if len(parents) != 2 or parents[0] != p["sha"]:
+        return False
+    tip = forge.tip(repo, v.get("baseRefName") or task.get("base") or "main")
+    has = forge.contains(repo, tip, parents[1]) if tip else None
+    if has is None:
+        pr.pop(CARRY)   # GitHub didn't say: asked again on the next read
+    if has is not True:
+        return False
+    if s is None or merged_tree(s, task, p["sha"], parents[1]) != c.get("tree"):
+        return False
+    at = github.now()
+    task["pushed"] = {"sha": head, "at": at, "by": "github"}
+    task["moved_heads"] = ((task.get("moved_heads") or []) + [{"from": p["sha"], "to": head, "at": at, "by": "base merge"}])[-5:]
+    a = task.get("landing_accepted")
+    if isinstance(a, dict) and a.get("head") == p["sha"]:
+        a["head"] = head   # the same work on its new base (as bring_up)
+        a.pop("seen", None)
+    stale_verdict(task, head)
+    return True
+
+
+def merged_tree(s, task, a, b):
+    """The tree of a clean merge of commits a and b here (b, its base's, fetched first when it isn't here yet), or None
+    when they conflict or git can't say."""
+    main = s.loc["folder"]
+    if not github.git(main, "cat-file", "-e", f"{b}^{{commit}}")[0]:
+        github.base_tip_ref(s, task, fetch=True)
+    r = github.run(["git", "-C", main, "merge-tree", "--write-tree", "--no-messages", a, b])
+    return ((r.stdout or "").split("\n")[0].strip() or None) if r.returncode == 0 else None
 
 
 # dmalis/shepherdr#97: right after a push GitHub works out whether the pull request merges, and meanwhile says UNKNOWN,
@@ -137,9 +210,34 @@ def blocked_waits(s, task, v):
     return gone < github.CHECKS_START_MS and bool(missing_required(task, v))
 
 
+# dmalis/shepherdr#1146: GitHub's refusal words for a state that passes by itself.
+NOT_DONE = re.compile(r"required status checks? .*?\b(?:is|are) (?:queued|expected|pending|in progress|waiting)", re.I)
+UNCLEAN = "merge commit cannot be cleanly created"
+
+
+def refused_for_now(s, task, again, err):
+    """True while a refusal names what passes by itself: a required check GitHub says isn't done yet (CHECKS_START_MS
+    from its first such refusal at this commit), or a merge commit it can't create yet while its head merges cleanly
+    here (MERGEABLE_WAIT_MS)."""
+    err, head = " ".join((err or "").split()), again.get("headRefOid")
+    if NOT_DONE.search(err) and not re.search(r"\b(?:is|are) fail", err, re.I):
+        kind, bound = "checks", github.CHECKS_START_MS
+    elif UNCLEAN in err.lower() and merges_here(s, task, head) is True:
+        kind, bound = "unclean", MERGEABLE_WAIT_MS
+    else:
+        return False
+    pr = task.get("pr") or {}
+    first = pr.get("refused")
+    if not isinstance(first, dict) or (first.get("head"), first.get("kind")) != (head, kind):
+        first = pr["refused"] = {"head": head, "kind": kind, "since": github.now()}
+        s.dirty = True
+    return github.now() - first["since"] < bound
+
+
 def after_refusal(s, task, again, err):
     """A merge GitHub refused, read again (again: a fresh pr_view): True when it only waits on GitHub catching up (its
-    checks run, a required one isn't listed yet, its head isn't the commit pushed yet); False: a refusal to say."""
+    checks run, a required one isn't listed yet, its head isn't the commit pushed yet, refused_for_now()); False: a
+    refusal to say."""
     if not again or again.get("state") != "OPEN":
         return False
     again = github.merge_checks(task, again, now_=task.get("auto_merge") == "auto")
@@ -147,6 +245,8 @@ def after_refusal(s, task, again, err):
         return True
     p = task.get("pushed") or {}
     if "head branch was modified" in (err or "").lower() and p.get("sha") and github.now() - (p.get("at") or 0) < HEAD_WAIT_MS:
+        return True
+    if refused_for_now(s, task, again, err):
         return True
     since = github.checks_since(s, task, again)
     if github.checks_missing(again, since) == "waiting":

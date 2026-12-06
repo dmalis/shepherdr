@@ -114,7 +114,7 @@ class TickAsPasses(unittest.TestCase):
     def test_the_tick_runs_these_passes_in_this_order(self):
         self.assertEqual([k for k, _ in self.tick.PASSES], [
             "record_error", "stopped_error", "recover_error", "reviewers_error", "archive_error", None, "daily_note_error", "switch_offer_error",
-            "news_error", "reconcile_error", "replies_error", "ended_error", "logs_error", "browser_error", "leftovers_error",
+            "news_error", "reconcile_error", "receipts_error", "replies_error", "ended_error", "logs_error", "browser_error", "leftovers_error",
             "kept_error"])
 
     def test_a_pass_that_raises_is_said_under_its_key_and_the_rest_run(self):
@@ -3679,8 +3679,12 @@ class NeverTypedIntoAShell(unittest.TestCase):
         # dmalis/shepherdr#670: the resume carries its question hook's day (launch.assistant_ask_wait)
         from shepherdr_task import launch
         self.assertEqual(r[-8:-6], ["claude", "--settings"])
-        self.assertEqual(json.loads(r[-6]), {"hooks": {"PermissionRequest": [{"hooks": [
-            {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}]}})
+        hooks = json.loads(r[-6])["hooks"]
+        self.assertEqual(hooks["PermissionRequest"], [{"hooks": [
+            {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}])
+        # dmalis/shepherdr#1143: and its prompt hook, for the news that waited
+        self.assertIn(" _held-news ", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
+        self.assertEqual(sorted(hooks), ["PermissionRequest", "UserPromptSubmit"])
         self.assertIn(["hc", "kill", "t3"], self.calls)
         self.assertIn(["hc", "rm", "t3"], self.calls)
 
@@ -3880,35 +3884,57 @@ class WorkersNeverStallWait(unittest.TestCase):
         return {"children": [], "ended": False, "exit_code": None, "from": sender, "reason": "message", "signal": None,
                 "status": status, "terminal": "t2", "turn": 0}
 
-    def test_a_message_to_the_worker_never_ends_the_wait(self):
-        # #257, #421, #278: wait-for returned at once with reason message, status working, turn 0, the reviewer still
-        # mid-turn; it now waits on until the turn ends, and says who wrote (the message is the worker's next input)
-        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
-        self.answers = [self.idle0(), self.message(), self.message(sender=None), dict(done)]
-        out = self.wait()
-        self.assertEqual((out["status"], out["turn"], out["reason"], out["startup"]), ("idle", 1, "status", 1))
-        self.assertEqual(len([c for c in self.calls if c[0] == "wait"]), 4)
-        self.assertEqual(out["messages"], [{"from": "t9", "name": "shepherdr-assistant"}, {"from": None}])
-        self.assertIn("2 messages for you came in while you waited", out["note"])
-        self.assertIn("`hc read t9 --lines 60` shows what it sent", out["note"])  # #833: never "your next input"
-        # a message while it is still at its startup idle is the same: no return before its first turn ends
-        self.calls, self.answers = [], [self.message(status="idle"), self.idle0(), dict(done)]
-        out = self.wait()
-        self.assertEqual((out["turn"], len(out["messages"])), (1, 1))
-        self.assertIn("1 message for you came in", out["note"])
+    def test_a_message_to_the_worker_ends_the_wait_at_once_never_as_done(self):
+        # dmalis/shepherdr#1144: one wait blocks for minutes, so the person's words, an answer or news must end it at
+        # once. #257, #421, #278: its return once read as done, so it has a why of its own, exit 3: wait again
+        self.answers = [self.message()]
+        out = self.wait(540)
+        self.assertEqual((out["why"], self.hw.WHY[out["why"]], self.t[0]), ("message", 3, 0))
+        self.assertEqual(len([c for c in self.calls if c[0] == "wait"]), 1)
+        self.assertEqual(out["messages"], [{"from": "t9", "name": "shepherdr-assistant"}])
+        said = self.hw.line("sd-1-review", out, 540, 1)
+        self.assertTrue(said.startswith("wait-for: message: a message for you ended the wait after 1 s: sd-1-review "
+                                        "is still working. Nothing ended: read your message, then wait for it again."), said)
+        self.assertIn("`hc read t9 --lines 60` shows what it sent", said)  # #833: never "your next input"
+        self.assertIn("sd-1-review is still working", out["note"])
+        self.assertNotIn("whole wait", out["note"])
+        # while it is still at its startup idle, it says starting
+        self.calls, self.answers = [], [self.message(status="idle")]
+        out = self.wait(540)
+        self.assertEqual(out["why"], "message")
+        self.assertIn("sd-1-review is still starting", self.hw.line("sd-1-review", out, 540, 1))
+        # a message on an idle status is still never done (dmalis/shepherdr#1144 review): waiting again confirms the end
+        self.calls, self.answers, self.terminal = [], [{**self.message(status="idle"), "turn": 1}], {"state": "live", "turn": 1}
+        out = self.wait(540)
+        self.assertEqual((out["why"], self.hw.WHY[out["why"]]), ("message", 3))
+        self.assertIn("only waiting again says", self.hw.line("sd-1-review", out, 540, 1))
         # no message, no note
-        self.calls, self.answers = [], [dict(done)]
+        self.calls, self.answers = [], [{"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None}]
         self.assertNotIn("messages", self.wait())
+
+    def test_a_message_during_its_pause_ends_the_wait_too(self):
+        # at its startup idle hc's wait on it answers at once, so the pause between is a wait on the caller itself
+        def hc(*args):
+            self.calls.append(args)
+            if args[0] == "get":
+                return {"address": args[1], "state": "live", "turn": 0}
+            if args[1] == "t26":
+                return {"ended": False, "reason": "message", "from": None, "status": "working", "terminal": "t26"}
+            return self.idle0()
+        with unittest.mock.patch.object(self.hw, "hc", hc), \
+                unittest.mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t26"}):
+            out = self.wait(540)
+        self.assertEqual((out["why"], out["messages"], self.t[0]), ("message", [{"from": None}], 0))
+        self.assertIn(("wait", "t26", "--timeout", "2"), self.calls)
 
     def test_a_message_that_came_in_is_shown_or_said_where_to_read_it(self):
         """#833, layer 9 (Feedback 57: b6d0009aef, 04a23bf77c, ee4c73911b): wait-for said a message 'arrives as your
         next input; read it first', and none ever came. Its words, when the store has them, are in its last line with
         their sender; a message only hc saw is said as that: wait-for can't see its words, and where to read them."""
-        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
         stored = [{"from": "assistant:sp1", "kind": "answer", "body": "Keep the old name, and say so in the PR.",
                    "payload": {"words": "Keep the old name, and say so in the PR."}, "at": 5}]
         with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: list(stored)):
-            self.answers = [self.message(), dict(done)]
+            self.answers = [self.message()]
             out = self.wait()
         said = self.hw.line("sd-1-review", out, 600, 30)
         self.assertIn("From assistant:sp1: “Keep the old name, and say so in the PR.”", said)
@@ -3917,14 +3943,14 @@ class WorkersNeverStallWait(unittest.TestCase):
         # holds for the worker (not typed in yet) says so, never "arrived"
         pending = [{**stored[0], "state": "held", "body": "Hold the merge.", "payload": {"words": "Hold the merge."}}]
         with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: list(pending)):
-            self.calls, self.answers = [], [self.message(sender="t7"), dict(done)]
+            self.calls, self.answers = [], [self.message(sender="t7")]
             out = self.wait()
         said = self.hw.line("sd-1-review", out, 600, 30)
         self.assertIn("From assistant:sp1, not typed into your terminal yet (held): “Hold the merge.”", said)
         self.assertIn("`hc read t7 --lines 60`", said)
         # only hc saw it (a plain hc send): no promise it arrives, its sender's screen named to read it
         with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: []):
-            self.calls, self.answers = [], [self.message(), dict(done)]
+            self.calls, self.answers = [], [self.message()]
             out = self.wait()
         said = self.hw.line("sd-1-review", out, 600, 30)
         for text in (said, out["note"]):
@@ -3934,17 +3960,24 @@ class WorkersNeverStallWait(unittest.TestCase):
             self.assertIn("`hc read t9 --lines 60`", text)
         # a person's own message (from null) has no screen to read: it says so
         with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: []):
-            self.calls, self.answers = [], [self.message(sender=None), dict(done)]
+            self.calls, self.answers = [], [self.message(sender=None)]
             out = self.wait()
         said = self.hw.line("sd-1-review", out, 600, 30)
         self.assertIn("from the person", said)
         self.assertNotIn("hc read None", said)
 
-    def test_a_message_when_the_time_runs_out(self):
-        self.answers = [self.message() for _ in range(20)]
-        out = self.wait(timeout=10)
-        self.assertEqual((out["reason"], out["status"]), ("message", "working"))
-        self.assertTrue(out["still_working"])
+    def test_one_call_blocks_up_to_its_limit(self):
+        # dmalis/shepherdr#1144: nothing happens, so it is back only when its 9 minutes are up, in one hc wait
+        def hc(*args):
+            self.calls.append(args)
+            if args[0] != "wait":
+                return {"address": "t2", "state": "live", "turn": 0}
+            self.t[0] += int(args[3])
+            return {"ended": False, "reason": "timeout", "status": "working", "turn": 0, "terminal": "t2"}
+        with unittest.mock.patch.object(self.hw, "hc", hc):
+            out = self.wait(540)
+        self.assertEqual((out["why"], self.t[0]), ("timeout", 540))
+        self.assertEqual([c for c in self.calls if c[0] == "wait"], [("wait", "sd-1-review", "--timeout", "540")])
         self.assertIn("still working after the whole wait", out["note"])
 
     def test_still_at_startup_when_the_time_runs_out(self):
@@ -4094,7 +4127,7 @@ class WaitForSaysWhy(unittest.TestCase):
         message = WorkersNeverStallWait.message
         blocked = {**self.done(), "status": "blocked", "turn": 0}
         self.screen = "Allow this command?\n> 1. Yes\n  2. No\n"
-        self.answers = [dict(blocked)] + [message(self, status="blocked") for _ in range(20)]
+        self.answers = [dict(blocked), message(self, status="blocked")]
         out = self.wait(10)
         self.assertEqual((out.get("why"), self.hw.WHY[out["why"]], out.get("screen")),
                          ("blocked", 6, "Allow this command?\n> 1. Yes\n  2. No"))
@@ -4102,23 +4135,6 @@ class WaitForSaysWhy(unittest.TestCase):
         said = self.hw.line("sd-1-review", out, 10, 10)
         self.assertIn("waits mid-turn on a prompt", said)
         self.assertIn("for you came in while you waited", said)
-
-    def test_its_senders_keep_to_the_deadline(self):
-        # round 2: each sender's name is an hc get after the wait; four slow ones made a 90 s wait 124 s long. Past
-        # READ_S after the end, a sender is its address alone
-        hc = self.hw.hc
-
-        def slow(*args):
-            if args[0] == "get" and args[1] == "t9":
-                self.t[0] += 6
-            return hc(*args)
-        message = WorkersNeverStallWait.message
-        with unittest.mock.patch.object(self.hw, "hc", slow):
-            self.answers = [message(self) for _ in range(4)] + [self.done()]
-            out = self.wait(10)   # four messages, a pause each: 8 s in, then its turn ends
-        self.assertLessEqual(self.t[0], 10 + self.hw.READ_S + 6)   # one lookup may start just before it
-        self.assertEqual(len(out["messages"]), 4)
-        self.assertEqual(out["messages"][-1], {"from": "t9"})
 
     def test_its_screen_read_keeps_to_one_deadline(self):
         # final check: one read in the loop and one more for the answer, 10 s each, made a 1 s wait 20 s long; now
@@ -4141,14 +4157,15 @@ class WaitForSaysWhy(unittest.TestCase):
             self.assertEqual(timeouts, [self.hw.READ_S])
 
     def test_every_wait_line_fits_a_cli_command_limit(self):
-        # the user's ask: the brief's 600 s wait outran a CLI's 2-minute command limit (Claude Code's default), was
-        # moved to the background and its empty output read as an early return. Every wait-for line Shepherdr writes
-        # says one --timeout that, with its one screen read, ends inside it; the briefs say foreground, again on exit 3
+        # #562: the brief's 600 s wait outran the command's time limit, was moved to the background and its empty output
+        # read as an early return. Every wait-for line Shepherdr writes says one --timeout that, with its one screen
+        # read, ends inside the 10 minutes a command may take, and says to give the command that limit (#1144)
         import glob
         import re
         from shepherdr_task import settings, catch_up, templates
         from shepherdr_task.wait_words import wait_line
-        self.assertLess(self.hw.WAIT_S + self.hw.READ_S, 120)
+        self.assertEqual(self.hw.WAIT_S, 540)
+        self.assertLess(self.hw.WAIT_S + self.hw.READ_S, 600)
         said = set()
         texts = [open(p).read() for p in glob.glob(os.path.join(BIN, "shepherdr_task", "*.py"))
                  if not p.endswith("templates.py")]   # its old words, kept to find them in people's templates
@@ -4162,8 +4179,9 @@ class WaitForSaysWhy(unittest.TestCase):
         # #584: the Settings line takes its words from wait_words (rendered: test_prompts.ReviewerLine)
         self.assertIn("wait for it with {wait_line('<its name>'", open(settings.__file__).read())
         self.assertRegex(catch_up.review_words("shepherdr-task", "main", 1, True),
-                         r"`[^`]*wait-for <its name> --timeout 90` in the foreground, again on each exit 3")
-        self.assertIn(f"Wait for it with {wait_line('<its name>')} (", templates.WORKER_MD)   # #584: wait_words.wait_line
+                         r"`[^`]*wait-for <its name> --timeout 540` in the foreground, again on each exit 3 until it says done "
+                         r"\(give that command a 10-minute time limit: Bash `timeout` 600000\)")
+        self.assertIn(f"Wait for it with {wait_line('<its name>')}. ", templates.WORKER_MD)   # #584: wait_words.wait_line
 
     def test_an_exit_at_its_startup_is_gone_never_done(self):
         # review round 1: an idle at turn 0 and then hc get saying it finished (exit code 7) passed for a turn that
@@ -4201,14 +4219,13 @@ class WaitForSaysWhy(unittest.TestCase):
         self.assertEqual((out["why"], out["still_working"], self.t[0]), ("timeout", True, 10))
 
     def test_never_back_before_the_time_is_up(self):
-        # a startup idle or a message answers at once: their pause never ends the wait early (it once returned up to
-        # its 2 s pause before the time was up)
+        # a startup idle answers at once: its pause never ends the wait early (it once returned up to its 2 s pause
+        # before the time was up)
         for timeout in (3, 5, 9):
-            for answer in (self.idle0, WorkersNeverStallWait.message.__get__(self)):
-                self.t, self.calls, self.answers = [0.0], [], [answer() for _ in range(20)]
-                out = self.wait(timeout)
-                self.assertGreaterEqual(self.t[0], timeout, (timeout, answer))
-                self.assertEqual(out.get("why"), "timeout")
+            self.t, self.calls, self.answers = [0.0], [], [self.idle0() for _ in range(20)]
+            out = self.wait(timeout)
+            self.assertGreaterEqual(self.t[0], timeout, timeout)
+            self.assertEqual(out.get("why"), "timeout")
         # its time left goes to hc rounded up: 0.5 s left is a 1 s wait, never 0
         self.t, self.calls = [0.0], []
         self.answers = [{"ended": False, "reason": "timeout", "status": "working", "turn": 0, "terminal": "t2"}, self.done()]
@@ -4225,7 +4242,7 @@ class WaitForSaysWhy(unittest.TestCase):
 
     # ---- the real CLI, a fake hc ---------------------------------------------------------------
 
-    def cli(self, answer, slow_get=False):
+    def cli(self, answer, slow_get=False, timeout=600):
         import shutil
         tmp = self.cli_dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -4240,7 +4257,8 @@ class WaitForSaysWhy(unittest.TestCase):
                "SHEPHERDR_TASK_STORE": os.path.join(tmp, "store"), "SHEPHERDR_NO_MIGRATE": "1", "TMPDIR": tmp,
                # on this run's throwaway HOME, hc on the throwaway session (this fake) goes through (as Urgent's)
                "SHEPHERDR_TASK_THROWAWAY": "1", "XDG_RUNTIME_DIR": tmp}
-        return subprocess.Popen([sys.executable, os.path.join(BIN, "shepherdr-task"), "wait-for", "sd-1-review", "--timeout", "600"],
+        limit = ["--timeout", str(timeout)] if timeout else []
+        return subprocess.Popen([sys.executable, os.path.join(BIN, "shepherdr-task"), "wait-for", "sd-1-review", *limit],
                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def test_every_return_says_why(self):
@@ -4256,6 +4274,29 @@ class WaitForSaysWhy(unittest.TestCase):
                 self.assertEqual(len(lines), 2, err)
                 self.assertTrue(lines[0].startswith("wait-for: waiting until sd-1-review's turn ends, at most 600 s."), err)
                 self.assertTrue(lines[1].startswith(f"wait-for: {why}: "), err)
+
+    def test_a_wake_ends_the_command_well_before_its_limit(self):
+        # dmalis/shepherdr#1144: hc's wait says a message came 1 s in; the command is back then, not at its 60 s
+        p = self.cli({"after": 1, "ended": False, "reason": "message", "from": None, "status": "working", "turn": 0,
+                      "terminal": "t2"}, timeout=60)
+        start = time.monotonic()
+        out, err = p.communicate(timeout=60)
+        self.assertLess(time.monotonic() - start, 20)
+        self.assertEqual((p.returncode, json.loads(out)["why"]), (3, "message"), err)
+
+    def test_with_no_wake_the_command_blocks_up_to_its_limit(self):
+        p = self.cli({"sleep": "asked"}, timeout=3)
+        start = time.monotonic()
+        out, err = p.communicate(timeout=60)
+        self.assertGreaterEqual(time.monotonic() - start, 3)
+        self.assertEqual((p.returncode, json.loads(out)["why"]), (3, "timeout"), err)
+
+    def test_its_default_limit_is_9_minutes(self):
+        p = self.cli({"sleep": 60}, timeout=None)
+        first = p.stderr.readline()
+        self.assertIn("at most 540 s.", first)
+        p.terminate()
+        p.communicate(timeout=30)
 
     def test_ended_from_outside_says_so(self):
         """The report's own shape: a caller that reads its output while it waits sees that it waits, and one that ends
@@ -4455,12 +4496,12 @@ class AgentOnItsMenu(unittest.TestCase):
         out = self.wait(timeout=10)
         self.assertEqual((out["menu"], out.get("why"), len(self.reads)), ("rate-limit", "blocked", 1))
         self.assertIn("It stopped before its findings", out["note"])
-        self.assertIn("wait-for sd-1-review --timeout 90", out["note"])
-        # time ran out mid-turn on it: the menu note, never "still working, wait again" alone
+        self.assertIn("wait-for sd-1-review --timeout 540", out["note"])
+        # a message came while it waits on it: the menu note, never "still working, wait again" alone (#1144)
         self.calls, self.reads = [], []
-        self.answers = [{"ended": False, "reason": "message", "status": "working", "turn": 0, "terminal": "t2", "from": "t9"} for _ in range(20)]
+        self.answers = [{"ended": False, "reason": "message", "status": "working", "turn": 0, "terminal": "t2", "from": "t9"}]
         out = self.wait(timeout=10)
-        self.assertTrue(out["still_working"])
+        self.assertEqual((out["why"], out["woken"]), ("blocked", True))
         self.assertNotIn("still working after the whole wait", out["note"])
         self.assertIn("It stopped before its findings", out["note"])
 

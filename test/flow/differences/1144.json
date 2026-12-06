@@ -1,0 +1,3 @@
+{
+  "start.sends.0.argv.33": "One wait of up to 9 minutes (#1144): the worker's brief says to wait on its reviewer with wait-for --timeout 540 in the foreground, again on each exit 3, giving that command a 10-minute time limit, and that a message to it ends the wait at once"
+}
