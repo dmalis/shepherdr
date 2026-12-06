@@ -41,6 +41,7 @@ PAUSE_S = 2  # before waiting again on an agent still at its startup idle, or af
 
 # Why wait-for returned, and its exit code for each (1: shepherdr-task refused, 2: a wrong command line, as everywhere).
 # Ended from outside: 128 + the signal, as a shell says it (130 Ctrl-C, 143 terminated, 129 hangup).
+TURN_ENDED = ("idle", "done")   # a status that says its turn ended (#1144: a message on one is still not done)
 WHY = {"done": 0, "timeout": 3, "message": 3, "gone": 4, "stopped": 5, "blocked": 6}
 STOPS = ("SIGINT", "SIGTERM", "SIGHUP")
 
@@ -200,7 +201,7 @@ def why(got, menu=None):
     ended = got.get("status") in ("idle", "done")
     if got.get("still_blocked") or (menu and (not ended or got.get("still_working") or got.get("woken"))):
         return "blocked"
-    if got.get("woken") and (not ended or got.get("still_startup")):   # at its startup idle it hasn't ended a turn
+    if got.get("woken"):   # a message never ends a wait as done, even on an idle status: wait again confirms it (#1144)
         return "message"
     if got.get("still_working") or got.get("still_startup") or got.get("still_blocked") or got.get("reason") == "timeout":
         return "timeout"
@@ -226,7 +227,9 @@ def line(name, got, timeout, secs):
                  else f"is still working{activity_words(got.get('activity'), n)}")
         said = f"timeout: the {timeout} s ran out and {name} {doing}. Nothing ended: wait for it again."
     elif w == "message":
+        idle = got.get("status") in TURN_ENDED and not got.get("still_startup")
         doing = ("is still starting (turn 0)" if got.get("still_startup")
+                 else "may have just ended its turn (only waiting again says)" if idle
                  else f"is still working{activity_words(got.get('activity'), n)}")
         said = (f"message: a message for you ended the wait {after}: {name} {doing}. Nothing ended: read your message, "
                 "then wait for it again.")
@@ -352,8 +355,11 @@ def note(name, out, menu=None):
         said.append(menu_note(name, menu, findings=out.get("status") in ("idle", "done") and not out.get("still_working")))
     first = None if menu else out.get("first_turn")
     if out.get("woken") and out.get("why") == "message" and not menu:
-        doing = "still starting (turn 0)" if out.get("still_startup") else f"still working{activity_words(out.get('activity'), out.get('turn') or 0)}"
-        said.append(f"{name} is {doing}: a message ended the wait, not its turn. Read it, then wait for it again.")
+        idle = out.get("status") in TURN_ENDED and not out.get("still_startup")
+        doing = ("still starting (turn 0)" if out.get("still_startup")
+                 else "idle, maybe done (only waiting again says)" if idle
+                 else f"still working{activity_words(out.get('activity'), out.get('turn') or 0)}")
+        said.append(f"{name} is {doing}: a message ended the wait, not a confirmed end. Read it, then wait for it again.")
     elif first:
         step = next_step(first["state"], name)
         dot = ". " if step.startswith("`") else ": "

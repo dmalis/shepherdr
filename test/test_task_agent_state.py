@@ -3899,10 +3899,11 @@ class WorkersNeverStallWait(unittest.TestCase):
         out = self.wait(540)
         self.assertEqual(out["why"], "message")
         self.assertIn("sd-1-review is still starting", self.hw.line("sd-1-review", out, 540, 1))
-        # a message that comes as its turn has ended: the end is the answer
+        # a message on an idle status is still never done (dmalis/shepherdr#1144 review): waiting again confirms the end
         self.calls, self.answers, self.terminal = [], [{**self.message(status="idle"), "turn": 1}], {"state": "live", "turn": 1}
         out = self.wait(540)
-        self.assertEqual((out["why"], self.hw.WHY[out["why"]]), ("done", 0))
+        self.assertEqual((out["why"], self.hw.WHY[out["why"]]), ("message", 3))
+        self.assertIn("only waiting again says", self.hw.line("sd-1-review", out, 540, 1))
         # no message, no note
         self.calls, self.answers = [], [{"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None}]
         self.assertNotIn("messages", self.wait())
