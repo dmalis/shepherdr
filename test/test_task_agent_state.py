@@ -113,7 +113,7 @@ class TickAsPasses(unittest.TestCase):
 
     def test_the_tick_runs_these_passes_in_this_order(self):
         self.assertEqual([k for k, _ in self.tick.PASSES], [
-            "record_error", "stopped_error", "recover_error", "reviewers_error", "archive_error", None, "daily_note_error", "switch_offer_error",
+            "record_error", "stopped_error", "recover_error", "carry_on_error", "reviewers_error", "archive_error", None, "daily_note_error", "switch_offer_error",
             "news_error", "reconcile_error", "receipts_error", "replies_error", "ended_error", "logs_error", "browser_error", "leftovers_error",
             "kept_error"])
 

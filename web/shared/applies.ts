@@ -15,7 +15,7 @@ import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_OLD, BAN_LABEL, banOf, it
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
-import { LAND_UP_TO_DATE_DEFAULT, LAND_UP_TO_DATE_KEY, LAND_UP_TO_DATE_LABEL, landUpToDateOf, REVIEW_CONTINUE, REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE_LABEL, reviewContinueOf, RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
+import { LIMIT_DEFAULT, LIMIT_KEY, LIMIT_LABEL, limitOf, LAND_UP_TO_DATE_DEFAULT, LAND_UP_TO_DATE_KEY, LAND_UP_TO_DATE_LABEL, landUpToDateOf, REVIEW_CONTINUE, REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE_LABEL, reviewContinueOf, RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -39,6 +39,7 @@ export const WHEN_WORDS: Record<AppliesWhen, string> = {
   merge: 'At each merge',
   daily: 'Each morning, for the day before',
   stopped: 'Each time its infrastructure stops a task',
+  limit: 'Each time a plan limit stops a task',
 }
 /** the task page's words for a value its brief, its adding, its launch, its wait or its ready kept */
 export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
@@ -242,6 +243,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const rs = valueOf(l, 'tasks', RECOVER_KEY)
   const rsv = recoverOf(rs.v)
   row({ id: 'recover_stopped', label: RECOVER_LABEL, value: onOff(rsv ?? RECOVER_DEFAULT), from: rsv === null ? 'default' : rs.from, when: 'stopped' })
+  // dmalis/shepherdr#1148: read by the tick each time a task its agent's plan limit stopped could carry on
+  const lc = valueOf(l, 'tasks', LIMIT_KEY)
+  const lcv = limitOf(lc.v)
+  row({ id: 'limit_carry_on', label: LIMIT_LABEL, value: onOff(lcv ?? LIMIT_DEFAULT), from: lcv === null ? 'default' : lc.from, when: 'limit' })
   const w = pickOf(l, 'worker')
   // with no CLI set and no start command, Claude Code (settings.py worker_pick)
   row({ id: 'agent', label: 'Task agent', value: pickWords(w.from === 'default' ? { agent: 'claude' } : w.pick) || 'Claude Code', from: w.from, when: 'launch',

@@ -446,6 +446,17 @@ DATA = json.loads(r'''{
    ]
   },
   {
+   "key": "tasks.limit_carry_on",
+   "label": "After a plan limit: carry on by itself",
+   "group": "working",
+   "type": "bool",
+   "default": true,
+   "scopes": [
+    "everywhere",
+    "repo"
+   ]
+  },
+  {
    "key": "tasks.review_rounds",
    "label": "Review rounds",
    "group": "review",

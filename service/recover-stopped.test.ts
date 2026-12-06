@@ -38,7 +38,7 @@ test("#1118: on by default, set and Reset for Everything and a repo, a repo's ow
 });
 
 test("#1118: Working's last row, in What applies here and Settings › Tasks, named as shepherdr-task names it", () => {
-  expect(GROUP_ROWS.find(([g]) => g === "working")![1].at(-1)).toBe("recover_stopped");
+  expect(GROUP_ROWS.find(([g]) => g === "working")![1].slice(-2)).toEqual(["recover_stopped", "limit_carry_on"]);
   const tsx = readFileSync(join(import.meta.dir, "../web/src/settings.tsx"), "utf8");
   const body = tsx.slice(tsx.indexOf("\nfunction TaskRows("));
   expect(body.indexOf("<Tgl label={RECOVER_LABEL}")).toBeGreaterThan(body.indexOf("<Tgl label={BUILD_TO_LAST_LABEL}"));

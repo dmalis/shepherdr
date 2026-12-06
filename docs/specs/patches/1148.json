@@ -1,0 +1,29 @@
+{
+  "issue": 1148,
+  "name": "A plan limit's stop carries on by itself",
+  "files": [
+    "docs/specs/limit-carry-on.md",
+    "docs/settings.md",
+    "mods/tasks/bin/shepherdr_task/provider_stop.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
+    "mods/tasks/bin/shepherdr_task/start_gate.py",
+    "mods/tasks/bin/shepherdr_task/launch_gate.py",
+    "mods/tasks/bin/shepherdr_task/automations.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/settings_schema_gen.py",
+    "mods/tasks/bin/shepherdr_task/task_records.py",
+    "service/next.ts",
+    "web/shared/applies.ts",
+    "web/shared/settings-schema.json",
+    "web/shared/task-groups.ts",
+    "web/shared/types.ts",
+    "web/src/settings-index.ts",
+    "web/src/settings.tsx",
+    "templates/assistant.md"
+  ],
+  "tests": [
+    "test/test_limit_carry_on.py",
+    "service/limit-carry-on.test.ts"
+  ]
+}

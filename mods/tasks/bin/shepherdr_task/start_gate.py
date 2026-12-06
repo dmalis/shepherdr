@@ -807,24 +807,38 @@ def cmd_resume(args):
     with open_store(args) as s:
         t = s.find(args.id)
         live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
-        if live:
+        # dmalis/shepherdr#1148: a Stopped task's agent (stopped by the person or a limit, or sitting at its menu) is no
+        # reason to use switch: resume ends it and starts the task again. Only a task not stopped, with its agent at work,
+        # says to use switch.
+        if live and not t.get("stopped_by"):
             raise Fail(f"{s.name(t)} still has an agent ({live[0]['address']}). Use switch to replace it.")
         if t["state"] in ("todo", "scheduled", "queued"):
             raise Fail(f"{s.name(t)} hasn't started. Use start.")
         from . import launch_gate  # dmalis/shepherdr#754: an agent's resume never lifts a provider's stop
-        by = launch_gate.by_person("resume", args)
+        by = launch_gate.release_by(s, t, "resume", args)  # the person's own, or their chat yes (--chat-yes)
         launch_gate.check_first(s, t, by)
+        me = os.environ.get("HC_TERMINAL_ID")
+        replaced = [k["address"] for k in live if k.get("address") and not (me and k["address"].split("/")[-1] == me)]
+        if live and len(replaced) != len([k for k in live if k.get("address")]):
+            raise Fail(f"{s.name(t)}'s agent is this terminal: it can't end itself. Use switch from another terminal.")
         space = bare(args.space) if args.space else (t.get("space") or default_space())
         if t["state"] == "done" and t.get("merged"):
             t["ended_at"] = now()  # dmalis/shepherdr#48: its change merged: it stays done, its agent left to run
         elif t["state"] == "done":
             t["state"] = "running"
-        gone = [k["address"] for k in live_agents(s.key(t))]  # its agents' terminals, none running an agent
+        gone = [k["address"] for k in live_agents(s.key(t)) if k["address"] not in replaced]  # its agents' terminals, none running an agent
         back_to_work(s, t, "resumed")
         from .reviewers import carried_on
         carried_on(t)   # dmalis/shepherdr#741: their resume lifts a Stop's hold on a review wake
         from .ask_closed import marked  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
-        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE), by=by)
+        for address in replaced:   # as switch: the old agent ends before the new one may resume the same session
+            end_agent(s, t, address)
+        try:
+            a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE), by=by)
+        except Fail as e:
+            if replaced:
+                raise Fail(f"{e} The old agent {replaced[0]} already ended: its work is kept, run resume again.")
+            raise
         # #1022: the old agent's terminal, its plain shell left (with the status it last reported when
         # it died mid-turn), kept counting as the task's agent: it goes, as switch ends the one it replaces.
         for address in gone:
@@ -860,7 +874,7 @@ def cmd_switch(args):
         if when_idle and ((old or {}).get("status") or {}).get("state") in ("working", "blocked"):
             raise Fail("Wait for this turn to finish, then update.")
         from . import launch_gate  # dmalis/shepherdr#754: never another agent after a stop; refused before the old one ends
-        by = launch_gate.by_person("switch", args)
+        by = launch_gate.release_by(s, t, "switch", args)  # the person's own, or their chat yes (--chat-yes)
         launch_gate.check_first(s, t, by)
         labels = (old or {}).get("labels") or {}
         # A given --space wins: the task moves there (#837); else the old agent's own space.
@@ -1023,3 +1037,94 @@ def recover_pass(report, check=health):
                 if entry:
                     report["recovered"].append({"task": s.ref(t), **entry})
                     logs.info("task recovered", task=s.ref(t), cause=f"{entry['cause']}: {entry['result']}")
+
+
+# ---- A plan limit's stop carries on by itself (dmalis/shepherdr#1148, docs/specs/limit-carry-on.md) ---------------------
+# A task its agent's plan limit stopped (stopped_by "limit": the error line in its log, or Claude Code's usage-limit menu
+# on its screen: tick.stopped_now) starts again here, while the switch After a plan limit: carry on by itself
+# (tasks.limit_carry_on, on unless set off) says so, once the reset time its own stop states has passed. Only that: no
+# turn is ever started to test an allowance (a probe was built and turned down: it is an account risk, and a turn proves
+# nothing about the stopped task's allowance). The one start_again, released as "carry on" (launch_gate.CARRY_ON):
+# Shepherdr's own release, bound to that exact stop (read again before the old agent ends, before its replacement starts
+# and at its launch), allowed by the switch and recorded on the task, never as the person's. It never chooses the menu's
+# "usage credits", never presses a key in the menu (its agent is ended, as switch ends one) and reads no usage or sign-in file.
+CARRY_NUDGE = ("Shepherdr started your session again: your plan's limit stopped it ({why}), and that limit is over now. "
+               "Carry on where you left off: check what is already done with `shepherdr-task show` and git, then keep "
+               "going with the task.")
+
+
+def carry_on(s, t, how="reset"):
+    """Starts task t again after its plan's limit (provider_stop.carry_due said so): its old agent, the menu it sits in
+    or its shell, ends as switch ends one, then start_again resumes its session in its own worktree, released as "carry on".
+    Bound to the stop it was due for (its stopped_at): before each old agent ends and before the new one starts the task must
+    still be at that same plan-limit stop, no agent of it at work again (it went on by itself) and no newer stop of another
+    kind in its log (launch_gate.carry_hold, checked a third time at the launch itself); else nothing more is done and the
+    newer state stays as it is. A start that fails leaves the stop as it was (a stop only the menu showed isn't lost) and says
+    why on the task. -> the entry on the task, or None when it was not started (it stays as it is, tried at the next pass)."""
+    from . import launch_gate, provider_stop
+    from .agent_word import agent_state, WORKING
+    from .ask_closed import marked
+    from .provider_stop import task_agent
+    why, at, stop_at = t.get("stopped_why") or "", now(), t.get("stopped_at")
+
+    def at_stop(k=None):
+        if t.get("stopped_by") != "limit" or t.get("stopped_at") != stop_at or launch_gate.carry_hold(s, t, was_limit=True):
+            return False
+        return k is None or agent_state(k).state is not WORKING   # a worker at work again went on by itself: leave it be
+
+    def workers():
+        return [k for k in map(detail, live_agents(s.key(t))) if (k.get("labels") or {}).get("shepherdr.role") != "reviewer"]
+    old = workers()
+    if not at_stop() or any(not at_stop(k) for k in old):
+        return None
+    reset = provider_stop.limit_reset(t)
+    keep = {k: t[k] for k in ("stopped_by", "stopped_why", "stopped_at", "stopped_turns", "stopped_cut", "retry") if k in t}
+    space = t.get("space") or default_space()
+    try:
+        for k in old:
+            fresh = next((x for x in workers() if x.get("address") == k.get("address")), None)
+            if fresh is None or not at_stop(fresh):
+                return None
+            if agent_running(fresh):
+                end_agent(s, t, fresh["address"])
+        if not at_stop():   # read again right before the replacement starts
+            return None
+        a, resumed = start_again(s, t, space, message=marked(CARRY_NUDGE.format(why=why)), by=launch_gate.CARRY_ON)
+        for k in old:   # the shells its agents left, as Resume ends them (#1022)
+            if not agent_running(k) and k["address"] != a["address"]:
+                run(["hc", "kill", k["address"]])
+    except Exception as e:  # noqa: BLE001: the next pass tries again; the stop stays, and its failure is on the task
+        t.update(keep)   # start_again cleared it before it launched: a menu-only stop would be lost with it
+        t["limit"] = {**(t.get("limit") or {}), "for": keep.get("stopped_at"), "reset": reset,
+                      "failed": " ".join(str(e).split())[:200], "failed_at": at}
+        s.dirty = True
+        return None
+    provider_stop.carried(t, at, how, why, reset)
+    t["progress"] = {"text": fit("Carried on after its plan limit"), "at": at, "set": at, "by": "shepherdr"}
+    aut = next((x for x in s.data.get("automations") or [] if t.get("automation") and x.get("id") == t["automation"]), None)
+    if aut and provider_stop.of(aut) and provider_stop.is_limit(provider_stop.of(aut)):
+        provider_stop.lift(s, aut, at, agent=task_agent(t))   # its schedule's stop for this run goes with it
+    s.dirty = True
+    return {"at": at, "how": how, "why": why, "terminal": a["address"], "resumed": resumed}
+
+
+def carry_on_pass(report):
+    """Each Working task here its agent's plan limit stopped, carried on when its switch is on and the reset time its own
+    stop states has passed. Runs right after recover_pass. Nothing is spawned to ask: the clock and the stop's words decide."""
+    from . import logs, provider_stop as P
+    from .store import read_list, store_files
+    report.setdefault("carried_on", [])
+    for path in store_files():
+        d = read_list(path)
+        if not d or not os.path.isdir(d.get("folder") or ""):
+            continue
+        if not any(t.get("state") == "running" and t.get("stopped_by") == "limit" for t in d.get("tasks") or []):
+            continue
+        with Store(locate(d["folder"])) as s:
+            for t in s.data["tasks"]:
+                if not P.carry_due(t, now()) or not P.carry_on_on(s, t):
+                    continue
+                entry = carry_on(s, t)
+                if entry:
+                    report["carried_on"].append({"task": s.ref(t), **entry})
+                    logs.info("task carried on", task=s.ref(t), how=entry["how"])

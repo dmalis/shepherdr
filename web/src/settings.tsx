@@ -24,7 +24,7 @@ import { MainBreaksRow, Source } from './main-breaks-row.tsx'
 import { BanRiskRow } from './ban-risk-row.tsx'
 import { laterView } from './later.tsx'
 import { StartRows } from './start-rows.tsx'
-import { LAND_UP_TO_DATE_HINT, LAND_UP_TO_DATE_KEY, LAND_UP_TO_DATE_LABEL, RECOVER_HINT, RECOVER_KEY, RECOVER_LABEL, BUILD_TO_LAST_ADVICE, BUILD_TO_LAST_HINT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
+import { LIMIT_HINT, LIMIT_KEY, LIMIT_LABEL, LAND_UP_TO_DATE_HINT, LAND_UP_TO_DATE_KEY, LAND_UP_TO_DATE_LABEL, RECOVER_HINT, RECOVER_KEY, RECOVER_LABEL, BUILD_TO_LAST_ADVICE, BUILD_TO_LAST_HINT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
 import { About } from './about.tsx'
 import { SecretList } from './secrets-list.tsx'
 import { AGENT_USAGE, notRead } from '@core/agent-usage.js'
@@ -216,6 +216,10 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
         <Tgl label={RECOVER_LABEL} on={lv.recoverStopped !== false} onChange={(v) => void set(place, RECOVER_KEY, v)} />
       </SRow>
       <CommandOutputRow place={place} lv={lv} own={own} />
+      {/* fork #1148: a task its agent's plan limit stopped carries on by itself */}
+      <SRow label={<>{LIMIT_LABEL}<Own place={place} own={own(LIMIT_KEY)} k={LIMIT_KEY} /><small>{LIMIT_HINT}</small></>}>
+        <Tgl label={LIMIT_LABEL} on={lv.limitCarryOn !== false} onChange={(v) => void set(place, LIMIT_KEY, v)} />
+      </SRow>
       </>}
 
       {/* #995: Review and Merge and landing are their own pages: the page's title is the group's */}

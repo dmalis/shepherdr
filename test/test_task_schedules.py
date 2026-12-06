@@ -5690,6 +5690,9 @@ class ProviderStopKept(unittest.TestCase):
                    m.patch.object(home, "home_pass", lambda r: None)]
         patches += [m.patch.object(self.au, n, lambda *a, **k: None) for n in (
             "archive_pass", "news_pass", "ended_pass", "lost_logs_pass", "cli_check_pass", "machines_pass")]
+        # dmalis/shepherdr#1148: carrying a limit's stop on is test_limit_carry_on's; here the stop stays (and no probe runs)
+        import shepherdr_task.start_gate as start_gate
+        patches.append(m.patch.object(start_gate, "carry_on_pass", lambda report, **k: None))
         with contextlib.ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)

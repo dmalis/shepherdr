@@ -1203,6 +1203,11 @@ def one_pass(report):
             recover_pass(report)
         except (Exception, SaveError) as e:  # never stops the scheduler
             logs.error("recover failed", cause=e)
+        try:  # dmalis/shepherdr#1148: a task its plan's limit stopped carries on once the limit is back
+            from .start_gate import carry_on_pass
+            carry_on_pass(report)
+        except (Exception, SaveError) as e:  # never stops the scheduler
+            logs.error("carry on failed", cause=e)
         seen_all = read_list(SEEN) or {}
         lists = [d for d in map(read_list, store_files()) if d and os.path.isdir(d.get("folder") or "")]
         feeds = feeds_for(lists)

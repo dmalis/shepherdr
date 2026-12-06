@@ -1048,6 +1048,10 @@ def main():
     agent_opts(c)
     c.add_argument("--space")
     c.add_argument("--parent")
+    # dmalis/shepherdr#1148: the person's chat yes lifts a provider's stop, as it answers accept and override (chat_yes.py)
+    c.add_argument("--chat-yes", metavar="MESSAGE", nargs="?", const="", help="its Assistant: the id of the developer's own message in "
+                   "its chat that said yes to starting it again after a stop (a plan limit's too): done as theirs, with their words "
+                   "(no id: lists their messages since it stopped)")
     c = cmd("switch", cmd_switch, "replace the task's agent (no --agent: restart it)")
     agent_opts(c)
     c.add_argument("--space")
@@ -1055,6 +1059,10 @@ def main():
     c.add_argument("--keep", action="store_true", help="add the agent beside the old one")
     c.add_argument("--when-idle", action="store_true", help="leave an active turn alone and resume without a new message")
     c.add_argument("--note", help="the restarted agent's first message (Shepherdr's own, e.g. after an update renamed its tools)")
+    # dmalis/shepherdr#1148: the person's chat yes lifts a provider's stop, as it answers accept and override (chat_yes.py)
+    c.add_argument("--chat-yes", metavar="MESSAGE", nargs="?", const="", help="its Assistant: the id of the developer's own message in "
+                   "its chat that said yes to starting it again after a stop (a plan limit's too): done as theirs, with their words "
+                   "(no id: lists their messages since it stopped)")
     c = sub.add_parser("_allow")  # Codex's PermissionRequest hook (own_argv)
     c.add_argument("--command", required=True)
     c.add_argument("--sandboxed", action="store_true")  # Codex's: its proof and commits run escalated (#866)
