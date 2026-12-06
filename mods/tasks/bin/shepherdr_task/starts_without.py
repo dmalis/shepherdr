@@ -33,14 +33,56 @@ def apply(argv, role, s, space=None, cwd=None):
         at = next((i for i, a in enumerate(out) if (i == 0 or not a.startswith("-")) and os.path.basename(a) in ("claude", "codex")), -1)
         if at < 0 or os.path.basename(out[at]) != "claude":
             return out
-        claude = out[at:]
+        cwd = cwd or s.loc["folder"]
+        servers, skills, plugins, output = _wanted(role, s, space or _space_at(cwd), cwd)
+        claude = _without_plugin_dirs(out[at:], plugins, cwd)   # a copy MCP Apps' wrap added before this: left out too
         cur, i = _settings_in(claude)
         if i is None and "--settings" in claude[:-1]:
             return out
-        merged = _added(_taken_back(cur), *_wanted(role, s, space, cwd or s.loc["folder"]))
-        return out if merged == cur else out[:at] + _with_settings(claude, i, merged)
+        merged = _added(_taken_back(cur), servers, skills, plugins, output)
+        return out if merged == cur and claude == out[at:] else out[:at] + _with_settings(claude, i, merged)
     except Exception:  # noqa: BLE001
         return out
+
+
+def _space_at(cwd):
+    """The id of the one space whose folder is cwd, when a chat starts with no space named (its start line has none: it
+    runs where its space's folder is); None when none or several are. A subfolder's space is its own, never its repo's."""
+    try:
+        here = os.path.realpath(cwd)
+        spaces = read_settings().get("spaces")
+        found = [sid for sid, sp in (spaces if isinstance(spaces, dict) else {}).items()
+                 if isinstance(sp, dict) and isinstance(sp.get("folder"), str) and os.path.realpath(sp["folder"]) == here]
+        return found[0] if len(found) == 1 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _without_plugin_dirs(claude, plugins, cwd):
+    """claude's words without the --plugin-dir copy of a plugin left out here (MCP Apps' wrap adds those from the
+    plugins Claude Code lists, so it can't know), by the plugin's own name."""
+    names = {p.partition("@")[0] for p in plugins}
+    if not names:
+        return claude
+    out, i = [], 0
+    while i < len(claude):
+        a = claude[i]
+        path = claude[i + 1] if a == "--plugin-dir" and i + 1 < len(claude) else a[len("--plugin-dir="):] if a.startswith("--plugin-dir=") else None
+        if path is not None and _plugin_name(path, cwd) in names:
+            i += 2 if a == "--plugin-dir" else 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
+def _plugin_name(path, cwd):
+    try:
+        with open(os.path.join(os.path.realpath(os.path.join(cwd, os.path.expanduser(path))), ".claude-plugin", "plugin.json")) as f:
+            name = json.load(f).get("name")
+        return name if isinstance(name, str) else None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _wanted(role, s, space, cwd):

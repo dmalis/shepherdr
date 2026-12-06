@@ -156,6 +156,52 @@ class TheirList(Base):
         self.assertEqual(self.apply(["claude", "--settings", "/no/such/file"]), ["claude", "--settings", "/no/such/file"])
 
 
+class ChatsOwnSpace(Base):
+    """A fresh chat's start line names no space: it runs in its space's own folder, which says which."""
+
+    def test_a_subfolders_chat_takes_its_own_spaces_list_not_its_repos(self):
+        sub = os.path.join(self.repo, "packages", "web")
+        os.makedirs(sub)
+        self.use({"spaces": {"root": {"folder": self.repo, "agents": {"chats_start_without": ["mcp:asana"]}},
+                             "web": {"folder": sub, "agents": {"chats_start_without": ["mcp:sentry"]}}}})
+        got = starts_without.apply(["claude"], "chat", SimpleNamespace(loc={"folder": self.repo}), None, sub)
+        self.assertEqual(self.given(got), {"deniedMcpServers": [{"serverName": "sentry"}]})
+        got = starts_without.apply(["claude"], "chat", SimpleNamespace(loc={"folder": self.repo}), None, self.repo)
+        self.assertEqual(self.given(got), {"deniedMcpServers": [{"serverName": "asana"}]})
+
+    def test_a_folder_that_is_no_spaces_follows_everywhere(self):
+        self.use({"everywhere": {"agents": {"chats_start_without": ["mcp:sentry"]}}})
+        got = starts_without.apply(["claude"], "chat", SimpleNamespace(loc={"folder": self.repo}), None, self.repo)
+        self.assertEqual(self.given(got), {"deniedMcpServers": [{"serverName": "sentry"}]})
+
+
+class WrappedPlugins(Base):
+    """MCP Apps' wrap adds a --plugin-dir copy of each plugin Claude Code lists; one left out here goes with it."""
+
+    def plugin(self, name):
+        path = os.path.join(self.dir, f"copy-{name}")
+        os.makedirs(os.path.join(path, ".claude-plugin"))
+        with open(os.path.join(path, ".claude-plugin", "plugin.json"), "w") as f:
+            json.dump({"name": name}, f)
+        return path
+
+    def test_a_left_out_plugins_copy_is_not_in_the_final_argv_for_a_chat_or_a_task(self):
+        board, other = self.plugin("board"), self.plugin("other")
+        for role, section, key in (("chat", "agents", "chats_start_without"), ("task", "tasks", "starts_without")):
+            self.use({"everywhere": {section: {key: ["plugin:board@market"]}}})
+            argv = ["claude", "--plugin-dir", board, "--plugin-dir", other, "--model", "opus"]
+            got = self.apply(argv, role)
+            self.assertNotIn(board, got)
+            self.assertEqual(got[got.index("--plugin-dir") + 1], other)
+            self.assertEqual(self.given(got)["enabledPlugins"], {"board@market": False})
+            self.assertEqual(got[-2:], ["--model", "opus"])
+
+    def test_a_copy_stays_when_its_plugin_is_not_left_out(self):
+        board = self.plugin("board")
+        got = self.apply(["claude", "--plugin-dir", board], "chat")
+        self.assertEqual(got[got.index("--plugin-dir") + 1], board)
+
+
 class TheirClaudeSettings(Base):
     def test_their_own_claude_settings_win_over_shepherdrs_defaults(self):
         self.theirs({"skillOverrides": {"loop": "on"}, "bashOutputMaxChars": 90000})
