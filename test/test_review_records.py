@@ -23,6 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import review_log, review_records, review_since, review_slots, sessions  # noqa: E402
+from shepherdr_task import settings as settings_mod  # noqa: E402
 from cmdspace import commands  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 
@@ -265,6 +266,14 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         p = mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"})
+        p.start()
+        self.addCleanup(p.stop)
+        # dmalis/shepherdr#1149: later rounds continue their reviewer by default; these tests read the fresh reviewer's
+        # prompt, so they keep it off (test_review_continue.py has the switch on, and reads what a continued round is told)
+        self.no_continue = os.path.join(self.root, "settings-fresh.json")
+        with open(self.no_continue, "w") as f:
+            json.dump({"everywhere": {"tasks": {"review_continue": False}}}, f)
+        p = mock.patch.object(settings_mod, "SETTINGS", self.no_continue)
         p.start()
         self.addCleanup(p.stop)
 

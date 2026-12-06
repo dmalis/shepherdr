@@ -14,7 +14,7 @@ import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_OLD, BAN_LABEL, banOf, it
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
-import { RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
+import { REVIEW_CONTINUE, REVIEW_CONTINUE_DEFAULT, REVIEW_CONTINUE_KEY, REVIEW_CONTINUE_LABEL, reviewContinueOf, RECOVER_DEFAULT, RECOVER_KEY, RECOVER_LABEL, recoverOf, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -177,6 +177,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   row({ id: 'review', label: REVIEWERS_LABEL, value: reviewersWords(reviewersOf({ review: n > 0, reviewBoth: two })), from: rvFrom, when: 'brief' })
   row({ id: 'rounds', label: 'Review rounds', value: n > 0 ? rounds(n) : `${rounds(ROUNDS_DEFAULT)} when a task turns review on`, from: n > 0 ? rr.from : 'default', when: 'brief' })
   const mf = valueOf(l, 'tasks', 'must_fix')
+  // dmalis/shepherdr#1149: read by shepherdr-task at each review round after the first
+  const rc = valueOf(l, 'tasks', REVIEW_CONTINUE_KEY)
+  const rcv = reviewContinueOf(rc.v)
+  row({ id: 'review_continue', label: REVIEW_CONTINUE_LABEL, value: REVIEW_CONTINUE.find(([v]) => v === (rcv ?? REVIEW_CONTINUE_DEFAULT))![1], from: rcv === null ? 'default' : rc.from, when: 'round' })
   row({ id: 'must_fix', label: 'Must fix', value: MUST[String(mf.v)] ?? MUST.major!, from: MUST[String(mf.v)] ? mf.from : 'default', when: 'round' })
   // fork #730: the landing switches (landing.py not_green, ask_first), which replaced Final check and Shepherdr may add
   // for new tasks; tasks started before keep theirs (taskApplies)

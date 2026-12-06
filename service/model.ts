@@ -486,6 +486,11 @@ export class Model {
         // what finds its artifacts (core/task-artifacts.js): its proof, its agents' terminals while they ran, their logs
         proof: task.proof?.id ?? null,
         reviewerNotice: task.brief_reviewer_fallback?.notice ?? null,
+        // dmalis/shepherdr#1149: which review rounds continued their reviewer's session, as shepherdr-task's review_continue.py
+        // worded each when it recorded the round (nothing worked out again here)
+        reviewContinued: ((ws) => (ws.length ? ws.join(". ") : null))((Array.isArray(task.reviews) ? task.reviews : [])
+          .filter((x: any) => typeof x?.continued_words === "string" && x.continued_words)
+          .map((x: any) => `Round ${x.round ?? "?"} ${x.continued_words}`)),
         // dmalis/shepherdr#741: its reviewers that wait for the person while it works or waits (info: its card)
         reviewerHeld: reviewerHeld(task),
         // its last recorded review round (shepherdr-task reviews: report and pass passed, changes asked for changes), for the

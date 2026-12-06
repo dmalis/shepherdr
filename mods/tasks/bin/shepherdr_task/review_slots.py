@@ -380,7 +380,7 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         lid = "rv-" + secrets.token_hex(6)
         name = f"{s.ref(t).lower()}-review" + (f"-{sl['slot']}" if sl["slot"] > 1 else "")
         for k in ("why", "text", "verdict", "risk", "ask_first", "log", "by", "judged_at", "waived", "was", "blocked",
-                  "cut", "unsure", "quiet_since", "exit"):
+                  "cut", "unsure", "quiet_since", "exit", "continued", "fresh_why"):
             sl.pop(k, None)
         sl.update(state="starting", launch=lid, name=name, at=now(), tries=int(sl.get("tries") or 0) + 1,
                   tried=(sl.get("tried") or [])[-4:] + [lid], covered=covered_words(t, wt, rnd["sha"], last))
@@ -401,7 +401,8 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
             sl.update(state="failed", why=f"it didn't start: {str(e)[:300]}")
             continue
         row.update(slot=sl["slot"], round_id=rnd["id"], **({"go_ahead": sl["go_ahead"]} if sl.get("go_ahead") else {}))
-        sl.update(state="running", launch=row["id"], name=row["name"], at=row["at"])
+        sl.update(state="running", launch=row["id"], name=row["name"], at=row["at"],
+                  **{k: row[k] for k in ("continued", "fresh_why") if row.get(k)})   # dmalis/shepherdr#1149
     s.dirty = True
     return first
 
@@ -544,6 +545,10 @@ def record(t, rnd):
            **({"waived": [x.get("agent") for x in waived]} if waived else {}),
            **({"final": True} if rnd.get("final") else {}),
            **({"note": " ".join(rnd["note"].split())[:2000]} if rnd.get("note") else {})}
+    from .review_continue import words as continued_words   # dmalis/shepherdr#1149
+    said = continued_words(rec)
+    if said:
+        rec["continued_words"] = said
     seen = next((x["vision_seen"] for x in judged if x.get("vision_seen")), None)
     if seen:
         rec["vision_seen"] = seen
@@ -566,6 +571,7 @@ def slot_record(x, rnd):
                               "outcome": x.get("state"), "verdict": x.get("verdict"), "findings": x.get("text"),
                               "cut": x.get("cut"), "launch": x.get("launch"), "why": x.get("why"), "was": x.get("was"),
                               "waived": x.get("waived"), "log": x.get("log"), "exit": x.get("exit"),
+                              "continued": x.get("continued"), "fresh_why": x.get("fresh_why"),   # dmalis/shepherdr#1149
                               **({"risk": x["risk"]} if "risk" in x else {}),
                               **({"ask_first": x["ask_first"]} if "ask_first" in x else {})}.items()
             if v is not None or k == "verdict" or k == "ask_first"}

@@ -1,0 +1,30 @@
+{
+  "issue": 1149,
+  "name": "Later review rounds continue the reviewer",
+  "files": [
+    "docs/specs/review-continue.md",
+    "docs/settings.md",
+    "mods/tasks/bin/shepherdr_task/review_continue.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/review_slots.py",
+    "mods/tasks/bin/shepherdr_task/review_log.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/settings_schema_gen.py",
+    "web/shared/settings-schema.json",
+    "web/shared/task-groups.ts",
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "service/next.ts",
+    "service/model.ts",
+    "service/compat.ts",
+    "web/src/review-rows.tsx",
+    "web/src/settings-index.ts",
+    "web/plugins/tasks/client.tsx",
+    "test/closed-sets-raw.json"
+  ],
+  "tests": [
+    "test/test_review_continue.py",
+    "test/test_review_records.py",
+    "service/review-continue.test.ts"
+  ]
+}

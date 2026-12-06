@@ -91,9 +91,10 @@ def _typed(words):
     return bool(words and words.strip()) and not injected(words)
 
 
-def first_answer(path, launch):
+def first_answer(path, launch, resumed=False):
     """(words, None) of the reviewer's first turn in its log: its last message of the turn that answered the launch
-    prompt; (None, why) when there is none: "not this launch" (its first message doesn't name the launch id), "cut off"
+    prompt; resumed (dmalis/shepherdr#1149: a later round that continued its reviewer's session): that turn is the one
+    whose message names the launch id, after the earlier rounds' turns in the same log. (None, why) when there is none: "not this launch" (its first message doesn't name the launch id), "cut off"
     (its turn was aborted), "an error" (an error ended it), "no words" (it ended with nothing to say), "no answer yet"
     (no end of that turn in the log, or a later turn began before one)."""
     named = re.compile(rf"(?<![\w-]){re.escape(launch)}(?![\w-])")
@@ -113,9 +114,10 @@ def first_answer(path, launch):
         words = _user_words(d)
         if not started:
             if _typed(words):
-                if not named.search(words):
+                if named.search(words):
+                    started = True
+                elif not resumed:
                     return None, "not this launch"
-                started = True
             continue
         typed = _typed(words) and not (d.get("type") == "response_item" and named.search(words))
         if ended and (typed or (d.get("type") == "assistant" and not d.get("isSidechain")
@@ -148,6 +150,8 @@ def first_answer(path, launch):
             if not mid:   # no message id: no rows of its own to read (as before)
                 return None, "no words"
             ended = mid   # answer() takes only this message's words, never an earlier one's
+    if resumed and not started:
+        return None, "not this launch"
     return answer() if ended else (None, "no answer yet")
 
 

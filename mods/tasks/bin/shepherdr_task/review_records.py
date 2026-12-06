@@ -26,7 +26,7 @@ import shlex
 import subprocess
 
 from .base import Fail, git, now, rest_record, run
-from . import review_log
+from . import review_continue, review_log
 from .ask_closed import notice
 from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
 from .store import open_store
@@ -289,12 +289,14 @@ def earlier_rounds(t, sha):
 
 
 def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None, final=False, issues=None, answer=None,
-               last="round"):
+               last="round", cont=None):
     """The reviewer's prompt, written by Herdr: the launch line first (its log is found and checked by it), the brief
     word for word, what to read by sha (a later round: only the task's own change since the last round, #578), the
     Must fix level, every earlier round's own words with its worker's answer to them, and the verdict contract (its
     risk line, then its verdict line). last: the round this reviewer reads on from, when not the newest (#730: one
-    of several reads on from the last commit it judged itself, review_slots.judged_last; None: the whole change)."""
+    of several reads on from the last commit it judged itself, review_slots.judged_last; None: the whole change).
+    cont (dmalis/shepherdr#1149, review_continue.plan): the session this round resumes: the prompt then speaks to that
+    same reviewer, with its own last findings in place of every earlier round's."""
     from .settings import template_file
     from . import review_since
     base = t.get("base") or "main"
@@ -303,9 +305,14 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     from .review_decide import finals_used, nth
     which = (f"the final check ({nth(finals_used(t) + 1)}): one more round after all {rounds}, of the last fix only "
              "(dmalis/shepherdr#5)" if final else f"round {round_no} of {rounds}")
+    if cont:   # dmalis/shepherdr#1149: the same reviewer, resumed
+        you = (f"You continue your review of this task's change, read-only: {which}. "
+               + review_continue.SAME.format(n=cont.get("round") or "before"))
+    else:
+        you = (f"You review this task's change with fresh eyes, read-only: {which}. Your instructions are "
+               f"in {template_file('reviewer')}: read them first.")
     parts = [f"Review {launch} of {s.name(t)} at commit {sha}.",
-             f"You review this task's change with fresh eyes, read-only: {which}. Your instructions are "
-             f"in {template_file('reviewer')}: read them first. Must fix: {must_words(s, t)}.",
+             f"{you} Must fix: {must_words(s, t)}.",
              "The brief, word for word:\n" + cut((t.get("prompt") or "").strip() or t.get("title") or "", BRIEF_MAX)]
     what = (f"What to review: commit {sha} in {wt}. Read it by its sha (`git -C {wt} show {sha}:<path>`), never the working "
             f"files: your worker may go on working there. To run a check on it, unpack that commit into a new folder of your "
@@ -326,7 +333,10 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     if earlier and answer:
         earlier[-1] = {**earlier[-1], "answer": answer}   # its worker's answer to the newest round, given with this start
     tmp = t.get("tmp")
-    if earlier:
+    if cont:
+        # dmalis/shepherdr#1149: it already holds every earlier round it gave: only its own last findings and what to do
+        parts.append(review_continue.own_words(cont, answer) + "\n\n" + review_continue.ASK)
+    elif earlier:
         parts.append(review_since.earlier_words(earlier, os.path.join(tmp, f"review-{launch}-earlier.md")
                                                 if tmp and os.path.isdir(tmp) else None))
     if note and earlier and earlier[-1]["head"] == sha:
@@ -416,10 +426,15 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     # dmalis/shepherdr#623: the vision answers its reviewer is given there, for the hand-in to compare
     from .vision import seen_by_reviewer
     seen_answers = None if design or not issues_file else seen_by_reviewer(t, review_issues.given(s, t))
+    # dmalis/shepherdr#1149: round 2 and later resume the session of the reviewer that gave the round before (when the
+    # switch is on and that session can be resumed), else start fresh and say why
+    again = None if design else review_continue.plan(s, t, last_round(t, wt, sha, final) if last == "round" else last, sha,
+                                                     agent, final, note=note, answer=answer)
+    cont = again if again and again.get("session") else None
     if design:
         prompt = review_design.prompt_for(s, t, wt, sha, launch, design, issues)
     else:
-        prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final, issues, answer, last=last)
+        prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final, issues, answer, last=last, cont=cont)
     argv = expand(rv["command"])
     from . import codex_trust  # dmalis/shepherdr#784: Trust task folders, the task's own worktree only
     argv = codex_trust.trusted(s, t, argv, wt, t.get("space"))
@@ -427,6 +442,8 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     # dmalis/shepherdr#1069: inside the execution boundary its Codex runs without its own sandbox (which can't start
     # there), and the wall gives it a read-only view of its task instead; elsewhere as it is
     argv, view = walled(argv, agent)
+    if cont:
+        argv = [*argv, *review_continue.resume_args(cont["kind"], cont["session"])]
     keep = None
     tmp = t.get("tmp")
     if tmp and os.path.isdir(tmp):
@@ -471,6 +488,8 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     from .vision import reviewer_gets as vision_in
     row = {"id": launch, "sha": sha, "round": round_no, "agent": agent, "name": name, "address": got["address"], "at": now(),
            "state": "running", "command": rv["command"], "argv": argv, "prompt": keep, "cwd": wt,
+           **review_continue.row_note(again),   # #1149: continued round N's reviewer, or why it started fresh
+           **({"log": cont["log"]} if cont else {}),   # its resumed session's log: this turn is its last
            "hc": hc_argv[:-1],   # #255: the whole launch but its prompt (that is its file)
            **({"design": True, "design_file": design[0], "design_hash": design[2]} if design else
               line_asked(s, t)),    # #266: its prompt asks for the risk line (#730: Ask me first), so its record carries one
@@ -572,7 +591,7 @@ def answer_of(s, t, row, k):
         if not log or log in seen:
             continue
         seen.add(log)
-        words, w = review_log.first_answer(log, row["id"])
+        words, w = review_log.first_answer(log, row["id"], resumed=bool(row.get("continued")))
         if w != "not this launch":
             return words, w, log
         why = w
@@ -714,6 +733,8 @@ def collect(s, t, row, note=None):
            "verdict": review_log.verdict(words), "log": log, "at": now(), "by": row.get("address"),
            # dmalis/shepherdr#730: one of several reviewers: its whole answer, for its slot (review_slots.whole)
            **({"whole": words} if row.get("round_id") else {}),
+           **{k: row[k] for k in ("continued", "fresh_why") if row.get(k)},   # dmalis/shepherdr#1149
+           **({"continued_words": review_continue.words(row)} if row.get("continued") or row.get("fresh_why") else {}),
            **({"note": " ".join(str(note).split())[:2000]} if note else {}),
            # #5: the final check's record, read like any other; only rounds_used() leaves it out (a round the person adds
            # later is a whole one)
@@ -1445,6 +1466,8 @@ def show_lines(t):
                    + f"): verdict {verdict_word(rec)}" + (f"; risky change: {risk_short(rec['risk'])}" if "risk" in rec else ""))
     from .review_slots import show_lines as slot_lines
     out += slot_lines(t)   # #730: each reviewer of a round, on its own
+    from .review_continue import words as continued_words   # dmalis/shepherdr#1149: which rounds continued, which didn't
+    out += [f"round {r.get('round') or '?'} ({str(r.get('head') or '')[:7]}): {w}" for r in records(t) if (w := continued_words(r))]
     if t.get("risk_held"):
         out.append(f"merge on its own held: {t['risk_held'].get('why')}")
     if finals(t):

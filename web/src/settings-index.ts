@@ -80,6 +80,7 @@ export const INDEX: Entry[] = [
   { label: 'Reviewer agent', sec: 'Review', words: 'model effort reviews run on', k: 'agents.Reviews', under: REVIEWERS },
   d('tasks.review_rounds', 'Review', { words: 'rounds how many', k: 'review_rounds', under: REVIEWERS }),
   d('tasks.must_fix', 'Review', { words: 'blocker major minor findings', k: 'must_fix', under: REVIEWERS }),
+  d('tasks.review_continue', 'Review', { words: 'later rounds continue resume same reviewer fresh session tokens', k: 'review_continue', under: REVIEWERS }),
   d('tasks.review_not_green', 'Review', { words: 'green red merge anyway ask', k: 'review_not_green', under: REVIEWERS }),
   // Merge and landing
   d('tasks.merge', 'Merge and landing', { words: 'land landing auto checks pass accept', k: 'merge' }),

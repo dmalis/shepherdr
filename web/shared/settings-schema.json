@@ -59,6 +59,7 @@
     {"key": "tasks.recover_stopped", "label": "Recover stopped tasks", "group": "working", "type": "bool", "default": true, "scopes": ["everywhere", "repo"]},
     {"key": "tasks.review_rounds", "label": "Review rounds", "group": "review", "type": "int", "values": [[0, "Off"], [1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]], "default": 0, "when_on": 3, "scopes": ["everywhere", "repo", "task"]},
     {"key": "reviewer.agents", "label": "Reviewers", "group": "review", "type": "cli_list", "default": [], "scopes": ["everywhere", "repo"]},
+    {"key": "tasks.review_continue", "label": "Later review rounds", "group": "review", "type": "bool", "default": true, "scopes": ["everywhere", "repo"]},
     {"key": "tasks.review_final_check", "label": "Final check", "group": "review", "type": "bool", "default": false, "scopes": ["everywhere", "repo"], "enforced": false},
     {"key": "tasks.must_fix", "label": "Must fix", "group": "review", "type": "choice", "values": [["blocker", "Blockers"], ["major", "Major and up"], ["minor", "Everything"]], "default": "major", "scopes": ["everywhere", "repo", "task"]},
     {"key": "tasks.review_not_green", "label": "When review isn’t fully green", "group": "review", "type": "choice", "values": [["decides", "Shepherdr decides"], ["ask", "Ask me"], ["merge", "Merge anyway"]], "default": "decides", "scopes": ["everywhere", "repo", "task"]},

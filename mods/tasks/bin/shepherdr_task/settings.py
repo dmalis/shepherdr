@@ -56,7 +56,8 @@ DEFAULTS = {"tasks": {"merge": "checks",  # #603 (2026-12-03): Prototype's, on i
                       "main_breaks": "hold",  # dmalis/shepherdr#730: merges wait while main is red (main_breaks.py)
                       "daily_note": True,  # dmalis/shepherdr#730: one note a day of what landed (daily_note.py)
                       "build_to_last": True,  # dmalis/shepherdr#794: advice to build for the next change (build_to_last.py)
-                      "recover_stopped": True},  # dmalis/shepherdr#1118: infrastructure stops start again (agent_state.py)
+                      "recover_stopped": True,  # dmalis/shepherdr#1118: infrastructure stops start again (agent_state.py)
+                      "review_continue": True},  # dmalis/shepherdr#1149: later review rounds continue the reviewer (review_continue.py)
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
