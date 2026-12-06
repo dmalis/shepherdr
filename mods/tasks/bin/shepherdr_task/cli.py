@@ -24,6 +24,7 @@ from .machines import cmd_assistants, cmd_machines, cmd_outbox, cmd_sync_auto, c
 from .flags import cmd_flags
 from .home import cmd_home
 from .assistant_settings import cmd_session_note
+from .news import cmd_held_news
 from .feedback import KINDS as FEEDBACK_KINDS, cmd_feedback
 from .wait_record import WAITS_ON
 from .sandbox import cmd_sandbox
@@ -1054,6 +1055,8 @@ def main():
     c.add_argument("terminal")
     c.add_argument("--source")  # the hook's: startup, resume, clear, compact or fork
     c.set_defaults(fn=cmd_session_note, json=False)
+    c = sub.add_parser("_held-news")  # an Assistant's UserPromptSubmit hook: the news that waited for its next turn
+    c.set_defaults(fn=cmd_held_news, json=False)
     c = sub.add_parser("_hold-news")  # feedback's report, queued for its Assistant in the background (feedback.queue_news)
     c.add_argument("to")
     c.add_argument("text")

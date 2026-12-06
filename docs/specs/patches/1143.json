@@ -1,0 +1,14 @@
+{
+  "issue": 1143,
+  "name": "Space chats wake only on news they must act on",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/launch.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "templates/assistant.md"
+  ],
+  "tests": [
+    "test/test_chat_wakes.py"
+  ]
+}
