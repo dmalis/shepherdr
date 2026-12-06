@@ -156,13 +156,16 @@ def _recorded(lines):
     return [tuple(r) for x in lines for r in x.get("recorded") or []]
 
 
-def prompt_news(terminal, prompt=""):
+def prompt_news(terminal, prompt="", emit=None):
     """What the chat's UserPromptSubmit hook adds to a prompt in `terminal`: the lines waiting for its space's chat, in
-    the order they came, as many as fit; "" for any other agent. Notes that its hook runs (can_wait)."""
+    the order they came, as many as fit; "" for any other agent. Notes that its hook runs (can_wait). A line leaves
+    RIDING only once emit (the hook's answer, written out) has gone through, so a failure on the way loses none: it is
+    said again with the next prompt."""
     k = hc_json("get", terminal) if terminal else None
     if not k or not is_assistant(k):
         return ""
     from .assistant_settings import _claim, _typed, _untried
+    claimed = []
     with _riding(HOOK_WAIT_S) as ride:
         if ride is None:
             return ""
@@ -178,39 +181,53 @@ def prompt_news(terminal, prompt=""):
                 continue
             if taken and size + len(x["text"]) > PROMPT_ROOM:
                 break
-            claimed = []
             if x.get("recorded") and not _claim(_recorded([x]), terminal, {}, claimed):
                 _untried(claimed, {})
+                claimed = []
                 continue
             taken.append(x)
             size += len(x["text"]) + 1
-        ride["lines"] = [x for x in ride["lines"] if x not in taken and x not in stale]
+        ride["lines"] = [x for x in ride["lines"] if x not in stale]
     if not taken:
         return ""
-    _typed(_recorded(taken), {})
-    _noted(terminal, taken)
-    try:  # kept for the main machine's home Assistant, as a typed batch is
-        from .home import log_news
-        news_ = [x for x in taken if not _is_setting(x)]
-        if news_:
-            log_news([{"at": now(), "space": news_[0]["space"], "folder": news_[0].get("folder"), "to": terminal,
-                       "lines": [x["text"] for x in news_]}])
+    text = "\n".join([PROMPT_HEAD] + [x["text"] for x in taken])
+    try:
+        if emit:
+            emit(text)
+    except Exception:  # nothing went out: all of it is still waiting
+        _untried(claimed, {})
+        raise
+    with _riding(10) as ride:   # (a lock not had: it is said twice, never lost)
+        if ride is not None:
+            ride["lines"] = [x for x in ride["lines"] if x not in taken]
+    try:  # what the lines say went is bookkeeping: its failure never un-says them
+        _typed(_recorded(taken), {})
+        _noted(terminal, taken)
+        try:  # kept for the main machine's home Assistant, as a typed batch is
+            from .home import log_news
+            news_ = [x for x in taken if not _is_setting(x)]
+            if news_:
+                log_news([{"at": now(), "space": news_[0]["space"], "folder": news_[0].get("folder"), "to": terminal,
+                           "lines": [x["text"] for x in news_]}])
+        except Exception:  # never stops the news
+            pass
     except Exception:  # never stops the news
         pass
-    return "\n".join([PROMPT_HEAD] + [x["text"] for x in taken])
+    return text
 
 
 def cmd_held_news(args):
     """`shepherdr-task _held-news`: an Assistant's UserPromptSubmit hook (Claude Code's JSON on stdin, its answer on
     stdout). It never fails a prompt."""
-    try:
-        data = json.loads(sys.stdin.read(1 << 20) or "{}")
-        said_ = prompt_news(os.environ.get("HC_TERMINAL_ID"), data.get("prompt") or "")
-    except Exception:  # a hook never fails a prompt
-        return
-    if said_:
+    def emit(said_):
         sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                                             "additionalContext": said_}}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    try:
+        data = json.loads(sys.stdin.read(1 << 20) or "{}")
+        prompt_news(os.environ.get("HC_TERMINAL_ID"), data.get("prompt") or "", emit)
+    except Exception:  # a hook never fails a prompt
+        return
 
 
 def activity(task, live):
@@ -823,12 +840,16 @@ def news_pass(report, folder=None):
             unrecorded = []
         batch = [x for x in batch if x not in unrecorded]
         with _riding() as ride:
-            # #1143: nothing here wakes it (rides()): its lines wait for the next one that does
-            if to and can_wait(to, k, ride) and all(x.get("ride") for x in batch):
+            # #1143: a line that needn't wake it (rides()) is queued first, whether or not the rest goes out now, so
+            # the person's next turn carries it as well as this send
+            if to and can_wait(to, k, ride):
                 for x in batch:
-                    ride["lines"] = [h for h in ride["lines"] if not _superseded(h, x)] + [x]
-                outbox[:] = [x for x in outbox if x not in batch]
-                continue
+                    if x.get("ride"):
+                        ride["lines"] = [h for h in ride["lines"] if not _superseded(h, x)] + [x]
+                outbox[:] = [x for x in outbox if not (x in batch and x.get("ride"))]
+                batch = [x for x in batch if not x.get("ride")]
+                if not batch:
+                    continue
             if not to:
                 continue
             ride["lines"] = [x for x in ride["lines"] if x["space"] != space or _still_for(x, to, k)]
@@ -851,24 +872,41 @@ def news_pass(report, folder=None):
                 keep += never_held(batch)
             except Exception:  # never stops the news
                 pass
-            lines = [x for x in batch if x.get("urgent")] + waiting + [x for x in batch if not x.get("urgent")]
-            # what waits is never the held queue's (it drops what it holds): it stays waiting until it really went
-            unheld = [part for x in waiting for part in x["text"].split("\n")] + [x["text"] for x in keep]
-            records, claimed = _recorded(waiting), []
-            more = {}
-            if records:
-                from .assistant_settings import _claim, _typed, _untried
-                more["claim"] = lambda: _claim(records, to, report, claimed)
-            got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in lines]), unheld=unheld, **more)
-            if records:
-                if got in (True, "restarted"):
-                    _typed(records, report)
-                else:
-                    _untried(claimed, report)
+            from .assistant_settings import _claim, _typed, _untried
+            refused = []   # a waiting line whose delivery claim a save refused stays waiting: the rest still goes
+            while True:
+                sendable = [x for x in waiting if x not in refused]
+                if not batch and not sendable:
+                    got = False
+                    break
+                # in the order they came, urgent tasks' lines first
+                lines = [x for x in batch if x.get("urgent")] + sorted(
+                    sendable + [x for x in batch if not x.get("urgent")], key=lambda x: x["at"])
+                # what waits is never the held queue's (it drops what it holds): it stays waiting until it really went
+                unheld = [part for x in sendable for part in x["text"].split("\n")] + [x["text"] for x in keep]
+                records, claimed, bad, more = _recorded(sendable), [], [], {}
+                if records:
+                    def claim(sendable=sendable, claimed=claimed, bad=bad):
+                        for x in sendable:
+                            if x.get("recorded") and not _claim(_recorded([x]), to, report, claimed):
+                                bad.append(x)
+                                return False
+                        return True
+                    more["claim"] = claim
+                got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in lines]), unheld=unheld, **more)
+                if records:
+                    if got in (True, "restarted"):
+                        _typed(records, report)
+                    else:
+                        _untried(claimed, report)
+                if not got and bad and (batch or len(sendable) > 1):
+                    refused += bad
+                    continue
+                break
             if got:
                 # (a shell found in front after all: what waited stays, only the batch went to the held queue)
                 held = got == "held"
-                went = [] if held else waiting
+                went = [] if held else sendable
                 ride["lines"] = [x for x in ride["lines"] if x["space"] != space or x in waiting and x not in went]
                 _noted(to, went)
                 urgent.told(to, lead)
