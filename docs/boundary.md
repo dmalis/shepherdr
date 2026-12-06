@@ -177,6 +177,17 @@ other task and every other schedule's run gets nothing more. Stable's data root 
 layout.py also names as Stable's install place) stays walled even for the install run: it holds every task's
 worktree and the task store, and a run never updates Stable.
 
+**Its services (incident 2026-12-06: no install ran for a day).** The install stops and starts the channel's service and
+scheduler, and inside the wall `/run/user` is hidden and the home read-only: the boot guard's write into the unit's
+folder was refused, `systemctl --user` found no bus and `hc` no core. The grant therefore also holds
+(`channel_run.install_services`): the unit's folder (`~/.config/systemd/user`) and the templates' folder
+(`~/.config/herdr-core/templates`), which the installer writes, the user bus's two sockets (`<run>/bus`,
+`<run>/systemd/private`) and each channel's own core socket (never Stable's). **Turned down, and the cost:** a narrower
+grant (the channel's one unit file) can't work, as the installer replaces files by rename in their folder; and the bus
+lets the run start any user unit, so the run is as free as the person on this machine. That freedom is not new: the run
+already writes the channel's whole root, which its service then runs outside the wall. The child's own failures are the
+outcome's words (`cmd_child`): a tail and a log, never an empty `failed`.
+
 An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_own`, written
 only at its `git worktree add` or by its start's confirm, below: its path and a token that Shepherdr also writes into that
 checkout's own git admin folder, `<common>/worktrees/<name>/shepherdr-own`, which `git worktree remove` takes with
@@ -258,8 +269,6 @@ the runner or policy files in the middle of one start.
 
 ## What this does not do yet (later)
 
-- **The install run's services.** Inside the wall `systemctl --user` can't reach the person's user bus (`/run/user`
-  stays hidden), so an install that stops and starts a channel's service from the run can't do it there yet.
 - **The control socket.** See "Stage 1": the socket is reachable inside, so a task can still start something outside
   its sandbox, as the same user. With the agent user that is the agent's own account. Without it, it is the
   person's. Next: a socket that passes a task only its own verbs (`run` only through the runner).

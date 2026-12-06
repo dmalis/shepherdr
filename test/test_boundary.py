@@ -1215,8 +1215,25 @@ class InstallRun(unittest.TestCase):
     def grant(self, task):
         return self.channel_run.install_grant(self.store, task)
 
+    def run_dir(self):
+        return os.environ["XDG_RUNTIME_DIR"]
+
+    def services(self):
+        """What the install step needs to stop and start a channel's service and scheduler from inside the wall
+        (incident 2026-12-06): the user bus, the channel's core, and the folders its installer writes outside its root."""
+        run = self.run_dir()
+        return [os.path.join(self.home, ".config", "systemd", "user"),                    # its unit and boot guard
+                os.path.join(self.home, ".config", "herdr-core", "templates"),            # its templates
+                os.path.join(run, "bus"), os.path.join(run, "systemd", "private"),        # systemctl --user
+                os.path.join(run, "herdr-core", "shepherdr-insiders.sock")]               # hc kill / ls / run of its core
+
     def test_the_install_run_gets_the_install_steps_folders(self):
-        self.assertEqual(self.grant({"id": 9, "automation": 4}), [self.insiders, self.stable_state])
+        self.assertEqual(self.grant({"id": 9, "automation": 4}), [self.insiders, self.stable_state, *self.services()])
+
+    def test_the_install_run_never_gets_stables_own_core_or_its_unit(self):
+        got = self.grant({"id": 9, "automation": 4})
+        self.assertNotIn(os.path.join(self.run_dir(), "herdr-core", "shepherdr.sock"), got)
+        self.assertNotIn(os.path.join(self.home, ".config", "systemd", "user", "shepherdr.service"), got)
 
     def test_a_task_agent_and_another_schedules_run_get_nothing(self):
         self.assertEqual(self.grant({"id": 9}), [])                         # a task agent

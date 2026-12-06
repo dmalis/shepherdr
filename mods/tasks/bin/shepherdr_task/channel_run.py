@@ -21,6 +21,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 
 from . import channel_core, durable, layout
 from .base import Fail
@@ -124,7 +125,27 @@ def install_grant(s, t):
     a = t.get("automation")
     if a is None or layout.is_root() or not any(allowed(layout.channel_root(n), s.loc.get("folder"), a) for n in layout.CHANNELS):
         return []
-    return [layout.channel_root(n) for n in layout.CHANNELS] + [os.path.join(os.path.expanduser("~"), *layout.FORK_SYNC)]
+    return ([layout.channel_root(n) for n in layout.CHANNELS] + [os.path.join(os.path.expanduser("~"), *layout.FORK_SYNC)]
+            + install_services())
+
+
+def install_services():
+    """What the install run needs besides the roots to stop and start a channel's service and scheduler from inside the
+    wall, which hides /run/user and makes the home read-only (incident 2026-12-06: the boot guard's write was refused,
+    `systemctl --user` found no bus and `hc` no core, so no install could run): the unit's folder and the templates'
+    (the installer writes both), the user bus's two sockets (systemctl --user: the private one, else the bus) and each
+    channel's own core socket (never Stable's). Paths that don't exist are left out where the grant is applied
+    (launch.boundary_paths). docs/boundary.md, "The install run", says what this turns down."""
+    from .channel_install import Root
+    run = channel_core.xdg().get("XDG_RUNTIME_DIR")
+    out = []
+    for n in layout.CHANNELS:       # the places the installer writes are its Root's own (unit, templates), not named twice
+        r = Root(layout.channel_root(n), os.path.expanduser("~"))
+        out += [os.path.dirname(r.unit), r.templates]
+    if run:
+        out += [os.path.join(run, "bus"), os.path.join(run, "systemd", "private")]
+        out += [os.path.join(run, "herdr-core", c["session"] + ".sock") for c in layout.CHANNELS.values()]
+    return out
 
 
 # ---- the runner ----------------------------------------------------------------------------------
@@ -164,6 +185,9 @@ def child_env(root, env=None):
         e.pop(k, None)
     e.update(put)
     e["PATH"] = ":".join([os.path.join(root, "bin"), e.get("PATH") or "/usr/bin:/bin"])
+    run = channel_core.xdg(e).get("XDG_RUNTIME_DIR")
+    if run:
+        e.setdefault("XDG_RUNTIME_DIR", run)    # `systemctl --user` finds its bus there, hc its core's socket
     e["SHEPHERDR_HANDED_OVER"] = "1"   # the candidate's installer runs it: no hand-over to another copy
     return e
 
@@ -402,6 +426,7 @@ def cmd_child(args):
     _write(outcome_path(root), u)
     log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
+    open(log, "ab").close()     # the log is there whatever happens next (install() starts it over with its own lines)
     code, tail = None, ""
     started = []
     try:
@@ -411,8 +436,20 @@ def cmd_child(args):
         booted = None if still else boot(root)      # the first install: its activation needs the core up
         started += [booted] if booted else []
         code, tail = (1, f"{still}: nothing was installed") if still else install(root, os.path.realpath(args.source), log)
+    except Exception as e:
+        # this child's stderr goes nowhere (cmd_update): an exception's words are the outcome's tail, its trace the log
+        # (incident 2026-12-06: the boot guard's write was refused inside the wall and the outcome said nothing)
+        tail = f"the install's runner failed before the installer finished: {type(e).__name__}: {e}"
+        try:
+            with open(log, "ab") as out:
+                out.write(traceback.format_exc().encode(errors="replace"))
+        except OSError:
+            pass
     finally:
-        started += start_safe(root, ok=code == 0)
+        try:
+            started += start_safe(root, ok=code == 0)
+        except Exception as e:      # said, not lost: the outcome below is still written
+            started.append(f"starting its service and scheduler again failed: {type(e).__name__}: {e}")
         u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)
         try:
             u["release"] = os.path.basename(os.readlink(os.path.join(root, "current")))

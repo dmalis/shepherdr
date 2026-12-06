@@ -744,6 +744,58 @@ class Recovery(Home):
         self.assertEqual(u["state"], "failed")
         self.assertTrue(u["started"][0].startswith("nothing started: d didn't pass"), u)
 
+    def test_a_child_that_raises_before_the_installer_says_why_in_its_outcome_and_log(self):
+        """Incident 2026-12-06 (the install step): inside the execution boundary the unit's folder is read-only, so the
+        boot guard's write raised before the installer opened its log, and the outcome said failed with no code, no
+        tail and no log. Any exception in the child is now the outcome's tail, in its words, and the log exists."""
+        from shepherdr_task import channel_run
+        self.release("a", age=1)
+        channel_install.point(self.R, "a")
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
+        drop_in = self.R.unit + ".d"
+        os.makedirs(drop_in, exist_ok=True)
+        os.chmod(drop_in, 0o555)                    # what the wall makes of it: the guard can't write there
+        self.addCleanup(os.chmod, drop_in, 0o755)
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root, "HOME": self.home}), \
+                mock.patch.object(channel_run, "stop_both", side_effect=AssertionError("stopped")), \
+                mock.patch.object(channel_run, "install", side_effect=AssertionError("installed")), \
+                mock.patch.object(channel_run, "start_safe", lambda r, **kw: ["a stays as it is"]):
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+        u = json.loads(read(channel_run.outcome_path(self.root)))
+        self.assertEqual(u["state"], "failed")
+        self.assertIn("Permission denied", u["tail"])
+        self.assertIn("failed-release.conf", u["tail"])
+        self.assertEqual(u["started"], ["a stays as it is"])
+        self.assertIn("Permission denied", read(u["log"]))      # the log is there, and says the same
+
+    def test_the_childs_environment_has_the_runtime_folder_systemctl_and_hc_look_in(self):
+        """A caller with no XDG_RUNTIME_DIR (a run started where it isn't set) still gives the child the one
+        `systemctl --user` and hc find their sockets in."""
+        from shepherdr_task import channel_run
+        run = os.path.join(self.home, "run-user")
+        os.makedirs(run)
+        got = channel_run.child_env(self.root, {"PATH": "/usr/bin", "HOME": self.home})
+        user_run = f"/run/user/{os.getuid()}"            # Linux's own, when this machine has it
+        self.assertEqual(got.get("XDG_RUNTIME_DIR"), user_run if os.path.isdir(user_run) else None)
+        got =channel_run.child_env(self.root, {"PATH": "/usr/bin", "HOME": self.home, "XDG_RUNTIME_DIR": run})
+        self.assertEqual(got["XDG_RUNTIME_DIR"], run)
+
+    def test_a_start_that_raises_after_the_install_still_ends_in_an_outcome(self):
+        from shepherdr_task import channel_run
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
+
+        def boom(r, **kw):
+            raise OSError("no bus")
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root, "HOME": self.home}), \
+                mock.patch.object(channel_run, "stop_both", lambda r, **kw: None), \
+                mock.patch.object(channel_run, "boot", lambda r: None), \
+                mock.patch.object(channel_run, "start_safe", boom), \
+                mock.patch.object(channel_run, "install", return_value=(0, "done")):
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+        u = json.loads(read(channel_run.outcome_path(self.root)))
+        self.assertEqual(u["state"], "ok")
+        self.assertIn("no bus", " ".join(u["started"]))
+
     def test_an_install_never_starts_while_the_channel_isnt_seen_stopped(self):
         """#846's must-keep 1: `current` moves only after a confirmed stop. The runner's own stop before an install is
         confirmed too: a service or scheduler that still runs, or can't be seen stopped, means nothing is installed, and
@@ -1091,10 +1143,11 @@ class Allow(Home):
                 mock.patch.object(channel_run, "boot", lambda r: calls.append("boot")), \
                 mock.patch.object(channel_run, "start_both", lambda r: calls.append("start") or []), \
                 mock.patch.object(channel_run, "install", side_effect=RuntimeError("half")):
-            with self.assertRaises(RuntimeError):
-                channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))    # its words are the outcome's: nothing to raise to
         self.assertEqual(calls, ["stop", "boot", "start"])
-        self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["state"], "failed")
+        u = json.loads(read(channel_run.outcome_path(self.root)))
+        self.assertEqual(u["state"], "failed")
+        self.assertIn("RuntimeError: half", u["tail"])
 
     def test_a_runner_that_died_mid_install_ends_as_failed(self):
         """A reboot or a killed runner leaves the outcome "running" with no one to finish it: the next --status says
