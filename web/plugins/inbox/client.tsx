@@ -2,17 +2,21 @@
 // 7 days, newest first, by day. The pattern of Slack's Activity, Linear's Inbox and GitHub's notifications: unread
 // until opened or marked read (one tap on the row, or Mark all read), and read on every device at once (the service
 // keeps the list, service/inbox.ts). An alert also counts as read once its task or space is open on a screen you use.
+// Open comes first (GitHub's notifications by reason, Linear's inbox): what still waits on someone, from the Needs
+// record (web/shared/attention.ts), whose turn and since when; All and Unread are the history, done news faded.
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { definePlugin, notice, openLink, openSettings, useSnap, useUI, type UI } from '@client/kernel.ts'
 import { openMenu } from '@client/overlay.tsx'
 import { Btn, Cnt, cx, Empty, I, IB, Seg } from '@client/ui.tsx'
 import type { IconName } from '@client/icons.ts'
 import type { InboxItem, Snapshot } from '@shared/types.ts'
-import { agoShort, spaceLabel } from '@shared/view.ts'
-import { agoWords, byDay, stateOf } from './words.ts'
+import { agoShort, spaceLabel, taskOf } from '@shared/view.ts'
+import { attentionOf, type Action } from '@shared/attention.ts'
+import { actionUrl } from '@shared/action-link.ts'
+import { agoWords, byDay, doneNews, openCount, openSections, quiet, stateOf, turnWords } from './words.ts'
 import { useKindFit } from './fit.ts'
 import './inbox.css'
-import { KindTitle } from '@plugins/chat/kind.tsx'
+import { KindName, KindTitle } from '@plugins/chat/kind.tsx'
 
 /* read marks sent but not yet back in the snapshot: shown at once, dropped once the snapshot has them, undone if the
  * service said no (the bell must never say read on one device and unread on the others) */
@@ -81,7 +85,7 @@ function iconOf(x: InboxItem): [IconName, string] {
   const st = stateOf(x)
   if (st === 'Resolved') return ['check', 'c-mute']
   if (x.topic === 'ready') return ['ready', 'c-ready']
-  if (x.topic === 'done') return ['check', 'c-ready']
+  if (doneNews(x)) return ['check', 'c-ready']
   if (x.topic === 'assistant') return ['chat', 'c-mute']
   // fork Needs you 3/6: a machine or schedule warning
   if (x.topic === 'ops') return ['server', 'c-mute']
@@ -109,7 +113,7 @@ export function Item({ x, snap, close, now }: { x: InboxItem; snap: Snapshot; cl
   return (
     <button
       type="button"
-      className={cx('inbx-it', !read && 'new')}
+      className={cx('inbx-it', !read && !quiet(x) && 'new', quiet(x) && 'fade')}
       aria-labelledby={`${read ? '' : `${id}u `}${id}t`}
       aria-describedby={[x.body && `${id}b`, `${id}m`].filter(Boolean).join(' ')}
       onClick={() => {
@@ -139,30 +143,75 @@ export function Item({ x, snap, close, now }: { x: InboxItem; snap: Snapshot; cl
   )
 }
 
-const SHOW = ['All', 'Unread'] as const
+/** one open action of the Needs record (Open, the bell's first view): what is blocked (its task, else its space), what
+ *  it waits for, where, and whose turn it is since when. A tap opens its exact card (web/shared/action-link.ts), as
+ *  its Needs you row and its push do. Exported for its test. */
+export function OpenItem({ a, snap, close, now }: { a: Action; snap: Snapshot; close: () => void; now?: number }) {
+  const t = taskOf(snap, a.task)
+  const where = spaceLabel(snap, t?.place ?? a.place)
+  const turn = turnWords(a, now)
+  const [icon, tone]: [IconName, string] = a.owner === 'you' ? ['ask', 'c-ask'] : turn.tone === 'late' ? ['warn', 'c-ask'] : ['clock', 'c-mute']
+  const id = useId()
+  return (
+    <button
+      type="button"
+      className={cx('inbx-it', a.owner === 'you' && 'new')}
+      aria-labelledby={`${id}t`}
+      aria-describedby={`${id}b ${id}m`}
+      onClick={() => {
+        close()
+        openLink(actionUrl(snap, a), true)
+      }}
+    >
+      <I n={icon} c={tone} />
+      <span className="n">
+        <span id={`${id}t`} className="inbx-t">{t ? <KindName t={t} name={t.name} /> : where}</span>
+        <span id={`${id}b`} className="inbx-b">{a.what}</span>
+        <span id={`${id}m`} className="inbx-m">
+          <span>
+            {t && <span className="inbx-w">{where}</span>}
+            <span className={cx('inbx-st inbx-turn', turn.tone !== 'quiet' && 'wait')}>{turn.text}</span>
+          </span>
+        </span>
+      </span>
+    </button>
+  )
+}
+
+const SHOW = ['Open', 'All', 'Unread'] as const
 
 function Panel({ close }: { close: () => void }) {
   const snap = useSnap()
   useSent()
-  const [show, setShow] = useState<(typeof SHOW)[number]>('All')
+  const actions = snap ? attentionOf(snap).actions : []
+  // Open first while anything waits on someone; with nothing open, the history
+  const [show, setShow] = useState<(typeof SHOW)[number]>(() => (actions.length ? 'Open' : 'All'))
   if (!snap) return null
   const items = snap.inbox ?? []
   const unread = unreadOf(items)
   const shown = show === 'Unread' ? items.filter((x) => !isRead(x)) : items
+  if (show === 'Open') return (
+    <div className="inbx">
+      <Head show={show} setShow={setShow} close={close} />
+      {actions.length > 0 && (
+        <div className="inbx-bar">
+          <span>{openCount(actions)}</span>
+        </div>
+      )}
+      <div className="inbx-list">
+        {openSections(actions).map((g) => (
+          <section key={g.name} aria-label={g.name}>
+            <div className="cap">{g.name}</div>
+            {g.items.map((a) => <OpenItem key={a.id} a={a} snap={snap} close={close} />)}
+          </section>
+        ))}
+        {!actions.length && <Empty title="Nothing open">Nothing waits on you or on Shepherdr. All has every alert of the last 7 days.</Empty>}
+      </div>
+    </div>
+  )
   return (
     <div className="inbx">
-      <div className="inbx-hd">
-        <b>Alerts</b>
-        <Seg label="Show" values={SHOW} value={show} onChange={setShow} />
-        <IB
-          icon="gear"
-          label="Notification settings"
-          onClick={() => {
-            close()
-            openSettings('all', 'Notifications')
-          }}
-        />
-      </div>
+      <Head show={show} setShow={setShow} close={close} />
       {unread > 0 && (
         <div className="inbx-bar">
           <span>{unread === 1 ? '1 unread' : `${unread} unread`}</span>
@@ -182,6 +231,23 @@ function Panel({ close }: { close: () => void }) {
           </Empty>
         )}
       </div>
+    </div>
+  )
+}
+
+function Head({ show, setShow, close }: { show: (typeof SHOW)[number]; setShow: (v: (typeof SHOW)[number]) => void; close: () => void }) {
+  return (
+    <div className="inbx-hd">
+      <b>Alerts</b>
+      <Seg label="Show" values={SHOW} value={show} onChange={setShow} />
+      <IB
+        icon="gear"
+        label="Notification settings"
+        onClick={() => {
+          close()
+          openSettings('all', 'Notifications')
+        }}
+      />
     </div>
   )
 }
