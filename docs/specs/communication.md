@@ -627,6 +627,14 @@ Every kind has a delivery class in `kinds.json`, and the class decides what ente
   read, the prior findings with the worker's answer to each, and the checks the worker ran.
 - **Empty is omitted.** An escalation list with nothing on it, a "Next:" block the agent already has: not sent.
 
+**Built ahead of Delivery** (dmalis/shepherdr#1143), for a space's Assistant: its task news and setting notices.
+`news.rides()` is the one list of what waits (working-again, a wait Shepherdr handles, a done with nothing unproven or
+found; setting notices too); every other line wakes. What waits goes, older first, with the next typed batch, or with
+any other turn through the Assistant's `UserPromptSubmit` hook (`shepherdr-task _held-news`); only a newer line of the
+same task replaces it. An Assistant without the hook (Codex, one started before, one on another machine) is told at
+once. Chosen: the hook; turned down: waiting for the next news alone, which would leave an Assistant on an old setting
+when the developer writes to it. Delivery's next-turn class takes this over.
+
 **The budget.** Task G's test replays a recorded day of traffic (and the fixtures) through the filter and counts, per
 task and per Assistant day, before and after. Each line is checked once the task that builds its fix has landed (the
 last column), and from then on it fails when the line goes over; a line whose task hasn't landed is reported, not
