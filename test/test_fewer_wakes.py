@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import no_base_ci  # noqa: E402
 import test_land_up_to_date as up  # noqa: E402  (its real-git fixture, used as class attributes)
 import test_task_delivery as delivery  # noqa: E402  (its systemic-hold fixture, used as class attributes)
-from shepherdr_task import github, land_line, merge_gate, merge_wait  # noqa: E402
+from shepherdr_task import github, github_port, land_line, merge_gate, merge_wait  # noqa: E402
 
 
 def setUpModule():
@@ -179,7 +179,18 @@ class ChecksOnAHandedInTask(unittest.TestCase):
         self.patch(self.ghnews, "resting", lambda s, t: {"address": "t1"})
         self.patch(self.ghnews, "pr_comments", lambda repo, n: [])
         self.log = ""
-        self.patch(self.ghnews, "gh", lambda *a, **k: (True, self.log, "") if a[:2] == ("run", "view") else (False, "", ""))
+        self.logs = {}      # job id -> its failed log; self.log answers any other
+        self.asked = []
+        self.has_tip = False   # its head has the base's newest commit
+
+        def gh(*a, **k):
+            if a[:2] != ("run", "view"):
+                return False, "", ""
+            self.asked.append(a)
+            job = a[a.index("--job") + 1] if "--job" in a else None
+            return True, self.logs.get(job, self.log), ""
+        self.patch(self.ghnews, "gh", gh)
+        self.patch(github_port.GhCli, "contains", lambda me, repo, head, sha: self.has_tip)
         self.brought = []
         self.bring = land_line.UPDATED + "main (m2): its checks run again."
         self.patch(land_line, "bring_up", lambda s, t, head, into, tip: (self.brought.append((head, into, tip)), self.bring)[1])
@@ -245,10 +256,36 @@ class ChecksOnAHandedInTask(unittest.TestCase):
         self.assertIsNone(self.look(self.check("unit")))
         self.assertEqual(len(self.brought), 2)
 
-    def test_a_check_that_ran_after_main_was_fixed_is_its_own(self):
+    def test_a_check_on_a_branch_that_has_main_s_fix_is_its_own(self):
+        """Which base a run tested is read from the branch, never a clock: a run queued across the fix is either."""
         self.main_runs = [("m2", 20, {"unit": "success"}), ("m1", 40, {"unit": "failure"})]
+        self.has_tip = True
         self.assertIn('Check "unit" failed', self.look(self.check("unit", started=10)))
         self.assertEqual(self.brought, [])
+
+    def test_a_job_main_skips_now_is_no_wait_on_main(self):
+        self.main_runs = [("m2", 20, {"unit": "skipped"}), ("m1", 40, {"unit": "failure"})]
+        self.assertIsNone(self.look(self.check("unit")))
+        self.assertEqual(self.brought, [("abc", "main", "m2")])
+
+    def test_a_failure_main_no_longer_has_is_not_waited_on_for_ever(self):
+        self.main_runs = [("m2", 20, {"unit": "success"}), ("m1", 40, {"unit": "failure"})]
+        self.has_tip = True
+        self.task["base_hold"] = None
+        self.assertNotEqual(self.look(self.check("unit")) or "", "")
+        self.assertIsNone(self.ghnews.red_waits(self.task, {"headRefOid": "abc"}))
+
+    def test_with_land_only_up_to_date_off_the_branch_is_never_rewritten(self):
+        self.main_runs = [("m2", 2, {"unit": "success"}), ("m1", 30, {"unit": "failure"})]
+        self.patch(land_line, "on", lambda s, t: False)
+        self.assertIn('Check "unit" failed', self.look(self.check("unit")))
+        self.assertEqual(self.brought, [])
+
+    def test_a_check_failing_after_the_wait_ran_out_is_no_second_wake_for_the_commit(self):
+        first = self.look(self.check("unit", done=25), self.check("slow", None))
+        self.assertIn('Check "unit" failed', first)
+        self.later()
+        self.assertIsNone(self.look(self.check("unit", done=28), self.check("slow", "FAILURE", done=1)))
 
     def test_main_still_running_the_commit_it_ran_on_is_waited_for(self):
         self.main_runs = [("m2", 12, {"unit": None}), ("m1", 40, {"unit": "success"})]
@@ -274,14 +311,31 @@ class ChecksOnAHandedInTask(unittest.TestCase):
     def test_a_check_that_never_finishes_does_not_hold_the_failure_back(self):
         self.assertIn('Check "unit" failed', self.look(self.check("unit", done=25), self.check("slow", None)))
 
+    def test_a_log_with_no_failing_line_is_not_sent(self):
+        self.logs["1"] = "tests\trun\t2026-12-06T10:00:00.000Z everything fine\n" * 50
+        news = self.look(self.check("unit"))
+        self.assertIn('Check "unit" failed', news)
+        self.assertNotIn("everything fine", news)
+
+    def test_another_job_s_failing_lines_are_never_sent(self):
+        self.main_runs = [("m1", 30, {"unit": "failure", "lint": "success"})]
+        self.logs["1"] = "tests\trun\t2026-12-06T10:00:00.000Z AssertionError: lint is the one\n"
+        self.logs["2"] = "tests\trun\t2026-12-06T10:00:00.000Z AssertionError: unit is main's\n"
+        lint = {**self.check("lint"), "detailsUrl": "https://github.com/o/r/actions/runs/9/job/1"}
+        unit = {**self.check("unit"), "detailsUrl": "https://github.com/o/r/actions/runs/9/job/2"}
+        news = self.look(unit, lint)
+        self.assertIn("lint is the one", news)
+        self.assertNotIn("unit is main", news)
+
     def test_its_agent_gets_the_failing_lines_not_the_log(self):
         noise = [f"tests\trun\t2026-12-06T10:00:00.000Z test_{i} (a.B) ... ok" for i in range(200)]
         failing = ["FAIL: test_login (test_app.Login)", "Traceback (most recent call last):",
                    '  File "test_app.py", line 8, in test_login', "AssertionError: 'in' != 'out'"]
-        self.log = "\n".join(noise[:100] + [f"tests\trun\t2026-12-06T10:00:01.000Z {x}" for x in failing] + noise[100:])
+        self.logs["1"] = "\n".join(noise[:100] + [f"tests\trun\t2026-12-06T10:00:01.000Z {x}" for x in failing] + noise[100:])
         news = self.look(self.check("unit"))
         for line in failing:
             self.assertIn(line, news.replace("&lt;", "<"))
+        self.assertIn(("run", "view", "9", "--repo", "o/r", "--log-failed", "--job", "1"), self.asked)
         self.assertNotIn("test_199", news)
         self.assertNotIn("2026-12-06T10:00:01", news)
         self.assertLess(len(news), 1800)

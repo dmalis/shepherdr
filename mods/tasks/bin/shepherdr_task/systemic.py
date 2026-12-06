@@ -65,15 +65,15 @@ FAILS, PASSES, RUNS = "red", "green", "pending"   # what one base commit says of
 
 
 def states(s, repo, base, sha, runs):
-    """{check name: FAILS | PASSES | RUNS} on one base commit, with "" (its key) RUNS while a run of it
-    isn't finished: a job not listed yet may still come. Kept once finished."""
+    """{check name: FAILS | PASSES | RUNS} on one base commit, with "" (its key) RUNS while a run of it isn't finished:
+    a job not listed yet may still come. A skipped or neutral job passes. Kept once finished."""
     kept = place(s, base).setdefault("rows", {})
     if sha in kept:
         return kept[sha]
     out = {}
     for c in check_rows(repo, sha)[0]:
         said = (c.get("conclusion") or c.get("state") or "").upper()
-        state = (FAILS if said in BAD - {"CANCELLED"} else PASSES if said == "SUCCESS" else
+        state = (FAILS if said in BAD - {"CANCELLED"} else PASSES if said in ("SUCCESS", "NEUTRAL", "SKIPPED") else
                  RUNS if said in ("", "PENDING", "EXPECTED") else None)
         if state:
             out[c.get("name") or c.get("context") or "check"] = state
@@ -87,45 +87,40 @@ def states(s, repo, base, sha, runs):
     return out
 
 
-def sort_failed(s, t, failed):
+def sort_failed(s, t, failed, head=None):
     """A pull request's failed checks, by what its base says of each: (own, still, fixed, unknown). still: it fails on
-    the base now. fixed: it failed on the base commit the check ran on and passes there now. unknown: the base hadn't
-    finished that commit's run of it. own: the rest. A base commit that didn't run a check says nothing of it."""
+    the base now. fixed: the base failed it on one of its last BACK commits and passes it on the newest that ran it,
+    and the pull request's head lacks the base's newest commit (so it may have run on the failing one: which base a
+    run tested is never read from a clock, a run queued across the fix tests either). unknown: the base hadn't
+    finished its newest run of it. own: the rest, a base that says nothing of a check included."""
+    from .github_port import GhCli
     repo, base = t["pr"]["repo"], t.get("base") or "main"
     lk = look(s, repo, base)
     red_now = set(lk.get("checks") or []) if lk and lk.get("red") else set()
     own, still, fixed, unknown = [], [], [], []
-    past = None
+    past, behind = None, None
     for c in failed:
         name = c.get("name") or c.get("context") or "check"
         if name in red_now:
             still.append(c)
             continue
-        started = ghbudget.iso_ms(c.get("startedAt"))
-        past = past or (base_history(repo, base) if started else None)
-        if not (started and past):
+        past = past or base_history(repo, base)
+        if not past:
             own.append(c)
             continue
         history, runs = past
-        pushed = {}
-        for r in runs:
-            at = ghbudget.iso_ms(r.get("createdAt"))
-            if at:
-                pushed[r.get("headSha")] = min(at, pushed.get(r.get("headSha"), at))
-
-        def said(shas, finished=False):
-            for sha in shas[:BACK]:
-                got = states(s, repo, base, sha, runs)
-                state = got.get(name) or got.get("")
-                if state and not (finished and state == RUNS):
-                    return state
-            return None
-
-        then = said([x for x in history if x in pushed and pushed[x] <= started])
-        if then == RUNS:
+        seen = []
+        for sha in history[:BACK]:
+            got = states(s, repo, base, sha, runs)
+            if got.get(name) or got.get(""):
+                seen.append(got.get(name) or got.get(""))
+        if seen and seen[0] == RUNS:
             unknown.append(c)
-        elif then == FAILS:
-            (fixed if said([x for x in history if x in pushed], finished=True) == PASSES else still).append(c)
+        elif FAILS in seen and seen[0] == PASSES:
+            if behind is None:
+                tip = (lk or {}).get("head") or history[0]
+                behind = bool(head) and GhCli().contains(repo, head, tip) is False
+            (fixed if behind else own).append(c)
         else:
             own.append(c)
     return own, still, fixed, unknown

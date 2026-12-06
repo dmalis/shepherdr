@@ -301,11 +301,15 @@ merges old. Codex audits 17 to 20 flagged the same.
   "queued" or "expected", a merge commit it can't create yet while it merges cleanly here) waits, bounded
   (`merge_wait.refused_for_now`). A failed check goes to its worker only when it is its own (`ghnews.own_failures`):
   not while the rest of the commit's checks run (`FINISH_WAIT`), not while its base fails the same check (the main-red
-  hold), and not when its base failed it on the commit it ran on and has fixed it since: Herdr then brings the branch
-  up to date (`bring_up`) so it runs again. It is sent only those failing lines of the log, never its end. Turned down:
+  hold), and not when its base failed it within its last six commits and passes it (or skips it) now while the
+  branch lacks the base's newest commit: Herdr then brings the branch up to date (`bring_up`, with Land only up to
+  date on; off, its worker hears as before) so it runs again. Which base a run tested is read from the branch, never
+  from when the run started (a run queued across the fix tests either). One commit's failures are told once. It is
+  sent only the failing lines of its own job's log (`gh run view --job`), never a log's end or another job's lines. Turned down:
   a GitHub rerun of the check (it reuses the old merge commit, so it fails again), and telling the worker "it's main's".
   **Prove it:** count "couldn't be merged" and GitHub-news wakes after hand-in the week after it is live, against 136 and
-  148; quality held when main's red time, merges held by red checks and the person's send-backs stay the same.
+  148, and the merges that completed with no worker wake (the wake counts alone fall when fewer tasks land); quality
+  held when main's red time and rate after merges, merges held by red checks and the person's send-backs stay the same.
 - **The pre-ready checks, on or off,** count only on that same newest commit (`pre_ready.hold(t, head, tip)`).
 - **Off** lands as before: on its own checks, whatever its base did since.
 - **The cost:** each task behind main rebases and runs its checks once more before it lands, one at a time per repo:

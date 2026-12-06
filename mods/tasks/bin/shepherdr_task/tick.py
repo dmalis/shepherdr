@@ -313,6 +313,7 @@ def facts(s, t, report):
                 pr["checked"] = now() - PR_EVERY + wait_every(t)
         with guarded(report, "github_error", s.ref(t)):
             pr_news(s, t, v, report)
+            pr = t["pr"]   # dmalis/shepherdr#1146: read again when a rebase let the task list go (Store.released)
             # back at work from Ready, its fix pushed: told to say ready again (with a check that failed on it)
             ready_again.nudge(s, t, v, report, problem) or ready_again.green_nudge(s, t, v, report, word, problem)
         # Kept up to date while it is back at work too (a fix pushed: the problem goes away), so its

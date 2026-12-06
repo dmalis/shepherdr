@@ -99,7 +99,7 @@ BEFORE, AFTER = 2, 6   # lines kept around a failing one
 
 def failing_lines(text):
     """A failed log's failing lines with a few around each (GitHub's job, step and time in front taken off), at most
-    TAIL characters; its end when no line reads as a failure."""
+    TAIL characters; None when no line reads as a failure."""
     lines = [re.sub(r"^[^\t\n]*\t[^\t\n]*\t\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", x) for x in text.split("\n")]
     keep = set()
     for i, line in enumerate(lines):
@@ -107,7 +107,7 @@ def failing_lines(text):
             keep.update(range(max(0, i - BEFORE), min(len(lines), i + AFTER + 1)))
     keep = [i for i in sorted(keep) if not lines[i].rstrip().endswith("... ok")]
     if not keep:
-        return "\n".join(lines)[-TAIL:]
+        return None
     out = []
     for n, i in enumerate(keep):
         if n and i != keep[n - 1] + 1:
@@ -116,14 +116,20 @@ def failing_lines(text):
     return "\n".join(out)[:TAIL]
 
 
-def log_tail(repo, run):
-    """A failed run's failing lines (failing_lines), or None."""
-    ok, out, _ = gh("run", "view", str(run), "--repo", repo, "--log-failed")
+def job_id(url):
+    m = re.search(r"/job/(\d+)", url or "")
+    return m.group(1) if m else None
+
+
+def log_tail(repo, run, job=None):
+    """The end of a failed run's failed steps' log (the Assistant's main-red news), or with job: that one job's failing
+    lines (failing_lines; a worker never gets a log of jobs that aren't its own), or None."""
+    ok, out, _ = gh("run", "view", str(run), "--repo", repo, "--log-failed", *(("--job", str(job)) if job else ()))
     if not ok or not out:
         return None
     text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", out)
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
-    return failing_lines(text)
+    return failing_lines(text) if job else text[-TAIL:]
 
 
 def resting(s, t):
@@ -164,6 +170,8 @@ def pr_news(s, t, v, report):
     pr = t["pr"]   # bringing it up to date lets the task list go: its record is read again
     head = v.get("headRefOid") or ""
     mark = f"{head}:" + ",".join(sorted(c.get("name") or c.get("context") or "check" for c in failed)) if failed else None
+    if mark and str(w.get("failed") or "").startswith(f"{head}:"):
+        mark = w["failed"]   # dmalis/shepherdr#1146: one commit's failures are told once: a check failing later is no second wake
     if mark and mark != w.get("failed"):
         from .landing import red_reopen
         if red_reopen(s, t, head, failed):
@@ -234,8 +242,9 @@ def pr_news(s, t, v, report):
         lines.append(f"- Check \"{name}\" {cutoff.said(c)}: {url}")
     tail = None
     for c in news_checks:
-        rid = run_id(c.get("detailsUrl") or c.get("targetUrl"))
-        tail = log_tail(pr["repo"], rid) if rid else None
+        url = c.get("detailsUrl") or c.get("targetUrl")
+        rid, job = run_id(url), job_id(url)
+        tail = log_tail(pr["repo"], rid, job) if rid and job else None
         if tail:
             lines.append(f"  Its log's failing lines:\n{tail}")
             break
@@ -261,9 +270,9 @@ def pr_news(s, t, v, report):
 def own_failures(s, t, v, failed):
     """Which of a Ready task's failed checks go to its agent now (dmalis/shepherdr#1146): (checks, a line to say with
     them or None). None go while the rest of its checks run or its base hasn't finished its own run of one
-    (FINISH_WAIT), nor the ones its base fails too (systemic.covered holds them). Ones its base failed and has fixed
-    since: Herdr brings the branch up to date (land_line.bring_up) so they run again; only what that can't do is the
-    agent's. pr["red"] keeps the answer for PR_NEWS_EVERY, and its words while nothing goes (red_waits)."""
+    (FINISH_WAIT), nor the ones its base fails too (systemic.covered holds them). Ones its base failed and has passed
+    since, on a branch that lacks the base's newest commit: Herdr brings it up to date (land_line.bring_up, only with
+    Land only up to date on) so they run again; only what that can't do is the agent's. pr["red"] keeps the answer for PR_NEWS_EVERY, and its words while nothing goes (red_waits)."""
     pr, head = t["pr"], v.get("headRefOid") or ""
     name = lambda c: c.get("name") or c.get("context") or "check"  # noqa: E731
     names = sorted(name(c) for c in failed)
@@ -294,19 +303,20 @@ def own_failures(s, t, v, failed):
     if young and pr_pending(v):
         return answer(words=RED_FIRST)
     from .systemic import covered, failing, place, sort_failed
-    own, still, fixed, unknown = sort_failed(s, t, failed)
+    own, still, fixed, unknown = sort_failed(s, t, failed, head)
     if unknown and young:
         return answer(words=RED_BASE_RUNS)
+    if still and not covered(s, t, failing(still)):
+        own = own + still   # no hold names them (main isn't red on them any more): its own to fix
     if own or unknown:
         return answer(own + unknown)
     if still:
-        covered(s, t, failing(still))
         return answer(words=RED_ON_BASE)
-    if t.get("merge_queued"):
-        return answer(fixed)
+    from . import land_line
+    if t.get("merge_queued") or not land_line.on(s, t):
+        return answer(fixed)   # a queue entry, or the switch off: Herdr rewrites no branch, its worker hears as before
     if t.get("stopped_by") == "you":
         return answer()
-    from . import land_line
     from .merge_wait import pinned
     base = t.get("base") or "main"
     tip = (place(s, base).get("look") or {}).get("head") or ""
