@@ -62,12 +62,14 @@ DEFAULTS = {"tasks": {"merge": "checks",  # #603 (2026-12-03): Prototype's, on i
                       "daily_note": True,  # dmalis/shepherdr#730: one note a day of what landed (daily_note.py)
                       "build_to_last": True,  # dmalis/shepherdr#794: advice to build for the next change (build_to_last.py)
                       "recover_stopped": True,  # dmalis/shepherdr#1118: infrastructure stops start again (agent_state.py)
-                      # dmalis/shepherdr#1147: what a task's agent starts without, and its command output (starts_without.py)
-                      "starts_without": _declared_default("tasks.starts_without"), "command_output": 12000,
+                      "command_output": 12000,  # dmalis/shepherdr#1147: a task's command output (starts_without.py)
                       "review_continue": True},  # dmalis/shepherdr#1149: later review rounds continue the reviewer (review_continue.py)
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
-            "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr",
-                       "chats_start_without": _declared_default("agents.chats_start_without")}}
+            "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
+# dmalis/shepherdr#1147: what a task's agent and a chat start without, the declaration's lists (starts_without.py); out of
+# the literal above, which a test reads as plain data
+DEFAULTS["tasks"]["starts_without"] = _declared_default("tasks.starts_without")
+DEFAULTS["agents"]["chats_start_without"] = _declared_default("agents.chats_start_without")
 LEVELS = ["blocker", "major", "minor"]
 # #602, #588: the round cap a reviewed task gets with no count set, from the declaration (web/shared/settings-schema.json)
 ROUND_CAP = next(r for r in _SCHEMA["settings"] if r["key"] == "tasks.review_rounds")["when_on"]
