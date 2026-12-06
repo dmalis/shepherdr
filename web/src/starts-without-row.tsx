@@ -72,9 +72,9 @@ export function CommandOutputRow({ place, lv, own }: { place: string; lv: LevelC
 
 /** Chats start without, at `place` ('all' or a space's id); a repo has none of its own */
 export function ChatsStartWithoutRow({ snap, place }: { snap: Snapshot; place: string }) {
-  const c = snap.config?.chatsStartWithout
-  if (!c || place.startsWith('repo:')) return null
+  if (!snap.config || place.startsWith('repo:')) return null
+  const c = snap.config.chatsStartWithout ?? { all: CHATS_DEFAULT, spaces: {} }
   const own = place !== 'all' && Array.isArray(c.spaces[place])
-  return <EntriesRow label={CHATS_LABEL} hint={CHATS_HINT} saved={own ? c.spaces[place]! : c.all ?? CHATS_DEFAULT} own={own} place={place}
+  return <EntriesRow label={CHATS_LABEL} hint={CHATS_HINT} saved={own ? c.spaces[place]! : c.all} own={own} place={place}
     k={CHATS_KEY} save={(value) => void tryAct({ type: 'config', place, key: CHATS_KEY, value }, 'Saved')} />
 }
