@@ -11,6 +11,9 @@ import json
 from . import ghbudget, github
 
 QUEUE = "query($owner: String!, $name: String!, $branch: String!) { repository(owner: $owner, name: $name) { mergeQueue(branch: $branch) { id } } }"
+MERGED_CHUNK = 50   # pull requests per query in merged()
+MERGED_PR = "p_%(n)d: pullRequest(number: %(n)d) { state mergedAt headRefOid mergeCommit { oid } }"
+MERGED_QUERY = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { %s } }"
 MOVED = "Its pull request on GitHub merges into another branch now: "   # GhCli.merge's refusal, the branch after it
 
 
@@ -109,6 +112,32 @@ class GhCli:
         ok, out, _ = (self.call or github.gh)("api", "graphql", "-f", f"query={QUEUE}", "-F", f"owner={owner}",
                                               "-F", f"name={name}", "-F", f"branch={branch}", "--jq", ".data.repository.mergeQueue.id")
         return bool(out.strip()) and out.strip() != "null" if ok else None
+
+    def merged(self, repo, numbers):
+        """Which of these pull requests GitHub merged (dmalis/shepherdr#1120, merged_sweep.py): {number: {mergedAt,
+        headRefOid, mergeCommit}} for each merged one, one GraphQL query per MERGED_CHUNK of them; None when GitHub
+        didn't answer (nothing is known then, never "none merged")."""
+        owner, _, name = (repo or "").partition("/")
+        numbers = sorted({int(n) for n in numbers})
+        if not (owner and name):
+            return None
+        found = {}
+        for i in range(0, len(numbers), MERGED_CHUNK):
+            part = numbers[i:i + MERGED_CHUNK]
+            q = MERGED_QUERY % " ".join(MERGED_PR % {"n": n} for n in part)
+            ok, out, _ = (self.call or github.gh)("api", "graphql", "-f", f"query={q}", "-F", f"owner={owner}",
+                                                  "-F", f"name={name}")
+            try:
+                node = json.loads(out)["data"]["repository"] if ok else None
+            except (ValueError, TypeError, KeyError):
+                node = None
+            if not isinstance(node, dict):
+                return None
+            for n in part:
+                p = node.get(f"p_{n}")
+                if isinstance(p, dict) and p.get("state") == "MERGED":
+                    found[n] = {k: p.get(k) for k in ("mergedAt", "headRefOid", "mergeCommit")}
+        return found
 
     def base(self, repo, branch):
         """The base's newest commits and what judges them (main_breaks.read): {commits, required (the required checks'
