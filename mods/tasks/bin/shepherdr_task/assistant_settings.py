@@ -511,7 +511,7 @@ def settings_pass(report, quiet):
     chat read."""
     if not pass_due(SETTINGS, STATE):
         return
-    from .news import news_send, READ
+    from .news import news_send, READ, can_wait, drop_setting, ride_setting
     from .effective_settings import read, trusted
     r = read(SETTINGS)
     if not trusted(r):
@@ -528,6 +528,7 @@ def settings_pass(report, quiet):
         now_digest = parse(digest(rs))
         recorded = []
         if had == now_digest:
+            drop_setting(addr)   # set back, or told another way
             continue
         if had is None:
             if not k.get("turn"):
@@ -553,9 +554,17 @@ def settings_pass(report, quiet):
             if changed and sends:   # layer 10d: each line one record, typed once (behind settlement)
                 changed, recorded = sends(space_of(k), changed, report, had)
             if not changed:  # a line no longer said (or typed already, its record says): just note it
+                drop_setting(addr)
                 run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])
                 continue
             text = notice(changed)
+        on = next(r for r in rs if r["key"] == "reactions")["value"]
+        # dmalis/shepherdr#1143: a notice never wakes a chat that can take it with its next wake (news.py)
+        if can_wait(addr, k):
+            ride_setting(addr, bare(space_of(k)), text, was=labels.get(LABEL),
+                         labels={LABEL: digest(rs), reactions.LABEL: on}, recorded=recorded)
+            continue
+        drop_setting(addr)
         if not recorded:
             if not news_send(addr, text):
                 continue  # busy with the person: next time
@@ -571,7 +580,6 @@ def settings_pass(report, quiet):
                 continue
             _typed(recorded, report)
         run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])
-        on = next(r for r in rs if r["key"] == "reactions")["value"]
         run(["hc", "label", addr, f"{reactions.LABEL}={on}"])
         report.setdefault("settings", []).append({"to": addr, "changed": [r["key"] for r in changed]})
         if str(labels.get(READ)) == str(k.get("turn")) and addr not in quiet:

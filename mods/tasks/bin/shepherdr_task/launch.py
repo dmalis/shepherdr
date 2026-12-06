@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-from .base import ASK_HOME, ENTRY, Fail, git, hc_json, HOME, now, run, SHARE, WORKTREES
+from .base import ASK_HOME, ENTRY, Fail, git, hc_json, HOME, LIVE_ENTRY, now, run, SHARE, WORKTREES
 from .settings import agent_key, ASSISTANT_TEMPLATES, cli_env, tier_args, CLAUDE_PROFILE, REVIEW_TOOLS, REVIEW_TEMPLATES_READ, TASK_TMP, codex_too_old, codex_update_words, bare, BRANCH_PATTERN, branch_pattern_problem, keep_review, notes, notes_part, review_limits, settings_block, settings_for, TEMPLATES
 from .templates import instructions
 from .agents import detail, EXITED_MARK, live_agents, ROW_MAX, SUMMARY_MAX
@@ -210,6 +210,22 @@ def _waited(entries):
     return out
 
 
+def held_news_hook():
+    """dmalis/shepherdr#1143: an Assistant's UserPromptSubmit hook: the news that waited for this turn (news.py
+    prompt_news). `|| true`: a hook that exits 2 would block the developer's prompt, and an older install's
+    shepherdr-task, which doesn't know the command, exits 2."""
+    command = f"{shlex.quote(LIVE_ENTRY)} _held-news 2>/dev/null || true"
+    return {"hooks": [{"type": "command", "command": command, "timeout": 30}]}
+
+
+def _with_held_news(hooks):
+    """hooks with the one held-news entry (an earlier start's replaced), anyone else's kept."""
+    entries = hooks.get("UserPromptSubmit") if isinstance(hooks.get("UserPromptSubmit"), list) else []
+    ours = lambda e: isinstance(e, dict) and any(
+        isinstance(h, dict) and " _held-news " in str(h.get("command", "")) for h in e.get("hooks") or [])
+    return {**hooks, "UserPromptSubmit": [*(e for e in entries if not ours(e)), held_news_hook()]}
+
+
 def with_ask_wait(out, assistant):
     """A Claude argv (from its claude word on), resumed by a carry-over as it was launched, with its question hook as
     its mode wants it (ask_hooks): it waits a day (a worker's own _allow raised from an older launch's 30 minutes, an
@@ -220,6 +236,8 @@ def with_ask_wait(out, assistant):
     own = {"hooks": [{"type": "command", "command": ASK_WAIT_COMMAND if assistant else ask_command(own_path()),
                       "timeout": CLAUDE_ASK_TIMEOUT}]}
     hooks = ask_hooks(cur.get("hooks"), out, own)
+    if assistant:
+        hooks = _with_held_news(hooks)
     merged = {**cur, "hooks": hooks} if hooks else {k: v for k, v in cur.items() if k != "hooks"}
     return out if merged == cur else _with_settings(list(out), i, merged)
 

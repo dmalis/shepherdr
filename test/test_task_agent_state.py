@@ -3679,8 +3679,12 @@ class NeverTypedIntoAShell(unittest.TestCase):
         # dmalis/shepherdr#670: the resume carries its question hook's day (launch.assistant_ask_wait)
         from shepherdr_task import launch
         self.assertEqual(r[-8:-6], ["claude", "--settings"])
-        self.assertEqual(json.loads(r[-6]), {"hooks": {"PermissionRequest": [{"hooks": [
-            {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}]}})
+        hooks = json.loads(r[-6])["hooks"]
+        self.assertEqual(hooks["PermissionRequest"], [{"hooks": [
+            {"type": "command", "command": launch.ASK_WAIT_COMMAND, "timeout": 86400}]}])
+        # dmalis/shepherdr#1143: and its prompt hook, for the news that waited
+        self.assertIn(" _held-news ", hooks["UserPromptSubmit"][0]["hooks"][0]["command"])
+        self.assertEqual(sorted(hooks), ["PermissionRequest", "UserPromptSubmit"])
         self.assertIn(["hc", "kill", "t3"], self.calls)
         self.assertIn(["hc", "rm", "t3"], self.calls)
 
