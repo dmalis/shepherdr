@@ -793,8 +793,29 @@ class Recovery(Home):
                 mock.patch.object(channel_run, "install", return_value=(0, "done")):
             channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
         u = json.loads(read(channel_run.outcome_path(self.root)))
-        self.assertEqual(u["state"], "ok")
+        self.assertEqual(u["state"], "failed")      # the installer went through, but both aren't seen started
+        self.assertIn("no bus", u["tail"])
         self.assertIn("no bus", " ".join(u["started"]))
+        self.assertIn("no bus", read(u["log"]))
+
+    def test_a_log_folder_that_cant_be_written_still_gives_the_outcome_a_log_and_words(self):
+        from shepherdr_task import channel_run
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
+        installs = os.path.join(self.root, "state", "installs")
+        os.makedirs(installs, exist_ok=True)
+        os.chmod(installs, 0o555)
+        self.addCleanup(os.chmod, installs, 0o755)
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root, "HOME": self.home, "TMPDIR": self.home}), \
+                mock.patch.object(channel_run.tempfile, "tempdir", self.home), \
+                mock.patch.object(channel_run, "stop_both", side_effect=OSError("no systemctl")), \
+                mock.patch.object(channel_run, "start_safe", lambda r, **kw: []):
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+        u = json.loads(read(channel_run.outcome_path(self.root)))
+        self.assertEqual(u["state"], "failed")
+        self.assertIn("no systemctl", u["tail"])
+        self.assertTrue(os.path.isfile(u["log"]) and not u["log"].startswith(installs))
+        self.assertIn("no systemctl", read(u["log"]))
+        os.remove(u["log"])
 
     def test_an_install_never_starts_while_the_channel_isnt_seen_stopped(self):
         """#846's must-keep 1: `current` moves only after a confirmed stop. The runner's own stop before an install is

@@ -20,6 +20,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -416,20 +417,41 @@ def install(root, src, log):
         return finish(p, log)
 
 
+def open_log(root):
+    """The install's log, made at once (install() starts it over with its own lines): in the root's installs folder, else,
+    when that can't be written, a file of its own in the temp folder: an install's words are never left with no place."""
+    log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        open(log, "ab").close()
+        return log
+    except OSError:
+        fd, log = tempfile.mkstemp(prefix="shepherdr-install-", suffix=".log")
+        os.close(fd)
+        return log
+
+
+def note_in(log, text):
+    try:
+        with open(log, "ab") as out:
+            out.write(text.encode(errors="replace"))
+    except OSError:
+        pass        # the outcome's tail has the same words
+
+
 def cmd_child(args):
-    """`_channel-install`: stop both, install, start both (always tried: start_safe), and keep the outcome."""
+    """`_channel-install`: stop both, install, start both (always tried: start_safe), and keep the outcome. This child's
+    stderr goes nowhere (cmd_update), so an exception anywhere in it is the outcome's tail in its words and its trace
+    the log (incident 2026-12-06: the boot guard's write was refused inside the wall and the outcome said nothing)."""
     root = layout.root()
     u = _json(outcome_path(root)) or {}
     if u.get("state") != "running" or u.get("run") != args.run:
         return 0
     u["pid"] = os.getpid()      # settle_dead tells a child that died from one still at work
     _write(outcome_path(root), u)
-    log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
-    os.makedirs(os.path.dirname(log), exist_ok=True)
-    open(log, "ab").close()     # the log is there whatever happens next (install() starts it over with its own lines)
-    code, tail = None, ""
-    started = []
+    code, tail, started, log = None, "", [], None
     try:
+        log = open_log(root)
         from .channel_install import Root, guard
         guard(Root(root, os.path.expanduser("~")))      # before any installer runs, an older one included (#846)
         still = stop_both(root, confirm=True)       # current moves only after a confirmed stop (#846)
@@ -437,19 +459,19 @@ def cmd_child(args):
         started += [booted] if booted else []
         code, tail = (1, f"{still}: nothing was installed") if still else install(root, os.path.realpath(args.source), log)
     except Exception as e:
-        # this child's stderr goes nowhere (cmd_update): an exception's words are the outcome's tail, its trace the log
-        # (incident 2026-12-06: the boot guard's write was refused inside the wall and the outcome said nothing)
         tail = f"the install's runner failed before the installer finished: {type(e).__name__}: {e}"
-        try:
-            with open(log, "ab") as out:
-                out.write(traceback.format_exc().encode(errors="replace"))
-        except OSError:
-            pass
+        log = log or open_log(root)
+        note_in(log, traceback.format_exc())
     finally:
         try:
             started += start_safe(root, ok=code == 0)
-        except Exception as e:      # said, not lost: the outcome below is still written
-            started.append(f"starting its service and scheduler again failed: {type(e).__name__}: {e}")
+        except Exception as e:      # the install itself may have gone through, but both aren't seen started: failed
+            words = f"starting its service and scheduler again failed: {type(e).__name__}: {e}"
+            started.append(words)
+            tail = f"{tail}\n{words}" if tail else words
+            code = None if code == 0 else code      # not "ok": the pipeline's rollback must see it
+            log = log or open_log(root)
+            note_in(log, traceback.format_exc())
         u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)
         try:
             u["release"] = os.path.basename(os.readlink(os.path.join(root, "current")))
