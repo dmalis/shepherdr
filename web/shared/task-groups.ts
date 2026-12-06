@@ -110,7 +110,7 @@ export const reviewContinueOf = (v: unknown): boolean | null => (typeof v === 'b
 export const LAND_UP_TO_DATE_KEY = 'land_up_to_date'
 export const LAND_UP_TO_DATE_DEFAULT = true
 export const LAND_UP_TO_DATE_LABEL = 'Land only up to date'
-export const LAND_UP_TO_DATE_HINT = 'Each task is brought up to date and checked again before it lands, one at a time: main stays green, landing is slower. Off: tasks land in parallel on their own checks.'
+export const LAND_UP_TO_DATE_HINT = 'Each task is brought up to date and checked again before it lands, one at a time: main stays green, landing is slower. Off: a task lands on its own checks, in parallel, unless GitHub’s own rule asks for it to be up to date.'
 export const landUpToDateOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 
 // ---- Starting ------------------------------------------------------------------------------------------------------

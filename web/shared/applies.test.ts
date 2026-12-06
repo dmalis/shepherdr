@@ -120,7 +120,7 @@ test('#730: Ban risk, a project’s and what a task kept; while the Assistant de
   const older = byId(taskApplies(set, { repo: '/r', brief: { on: true }, landingKept: { notGreen: 'decides', askFirst: [] } }, t0))
   expect(older.ban_risk).toMatchObject({ value: 'Ask me', from: 'default', kept: true })
   expect(older.ask_first.value).toBe('Only ban risk')
-  expect(GROUP_ROWS.find(([g]) => g === 'landing')![1]).toEqual(['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes'])
+  expect(GROUP_ROWS.find(([g]) => g === 'landing')![1]).toEqual(['merge', 'main_breaks', 'land_up_to_date', 'ask_first', 'ban_risk', 'vision_changes'])
 })
 
 test('#801: Ban risk Off, a project’s and what a task kept: Ask me first for lists only the person’s items', () => {
@@ -407,7 +407,7 @@ test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own
   // the plugin off: none is read, whatever its own says
   expect(byId(taskApplies(offNow, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'Off', from: 'everywhere' })
   // the sheet shows it beside Changes to the vision file
-  expect(read('web/shared/task-groups.ts')).toContain("['landing', ['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes']]")
+  expect(read('web/shared/task-groups.ts')).toContain("['landing', ['merge', 'main_breaks', 'land_up_to_date', 'ask_first', 'ban_risk', 'vision_changes']]")
 })
 
 test('#602 seam: the facts shepherdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {

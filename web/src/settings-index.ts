@@ -64,7 +64,7 @@ export const INDEX: Entry[] = [
   // Tasks: Approvals and the Preset at the top (#603, layer 17a), then Starting, Working, Telling you
   d('tasks.decides', 'Tasks', { words: 'who decides approve auto ask me assistant questions cards', k: 'decides' }),
   d('tasks.preset', 'Tasks', { words: 'prototype live product mvp defaults strict careful', k: 'preset' }),
-  { label: 'Task agent', sec: 'Tasks', words: 'model effort speed worker claude codex', k: 'agents.Tasks' },
+  { label: 'Task agent', sec: 'Tasks', key: 'worker', words: 'model effort speed worker claude codex', k: 'agents.Tasks' },
   d('tasks.worktrees', 'Tasks', { words: 'branch checkout git', k: 'worktrees' }),
   d('tasks.base', 'Tasks', { words: 'main branch', k: 'base', project: true, under: declaredRow('tasks.worktrees')!.label }),
   { label: 'Before the agent starts', sec: 'Tasks', key: 'tasks.setup', words: 'setup command install bun npm', k: 'setup' },
@@ -81,7 +81,7 @@ export const INDEX: Entry[] = [
   // Review
   // the rest of Review shows while review is on: Reviewers is its switch
   d('reviewer.agents', 'Review', { words: 'review second agent codex claude off two', k: 'reviewers' }),
-  { label: 'Reviewer agent', sec: 'Review', words: 'model effort reviews run on', k: 'agents.Reviews', under: REVIEWERS },
+  { label: 'Reviewer agent', sec: 'Review', key: 'reviewer', words: 'model effort reviews run on', k: 'agents.Reviews', under: REVIEWERS },
   d('tasks.review_rounds', 'Review', { words: 'rounds how many', k: 'review_rounds', under: REVIEWERS }),
   d('tasks.must_fix', 'Review', { words: 'blocker major minor findings', k: 'must_fix', under: REVIEWERS }),
   d('tasks.review_continue', 'Review', { words: 'later rounds continue resume same reviewer fresh session tokens', k: 'review_continue', under: REVIEWERS }),
@@ -94,7 +94,7 @@ export const INDEX: Entry[] = [
   d('tasks.ban_risk', 'Merge and landing', { words: 'ban account terms', k: 'ban_risk' }),
   d('tasks.vision_changes', 'Merge and landing', { words: 'vision.md accept', k: 'vision_changes', shown: (snap, place) => visionChangesShown(snap, levelAt(snap.config, place)) }),
   // Agents and models
-  { label: 'Chats', sec: 'Agents and models', words: 'assistant model effort chats run on', k: 'agents.Chats' },
+  { label: 'Chats', sec: 'Agents and models', key: 'coordinator', words: 'assistant model effort chats run on', k: 'agents.Chats' },
   { label: 'Tasks', sec: 'Agents and models', words: 'worker model effort tasks run on', k: 'agents.Tasks' },
   { label: 'Reviews', sec: 'Agents and models', words: 'reviewer model effort reviews run on', k: 'agents.Reviews' },
   d('agents.codex_perm', 'Agents and models', { words: 'sandbox full access read only approve' }),
@@ -104,7 +104,7 @@ export const INDEX: Entry[] = [
   d('agents.may_install', 'Agents and models', { words: 'install update restart undo rollback service', shown: (_snap, place) => place !== 'all' && !place.startsWith('repo:') }),
   // the rest: their sections are the result
   { label: 'Secrets', sec: 'Secrets', words: 'api key token password vault env' },
-  { label: 'Start limits', sec: 'Machines', words: 'memory disk processor load busy' },
+  { label: 'Start limits', sec: 'Machines', key: 'machine.start_memory', words: 'memory disk processor load busy' },
   { label: 'Add a machine', sec: 'Machines', words: 'link computer server vm' },
   { label: 'Usage', sec: 'Usage', words: 'plan limits elevenlabs quota' },
   { label: 'This device', sec: 'About', words: 'version build update' },
