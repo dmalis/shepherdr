@@ -468,6 +468,61 @@ runs unnoticed. The Assistant there is a script that never reports an agent stat
 cd test && FLOW_REAL_CORE=1 python3 -m unittest -v test_flow
 ```
 
+## Self-hosted runners
+
+GitHub gives this account only two or three hosted jobs at once, and one Check run has about 28 (#1161). So the
+checks also run on 8 runners of our own on the machine that serves Shepherdr, `tools/runners/`:
+
+| File | What it is |
+|---|---|
+| `Dockerfile` | GitHub's own runner image (`ghcr.io/actions/actions-runner`, version pinned) plus Chrome, the GitHub CLI, Python 3, build tools and the command-line tools the tests call. Python 3.12, Node and Bun still come from each job's own `setup-*` step |
+| `supervisor` | Keeps `SHEPHERDR_RUNNERS_COUNT` (8) runners alive: for each, it asks GitHub for a registration token (`gh api -X POST repos/dmalis/shepherdr/actions/runners/registration-token`: the repo, never the organisation), starts a container and hands it the token on standard input. The container registers one ephemeral runner, takes one job and ends (`--rm`); the supervisor then starts the next with a new token, so every job gets a fresh container |
+| `entrypoint.sh` | The image's entry: reads that token, runs `config.sh --ephemeral` and `run.sh` |
+| `shepherdr-runners.service` | The systemd user unit that keeps the supervisor running. A unit of its own: it never touches `shepherdr.service`, `shepherdr-insiders.service` or herdr-core |
+| `install` | Builds the image, copies the supervisor to `~/.local/share/self-hosted-runners/`, installs the unit and (re)starts it. Safe to run again |
+
+Set up or update, as the person's user, outside any task's sandbox (a task's terminal has no systemd and no Docker):
+
+```bash
+tools/runners/install
+systemctl --user status shepherdr-runners.service
+journalctl --user -u shepherdr-runners.service -f            # the supervisor's and the runners' own log
+docker ps --filter name=shepherdr-box                        # the 8 containers
+gh api repos/dmalis/shepherdr/actions/runners --jq '.runners[]|[.name,.status,.busy]|@tsv'
+```
+
+**What a container has.** No host mount (no home, no `~/.config`, no secrets), no Docker socket, no added capability,
+no host network or PID namespace; its own network namespace (Docker's bridge); `--cpus 4`, `--memory 6g` with no swap
+on top, `--pids-limit 4096`, `--shm-size 1g` (Chrome). The registration token is in the supervisor's memory and the
+pipe to the container only: never in a file, an argument list (`ps`, `docker inspect`), the container's environment or
+a log. The job's own `GITHUB_TOKEN` is the one GitHub gives each run. Docker here is rootless, so root in a container
+is still this user's own unprivileged subuid on the host. Once, after changing Docker's setup, check that a container
+can't reach the host's loopback (where Shepherdr listens) and that the limits really apply: `docker run --rm --cpus 1
+--memory 64m alpine sh -c 'wget -T2 -qO- http://10.0.2.2:<the service's port> || echo unreachable'` must print "unreachable", and
+`docker info` must not warn about missing cgroup limits.
+
+**Which jobs go there.** Every job of `check.yml` and `supply-chain.yml` except the test gate has one `runs-on`
+expression: the labels `self-hosted, shepherdr-box` for a run in this repo that is a push, a schedule, a manual run or a
+pull request whose head is a branch of this repo, and GitHub's `ubuntu-latest` for anything else (a fork's pull request,
+or a copy of this repo). A fork's code never reaches the runners; `test/tools/test_runners.py` evaluates the real
+expression for each case and fails if a job's line differs. A new job in those files copies the line. The test gate
+stays on GitHub's runner: bubblewrap needs a user namespace and a sysctl that a container never gets.
+`fork-check.yml` is untouched. Note the same machine's runners also run this repo's own branches' workflow files
+(a pull request can change `check.yml`): only people and agents who can push a branch here can reach them, which is
+who can already run anything on this machine.
+
+**Fork pull requests, the repo's Actions setting** (read 6 Dec 2026, not changed): "Approval for running fork pull
+request workflows from contributors" is `first_time_contributors`: a returning outside contributor's fork pull request
+runs without anyone's approval, on a hosted runner. It would be safer set to "Require approval for all external
+contributors" (Settings › Actions › General, or `gh api -X PUT repos/dmalis/shepherdr/actions/permissions/fork-pr-contributor-approval
+-f approval_policy=all_external_contributors`). With the routing above it doesn't protect the runners, which a fork never
+reaches; it keeps a fork's code off GitHub's minutes until the person looks.
+
+**Upkeep.** The runner software updates itself at a container's start; every few months raise `RUNNER_VERSION` in the
+Dockerfile and run `tools/runners/install` again (running jobs finish first: the unit restarts, so run it between
+runs). A runner that was stopped mid-job stays listed as offline for a while; the next one with the same name replaces
+it (`--replace`). `systemctl --user stop shepherdr-runners.service` stops all 8 containers; their runners then show offline and, with no runner online, the jobs that name them wait. To go back to hosted for a while, change the one expression's labels to `'ubuntu-latest'`.
+
 ## Looking at the app
 
 The demo, with a fictional day and no service:
