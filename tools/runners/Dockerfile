@@ -10,10 +10,12 @@ FROM ghcr.io/actions/actions-runner:${RUNNER_VERSION}
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 
-# build tools and the usual command-line tools the tests call; Python for the steps that run before setup-python
+# build tools and the usual command-line tools the tests call; Python for the steps that run before setup-python.
+# No python3-dev: it brings the system libpython3.12 shared library, and the tests run setup-python's Python under `env -i`
+# (no LD_LIBRARY_PATH), which then loads that library, a different patch version, and crashes (exit -11). GitHub's image has none.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        build-essential pkg-config libssl-dev make python3 python3-dev python3-venv python3-pip \
+        build-essential pkg-config libssl-dev make python3 python3-venv python3-pip \
         ca-certificates wget gnupg xz-utils zip rsync tmux lsof procps psmisc iproute2 netcat-openbsd socat \
         openssh-client sqlite3 ripgrep shellcheck strace fonts-liberation \
     && rm -rf /var/lib/apt/lists/*

@@ -113,7 +113,7 @@ class Supervisor(unittest.TestCase):
         self.wait_for("a run", lambda: any(c.startswith("run ") for c in self.read("docker-calls")))
         self.stop(p)
         run = next(c for c in self.read("docker-calls") if c.startswith("run "))
-        for want in ("--cpus 4", "--memory 6g", "--memory-swap 6g", "--pids-limit", "-e RUNNER_LABELS=shepherdr-box",
+        for want in ("--cpus 4", "--memory 12g", "--memory-swap 12g", "--pids-limit", "-e RUNNER_LABELS=shepherdr-box",
                      "-e RUNNER_REPO=dmalis/shepherdr", "shepherdr-runner:local"):
             self.assertIn(want, run)
         for never in ("-v ", "--volume", "--mount", "docker.sock", "--privileged", "--network host", "--net host", "--pid host",
@@ -313,6 +313,14 @@ class Files(unittest.TestCase):
         self.assertNotIn("RUNNER_TOKEN", e)
         self.assertIn("ACTIONS_RUNNER_HOOK_JOB_STARTED=$PWD/job-started-hook.sh", e)
         self.assertIn("job-started-hook.sh", open(os.path.join(ROOT, "tools", "runners", "Dockerfile"), encoding="utf-8").read())
+
+    def test_the_image_has_no_system_libpython(self):
+        """A system libpython3.12 (python3-dev brings it) is loaded by setup-python's Python once `env -i` drops
+        LD_LIBRARY_PATH, a different patch version: it segfaults (exit -11) in the tests that run under `env -i`."""
+        import re
+        d = open(os.path.join(ROOT, "tools", "runners", "Dockerfile"), encoding="utf-8").read()
+        code = "\n".join(l for l in d.splitlines() if not l.lstrip().startswith("#"))
+        self.assertIsNone(re.search(r"python3[.\d]*-dev|libpython", code))
 
 
 if __name__ == "__main__":

@@ -505,8 +505,8 @@ gh api repos/dmalis/shepherdr/actions/runners --jq '.runners[]|[.name,.status,.b
 ```
 
 **What a container has.** No host mount (no home, no `~/.config`, no secrets), no Docker socket, no added capability,
-no host network or PID namespace; its own network namespace (Docker's bridge); `--cpus 4`, `--memory 6g` with no swap
-on top, `--pids-limit 4096`, `--shm-size 1g` (Chrome). The registration token is in the supervisor's memory and the
+no host network or PID namespace; its own network namespace (Docker's bridge); `--cpus 4`, `--memory 12g` with no swap
+on top (the flow check runs ~250 processes at once and was killed at 6g), `--pids-limit 4096`, `--shm-size 1g` (Chrome). The registration token is in the supervisor's memory and the
 pipe to the container only: on this machine never in a file, an argument list (`ps`, `docker inspect`), the container's
 environment or a log (inside, `config.sh` gets it as an argument for the seconds it runs). The job's own `GITHUB_TOKEN` is the one GitHub gives each run. Docker here is rootless, so root in a container
 is still this user's own unprivileged subuid on the host. Once, after changing Docker's setup, check that a container
