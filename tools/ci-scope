@@ -9,7 +9,8 @@ means the change is docs only, so the browser checks and the installer's tests h
 - anything but a pull request (a push to main, a run by hand) always runs everything;
 - "docs only" is the same list the workflow's push trigger already ignores (`on.push.paths-ignore`, read from the
   workflow itself, so one list says what needs no run), applied to every file the pull request changes: its merge commit
-  against its first parent (the base), renames as a delete and an add;
+  against its first parent (the base), renames as a delete and an add; but never a file the installer ships
+  (SHIPPED_MARKDOWN: a root Markdown file the installer lists);
 - no merge commit, a diff that fails or is empty, or a list that can't be read: run everything.
 """
 import argparse
@@ -19,6 +20,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = os.path.join(".github", "workflows", "check.yml")
+# Root Markdown the installer ships when a tree has it (bin/shepherdr's share_items), though the push trigger ignores any root
+# *.md: a change to it is code here.
+SHIPPED_MARKDOWN = ("THIRD_PARTY_NOTICES.md",)
 
 
 def git(root, *args):
@@ -46,7 +50,7 @@ def scope(root, event):
     files = [f for f in out.splitlines() if f]
     if not ok or not files:
         return "true", "the change can't be listed, so everything runs"
-    code = [f for f in files if gate.ignored(f, patterns) is not True]
+    code = [f for f in files if gate.ignored(f, patterns) is not True or f in SHIPPED_MARKDOWN]
     if code:
         return "true", f"{len(code)} of {len(files)} changed files can affect a check (first: {code[0]})"
     return "false", f"docs only ({len(files)} files): the browser checks and the installer's tests are skipped"

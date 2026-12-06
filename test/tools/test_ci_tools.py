@@ -102,6 +102,14 @@ class Scope(unittest.TestCase):
                 self.pull_request(**{path: "new\n"})
                 self.assertEqual(self.code(), "true", path)
 
+    def test_a_root_markdown_file_the_installer_ships_runs_everything(self):
+        # the push trigger ignores any root *.md, but bin/shepherdr's share_items packs THIRD_PARTY_NOTICES.md when a tree has one
+        with open(os.path.join(ROOT, "bin", "shepherdr"), encoding="utf-8") as f:
+            self.assertIn("THIRD_PARTY_NOTICES.md", f.read())
+        self.pull_request(**{"THIRD_PARTY_NOTICES.md": "x\n", "README.md": "y\n"})
+        self.assertEqual(self.code(), "true")
+        self.assertEqual(SCOPE.SHIPPED_MARKDOWN, ("THIRD_PARTY_NOTICES.md",))
+
     def test_moving_code_into_docs_is_still_a_code_change(self):
         # a rename lists as a delete and an add: the deleted web/a.ts is a changed file
         self.pull_request(**{"web/a.ts": None, "docs/moved.md": "base\n"})

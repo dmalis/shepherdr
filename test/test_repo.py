@@ -3466,7 +3466,7 @@ class MergeAuthors(unittest.TestCase):
 
     def test_ci_reads_main_with_its_history(self):
         with open(J(".github", "workflows", "check.yml"), encoding="utf-8") as fh:
-            job = fh.read().split("part: [shepherdr-task, installer, repo rules and the rest]", 1)[1]
+            job = fh.read().split("part: [shepherdr-task, repo rules and the rest]", 1)[1]
         checkout = job.split("actions/setup-python", 1)[0]
         self.assertIn("fetch-depth: ${{ matrix.part == 'repo rules and the rest' && '0' || '1' }}", checkout,
                       "a shallow checkout would skip test_main_s_merge_authors without a word")
