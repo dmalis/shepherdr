@@ -9,6 +9,7 @@ while; the scheduler's retry carries on. What stays unexplained past that is sti
 before the required checks pass on the commit it merges."""
 
 import json
+import re
 from urllib.parse import quote
 
 from . import github
@@ -137,9 +138,34 @@ def blocked_waits(s, task, v):
     return gone < github.CHECKS_START_MS and bool(missing_required(task, v))
 
 
+# dmalis/shepherdr#1146: GitHub's refusal words for a state that passes by itself.
+NOT_DONE = re.compile(r"required status checks? .*?\b(?:is|are) (?:queued|expected|pending|in progress|waiting)", re.I)
+UNCLEAN = "merge commit cannot be cleanly created"
+
+
+def refused_for_now(s, task, again, err):
+    """True while a refusal names what passes by itself: a required check GitHub says isn't done yet (CHECKS_START_MS
+    from its first such refusal at this commit), or a merge commit it can't create yet while its head merges cleanly
+    here (MERGEABLE_WAIT_MS)."""
+    err, head = " ".join((err or "").split()), again.get("headRefOid")
+    if NOT_DONE.search(err) and not re.search(r"\b(?:is|are) fail", err, re.I):
+        kind, bound = "checks", github.CHECKS_START_MS
+    elif UNCLEAN in err.lower() and merges_here(s, task, head) is True:
+        kind, bound = "unclean", MERGEABLE_WAIT_MS
+    else:
+        return False
+    pr = task.get("pr") or {}
+    first = pr.get("refused")
+    if not isinstance(first, dict) or (first.get("head"), first.get("kind")) != (head, kind):
+        first = pr["refused"] = {"head": head, "kind": kind, "since": github.now()}
+        s.dirty = True
+    return github.now() - first["since"] < bound
+
+
 def after_refusal(s, task, again, err):
     """A merge GitHub refused, read again (again: a fresh pr_view): True when it only waits on GitHub catching up (its
-    checks run, a required one isn't listed yet, its head isn't the commit pushed yet); False: a refusal to say."""
+    checks run, a required one isn't listed yet, its head isn't the commit pushed yet, refused_for_now()); False: a
+    refusal to say."""
     if not again or again.get("state") != "OPEN":
         return False
     again = github.merge_checks(task, again, now_=task.get("auto_merge") == "auto")
@@ -147,6 +173,8 @@ def after_refusal(s, task, again, err):
         return True
     p = task.get("pushed") or {}
     if "head branch was modified" in (err or "").lower() and p.get("sha") and github.now() - (p.get("at") or 0) < HEAD_WAIT_MS:
+        return True
+    if refused_for_now(s, task, again, err):
         return True
     since = github.checks_since(s, task, again)
     if github.checks_missing(again, since) == "waiting":

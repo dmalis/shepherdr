@@ -13,7 +13,9 @@ base move would wake them all).
 
 dmalis/shepherdr#1062: at its turn Herdr brings it up to date itself (bring_up): its branch rebased onto the base's
 newest in its own worktree, no agent, and pushed; its checks run again there and it lands as its Merge setting says.
-Only a real conflict (or what a rebase there can't do) goes to its worker. The same when GitHub's own rule asks for it
+Only a real conflict (or what a rebase there can't do) goes to its worker.
+dmalis/shepherdr#1146: a rebase of Herdr's own whose push didn't go out is tried again (never "its folder is at another
+commit"), until PUSH_LIMIT; a base that couldn't be fetched into the folder is waited for. The same when GitHub's own rule asks for it
 (mergeStateStatus BEHIND: "Require branches to be up to date before merging"), whatever this setting says. Turned
 down: GitHub's update-branch (a merge commit Herdr never pushed: the merge is pinned to the commit Herdr pushed, and
 its worker's next push would be refused), and handing every behind branch to its worker (one that can't start, the
@@ -41,6 +43,8 @@ IN_LINE = "Waits its turn to land: "
 UPDATED = "Brought up to date with "   # bring_up's wait: its checks run on the rebased commit, then it lands
 PUSH_WAIT = "Couldn't reach GitHub to push"   # bring_up's push didn't go out: tried again (merge_gate.merge_waits)
 AT_WORK = "Waits: its agent is at work in its folder; Herdr brings it up to date once that turn ends"
+UNFETCHED = "Waits: its base's newest commit couldn't be fetched into its folder"
+PUSH_LIMIT = 30 * 60 * 1000   # a push of one rebase failing this long is said to its worker (a hook of the repo's)
 
 
 def on(s, t):
@@ -53,7 +57,7 @@ def on(s, t):
 
 
 def waits(err):
-    return str(err or "").startswith((IN_LINE, UPDATED, PUSH_WAIT)) or err in (UNREAD, AT_WORK)
+    return str(err or "").startswith((IN_LINE, UPDATED, PUSH_WAIT)) or err in (UNREAD, AT_WORK, UNFETCHED)
 
 
 def leave(t, turn=False):
@@ -195,11 +199,34 @@ def hold(s, t, head, v, forge):
     return words
 
 
+def _only_moved(t, head, at):
+    """True when commit `at` is `head` moved by Herdr's own rebases alone (t["moved_heads"]): one not pushed yet."""
+    got = {head}
+    for m in t.get("moved_heads") or []:
+        if isinstance(m, dict) and m.get("from") in got:
+            got.add(m.get("to"))
+    return at != head and at in got
+
+
+def _push(s, t):
+    """Pushes the rebased branch its folder is at, as stack.rebase_branch does: {} or {pr_error}."""
+    from .github import pr_push
+    pr = t.get("pr") or {}
+    if not pr.get("number") or not pr.get("repo") or pr.get("branch"):
+        return {}
+    try:
+        pr_push(s, t, pr["repo"])
+    except Exception as e:  # noqa: BLE001: said as the rebase's own push failure is
+        return {"pr_error": str(e)}
+    return {}
+
+
 def bring_up(s, t, head, into, tip):
     """Its turn came and it is behind into's newest commit tip: Herdr rebases its branch onto it in its own worktree
     and pushes (stack.rebase_branch: its review rounds and the person's Accept of head carry over, the same own changes
     on a new base). -> UPDATED's wait (its checks run again, then it lands), AT_WORK while its agent is mid-turn there,
-    PUSH_WAIT's when the push didn't go out; a conflict, or what a rebase there can't do, its worker's words."""
+    PUSH_WAIT's when the push didn't go out (tried again at the next look, PUSH_LIMIT long), UNFETCHED when there was
+    nothing newer here to rebase onto; a conflict, or what a rebase there can't do, its worker's words."""
     from . import stack
     from .base import git
     from .github import base_tip_ref, mid_turn
@@ -207,13 +234,27 @@ def bring_up(s, t, head, into, tip):
         return AT_WORK
     ref, wt = base_tip_ref(s, t, fetch=True), t.get("worktree")
     at = git(wt, "rev-parse", "HEAD")[1] if wt and os.path.isdir(wt) else ""
+    unpushed = bool(at) and _only_moved(t, head, at)
     res = ({"todo": f"{into} isn't in its folder to rebase onto"} if not ref else
-           {"todo": f"its folder is at {at[:7] or 'no commit'}, not at {head[:7]}, the commit that lands"} if at and at != head else
+           {"todo": f"its folder is at {at[:7] or 'no commit'}, not at {head[:7]}, the commit that lands"}
+           if at and at != head and not unpushed else
            stack.rebase_branch(s, t, ref))
     new = res.get("rebased")
+    if unpushed and new == at and not res.get("pr_error"):
+        res.update(_push(s, t))
+    if new and new == head and not res.get("pr_error"):
+        return UNFETCHED
+    failed = None
     if new and res.get("pr_error"):
-        return f"{PUSH_WAIT} its branch, rebased onto {into}: {res['pr_error']}"
-    if new and new != head and (t.get("pushed") or {}).get("sha") == new:
+        f = t.get("push_failed")
+        if not isinstance(f, dict) or f.get("head") != head:
+            f = t["push_failed"] = {"head": head, "since": now()}
+            s.dirty = True
+        if now() - f["since"] < PUSH_LIMIT:
+            return f"{PUSH_WAIT} its branch, rebased onto {into}: {res['pr_error']}"
+        failed = f"its push has failed for {PUSH_LIMIT // 60000} minutes: {res['pr_error']}"
+    if not failed and new and new != head and (t.get("pushed") or {}).get("sha") == new:
+        t.pop("push_failed", None)
         a = t.get("landing_accepted")
         if isinstance(a, dict) and a.get("head") == head:
             a["head"] = new   # the person's Accept of head: the same work on its new base (as review_ledger.moved_reviewed)
@@ -223,7 +264,7 @@ def bring_up(s, t, head, into, tip):
         why = f"it conflicts with {into}'s newest commit ({tip[:7]}) in {', '.join(res['conflict'][:5])}"
     else:
         why = (f"Herdr couldn't bring it up to date with {into}'s newest commit ({tip[:7]}) itself: "
-               f"{res.get('todo') or 'its pushed branch is not the one rebased'}")
+               f"{failed or res.get('todo') or 'its pushed branch is not the one rebased'}")
     return (f"It is behind {into}, and {why}. Rebase onto {into}, resolve what conflicts, run the checks, commit, and "
             "hand it in again.")
 

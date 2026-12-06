@@ -1,0 +1,15 @@
+{
+  "issue": 1146,
+  "name": "A clean rebase and a check red on main wake no worker",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/land_line.py",
+    "mods/tasks/bin/shepherdr_task/merge_wait.py",
+    "mods/tasks/bin/shepherdr_task/ghnews.py",
+    "mods/tasks/bin/shepherdr_task/systemic.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
+    "docs/specs/layers/8-the-review-ledger.md"
+  ],
+  "tests": [
+    "test/test_fewer_wakes.py"
+  ]
+}

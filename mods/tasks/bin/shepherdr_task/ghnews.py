@@ -7,17 +7,23 @@ import re
 
 from . import cutoff, ghbudget, main_red_merges
 from .base import now
-from .github import _ASK, answer, BAD, collision, collision_words, gh
+from .github import _ASK, answer, BAD, collision, collision_words, gh, pr_pending
 from .launch import coordinator_in
 from .agent_state import workers
 from .agent_word import agent_state, MID_TURN
 from .news import news_send
+from .store import TaskState
 
 
 PR_NEWS_EVERY = 120000      # how often a Ready task's pull request is read for news (ms)
 MAIN_EVERY = 120000         # how often a watched base branch's runs are read (ms)
 NOTICE_KEEP_MS = 6 * 3600000
-TAIL = 3000                 # the end of a failed log, in characters
+TAIL = 3000                 # a failed log's failing lines, at most this many characters
+# dmalis/shepherdr#1146: a failure waits this long at most for the rest of its checks, and for its base's own run of it
+FINISH_WAIT = 20 * 60000
+RED_FIRST = "Waits: its other checks finish before a failure goes to its agent"
+RED_BASE_RUNS = "Waits: its base's own run of the failing check finishes first"
+RED_ON_BASE = "Waits: its base fails the same check"
 SETTLE = 60000              # dmalis/shepherdr#201: a pull request's updatedAt this old: its reviews and comments show in the lists
 GREEN = {"success", "neutral", "skipped"}
 RED = {"failure", "timed_out", "action_required", "startup_failure", "stale"}
@@ -86,14 +92,38 @@ def run_id(url):
     return m.group(1) if m else None
 
 
+FAILING = re.compile(r"##\[error\]|^(?:FAIL|ERROR|FAILED)\b|^not ok\b|Traceback \(most recent|\b\w*(?:Error|Exception):"
+                     r"|\berror(?: TS\d+|\[\w+\])?:|error TS\d+|\(fail\)|\u2717|\u2718")
+BEFORE, AFTER = 2, 6   # lines kept around a failing one
+
+
+def failing_lines(text):
+    """A failed log's failing lines with a few around each (GitHub's job, step and time in front taken off), at most
+    TAIL characters; its end when no line reads as a failure."""
+    lines = [re.sub(r"^[^\t\n]*\t[^\t\n]*\t\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ?", "", x) for x in text.split("\n")]
+    keep = set()
+    for i, line in enumerate(lines):
+        if FAILING.search(line):
+            keep.update(range(max(0, i - BEFORE), min(len(lines), i + AFTER + 1)))
+    keep = [i for i in sorted(keep) if not lines[i].rstrip().endswith("... ok")]
+    if not keep:
+        return "\n".join(lines)[-TAIL:]
+    out = []
+    for n, i in enumerate(keep):
+        if n and i != keep[n - 1] + 1:
+            out.append("\u2026")
+        out.append(lines[i])
+    return "\n".join(out)[:TAIL]
+
+
 def log_tail(repo, run):
-    """The end of a failed run's failed steps' log, or None."""
+    """A failed run's failing lines (failing_lines), or None."""
     ok, out, _ = gh("run", "view", str(run), "--repo", repo, "--log-failed")
     if not ok or not out:
         return None
     text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", out)
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
-    return text[-TAIL:]
+    return failing_lines(text)
 
 
 def resting(s, t):
@@ -130,9 +160,8 @@ def pr_news(s, t, v, report):
         w = {"since": since, "seen": [], "checked": 0, "failed": w.get("failed"), "conflict": w.get("conflict")}
     checks = v.get("statusCheckRollup") or []
     failed = [c for c in checks if (c.get("conclusion") or c.get("state") or "").upper() in BAD - {"CANCELLED"}]
-    if failed and held_by_base(s, t, v):
-        # SHEP-270: the same checks fail its base (or many pull requests): held until it is green again.
-        failed = []
+    failed, behind = own_failures(s, t, v, failed)
+    pr = t["pr"]   # bringing it up to date lets the task list go: its record is read again
     head = v.get("headRefOid") or ""
     mark = f"{head}:" + ",".join(sorted(c.get("name") or c.get("context") or "check" for c in failed)) if failed else None
     if mark and mark != w.get("failed"):
@@ -197,6 +226,8 @@ def pr_news(s, t, v, report):
         if c:
             # SHEP-320: the files and the base's commits that collided, so the fix round is quick
             lines.append(f"  {collision_words(c, s, t)}")
+    if news_checks and behind:
+        lines.append(f"- {behind}")
     for c in news_checks[:10]:
         name, url = c.get("name") or c.get("context") or "A check", c.get("detailsUrl") or c.get("targetUrl") or ""
         # cutoff.read(): run again once by itself, and cut off at its time limit again (a test that hangs, a slow step)
@@ -206,7 +237,7 @@ def pr_news(s, t, v, report):
         rid = run_id(c.get("detailsUrl") or c.get("targetUrl"))
         tail = log_tail(pr["repo"], rid) if rid else None
         if tail:
-            lines.append(f"  The end of its log:\n{tail}")
+            lines.append(f"  Its log's failing lines:\n{tail}")
             break
     for c in fresh[:20]:
         what = "Review" + (f" ({c['state'].lower().replace('_', ' ')})" if c.get("state") else "") if c["id"].startswith("r") else "Comment"
@@ -225,6 +256,74 @@ def pr_news(s, t, v, report):
                   "at": now(), "since": since}
     report.setdefault("github", []).append({"task": s.ref(t), "checks": len(news_checks), "comments": len(fresh),
                                             **({"conflict": True} if news_conflict else {})})
+
+
+def own_failures(s, t, v, failed):
+    """Which of a Ready task's failed checks go to its agent now (dmalis/shepherdr#1146): (checks, a line to say with
+    them or None). None go while the rest of its checks run or its base hasn't finished its own run of one
+    (FINISH_WAIT), nor the ones its base fails too (systemic.covered holds them). Ones its base failed and has fixed
+    since: Herdr brings the branch up to date (land_line.bring_up) so they run again; only what that can't do is the
+    agent's. pr["red"] keeps the answer for PR_NEWS_EVERY, and its words while nothing goes (red_waits)."""
+    pr, head = t["pr"], v.get("headRefOid") or ""
+    name = lambda c: c.get("name") or c.get("context") or "check"  # noqa: E731
+    names = sorted(name(c) for c in failed)
+    if not failed:
+        pr.pop("red", None)
+        return [], None
+    if v.get("mergeable") == "CONFLICTING":
+        pr.pop("red", None)
+        return ([] if held_by_base(s, t, v) else failed), None
+    was = pr.get("red") or {}
+    same = was.get("head") == head and was.get("names") == names
+    if same and (was.get("done") or now() - (was.get("at") or 0) < PR_NEWS_EVERY):
+        return [c for c in failed if name(c) in was.get("tell", ())], was.get("behind")
+
+    def answer(tell=(), words=None, behind=None, **more):
+        t["pr"]["red"] = {"head": head, "names": names, "at": now(), "tell": sorted(name(c) for c in tell),
+                          **({"words": words} if words else {}), **({"behind": behind} if behind else {}), **more}
+        s.dirty = True
+        return list(tell), behind
+
+    if held_by_base(s, t, v):
+        # SHEP-270: the same checks fail its base (or many pull requests): held until it is green again.
+        return answer(words=RED_ON_BASE)
+    if isinstance(t.get("triage_fix"), dict):
+        return answer(failed)   # dmalis/shepherdr#235: the person's, at once
+    first = min(ghbudget.iso_ms(c.get("completedAt")) or 0 for c in failed)
+    young = now() - first < FINISH_WAIT
+    if young and pr_pending(v):
+        return answer(words=RED_FIRST)
+    from .systemic import covered, failing, place, sort_failed
+    own, still, fixed, unknown = sort_failed(s, t, failed)
+    if unknown and young:
+        return answer(words=RED_BASE_RUNS)
+    if own or unknown:
+        return answer(own + unknown)
+    if still:
+        covered(s, t, failing(still))
+        return answer(words=RED_ON_BASE)
+    if t.get("merge_queued"):
+        return answer(fixed)
+    if t.get("stopped_by") == "you":
+        return answer()
+    from . import land_line
+    from .merge_wait import pinned
+    base = t.get("base") or "main"
+    tip = (place(s, base).get("look") or {}).get("head") or ""
+    words = land_line.bring_up(s, t, pinned(t, v), v.get("baseRefName") or base, tip)
+    if words.startswith(land_line.UPDATED):
+        return answer(words=words, done=True)
+    if land_line.waits(words):
+        return answer(words=words)
+    return answer(fixed, behind=words, done=True)
+
+
+def red_waits(t, v):
+    """What its row says while a failed check at this commit is not its agent's yet (own_failures), else None."""
+    red = (t.get("pr") or {}).get("red") or {}
+    if t.get("state") != TaskState.READY or red.get("head") != (v.get("headRefOid") or "") or red.get("tell"):
+        return None
+    return red.get("words")
 
 
 def held_by_base(s, t, v):
@@ -279,7 +378,7 @@ def base_history(repo, base):
     except ValueError:
         history = None
     ok, out, _ = gh("run", "list", "--repo", repo, "--branch", base, "--event", "push", "--limit", "100",
-                    "--json", "headSha,status,conclusion,url,workflowName,databaseId")
+                    "--json", "headSha,status,conclusion,url,workflowName,databaseId,createdAt")
     try:
         runs = json.loads(out) if ok else None
     except ValueError:

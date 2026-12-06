@@ -7,6 +7,7 @@ that the queue dropped only because its group failed goes back in the queue once
 import json
 import re
 
+from . import ghbudget
 from .base import now
 from .github import BAD, check_rows, gh, pr_problem, queue_entry, queue_merge
 from .ghnews import attr, base_history, esc, RED, verdict, when
@@ -56,6 +57,78 @@ def look(s, repo, base):
     p["look"] = lk
     s.dirty = True
     return lk
+
+
+BACK = 6       # base commits looked back through for one that ran a check
+ROWS_KEEP = 12  # finished base commits whose check states are kept
+FAILS, PASSES, RUNS = "red", "green", "pending"   # what one base commit says of a check
+
+
+def states(s, repo, base, sha, runs):
+    """{check name: FAILS | PASSES | RUNS} on one base commit, with "" (its key) RUNS while a run of it
+    isn't finished: a job not listed yet may still come. Kept once finished."""
+    kept = place(s, base).setdefault("rows", {})
+    if sha in kept:
+        return kept[sha]
+    out = {}
+    for c in check_rows(repo, sha)[0]:
+        said = (c.get("conclusion") or c.get("state") or "").upper()
+        state = (FAILS if said in BAD - {"CANCELLED"} else PASSES if said == "SUCCESS" else
+                 RUNS if said in ("", "PENDING", "EXPECTED") else None)
+        if state:
+            out[c.get("name") or c.get("context") or "check"] = state
+    if any(r.get("headSha") == sha and r.get("status") != "completed" for r in runs):
+        out[""] = RUNS
+    elif out:
+        kept[sha] = out
+        for old in list(kept)[:-ROWS_KEEP]:
+            kept.pop(old)
+        s.dirty = True
+    return out
+
+
+def sort_failed(s, t, failed):
+    """A pull request's failed checks, by what its base says of each: (own, still, fixed, unknown). still: it fails on
+    the base now. fixed: it failed on the base commit the check ran on and passes there now. unknown: the base hadn't
+    finished that commit's run of it. own: the rest. A base commit that didn't run a check says nothing of it."""
+    repo, base = t["pr"]["repo"], t.get("base") or "main"
+    lk = look(s, repo, base)
+    red_now = set(lk.get("checks") or []) if lk and lk.get("red") else set()
+    own, still, fixed, unknown = [], [], [], []
+    past = None
+    for c in failed:
+        name = c.get("name") or c.get("context") or "check"
+        if name in red_now:
+            still.append(c)
+            continue
+        started = ghbudget.iso_ms(c.get("startedAt"))
+        past = past or (base_history(repo, base) if started else None)
+        if not (started and past):
+            own.append(c)
+            continue
+        history, runs = past
+        pushed = {}
+        for r in runs:
+            at = ghbudget.iso_ms(r.get("createdAt"))
+            if at:
+                pushed[r.get("headSha")] = min(at, pushed.get(r.get("headSha"), at))
+
+        def said(shas, finished=False):
+            for sha in shas[:BACK]:
+                got = states(s, repo, base, sha, runs)
+                state = got.get(name) or got.get("")
+                if state and not (finished and state == RUNS):
+                    return state
+            return None
+
+        then = said([x for x in history if x in pushed and pushed[x] <= started])
+        if then == RUNS:
+            unknown.append(c)
+        elif then == FAILS:
+            (fixed if said([x for x in history if x in pushed], finished=True) == PASSES else still).append(c)
+        else:
+            own.append(c)
+    return own, still, fixed, unknown
 
 
 def covered(s, t, names):

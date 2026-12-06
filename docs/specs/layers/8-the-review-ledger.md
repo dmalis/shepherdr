@@ -293,6 +293,19 @@ merges old. Codex audits 17 to 20 flagged the same.
     repo, and main's ruleset already doesn't require branches up to date, with the Check workflow after each merge
     on main; the line stays for Land only up to date (the switch), now that its push goes out. Turned down: a second
     landing loop, and requiring up to date on GitHub (each merge would make every other pull request stale).
+- **A clean rebase or a red main wakes no worker** (#1146; the week's wakes after hand-in: 136 "couldn't be merged",
+  148 GitHub news, the Prove it line below). A push of Herdr's own rebase that went out nowhere (`PUSH_WAIT`) is pushed
+  again at the next look, whatever commit its folder is at, as long as that commit is only Herdr's own rebases of the
+  one that lands (`moved_heads`); after `PUSH_LIMIT` it is said to its worker. A base that couldn't be fetched into the
+  folder is a wait too (`UNFETCHED`). GitHub refusing a merge for a state that passes by itself (a required check
+  "queued" or "expected", a merge commit it can't create yet while it merges cleanly here) waits, bounded
+  (`merge_wait.refused_for_now`). A failed check goes to its worker only when it is its own (`ghnews.own_failures`):
+  not while the rest of the commit's checks run (`FINISH_WAIT`), not while its base fails the same check (the main-red
+  hold), and not when its base failed it on the commit it ran on and has fixed it since: Herdr then brings the branch
+  up to date (`bring_up`) so it runs again. It is sent only those failing lines of the log, never its end. Turned down:
+  a GitHub rerun of the check (it reuses the old merge commit, so it fails again), and telling the worker "it's main's".
+  **Prove it:** count "couldn't be merged" and GitHub-news wakes after hand-in the week after it is live, against 136 and
+  148; quality held when main's red time, merges held by red checks and the person's send-backs stay the same.
 - **The pre-ready checks, on or off,** count only on that same newest commit (`pre_ready.hold(t, head, tip)`).
 - **Off** lands as before: on its own checks, whatever its base did since.
 - **The cost:** each task behind main rebases and runs its checks once more before it lands, one at a time per repo:
