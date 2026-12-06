@@ -632,7 +632,9 @@ Every kind has a delivery class in `kinds.json`, and the class decides what ente
 found; setting notices too); every other line wakes. What waits goes, older first, with the next typed batch, or with
 any other turn through the Assistant's `UserPromptSubmit` hook (`shepherdr-task _held-news`); only a newer line of the
 same task replaces it. An Assistant without the hook (Codex, one started before, one on another machine) is told at
-once. Chosen: the hook; turned down: waiting for the next news alone, which would leave an Assistant on an old setting
+once (a Codex Assistant too: giving it the same prompt hook is a follow-up, and the measured spend was Claude's). A line leaves
+the wait only once the hook's answer is written out, and a setting whose delivery claim a save refused never holds the
+rest back. Chosen: the hook; turned down: waiting for the next news alone, which would leave an Assistant on an old setting
 when the developer writes to it. Delivery's next-turn class takes this over.
 
 **The budget.** Task G's test replays a recorded day of traffic (and the fixtures) through the filter and counts, per

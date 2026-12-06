@@ -69,6 +69,8 @@ class Chat(unittest.TestCase):
     def send(self, to, text, **k):
         if self.busy:
             return False
+        if k.get("claim") and not k["claim"]():   # news_send's own: asked right before the paste
+            return False
         self.sent.append((to, text))
         return True
 
@@ -257,6 +259,53 @@ class RidesAlong(Chat):
         self.assertEqual(undone, ["m1"], "the one claimed goes back to owed: never left as maybe sent")
         with mock.patch.object(fan_send, "trying", lambda *a, **k: None), mock.patch.object(fan_send, "typed", lambda *a, **k: None):
             self.assertIn("Both changed.", news.prompt_news("asst-1", "Hi"))
+
+    def test_a_line_read_beside_one_that_wakes_is_the_next_turns_too_when_the_chat_cant_be_typed_to(self):
+        self.has_hook()
+        self.busy = True   # the person is writing to it
+        self.states[5] = STOPPED
+        self.now_is(4, DONE, merged=True)   # one pass reads both: a stop and a quiet done
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.events(news.prompt_news("asst-1", "Go on")), [("Fix login", "done")])
+        self.busy = False
+        self.run_pass()
+        self.assertEqual(self.sends(), [[("Dark theme", "failed")]], "the stop wakes it; the done isn't said twice")
+
+    def test_a_hook_that_fails_before_its_answer_is_out_loses_nothing(self):
+        self.has_hook()
+        self.now_is(4, DONE, merged=True)
+
+        def broken(text):
+            raise BrokenPipeError("claude went")
+        with self.assertRaises(BrokenPipeError):
+            news.prompt_news("asst-1", "Go on", broken)
+        self.assertEqual(self.events(news.prompt_news("asst-1", "Go on again")), [("Fix login", "done")])
+
+    def test_a_failure_after_its_answer_went_out_says_nothing_twice(self):
+        self.has_hook()
+        self.now_is(4, DONE, merged=True)
+        said = []
+        with mock.patch.object(news, "_noted", side_effect=OSError("hc is gone")):
+            got = news.prompt_news("asst-1", "Go on", said.append)
+        self.assertEqual((self.events(got), said), ([("Fix login", "done")], [got]))
+        self.assertEqual(news.prompt_news("asst-1", "Again"), "")
+
+    def test_a_setting_notice_that_cant_be_claimed_never_stops_a_failure_waking_the_chat(self):
+        from shepherdr_task import fan_send
+        self.has_hook()
+        self.terminals["asst-1"]["labels"]["shepherdr.settings"] = "review:before"
+        line = '<shepherdr-setting name="review" value="on" scope="everywhere">Review is now on.</shepherdr-setting>'
+        news.ride_setting("asst-1", "sp1", line, was="review:before", labels={}, recorded=[("m1", "a")])
+
+        def trying(*a, **k):
+            raise OSError("the store refused")
+        with mock.patch.object(fan_send, "trying", trying), mock.patch.object(fan_send, "typed", lambda *a, **k: None), \
+                mock.patch.object(fan_send, "untried", lambda *a, **k: None):
+            self.now_is(5, STOPPED)
+        self.assertEqual(self.sends(), [[("Dark theme", "failed")]])
+        self.assertNotIn("Review is now on.", self.sent[0][1])
+        with mock.patch.object(fan_send, "trying", lambda *a, **k: None), mock.patch.object(fan_send, "typed", lambda *a, **k: None):
+            self.assertIn("Review is now on.", news.prompt_news("asst-1", "Hi"))
 
     def test_a_chat_without_the_hook_is_woken_as_before(self):
         self.now_is(4, DONE, merged=True)
