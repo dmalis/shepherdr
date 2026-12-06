@@ -28,7 +28,7 @@ jobs:
     name: no known vulnerability in bun.lock (bun audit)
     outputs:
       ok: ${{ steps.mark.outputs.ok }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -49,7 +49,7 @@ jobs:
     name: no known vulnerability in bun.lock (OSV-Scanner)
     outputs:
       ok: ${{ steps.mark.outputs.ok }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     env:
       # OSV-Scanner's own release binary, checked against this checksum (the release's osv-scanner_SHA256SUMS) before it
@@ -78,7 +78,7 @@ jobs:
     name: the inventory is current (SBOM, notices), Bun's checksums and Renovate's config hold
     outputs:
       ok: ${{ steps.mark.outputs.ok }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     env:
       # renovate: datasource=npm depName=renovate

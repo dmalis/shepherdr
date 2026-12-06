@@ -1,0 +1,19 @@
+[Unit]
+Description=Shepherdr's self-hosted GitHub Actions runners (8 ephemeral runners, one Docker container each)
+Documentation=https://github.com/dmalis/shepherdr/blob/main/docs/develop.md
+After=docker.service network-online.target
+
+[Service]
+# tools/runners/install copies the supervisor here, so the unit never points into a checkout or a task's worktree
+ExecStart=%h/.local/share/self-hosted-runners/supervisor
+# the rootless Docker of this user (docker.service, a user unit)
+Environment=DOCKER_HOST=unix://%t/docker.sock
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=10
+# SIGTERM makes the supervisor stop its containers; wait for that before anything is killed
+TimeoutStopSec=60
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

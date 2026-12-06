@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# tools/runners/supervisor: keeps COUNT ephemeral GitHub Actions runners alive for this repo, each in a Docker container of
+# its own (docs/develop.md, "Self-hosted runners"). One loop per slot:
+#
+#   1. ask GitHub for a registration token (repo level: `gh api -X POST repos/<repo>/actions/runners/registration-token`);
+#   2. start a container of the runner image and hand it the token on its standard input;
+#   3. the container registers one ephemeral runner, takes one job and exits; the container is removed;
+#   4. back to 1, so the next runner is always a fresh container with a fresh token.
+#
+# The token lives only in this shell's memory and the pipe to the container: on this machine never in a file, an argument
+# list (`ps`, `docker inspect`), an environment variable of the container or a log line (inside the container, `config.sh`
+# gets it as an argument for the seconds it runs). The container gets no host mount, no Docker
+# socket and no secret; its own network namespace is Docker's default bridge; CPUs, memory and processes are capped.
+#
+# Settings (environment; the unit sets none, so these are the defaults):
+#   SHEPHERDR_RUNNERS_REPO     owner/name the runners belong to                  (dmalis/shepherdr)
+#   SHEPHERDR_RUNNERS_COUNT    how many runners                                  (8)
+#   SHEPHERDR_RUNNERS_IMAGE    the local runner image (tools/runners/Dockerfile) (shepherdr-runner:local)
+#   SHEPHERDR_RUNNERS_CPUS     CPUs a container may use                          (4)
+#   SHEPHERDR_RUNNERS_MEMORY   memory a container may use (no swap on top)       (12g)
+#   SHEPHERDR_RUNNERS_SLICE    the systemd slice every container goes in (its MemoryMax caps them together) (gh-runners.slice)
+#   SHEPHERDR_RUNNERS_LABELS   labels beside GitHub's own self-hosted,Linux,X64  (shepherdr-box)
+#   SHEPHERDR_RUNNERS_NAME     runners are named <it>-<slot>                     (shepherdr-box)
+#   SHEPHERDR_RUNNERS_LOCK     a second supervisor on the same lock exits at once ($XDG_RUNTIME_DIR/gh-runners.lock)
+#
+# SIGTERM or SIGINT (systemctl --user stop) stops every container, so no runner outlives the supervisor.
+set -u
+
+repo=${SHEPHERDR_RUNNERS_REPO:-dmalis/shepherdr}
+count=${SHEPHERDR_RUNNERS_COUNT:-8}
+image=${SHEPHERDR_RUNNERS_IMAGE:-shepherdr-runner:local}
+cpus=${SHEPHERDR_RUNNERS_CPUS:-4}
+memory=${SHEPHERDR_RUNNERS_MEMORY:-12g}
+slice=${SHEPHERDR_RUNNERS_SLICE:-gh-runners.slice}
+labels=${SHEPHERDR_RUNNERS_LABELS:-shepherdr-box}
+name=${SHEPHERDR_RUNNERS_NAME:-shepherdr-box}
+lock=${SHEPHERDR_RUNNERS_LOCK:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/gh-runners.lock}
+retry=${SHEPHERDR_RUNNERS_RETRY:-30}     # seconds before a slot tries again after a failure (tests shorten it)
+quick=${SHEPHERDR_RUNNERS_QUICK:-20}     # a container that ended sooner than this didn't run a job: wait `retry` first
+
+log() { printf '%s shepherdr-runners: %s\n' "$(date +%H:%M:%S)" "$*"; }
+
+slot() {
+  local n=$1 token started
+  while :; do
+    # --jq .token: the token is the whole of this command's output, and it goes nowhere but the pipe below
+    if ! token=$(gh api -X POST "repos/$repo/actions/runners/registration-token" --jq .token) || [ -z "$token" ]; then
+      log "runner $n: no registration token from GitHub (is gh signed in with admin rights on $repo?); trying again in ${retry}s"
+      sleep "$retry" & wait $!
+      continue
+    fi
+    started=$SECONDS
+    log "runner $n: starting a fresh container"
+    printf '%s\n' "$token" | docker run --rm -i --init \
+      --name "$name-$n" \
+      --cpus "$cpus" --memory "$memory" --memory-swap "$memory" --pids-limit 4096 --shm-size 1g \
+      --cgroup-parent "$slice" \
+      -e "RUNNER_REPO=$repo" -e "RUNNER_NAME=$name-$n" -e "RUNNER_LABELS=$labels" \
+      "$image"
+    log "runner $n: container ended (exit $?)"
+    token=
+    if [ $((SECONDS - started)) -lt "$quick" ]; then
+      sleep "$retry" & wait $!
+    fi
+  done
+}
+
+stop_all() {
+  trap '' TERM INT
+  log "stopping"
+  local n pids
+  pids=$(jobs -p)   # the slots' loops first, or each would start its container again
+  # shellcheck disable=SC2086   # several pids, one word each
+  [ -z "$pids" ] || kill $pids 2>/dev/null
+  for n in $(seq 1 "$count"); do docker stop -t 20 "$name-$n" >/dev/null 2>&1 & done
+  wait
+  exit 0
+}
+trap stop_all TERM INT
+
+# one supervisor at a time: two would stop each other's containers (they share the runners' names)
+exec 9>"$lock"
+flock -n 9 || { log "another supervisor holds $lock: exiting"; exit 75; }
+
+log "$count runners for $repo, image $image, ${cpus} CPUs and $memory each, labels $labels"
+for n in $(seq 1 "$count"); do slot "$n" & done
+wait

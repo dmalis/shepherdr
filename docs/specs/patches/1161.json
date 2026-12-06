@@ -1,0 +1,20 @@
+{
+  "issue": 1161,
+  "name": "Checks run on this machine too",
+  "files": [
+    "tools/runners/supervisor",
+    "tools/runners/install",
+    "tools/runners/entrypoint.sh",
+    "tools/runners/job-started-hook.sh",
+    "tools/runners/Dockerfile",
+    "tools/runners/gh-runners.service",
+    "tools/runners/gh-runners.slice",
+    ".github/workflows/check.yml",
+    ".github/workflows/supply-chain.yml",
+    "docs/develop.md",
+    "test/tools/test_runners.py"
+  ],
+  "tests": [
+    "test/tools/test_runners.py"
+  ]
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Memory cap for all of the self-hosted runners' containers together (tools/runners/supervisor puts each in this slice)
+Documentation=https://github.com/dmalis/shepherdr/blob/main/docs/develop.md
+
+[Slice]
+# Each container has its own cap (12g); this is the cap on all eight together, well under the host's memory, so a busy
+# hour kills a test job (the kernel's OOM kill inside this slice) and never Shepherdr, herdr-core or the desktop.
+MemoryMax=36G
+MemorySwapMax=0

@@ -16,6 +16,11 @@
 # Monday); the last job, `check`, passes only when every part passed: it is the one check a pull request needs, so a new
 # part is added to its needs, and a new browser check is one more entry of `browser`. A matrix job, and each of
 # supply-chain's jobs, also leaves a mark as an output (test_check_workflow holds the marks to the jobs).
+#
+# Where the jobs run (docs/develop.md, "Self-hosted runners"): on this repo's own runners (labels self-hosted,
+# shepherdr-box: ephemeral Docker containers, tools/runners/) for a push to this repo and a pull request from a branch of
+# this repo, and on GitHub's ubuntu-latest for everything else, a fork's pull request above all: a fork's code never
+# reaches those runners. Every job but `gate` has the same runs-on line; test_check_workflow holds them together.
 name: Check
 
 on:
@@ -46,7 +51,7 @@ concurrency:
 jobs:
   build:
     name: web app built (and the installer into a brand-new throwaway home)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -81,7 +86,7 @@ jobs:
 
   web:
     name: service, shared core and web app (parses, types, tests)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -133,6 +138,7 @@ jobs:
     # 868's test among them. Ubuntu's AppArmor keeps unprivileged bwrap from its user namespace; this runner is thrown
     # away, so the switch is turned off here. `check` needs it; gated tests skip anywhere else.
     name: the test gate
+    # always GitHub's runner: bubblewrap needs a user namespace and a sysctl, which a runner container never gets
     runs-on: ubuntu-latest
     # 868's walk over / alone can take minutes on a slow runner
     timeout-minutes: 20
@@ -157,7 +163,7 @@ jobs:
     # two long groups: each has a job, and every other test file runs in the third, so a new file is never left out
     name: tests (${{ matrix.part }})
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     # one slot a matrix job (a job writes only its own; GitHub combines them): its matrix's size, once it passed
     outputs:
@@ -214,7 +220,7 @@ jobs:
     # must agree except for what test/flow/differences/ lists (test_flow.py's DIFFERENCES). Main is the pull request's base (a merge:
     # main just before it), unpacked by the test with git archive, so the checkout keeps the history.
     name: one task's path, the same as on main (the flow check)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -242,7 +248,7 @@ jobs:
     # each in the runner's own Chrome, against the build job's web/dist
     name: ${{ matrix.name }}
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     # as the python job's: one slot a matrix job, with room for new entries
     outputs:
@@ -362,7 +368,7 @@ jobs:
     # cancels it too (not always(): a replaced run would then read as a failed one)
     needs: [build, web, gate, python, flow, browser, supply-chain]
     if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       actions: read

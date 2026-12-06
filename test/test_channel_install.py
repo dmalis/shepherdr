@@ -1014,7 +1014,10 @@ class Allow(Home):
             self.assertIn("can't be told", r.stderr)
         self.assertFalse(os.path.exists(self.root))
         # on the live home a fake table is never taken: the real one is read
-        self.assertIsNotNone(caller.chain())
+        # (only where this test's own processes are in the kernel's first pid namespace: in a container, the self-hosted
+        # runner's, chain() is None by design, caller.py's docstring)
+        if os.readlink("/proc/self/ns/pid") == caller.PID_INIT_NS:
+            self.assertIsNotNone(caller.chain())
         read_from = []
         with mock.patch.object(caller, "chain", lambda proc="/proc", pid=None: read_from.append(proc) or []):
             self.assertIsNone(caller.agent_caller(env={caller.PROC_VAR: self.person}, live=True))
