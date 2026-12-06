@@ -405,6 +405,17 @@ pull request needs. Its verdict is its needs' results; it also reads the run's j
 can't serve doesn't fail a run whose parts all passed and whose matrix and supply-chain jobs each left their mark (it
 says so in a warning).
 
+A run has few jobs (#1155): GitHub gave this account two or three hosted jobs at once, so every job a run adds queues
+behind the others and repeats its set-up. The browser checks against the built demo are two jobs (shards), each of
+which sets up once and runs its checks with `tools/ci-each`: every check is a collapsible group of its own, one that
+fails doesn't skip the ones after it, and a failure is an annotation naming the check with the end of its log, then a
+list of every check's result (also on the job's summary page). A new browser check is one more entry in the shorter
+shard's `checks`. A pull request that changes only what the push trigger ignores (docs, and Markdown nothing installs:
+the same `paths-ignore` list, read by `tools/ci-scope` in the `build` job) skips the browser checks and the
+installer's tests, and `check` accepts that skip and no other; a push to main, a run by hand and any doubt (no merge
+commit, an empty or unreadable diff) run everything. Locally: `python3 tools/ci-scope --event pull_request` in a pull
+request's merge checkout prints `code=false` for docs only.
+
 ### The flow check
 
 `test/test_flow.py` runs one task's whole path (add, start, a round, status, a status kept while the task list is

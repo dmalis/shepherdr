@@ -14,8 +14,17 @@
 # Each job's 15 minutes is only a backstop: none takes more than a few. `build` builds the web app once and hands
 # web/dist to the jobs that need it; `supply-chain` is a workflow of its own (supply-chain.yml, which also runs every
 # Monday); the last job, `check`, passes only when every part passed: it is the one check a pull request needs, so a new
-# part is added to its needs, and a new browser check is one more entry of `browser`. A matrix job, and each of
+# part is added to its needs, and a new browser check is one more entry of a `browser` shard. A matrix job, and each of
 # supply-chain's jobs, also leaves a mark as an output (test_check_workflow holds the marks to the jobs).
+#
+# Few jobs, not many (dmalis/shepherdr#1155): GitHub gave this account two or three hosted jobs at once, and the run had
+# 28 of them, so a run took 30 to 35 minutes of which most was queueing and set-up (checkout, Bun, packages, the build
+# artifact) repeated by each of the 16 browser jobs. The browser checks are now two jobs (shards) that each set up once
+# and run their checks one after the other (tools/ci-each: each check its own collapsible group and result, every one
+# run even when an earlier one failed), and a pull request that changes only what the push trigger below already
+# ignores (docs, Markdown nothing installs) skips the browser checks and the installer's tests, runners and all
+# (tools/ci-scope, from `build`; `check` accepts those two skips and no other). A push to main that starts a run
+# (docs-only pushes start none), a run by hand and any doubt run everything.
 #
 # Where the jobs run (docs/develop.md, "Self-hosted runners"): on this repo's own runners (labels self-hosted,
 # shepherdr-box: ephemeral Docker containers, tools/runners/) for a push to this repo and a pull request from a branch of
@@ -53,11 +62,20 @@ jobs:
     name: web app built (and the installer into a brand-new throwaway home)
     runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
+    # "false" only for a pull request that changes docs alone: the jobs that need a code change to find anything read it
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # a pull request's merge commit and its two parents: tools/ci-scope lists what the pull request changes
+          fetch-depth: 2
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
+      - name: what the change can affect (for docs only, the browser checks and the installer's tests are skipped)
+        id: scope
+        run: tools/ci-scope
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
@@ -77,6 +95,8 @@ jobs:
           overwrite: true
           if-no-files-found: error
       - name: installer into a brand-new throwaway home (dry run, install, doctor, uninstall)
+        # skipped, like the installer's tests, for a pull request that changes docs only (a push, a run by hand and any doubt run it)
+        if: steps.scope.outputs.code != 'false'
         run: |
           root=$(mktemp -d)
           ./install.sh --root "$root" --dry-run --yes
@@ -160,7 +180,8 @@ jobs:
 
   python:
     # shepherdr-task's tests (test_shepherdr_task and the test_task_<module> files, one per module) and test_install are the
-    # two long groups: each has a job, and every other test file runs in the third, so a new file is never left out
+    # two long groups: shepherdr-task's is a part here, test_install's a job of its own (`installer`, below), and every
+    # other test file runs in the rest part, so a new file is never left out
     name: tests (${{ matrix.part }})
     needs: build
     runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
@@ -173,7 +194,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [shepherdr-task, installer, repo rules and the rest]
+        part: [shepherdr-task, repo rules and the rest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -188,7 +209,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      - name: the web app's packages, and its build from the build job (the installer tests install it)
+      - name: the web app's packages, and its build from the build job
         run: |
           bun install --frozen-lockfile
           bun web/build-plugins.ts
@@ -206,13 +227,44 @@ jobs:
         run: |
           case "${{ matrix.part }}" in
             shepherdr-task) set -- test_shepherdr_task $(ls test_task_*.py | sed 's/\.py$//' | grep -vx test_task_tmp) ;;
-            installer) set -- test_install ;;
             *) set -- $(ls test_*.py | sed 's/\.py$//' | grep -vx -e test_shepherdr_task -e test_install -e test_flow $(ls test_task_*.py | sed 's/\.py$//' | grep -vx test_task_tmp | sed 's/^/-e /')) ;;
           esac
           python3 -m unittest -v "$@"
       - name: this matrix job ran and passed (read by `check` when GitHub can't list the jobs)
         id: mark
         run: echo "mark_${{ strategy.job-index }}=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
+
+  installer:
+    # test_install (install, again, update, the switch from a 3.1 window install, uninstall, dry run): a job of its own so a
+    # pull request that changes docs only needs no runner for it (dmalis/shepherdr#1155). Skipped only on build's answer of
+    # "false" (tools/ci-scope): no answer, a failed build, a push and a run by hand all run it. `check` accepts that skip.
+    name: tests (installer)
+    needs: build
+    if: ${{ needs.build.outputs.code != 'false' }}
+    runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: the web app's packages, and its build from the build job (the installer tests install it)
+        run: |
+          bun install --frozen-lockfile
+          bun web/build-plugins.ts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: web-dist
+          path: web/dist
+      - name: tests (installer)
+        working-directory: test
+        run: python3 -m unittest -v test_install
 
   flow:
     # docs/specs/never-stalls.md, "The checks every PR runs": one task's whole path (add, start, status, one review
@@ -245,100 +297,90 @@ jobs:
           python3 -m unittest -v test_flow
 
   browser:
-    # each in the runner's own Chrome, against the build job's web/dist
-    name: ${{ matrix.name }}
+    # Each shard in the runner's own Chrome, against the build job's web/dist: one job that sets up once and runs its
+    # checks one after the other (tools/ci-each), where each check used to be a job of its own (dmalis/shepherdr#1155).
+    # A check keeps its own throwaway server (`bun web/demo/serve.ts` on a free port, up in under a second); what cost
+    # the time was the job around it. The shards are sized by what each check took, so both end about together; a new
+    # check goes in the shorter one. Skipped for a pull request that changes docs only (`build`'s tools/ci-scope), only
+    # on its answer of "false": `check` accepts that skip and no other.
+    name: browser checks of the built demo (${{ matrix.shard }})
     needs: build
+    if: ${{ needs.build.outputs.code != 'false' }}
     runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
-    # as the python job's: one slot a matrix job, with room for new entries
+    # one slot a matrix job, with room for new shards (as the python job's)
     outputs:
       mark_0: ${{ steps.mark.outputs.mark_0 }}
       mark_1: ${{ steps.mark.outputs.mark_1 }}
       mark_2: ${{ steps.mark.outputs.mark_2 }}
       mark_3: ${{ steps.mark.outputs.mark_3 }}
-      mark_4: ${{ steps.mark.outputs.mark_4 }}
-      mark_5: ${{ steps.mark.outputs.mark_5 }}
-      mark_6: ${{ steps.mark.outputs.mark_6 }}
-      mark_7: ${{ steps.mark.outputs.mark_7 }}
-      mark_8: ${{ steps.mark.outputs.mark_8 }}
-      mark_9: ${{ steps.mark.outputs.mark_9 }}
-      mark_10: ${{ steps.mark.outputs.mark_10 }}
-      mark_11: ${{ steps.mark.outputs.mark_11 }}
-      mark_12: ${{ steps.mark.outputs.mark_12 }}
-      mark_13: ${{ steps.mark.outputs.mark_13 }}
-      mark_14: ${{ steps.mark.outputs.mark_14 }}
-      mark_15: ${{ steps.mark.outputs.mark_15 }}
-      mark_16: ${{ steps.mark.outputs.mark_16 }}
-      mark_17: ${{ steps.mark.outputs.mark_17 }}
-      mark_18: ${{ steps.mark.outputs.mark_18 }}
-      mark_19: ${{ steps.mark.outputs.mark_19 }}
-      mark_20: ${{ steps.mark.outputs.mark_20 }}
-      mark_21: ${{ steps.mark.outputs.mark_21 }}
-      mark_22: ${{ steps.mark.outputs.mark_22 }}
-      mark_23: ${{ steps.mark.outputs.mark_23 }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: every tappable thing is big enough for a finger (the built demo, phone and tablet widths)
-            # SHEP-317: web/demo/tap-check.ts names what's under the minimum
-            run: bun web/demo/tap-check.ts
-          - name: chats and terminals open at the newest line (the built demo, phone and desktop)
-            run: bun web/demo/scroll-check.ts
-          - name: replies read well (the built demo, phone and desktop, each Chat text size)
-            # fork #164: web/demo/reply-check.ts: code size and Copy, headings that step down, a wide table's named box
-            run: bun web/demo/reply-check.ts
-          - name: dictation and the call stay inside the message box, their wave moves, their buttons stay put
-            # web/demo/dict-check.ts with a fake microphone (3.2.3's broken dictation)
-            run: bun web/demo/dict-check.ts
-          - name: with Shepherdr stopped, a landing decision is answered from the tray straight on its task (the built demo, phone and desktop)
-            # #883: web/demo/landing-check.ts clicks Merge on a typed and a handed-up landing decision and reads the request;
-            # its follow-up's group case takes the question back with the real shepherdr-task on scratch lists (python3)
-            run: bun web/demo/landing-check.ts
-          - name: a phone's message box is two rows, its bar one line (the built demo, 320 and 390 px)
-            # fork #105: web/demo/box-check.ts
-            run: bun web/demo/box-check.ts
-          - name: typing on a phone (the built demo, 320 and 390 px, keyboard up and down)
-            # fork #134: web/demo/phone-box-check.ts types a line, Return for a new line, sends with the button and
-            # with Enter on a hardware keyboard, and measures the box's rows
-            run: bun web/demo/phone-box-check.ts
-          - name: a draft is never lost (the built demo at phone width, with real reloads)
-            # fork #149: web/demo/draft-check.ts reloads a draft with everything in it, a file still going up, a send
-            # cut off mid-upload, files the browser couldn't keep and a full storage
-            run: bun web/demo/draft-check.ts --phone
-          - name: edits keep what you wrote (the built demo, desktop and phone)
-            # fork #186: web/demo/edit-check.ts holds a suggestion with words in the box, pastes in the middle, types
-            # on a phone with the keyboard up and drags a file over the page
-            run: bun web/demo/edit-check.ts
-          - name: a still page does no work while pictures wait (the built demo, phone and desktop)
-            # docs/specs/ui-polish.md slice 2: web/demo/still-check.ts, no running animation and almost no style work
-            # over 10 s with pictures blocked, hung and served, and no layout shift as they load
-            run: bun web/demo/still-check.ts
-          - name: every demo artifact's words read in light, dark and night (the built demo, phone and desktop)
-            # UI polish slice 19: web/demo/artifact-check.ts measures each line in the artifact's frame as painted, at
-            # 4.5:1, in Chrome's own dark too
-            run: bun web/demo/artifact-check.ts
-          - name: reading back on a phone (the built demo, 390 px; a desktop window unchanged)
-            # fork #144: web/demo/reading-check.ts scrolls back through a chat and a task's thread: the tabs go, the
-            # box folds, the view stays; a scroll down, a tap or focus brings them back; nothing with a draft
-            run: bun web/demo/reading-check.ts
-          - name: either reduced-motion switch alone stops every move (the built demo, phone and desktop)
-            # docs/specs/ui-polish.md slice 5: web/demo/motion-check.ts opens a menu, a sheet and the spaces list,
-            # folds a machine, drags a row and taps a suggested reply under each switch alone
-            run: bun web/demo/motion-check.ts
-          - name: a task row's swipe to the left, with real touch (the built demo, 390 px)
-            # fork #185: web/demo/swipe-check.ts opens, closes and full-slides rows with CDP touch events: one open at
-            # a time, scrolling and the edge strip untouched, Archive's wait, Undo and failure, Reduced and Zoom
-            run: bun web/demo/swipe-check.ts
-          - name: everything in a chat fits its column on a phone (the built demo, 320 and 390 px)
-            # fork #85: web/demo/fit-check.ts measures every card, row and bubble in the demo's chats, at Chat text
-            # Default and Larger: nothing inside a card or a news row reaches past it, nothing reaches past the column
-            # or the screen
-            run: bun web/demo/fit-check.ts
-          - name: the proof-shots helper fails loudly (the built demo, phone and desktop)
-            # web/demo/shots.ts --self-check: a good path gives its four pictures; a missing element, a blank page, a
-            # wrong page, a crashed tab and a stopped browser each fail by name and leave no picture
-            run: bun web/demo/shots.ts --self-check
+          - shard: 1 of 2
+            checks:
+              - name: every demo artifact's words read in light, dark and night (the built demo, phone and desktop)
+                # UI polish slice 19: web/demo/artifact-check.ts measures each line in the artifact's frame as painted, at
+                # 4.5:1, in Chrome's own dark too
+                run: bun web/demo/artifact-check.ts
+              - name: chats and terminals open at the newest line (the built demo, phone and desktop)
+                run: bun web/demo/scroll-check.ts
+              - name: dictation and the call stay inside the message box, their wave moves, their buttons stay put
+                # web/demo/dict-check.ts with a fake microphone (3.2.3's broken dictation)
+                run: bun web/demo/dict-check.ts
+              - name: every tappable thing is big enough for a finger (the built demo, phone and tablet widths)
+                # SHEP-317: web/demo/tap-check.ts names what's under the minimum
+                run: bun web/demo/tap-check.ts
+              - name: replies read well (the built demo, phone and desktop, each Chat text size)
+                # fork #164: web/demo/reply-check.ts: code size and Copy, headings that step down, a wide table's named box
+                run: bun web/demo/reply-check.ts
+              - name: everything in a chat fits its column on a phone (the built demo, 320 and 390 px)
+                # fork #85: web/demo/fit-check.ts measures every card, row and bubble in the demo's chats, at Chat text
+                # Default and Larger: nothing inside a card or a news row reaches past it, nothing reaches past the column
+                # or the screen
+                run: bun web/demo/fit-check.ts
+              - name: edits keep what you wrote (the built demo, desktop and phone)
+                # fork #186: web/demo/edit-check.ts holds a suggestion with words in the box, pastes in the middle, types
+                # on a phone with the keyboard up and drags a file over the page
+                run: bun web/demo/edit-check.ts
+          - shard: 2 of 2
+            checks:
+              - name: either reduced-motion switch alone stops every move (the built demo, phone and desktop)
+                # docs/specs/ui-polish.md slice 5: web/demo/motion-check.ts opens a menu, a sheet and the spaces list,
+                # folds a machine, drags a row and taps a suggested reply under each switch alone
+                run: bun web/demo/motion-check.ts
+              - name: typing on a phone (the built demo, 320 and 390 px, keyboard up and down)
+                # fork #134: web/demo/phone-box-check.ts types a line, Return for a new line, sends with the button and
+                # with Enter on a hardware keyboard, and measures the box's rows
+                run: bun web/demo/phone-box-check.ts
+              - name: the proof-shots helper fails loudly (the built demo, phone and desktop)
+                # web/demo/shots.ts --self-check: a good path gives its four pictures; a missing element, a blank page, a
+                # wrong page, a crashed tab and a stopped browser each fail by name and leave no picture
+                run: bun web/demo/shots.ts --self-check
+              - name: a draft is never lost (the built demo at phone width, with real reloads)
+                # fork #149: web/demo/draft-check.ts reloads a draft with everything in it, a file still going up, a send
+                # cut off mid-upload, files the browser couldn't keep and a full storage
+                run: bun web/demo/draft-check.ts --phone
+              - name: with Shepherdr stopped, a landing decision is answered from the tray straight on its task (the built demo, phone and desktop)
+                # #883: web/demo/landing-check.ts clicks Merge on a typed and a handed-up landing decision and reads the request;
+                # its follow-up's group case takes the question back with the real shepherdr-task on scratch lists (python3)
+                run: bun web/demo/landing-check.ts
+              - name: a still page does no work while pictures wait (the built demo, phone and desktop)
+                # docs/specs/ui-polish.md slice 2: web/demo/still-check.ts, no running animation and almost no style work
+                # over 10 s with pictures blocked, hung and served, and no layout shift as they load
+                run: bun web/demo/still-check.ts
+              - name: a task row's swipe to the left, with real touch (the built demo, 390 px)
+                # fork #185: web/demo/swipe-check.ts opens, closes and full-slides rows with CDP touch events: one open at
+                # a time, scrolling and the edge strip untouched, Archive's wait, Undo and failure, Reduced and Zoom
+                run: bun web/demo/swipe-check.ts
+              - name: a phone's message box is two rows, its bar one line (the built demo, 320 and 390 px)
+                # fork #105: web/demo/box-check.ts
+                run: bun web/demo/box-check.ts
+              - name: reading back on a phone (the built demo, 390 px; a desktop window unchanged)
+                # fork #144: web/demo/reading-check.ts scrolls back through a chat and a task's thread: the tabs go, the
+                # box folds, the view stays; a scroll down, a tap or focus brings them back; nothing with a draft
+                run: bun web/demo/reading-check.ts
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -350,8 +392,10 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - name: ${{ matrix.name }}
-        run: ${{ matrix.run }}
+      - name: the shard's checks, one after the other (each its own group and result below; one failing doesn't skip the rest)
+        env:
+          CHECKS: ${{ toJSON(matrix.checks) }}
+        run: tools/ci-each
       - name: this matrix job ran and passed (read by `check` when GitHub can't list the jobs)
         id: mark
         run: echo "mark_${{ strategy.job-index }}=${{ strategy.job-total }}" >> "$GITHUB_OUTPUT"
@@ -363,10 +407,12 @@ jobs:
 
   check:
     name: check
-    # the one check a pull request needs: every part above passed, as its `needs.*.result` says. It still runs when a
+    # the one check a pull request needs: every part above passed, as its `needs` results say (each named: `browser=skipped`
+    # and `installer=skipped` are accepted only when `build` found the change docs only, tools/ci-scope; the listing's skipped
+    # jobs of those two names likewise, and no other skipped job). It still runs when a
     # part failed (a skipped required check would count as passed); when the run is cancelled (a newer push), GitHub
     # cancels it too (not always(): a replaced run would then read as a failed one)
-    needs: [build, web, gate, python, flow, browser, supply-chain]
+    needs: [build, web, gate, python, installer, flow, browser, supply-chain]
     if: ${{ !cancelled() }}
     runs-on: ${{ github.repository == 'dmalis/shepherdr' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","shepherdr-box"]') || 'ubuntu-latest' }}
     timeout-minutes: 5
@@ -375,18 +421,26 @@ jobs:
     steps:
       - name: every part passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          PARTS: 7
+          RESULTS: build=${{ needs.build.result }} web=${{ needs.web.result }} gate=${{ needs.gate.result }} python=${{ needs.python.result }} installer=${{ needs.installer.result }} flow=${{ needs.flow.result }} browser=${{ needs.browser.result }} supply-chain=${{ needs.supply-chain.result }}
+          PARTS: 8
+          # tools/ci-scope's answer, from build: "false" is the one answer that lets the browser checks be skipped
+          CODE: ${{ needs.build.outputs.code }}
           PYTHON_MARKS: ${{ join(needs.python.outputs.*, ' ') }}
           BROWSER_MARKS: ${{ join(needs.browser.outputs.*, ' ') }}
           SUPPLY_MARKS: ${{ needs.supply-chain.outputs.audit }} ${{ needs.supply-chain.outputs.osv }} ${{ needs.supply-chain.outputs.inventory }}
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs?per_page=100
         run: |
-          echo "build, web, the test gate, tests, flow, browser, supply chain checks: $RESULTS"
+          echo "build, web, the test gate, tests, installer tests, flow, browser, supply chain checks (a change to more than docs: ${CODE:-no answer}): $RESULTS"
           echo "marks of the jobs that ran: tests $PYTHON_MARKS; browser $BROWSER_MARKS; supply chain $SUPPLY_MARKS"
-          for r in $RESULTS; do
-            [ "$r" = success ] || { echo "::error::a part of the check didn't pass ($r): see its job above"; exit 1; }
+          # The two skips that are no failure: the browser checks and the installer's tests, when build's tools/ci-scope found
+          # docs only changed (CODE is exactly "false"). Any other skip, or these with no answer from build, is a part that
+          # didn't run.
+          for kv in $RESULTS; do
+            part=${kv%%=*}
+            r=${kv#*=}
+            case "$part=$r=$CODE" in browser=skipped=false|installer=skipped=false) continue ;; esac
+            [ "$r" = success ] || { echo "::error::a part of the check didn't pass ($part: $r): see its job above"; exit 1; }
           done
           set -- $RESULTS
           [ "$#" = "$PARTS" ] || { echo "::error::a part of the check reported no result ($# of $PARTS did)"; exit 1; }
@@ -413,7 +467,7 @@ jobs:
             left=$((limit - (${EPOCHREALTIME/./} - start) / 1000000))
             [ "$left" -ge 1 ] || left=1
             [ "$left" -le "$read_limit" ] || left=$read_limit
-            if listing=$(timeout "$left" gh api --paginate "$JOBS" --jq '.jobs[] | select(.name != "check") | if .status != "completed" then "waiting \(.name): \(.status)" elif .conclusion != "success" then "failed \(.name): \(.conclusion)" else empty end' 2>"$errors"); then
+            if listing=$(timeout "$left" gh api --paginate "$JOBS" --jq '.jobs[] | select(.name != "check") | if .status != "completed" then "waiting \(.name): \(.status)" elif .conclusion != "success" and (.conclusion != "skipped" or $ENV.CODE != "false" or ((.name | startswith("browser checks of the built demo") or . == "tests (installer)") | not)) then "failed \(.name): \(.conclusion)" else empty end' 2>"$errors"); then
               listed=1
               unserved=0
               bad=$(printf '%s\n' "$listing" | sed -n 's/^failed //p')
@@ -439,10 +493,10 @@ jobs:
           done
           if [ "$unserved" = 1 ]; then
             marked=1
-            for marks in "$PYTHON_MARKS" "$BROWSER_MARKS"; do
-              set -- $marks
-              [ "$#" -gt 0 ] && [ "$#" = "$1" ] || marked=0
-            done
+            # the browser job left no marks when it was skipped on purpose (its result was checked above)
+            case " $RESULTS " in *" browser=skipped "*) ;; *) set -- $BROWSER_MARKS; [ "$#" -gt 0 ] && [ "$#" = "$1" ] || marked=0 ;; esac
+            set -- $PYTHON_MARKS
+            [ "$#" -gt 0 ] && [ "$#" = "$1" ] || marked=0
             set -- $SUPPLY_MARKS
             [ "$#" = 3 ] || marked=0
             [ "$marked" = 1 ] || { echo "::error::GitHub couldn't serve this run's jobs listing, and not every job left its mark, so a job may not have run: re-run all jobs"; exit 1; }

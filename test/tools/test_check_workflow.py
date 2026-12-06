@@ -7,6 +7,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, ROOT)   # `tools.sync`, whichever folder the run starts in (tools/pipeline patch-tests runs it from test/)
 sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
@@ -92,7 +93,15 @@ jq -r "$filter" "$f"
 FAKE_SLEEP = '#!/bin/bash\necho "$1" >> "$(dirname "$0")/slept"\n'
 
 
-PASSED = " ".join(["success"] * 6)
+PARTS_NAMED = ("build", "web", "gate", "python", "installer", "flow", "browser", "supply-chain")
+
+
+def named(**given):
+    """The step's RESULTS: each part named, "success" unless given."""
+    return " ".join(f"{p}={given.get(p.replace('-', '_'), 'success')}" for p in PARTS_NAMED)
+
+
+PASSED = named()
 
 
 def job(name, status, conclusion):
@@ -126,7 +135,7 @@ class FinalJob(unittest.TestCase):
         p.write(script)
         p.close()
         self.assertEqual(subprocess.run(["bash", "-n", p.name]).returncode, 0)
-        marks = dict(PARTS="6", PYTHON_MARKS="3 3 3", BROWSER_MARKS="2 2", SUPPLY_MARKS="ok ok ok")
+        marks = dict(PARTS="8", CODE="true", PYTHON_MARKS="3 3 3", BROWSER_MARKS="2 2", SUPPLY_MARKS="ok ok ok")
         env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], RESULTS=results, GH_TOKEN="x", TMPDIR=d,
                    JOBS="repos/o/r/actions/runs/1/attempts/1/jobs?per_page=100", **{**marks, **env})
         began = time.monotonic()
@@ -261,10 +270,62 @@ class FinalJob(unittest.TestCase):
         self.assertIn("flow: failure", out)
 
     def test_a_part_that_did_not_succeed_fails_even_with_the_listing_down(self):
-        for results in ("success failure success", "success cancelled", "skipped success", "", "  ",
-                        " ".join(["success"] * 5)):
-            code, out, _, calls = self.run_step("FAIL", results=results)
-            self.assertEqual((code, calls), (1, 0), f"{results!r}: {out}")
+        for res in (named(web="failure"), named(gate="cancelled"), named(build="skipped"), "", "  ",
+                    " ".join(f"{p}=success" for p in PARTS_NAMED[:5])):
+            code, out, _, calls = self.run_step("FAIL", results=res)
+            self.assertEqual((code, calls), (1, 0), f"{res!r}: {out}")
+
+    def test_the_browser_checks_and_the_installer_s_tests_skipped_for_a_docs_only_change_are_no_failure(self):
+        # build's tools/ci-scope said "false": both jobs were skipped on purpose, in the results and in the listing (a skipped
+        # matrix job may be listed under its name's template or its shard's name)
+        for browser in ("browser checks of the built demo (${{ matrix.shard }})", "browser checks of the built demo (1 of 2)"):
+            listing = [job("build", "completed", "success"), job(browser, "completed", "skipped"),
+                       job("tests (installer)", "completed", "skipped"), job("check", "in_progress", None)]
+            code, out, _, _ = self.run_step(listing, results=named(browser="skipped", installer="skipped"), CODE="false", BROWSER_MARKS="")
+            self.assertEqual(code, 0, out)
+        code, out, _, _ = self.run_step([job("build", "completed", "success")], results=named(installer="skipped"), CODE="false")
+        self.assertEqual(code, 0, out)
+
+    def test_no_other_skipped_job_passes_a_docs_only_run_s_listing(self):
+        # the second look reads each job; GitHub has called a matrix successful whose job never ran, so a required job that the
+        # listing shows as skipped fails even when the results (and the docs-only answer) said all was well
+        for name in ("tests (repo rules and the rest)", "tests (shepherdr-task)", "one task's path, the same as on main (the flow check)",
+                     "the test gate", "browser", "tests", "supply-chain / the inventory is current"):
+            code, out, _, _ = self.run_step([job(name, "completed", "skipped"), job("check", "in_progress", None)],
+                                            results=named(browser="skipped", installer="skipped"), CODE="false", BROWSER_MARKS="")
+            self.assertEqual(code, 1, f"{name}: {out}")
+            self.assertIn(f"{name}: skipped", out)
+
+    def test_that_skip_passes_with_the_listing_down_when_the_other_jobs_left_their_marks(self):
+        code, out, _, _ = self.run_step("FAIL", results=named(browser="skipped"), CODE="false", BROWSER_MARKS="")
+        self.assertEqual(code, 0, out)
+        self.assertIn("::warning::", out)
+        code, out, _, _ = self.run_step("FAIL", results=named(browser="skipped"), CODE="false", BROWSER_MARKS="", PYTHON_MARKS="3 3")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not every job left its mark", out)
+
+    def test_a_skipped_part_is_a_failure_in_every_other_case(self):
+        for res, env in ((named(browser="skipped"), dict(CODE="true")), (named(browser="skipped"), dict(CODE="")),
+                         (named(browser="skipped"), dict(CODE="unknown")),
+                         (named(installer="skipped"), dict(CODE="true")), (named(installer="skipped"), dict(CODE="")),
+                         (named(python="skipped"), dict(CODE="false")), (named(build="skipped"), dict(CODE="false")),
+                         (named(flow="skipped"), dict(CODE="false")), (named(supply_chain="skipped"), dict(CODE="false"))):
+            code, out, slept, calls = self.run_step([job("build", "completed", "success")], results=res, **env)
+            self.assertEqual((code, slept, calls), (1, 0, 0), f"{res} {env}: {out}")
+            self.assertIn("didn't pass", out)
+
+    def test_a_skipped_job_in_the_listing_is_a_failure_unless_the_change_is_docs_only(self):
+        # a job skipped for another reason (a need that failed) shows as skipped in the listing too
+        for env in (dict(CODE="true"), dict(CODE="")):
+            code, out, _, _ = self.run_step([job("flow", "completed", "skipped"), job("check", "in_progress", None)], **env)
+            self.assertEqual(code, 1, out)
+            self.assertIn("flow: skipped", out)
+
+    def test_a_failed_browser_check_still_fails_a_docs_only_run_s_listing(self):
+        code, out, _, _ = self.run_step([job("browser", "completed", "failure"), job("check", "in_progress", None)],
+                                        CODE="false")
+        self.assertEqual(code, 1, out)
+        self.assertIn("browser: failure", out)
 
     def test_a_job_that_never_ran_fails_when_there_is_no_listing_to_show_it(self):
         # GitHub has called a matrix successful whose job was cancelled before a runner took it: that job left no mark
@@ -282,9 +343,9 @@ class FinalJob(unittest.TestCase):
         self.assertEqual(code, 0, out)
 
     def test_a_needs_result_that_is_not_success_fails_before_the_listing_is_read(self):
-        code, out, slept, calls = self.run_step([job("build", "completed", "success")], results="success failure success")
+        code, out, slept, calls = self.run_step([job("build", "completed", "success")], results=named(web="failure"))
         self.assertEqual(code, 1, out)
-        self.assertIn("a part of the check didn't pass (failure)", out)
+        self.assertIn("a part of the check didn't pass (web: failure)", out)
         self.assertEqual((slept, calls), (0, 0))
 
 
@@ -294,12 +355,16 @@ class CheckWorkflow(unittest.TestCase):
         self.assertIn("check", j)
         needs = re.search(r"(?m)^    needs: \[([^\]]*)\]$", j["check"]).group(1)
         self.assertEqual(sorted(n.strip() for n in needs.split(",")), sorted(k for k in j if k != "check"))
+        # and each is named in the results the step reads (a part left out of RESULTS would never be looked at)
+        named_results = re.findall(r"(\S+)=\$\{\{ needs\.(\S+)\.result \}\}", re.search(r"(?m)^          RESULTS: (.*)$", j["check"]).group(1))
+        self.assertEqual([(a, b) for a, b in named_results if a != b], [])
+        self.assertEqual(sorted(a for a, _ in named_results), sorted(n.strip() for n in needs.split(",")))
 
     def test_check_runs_when_a_part_failed_and_reads_every_result(self):
         c = jobs(text())["check"]
         # a job skipped because a need failed would report as passed: `check` must not be skipped that way
         self.assertIn("if: ${{ !cancelled() }}", c)
-        self.assertIn("${{ join(needs.*.result, ' ') }}", c)
+        self.assertIn("RESULTS: build=${{ needs.build.result }} ", c)
         self.assertIn('[ "$r" = success ] ||', c)
         # a matrix folds its jobs into one result: each job of the run is read from GitHub too
         self.assertIn("actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs", c)
@@ -310,7 +375,7 @@ class CheckWorkflow(unittest.TestCase):
         size to a slot of its own (it runs only after every step before it passed)."""
         j = jobs(text())
         sizes = {"python": len(re.search(r"part: \[([^\]]*)\]", j["python"]).group(1).split(", ")),
-                 "browser": len(re.findall(r"(?m)^          - name: ", j["browser"]))}
+                 "browser": len(re.findall(r"(?m)^          - shard: ", j["browser"]))}
         self.assertEqual(sorted(k for k, b in j.items() if "      matrix:\n" in b), sorted(sizes))
         for name, size in sizes.items():
             slots = re.findall(r"(?m)^      mark_(\d+): \$\{\{ steps\.mark\.outputs\.mark_(\d+) \}\}$", j[name])
@@ -337,23 +402,38 @@ class CheckWorkflow(unittest.TestCase):
         needs = re.search(r"(?m)^    needs: \[([^\]]*)\]$", c).group(1).split(",")
         self.assertIn(f"          PARTS: {len(needs)}\n", c)
 
+    BROWSER_CHECKS = ["tap-check", "scroll-check", "reply-check", "dict-check", "landing-check", "box-check",
+                      "phone-box-check", "draft-check.ts --phone", "edit-check", "still-check", "artifact-check",
+                      "reading-check", "motion-check", "swipe-check", "fit-check", "shots.ts --self-check"]
+
+    def browser_checks(self):
+        """[(shard, name, command)] of the browser job's matrix, read from the two-space keys (no YAML library here)."""
+        shards = []
+        for block in re.split(r"(?m)^          - shard: ", jobs(text())["browser"].split("    steps:\n")[0])[1:]:
+            shard = block.split("\n", 1)[0]
+            for item in re.split(r"(?m)^              - name: ", block)[1:]:
+                name = item.split("\n", 1)[0]
+                run = re.search(r"(?m)^                run: (.*)$", item).group(1)
+                shards.append((shard, name, run))
+        return shards
+
     def test_every_check_still_runs(self):
         j = jobs(text())
         browser = j["browser"]
-        for f in ("tap-check", "scroll-check", "reply-check", "dict-check", "box-check", "phone-box-check",
-                  "draft-check.ts --phone", "edit-check", "still-check", "artifact-check", "reading-check",
-                  "motion-check", "swipe-check", "fit-check"):
-            f = f if " " in f else f + ".ts"
-            self.assertIn(f"            run: bun web/demo/{f}\n", browser, f)
-        # each browser check is the browser matrix's: none left as a step of another job
+        # every browser check is an entry of a shard, each run by tools/ci-each: none dropped, none twice, none a step of another job
+        got = [run for _, _, run in self.browser_checks()]
+        self.assertEqual(sorted(got), sorted(self.expected_browser_commands()))
+        names = [n for _, n, _ in self.browser_checks()]
+        self.assertEqual(len(set(names)), len(names), "each check has its own name: it is the group a failure is read from")
         for name, block in j.items():
             if name != "browser":
                 self.assertNotIn("bun web/demo/", block, name)
+        # the shards are the browser job's only way to run them: tools/ci-each with the shard's own list
+        self.assertIn("          CHECKS: ${{ toJSON(matrix.checks) }}\n        run: tools/ci-each\n", browser)
+        self.assertEqual(browser.count("run: tools/ci-each"), 1)
         # the first screen's commands are the pre-ready list's (tools/pre-ready, which shepherdr-task ready runs too)
         self.assertIn("        run: tools/pre-ready --only first-screen --prepare-only\n", j["build"])
         self.assertIn("        run: tools/pre-ready --only first-screen --no-prepare\n", j["build"])
-        # the matrix's command is what the job runs, then only its mark
-        self.assertRegex(browser, r"(?m)^      - name: \$\{\{ matrix\.name \}\}\n        run: \$\{\{ matrix\.run \}\}\n      - name: ")
         for job, lines in (("web", ("python3 bin/sync-shared --check", 'node --input-type=module --check < "$f"',
                                     'python3 -m json.tool "$f"', 'bash -n "$f"', 'sh -n "$f"', "bunx tsc --noEmit -p .",
                                     "bun test --parallel=4 service core web")),
@@ -363,6 +443,36 @@ class CheckWorkflow(unittest.TestCase):
                            ("python", ('          python3 -m unittest -v "$@"\n',))):
             for line in lines:
                 self.assertIn(line, j[job], f"{job}: {line}")
+
+    def expected_browser_commands(self):
+        return [f"bun web/demo/{c}" if "." in c else f"bun web/demo/{c}.ts" for c in self.BROWSER_CHECKS]
+
+    def test_two_shards_of_about_the_same_work_and_no_more_jobs_than_that(self):
+        shards = {}
+        for shard, _, run in self.browser_checks():
+            shards.setdefault(shard, []).append(run)
+        self.assertEqual(sorted(shards), ["1 of 2", "2 of 2"], "the job count is the cost: a new check goes in a shard")
+        self.assertLessEqual(abs(len(shards["1 of 2"]) - len(shards["2 of 2"])), 3)
+
+    def test_only_a_docs_only_pull_request_skips_the_browser_checks_and_the_installer_s_tests(self):
+        j = jobs(text())
+        # skipped only on build's answer of "false" (no answer, a failed build or a push run them)
+        self.assertIn("    if: ${{ needs.build.outputs.code != 'false' }}\n", j["browser"])
+        self.assertRegex(j["installer"], r"(?m)^    needs: build\n    if: \$\{\{ needs\.build\.outputs\.code != 'false' \}\}\n")
+        self.assertIn("    name: tests (installer)\n", j["installer"])   # the name `check`'s listing read tolerates when skipped
+        self.assertIn("    name: browser checks of the built demo (${{ matrix.shard }})\n", j["browser"])
+        # the build's own installer smoke check is skipped the same way, on the same answer
+        self.assertRegex(j["build"], r"- name: installer into a brand-new throwaway home[^\n]*\n(        #[^\n]*\n)*        if: steps\.scope\.outputs\.code != 'false'\n")
+        for other in ("web", "gate", "flow", "python"):
+            self.assertNotRegex(j[other], r"(?m)^    if:", f"{other} runs for every change")
+        # the build job asks tools/ci-scope with the history it reads (a pull request's merge commit and its parents)
+        self.assertIn("      code: ${{ steps.scope.outputs.code }}\n", j["build"])
+        self.assertIn("        id: scope\n        run: tools/ci-scope\n", j["build"])
+        self.assertIn("          fetch-depth: 2\n", j["build"])
+        # check reads the answer, and accepts the two skips by name and nothing else's
+        self.assertIn("          CODE: ${{ needs.build.outputs.code }}\n", j["check"])
+        self.assertIn("case \"$part=$r=$CODE\" in browser=skipped=false|installer=skipped=false) continue ;; esac", j["check"])
+
 
     def test_githubs_calls_of_the_pre_ready_list_are_the_ones_ready_makes(self):
         # dmalis/shepherdr#897: ready makes the list's own calls (`tools/pre-ready --steps`), so check.yml's are those
@@ -413,6 +523,8 @@ class CheckWorkflow(unittest.TestCase):
             seen += out
         # the flow check (test_flow) has a job of its own, which needs main's history: what it runs counts too
         seen += re.findall(r"(?m)^          python3 -m unittest -v (test_\w+)$", jobs(text())["flow"])
+        # and so does the installer's tests job (test_install, a job of its own so a docs-only pull request needs no runner for it)
+        seen += re.findall(r"(?m)^        run: python3 -m unittest -v (test_\w+)$", jobs(text())["installer"])
         every = sorted(os.path.basename(f)[:-3] for f in glob.glob(os.path.join(ROOT, "test", "test_*.py")))
         self.assertEqual(sorted(seen), every)
 
@@ -424,12 +536,13 @@ class CheckWorkflow(unittest.TestCase):
                                                          r"          path: web/dist\n")
         # the build comes before the upload, the installer (which installs that build) after it
         self.assertLess(j["build"].index("tools/pre-ready --only first-screen --prepare-only"), j["build"].index(upload))
-        for name in ("python", "browser"):
+        for name in ("python", "installer", "browser"):
             self.assertIn("    needs: build\n", j[name], name)
-            self.assertRegex(j[name], r"      - uses: actions/download-artifact@[0-9a-f]{40} # v4[.\d]*\n        with:\n"
+            self.assertRegex(j[name], r"      - uses: actions/download-artifact@[0-9a-f]{40} # v4[.\d]*\n(        if: [^\n]*\n)?        with:\n"
                                       r"          name: web-dist\n          path: web/dist\n", name)
         # the Python tests start after the download: the installer tests install that build
-        self.assertLess(j["python"].index("download-artifact"), j["python"].index("python3 -m unittest"))
+        for name in ("python", "installer"):
+            self.assertLess(j[name].index("download-artifact"), j[name].index("python3 -m unittest"), name)
 
 
 if __name__ == "__main__":

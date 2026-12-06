@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Run a list of named checks one after the other in one GitHub job, every one even when an earlier one failed
+(dmalis/shepherdr#1155): the browser checks used to be a job each, which set up and queued for a runner 16 times.
+
+    CHECKS='[{"name": "…", "run": "bun web/demo/tap-check.ts"}, …]' tools/ci-each
+
+Each check's output is a collapsible group named by the check; a failure is an annotation naming the check, with the end
+of its log again outside the group, so the run page says which check failed and why without opening anything. The end of
+the run lists every check's own result (also on the job's summary page), and the exit status is 1 when any failed, when
+the list is empty or unreadable, and when a check ran past CHECK_TIMEOUT seconds (300 unless set): one that hangs can't
+hide the checks after it, which the job's own limit would have cut off unreported.
+"""
+import collections
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+TAIL = 60   # lines of a failed check's log shown again outside its group
+
+
+def run_one(check, timeout):
+    """(ok, seconds, why, tail lines) for one {"name", "run"}: its output goes to ours as it comes."""
+    print(f"::group::{check['name']}", flush=True)
+    print(f"$ {check['run']}", flush=True)
+    tail = collections.deque(maxlen=TAIL)
+    began = time.monotonic()
+    proc = subprocess.Popen(["bash", "-eo", "pipefail", "-c", check["run"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, errors="replace", start_new_session=True)
+    timed_out = []
+
+    def stop():
+        timed_out.append(True)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+    timer = threading.Timer(timeout, stop)
+    timer.start()
+    try:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            tail.append(line.rstrip("\n"))
+        code = proc.wait()
+    finally:
+        timer.cancel()
+    secs = time.monotonic() - began
+    print("::endgroup::", flush=True)
+    if timed_out:
+        return False, secs, f"ran past {timeout:g} s and was stopped", list(tail)
+    if code != 0:
+        return False, secs, f"failed (exit status {code})", list(tail)
+    return True, secs, "passed", list(tail)
+
+
+def main():
+    try:
+        checks = json.loads(os.environ.get("CHECKS", ""))
+        assert isinstance(checks, list) and checks and all(isinstance(c, dict) and c.get("name") and c.get("run") for c in checks)
+    except (ValueError, AssertionError):
+        print("::error::tools/ci-each: CHECKS is not a list of {name, run} (or is empty): nothing was checked")
+        return 1
+    timeout = float(os.environ.get("CHECK_TIMEOUT") or 300)
+    results = []
+    for check in checks:
+        ok, secs, why, tail = run_one(check, timeout)
+        results.append((check["name"], ok, secs, why))
+        if not ok:
+            print(f"::error title={check['name']}::{why} after {secs:.0f} s: see its group above, and the end of its log below")
+            print(f"--- the end of its log ({check['name']}) ---", flush=True)
+            for line in tail:
+                print(line)
+            print("--- end ---", flush=True)
+    print(f"\n{sum(ok for _, ok, _, _ in results)} of {len(results)} checks passed:")
+    for name, ok, secs, why in results:
+        print(f"  {'passed' if ok else 'FAILED'}  {name} ({secs:.0f} s){'' if ok else ': ' + why}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as f:
+            f.write("| check | result | time |\n|---|---|---|\n")
+            for name, ok, secs, why in results:
+                f.write(f"| {name} | {'passed' if ok else 'FAILED: ' + why} | {secs:.0f} s |\n")
+    return 0 if all(ok for _, ok, _, _ in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
