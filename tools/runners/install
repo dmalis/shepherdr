@@ -11,6 +11,14 @@ dest=${SHEPHERDR_RUNNERS_HOME:-$HOME/.local/share/self-hosted-runners}
 units=${SHEPHERDR_RUNNERS_UNITS:-$HOME/.config/systemd/user}
 image=${SHEPHERDR_RUNNERS_IMAGE:-shepherdr-runner:local}
 
+# this unit was first named shepherdr-runners.service: two supervisors would stop each other's containers, and an agent's
+# terminal may not stop a shepherdr-* unit, so the person moves it over first, in their own terminal (docs/develop.md)
+if [ -z "${SHEPHERDR_RUNNERS_NO_SYSTEMD:-}" ] && systemctl --user cat shepherdr-runners.service >/dev/null 2>&1; then
+  echo "install: the old unit shepherdr-runners.service is still installed. Move it over first:" >&2
+  echo "  systemctl --user disable --now shepherdr-runners.service && unlink ~/.config/systemd/user/shepherdr-runners.service && systemctl --user daemon-reload" >&2
+  exit 1
+fi
+
 docker build -t "$image" "$here"
 mkdir -p "$dest" "$units"
 install -m 755 "$here/supervisor" "$dest/supervisor"

@@ -5,6 +5,7 @@
     "tools/runners/supervisor",
     "tools/runners/install",
     "tools/runners/entrypoint.sh",
+    "tools/runners/job-started-hook.sh",
     "tools/runners/Dockerfile",
     "tools/runners/gh-runners.service",
     ".github/workflows/check.yml",

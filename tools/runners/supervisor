@@ -7,8 +7,9 @@
 #   3. the container registers one ephemeral runner, takes one job and exits; the container is removed;
 #   4. back to 1, so the next runner is always a fresh container with a fresh token.
 #
-# The token lives only in this shell's memory and the pipe to the container: never in a file, an argument list (`ps`,
-# `docker inspect`), an environment variable of the container or a log line. The container gets no host mount, no Docker
+# The token lives only in this shell's memory and the pipe to the container: on this machine never in a file, an argument
+# list (`ps`, `docker inspect`), an environment variable of the container or a log line (inside the container, `config.sh`
+# gets it as an argument for the seconds it runs). The container gets no host mount, no Docker
 # socket and no secret; its own network namespace is Docker's default bridge; CPUs, memory and processes are capped.
 #
 # Settings (environment; the unit sets none, so these are the defaults):
@@ -19,6 +20,7 @@
 #   SHEPHERDR_RUNNERS_MEMORY   memory a container may use (no swap on top)       (6g)
 #   SHEPHERDR_RUNNERS_LABELS   labels beside GitHub's own self-hosted,Linux,X64  (shepherdr-box)
 #   SHEPHERDR_RUNNERS_NAME     runners are named <it>-<slot>                     (shepherdr-box)
+#   SHEPHERDR_RUNNERS_LOCK     a second supervisor on the same lock exits at once ($XDG_RUNTIME_DIR/gh-runners.lock)
 #
 # SIGTERM or SIGINT (systemctl --user stop) stops every container, so no runner outlives the supervisor.
 set -u
@@ -30,6 +32,7 @@ cpus=${SHEPHERDR_RUNNERS_CPUS:-4}
 memory=${SHEPHERDR_RUNNERS_MEMORY:-6g}
 labels=${SHEPHERDR_RUNNERS_LABELS:-shepherdr-box}
 name=${SHEPHERDR_RUNNERS_NAME:-shepherdr-box}
+lock=${SHEPHERDR_RUNNERS_LOCK:-${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/gh-runners.lock}
 retry=${SHEPHERDR_RUNNERS_RETRY:-30}     # seconds before a slot tries again after a failure (tests shorten it)
 quick=${SHEPHERDR_RUNNERS_QUICK:-20}     # a container that ended sooner than this didn't run a job: wait `retry` first
 
@@ -71,6 +74,10 @@ stop_all() {
   exit 0
 }
 trap stop_all TERM INT
+
+# one supervisor at a time: two would stop each other's containers (they share the runners' names)
+exec 9>"$lock"
+flock -n 9 || { log "another supervisor holds $lock: exiting"; exit 75; }
 
 log "$count runners for $repo, image $image, ${cpus} CPUs and $memory each, labels $labels"
 for n in $(seq 1 "$count"); do slot "$n" & done

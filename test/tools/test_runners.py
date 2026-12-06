@@ -57,7 +57,8 @@ class Supervisor(unittest.TestCase):
         put(self.d, "gh", FAKE_GH)
         put(self.d, "docker", FAKE_DOCKER)
         self.env = dict(os.environ, PATH=self.d + os.pathsep + os.environ["PATH"], SHEPHERDR_RUNNERS_COUNT="2",
-                        SHEPHERDR_RUNNERS_QUICK="0", SHEPHERDR_RUNNERS_RETRY="1")
+                        SHEPHERDR_RUNNERS_QUICK="0", SHEPHERDR_RUNNERS_RETRY="1",
+                        SHEPHERDR_RUNNERS_LOCK=os.path.join(self.d, "lock"))
 
     def read(self, name):
         try:
@@ -94,7 +95,7 @@ class Supervisor(unittest.TestCase):
         # the token is nowhere else: not in a container's arguments, not in the supervisor's output, not in a file it wrote
         everything = "\n".join(runs) + out
         self.assertNotIn("SECRET-TOKEN", everything)
-        written = [n for n in os.listdir(self.d) if n not in ("gh", "docker", "gh-calls", "docker-calls", "stdin-tokens")]
+        written = [n for n in os.listdir(self.d) if n not in ("gh", "docker", "gh-calls", "docker-calls", "stdin-tokens", "lock")]
         self.assertEqual(written, [], "the supervisor left a file behind")
         # one fresh container (--rm) for each run, named by its slot
         self.assertEqual(sorted({re.search(r"--name (\S+)", c).group(1) for c in runs}), ["shepherdr-box-1", "shepherdr-box-2"])
@@ -136,6 +137,18 @@ class Supervisor(unittest.TestCase):
         out = self.stop(p)
         self.assertEqual([c for c in self.read("docker-calls") if c.startswith("run ")], [])
         self.assertIn("no registration token", out)
+
+    def test_a_second_supervisor_exits_at_once_and_touches_nothing(self):
+        p = self.start()
+        self.wait_for("a run", lambda: any(c.startswith("run ") for c in self.read("docker-calls")))
+        calls = len(self.read("gh-calls"))
+        second = self.start()
+        out, _ = second.communicate(timeout=10)
+        self.assertEqual(second.returncode, 75, out)
+        self.assertIn("another supervisor holds", out)
+        self.assertEqual([c for c in self.read("docker-calls") if c.startswith("stop ")], [], "the second one stopped a container")
+        self.stop(p)
+        self.assertGreaterEqual(len(self.read("gh-calls")), calls)
 
     def test_stopping_stops_every_container_and_starts_none_again(self):
         p = self.start()
@@ -217,6 +230,70 @@ class WhereJobsRun(unittest.TestCase):
         self.assertEqual(sorted(ids), ["audit", "inventory", "osv"])
 
 
+HOOK = os.path.join(ROOT, "tools", "runners", "job-started-hook.sh")
+
+
+class JobStartedHook(unittest.TestCase):
+    """The rule on the runner itself: a job the workflow file sent here is refused unless it is this repo's own. The
+    event is GitHub's (a file the runner writes), never the pull request's text."""
+
+    def run_hook(self, event, payload=None, repository="dmalis/shepherdr"):
+        d = tempfile.mkdtemp(prefix="hook-")
+        self.addCleanup(shutil.rmtree, d, True)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+        if event is not None:
+            env["GITHUB_EVENT_NAME"] = event
+        env["GITHUB_REPOSITORY"] = repository
+        if payload is not None:
+            path = os.path.join(d, "event.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(payload if isinstance(payload, str) else json.dumps(payload))
+            env["GITHUB_EVENT_PATH"] = path
+        r = subprocess.run(["bash", HOOK], env=env, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    @staticmethod
+    def pr(head, base="dmalis/shepherdr"):
+        return {"repository": {"full_name": base}, "pull_request": {"head": {"repo": None if head is None else {"full_name": head}}}}
+
+    def test_this_repos_own_runs_pass(self):
+        for event in ("push", "schedule", "workflow_dispatch"):
+            self.assertEqual(self.run_hook(event, {})[0], 0, event)
+        self.assertEqual(self.run_hook("pull_request", self.pr("dmalis/shepherdr"))[0], 0)
+
+    def test_a_forks_pull_request_is_refused_and_says_why(self):
+        for head in ("someone/shepherdr", "dmalis/shepherdr-fork", "DMALIS/shepherdr", None):
+            code, out = self.run_hook("pull_request", self.pr(head))
+            self.assertEqual(code, 1, head)
+            self.assertIn("refused on this runner", out)
+
+    def test_another_repo_or_event_is_refused(self):
+        self.assertEqual(self.run_hook("pull_request", self.pr("a/b", base="a/b"), repository="dmalis/shepherdr")[0], 1)
+        for event in ("pull_request_target", "issue_comment", "workflow_run", "fork", "", None):
+            self.assertEqual(self.run_hook(event, self.pr("dmalis/shepherdr"))[0], 1, event)
+
+    def test_a_payload_it_cannot_read_fails_closed(self):
+        self.assertEqual(self.run_hook("pull_request", None)[0], 1)
+        self.assertEqual(self.run_hook("pull_request", "not json")[0], 1)
+        self.assertEqual(self.run_hook("pull_request", {})[0], 1)
+
+
+class Install(unittest.TestCase):
+    def test_it_refuses_while_the_first_named_unit_is_still_installed(self):
+        d = tempfile.mkdtemp(prefix="runners-install-")
+        self.addCleanup(shutil.rmtree, d, True)
+        put(d, "systemctl", '#!/bin/bash\necho "$*" >> "$(dirname "$0")/systemctl-calls"\n[ "$1 $2 $3" = "--user cat shepherdr-runners.service" ]\n')
+        put(d, "docker", '#!/bin/bash\necho "$*" >> "$(dirname "$0")/docker-calls"\n')
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], SHEPHERDR_RUNNERS_HOME=os.path.join(d, "home"),
+                   SHEPHERDR_RUNNERS_UNITS=os.path.join(d, "units"))
+        r = subprocess.run(["bash", os.path.join(ROOT, "tools", "runners", "install")], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Move it over first", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(d, "docker-calls")), "it built an image before refusing")
+        self.assertEqual(open(os.path.join(d, "systemctl-calls"), encoding="utf-8").read().split("\n")[:-1],
+                         ["--user cat shepherdr-runners.service"], "it did something to a unit")
+
+
 class Files(unittest.TestCase):
     def test_the_unit_is_its_own_and_the_installer_touches_no_other(self):
         d = os.path.join(ROOT, "tools", "runners")
@@ -224,8 +301,9 @@ class Files(unittest.TestCase):
         self.assertIn("ExecStart=%h/.local/share/self-hosted-runners/supervisor", unit)
         installer = open(os.path.join(d, "install"), encoding="utf-8").read()
         units = set(re.findall(r"[\w-]+\.service", installer))
-        self.assertEqual(units, {"gh-runners.service"})
-        for f in ("supervisor", "install", "entrypoint.sh"):
+        # the old name appears only in the refusal that asks the person to move it over (Install, below)
+        self.assertEqual(units, {"gh-runners.service", "shepherdr-runners.service"})
+        for f in ("supervisor", "install", "entrypoint.sh", "job-started-hook.sh"):
             self.assertEqual(subprocess.run(["bash", "-n", os.path.join(d, f)]).returncode, 0, f)
 
     def test_the_image_reads_its_token_from_standard_input_and_registers_one_ephemeral_runner(self):
@@ -233,6 +311,8 @@ class Files(unittest.TestCase):
         self.assertIn("read -r token", e)
         self.assertIn("--ephemeral", e)
         self.assertNotIn("RUNNER_TOKEN", e)
+        self.assertIn("ACTIONS_RUNNER_HOOK_JOB_STARTED=$PWD/job-started-hook.sh", e)
+        self.assertIn("job-started-hook.sh", open(os.path.join(ROOT, "tools", "runners", "Dockerfile"), encoding="utf-8").read())
 
 
 if __name__ == "__main__":

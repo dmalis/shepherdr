@@ -10,4 +10,7 @@ IFS= read -r token || true
   --url "https://github.com/$RUNNER_REPO" --token "$token" \
   --name "$RUNNER_NAME" --labels "$RUNNER_LABELS" --work _work
 unset token
+# the hook refuses any job that isn't this repo's own (job-started-hook.sh): the rule a pull request can't rewrite
+ACTIONS_RUNNER_HOOK_JOB_STARTED=$PWD/job-started-hook.sh
+export ACTIONS_RUNNER_HOOK_JOB_STARTED
 exec ./run.sh

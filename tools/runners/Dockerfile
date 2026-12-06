@@ -32,8 +32,8 @@ RUN mkdir -p -m 755 /etc/apt/keyrings \
     && rm -rf /var/lib/apt/lists/*
 
 # the base image's working folder is the runner's own (its WORKDIR), so these paths are relative to it
-COPY --chown=runner:docker entrypoint.sh ./entrypoint.sh
-RUN chmod 755 ./entrypoint.sh
+COPY --chown=runner:docker entrypoint.sh job-started-hook.sh ./
+RUN chmod 755 ./entrypoint.sh ./job-started-hook.sh
 
 USER runner
 ENTRYPOINT ["./entrypoint.sh"]
