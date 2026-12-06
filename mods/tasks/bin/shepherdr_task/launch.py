@@ -20,7 +20,7 @@ from .agents import detail, EXITED_MARK, live_agents, ROW_MAX, SUMMARY_MAX
 from .github import finish, remote_of
 from .guard import guard_argv
 from .browsers import browser_env, browser_line, browser_path, desktop_path
-from . import channel_run, durable, github_ssh, issue_link, layout, review_sandbox, task_tmp
+from . import channel_run, durable, github_ssh, issue_link, layout, review_sandbox, starts_without, task_tmp
 
 
 # ---- an agent's own shepherdr-task commands never ask -------------------------------------------
@@ -1872,6 +1872,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     tmp = task_tmp.ensure(s, task)
     if not role:
         cmd = own_argv(cmd, own_worktree(s, task), tmp)   # #1061: its own, confirmed or moved, before it starts
+        # dmalis/shepherdr#1147: what Settings says a task's agent starts without (before mcp_wrap, which reads it)
+        cmd = starts_without.apply(cmd, "task", s, space, own_worktree(s, task))
     from . import codex_trust  # dmalis/shepherdr#784: Trust task folders, the task's own worktree only
     cmd = codex_trust.trusted(s, task, cmd, folder_for(s, task), space)
     cmd = mcp_wrap(cmd, folder_for(s, task))
