@@ -39,6 +39,7 @@ import re
 import secrets
 
 from .base import Fail, now
+from . import review_continue
 from . import review_records as rr
 
 
@@ -382,15 +383,20 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         for k in ("why", "text", "verdict", "risk", "ask_first", "log", "by", "judged_at", "waived", "was", "blocked",
                   "cut", "unsure", "quiet_since", "exit", "continued", "fresh_why"):
             sl.pop(k, None)
+        # dmalis/shepherdr#1149: whether this reviewer continues its last session is decided once, here, and saved with the
+        # slot before its `hc run`, so a start that stopped half way is adopted with it (pending) and read as a resumed turn
+        again = review_continue.plan(s, t, last, rnd["sha"], sl.get("agent"), bool(rnd.get("final")), note=rnd.get("note"),
+                                     answer=answer)
         sl.update(state="starting", launch=lid, name=name, at=now(), tries=int(sl.get("tries") or 0) + 1,
-                  tried=(sl.get("tried") or [])[-4:] + [lid], covered=covered_words(t, wt, rnd["sha"], last))
+                  tried=(sl.get("tried") or [])[-4:] + [lid], covered=covered_words(t, wt, rnd["sha"], last),
+                  **review_continue.row_note(again))
         if go_ahead:
             sl["go_ahead"] = go_ahead   # whole (dmalis/shepherdr#598)
         _save(s)
         try:
             row = rr.start(s, t, wt, rnd["sha"], rnd["round"], rounds, rnd.get("context"), rnd.get("note"),
                            bool(rnd.get("final")), answer=answer, reviewer={"agent": sl.get("agent"), "command": sl["command"]},
-                           slot=sl["slot"], launch_id=lid, last=last)
+                           slot=sl["slot"], launch_id=lid, last=last, plan=again)
         except Fail as e:
             first = first or e
             if isinstance(e, rr.Unsure):
@@ -422,7 +428,11 @@ def pending(s, t, rnd, sl):
            "address": (k or {}).get("address"), "at": sl.get("at") or now(), "state": "running",
            "command": sl.get("command"), "prompt": prompt if prompt and os.path.isfile(prompt) else None,
            "cwd": t.get("worktree"), **rr_line_asked(s, t), "slot": sl["slot"], "round_id": rnd["id"], "adopted": True,
-           **({"final": True} if rnd.get("final") else {})}
+           **({"final": True} if rnd.get("final") else {}),
+           **{x: sl[x] for x in ("continued", "fresh_why") if sl.get(x)}}   # dmalis/shepherdr#1149: saved before its start
+    resumed = (sl.get("continued") or {}).get("log")
+    if resumed and os.path.isfile(resumed):
+        row["log"] = resumed   # a resumed session's log names an earlier launch first: its turn is read by this one's id
     if not k:
         from .review_records import answer_of
         _, why, log = answer_of(s, t, row, None)

@@ -19,7 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 import test_review_records as T  # noqa: E402
-from shepherdr_task import review_continue, review_log, settings as settings_mod  # noqa: E402
+from shepherdr_task import effective_settings, review_continue, review_log, review_slots, settings as settings_mod  # noqa: E402
 
 SID = "33333333-0000-0000-0000-000000000000"   # the session id test_review_records' answer() puts in a Codex log's name
 CLAUDE_SID = "5a1b2c3d-1111-2222-3333-444455556666"
@@ -72,6 +72,12 @@ class TheSwitch(unittest.TestCase):
     def test_a_repos_own_on_wins_over_everywheres_off(self):
         self.assertIs(self.on({"everywhere": {"tasks": {"review_continue": False}},
                                "repos": {"/work/repo": {"tasks": {"review_continue": True}}}}), True)
+
+    def test_settings_that_cant_be_read_never_turn_it_on_unseen(self):
+        # the person may have chosen Fresh reviewer: a lost or unreadable file is not a yes
+        for state in ("lost", "unreadable"):
+            with mock.patch.object(effective_settings, "read", lambda state=state: effective_settings.Read({}, state)):
+                self.assertIsNone(review_continue.on(app("/work/repo"), {}))
 
     def test_another_repos_off_is_not_this_ones(self):
         self.assertIs(self.on({"repos": {"/work/other": {"tasks": {"review_continue": False}}}}), True)
@@ -131,6 +137,23 @@ class WhatItWouldResume(unittest.TestCase):
         self.assertIn("too long", self.plan(answer="x" * 20001)["fresh"])
         self.assertEqual(self.plan(answer="x" * 20000)["session"], SID)
 
+    def test_unconfirmed_settings_start_fresh_and_say_so(self):
+        with mock.patch.object(review_continue, "on", lambda s, t: None):
+            self.assertIn("couldn't read the settings", self.plan()["fresh"])
+
+    def test_a_session_that_ended_on_its_providers_stop_is_not_resumed(self):
+        stop = {"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "t9", "last_agent_message": None,
+                                                   "error": {"message": "You've hit your usage limit. Try again at 3:00 PM.",
+                                                             "codex_error_info": "usage_limit_exceeded"}}}
+        with open(self.codex_log, "w") as f:
+            for r in T.codex_rows("Review rv-1 of x.", FIRST) + [{"type": "event_msg", "payload": {"type": "task_started", "turn_id": "t9"}}, stop]:
+                f.write(json.dumps(r) + "\n")
+        self.assertIn("provider's stop", self.plan()["fresh"])
+
+    def test_a_session_its_cli_wouldnt_resume_is_never_chosen_again(self):
+        self.t["review_unresumable"] = [SID]
+        self.assertIn("wouldn't resume", self.plan()["fresh"])
+
     def test_a_reviewer_whose_terminal_is_still_open_is_not_resumed(self):
         got = self.plan(alive=lambda launch: launch == "rv-1")
         self.assertIn("terminal is still open", got["fresh"])
@@ -170,7 +193,7 @@ class TheWordsTheRecordSays(unittest.TestCase):
     def test_a_launch_row_keeps_only_what_the_record_needs(self):
         self.assertEqual(review_continue.row_note({"fresh": "why"}), {"fresh_why": "why"})
         self.assertEqual(review_continue.row_note({"session": SID, "kind": "codex", "round": 1, "head": "a" * 40, "log": "/x"}),
-                         {"continued": {"from_round": 1, "head": "a" * 12, "session": SID, "kind": "codex"}})
+                         {"continued": {"from_round": 1, "head": "a" * 12, "session": SID, "kind": "codex", "log": "/x"}})
         self.assertEqual(review_continue.row_note(None), {})
 
 
@@ -255,7 +278,8 @@ class RoundTwoOnTheTasksOwnRepo(unittest.TestCase):
         a, call, row = self.round_two()
         self.assertEqual(call[-3:-1], ["resume", SID], "the reviewer's own flags, then resume <session id>, then the prompt")
         self.assertEqual(call[call.index("--") + 1:][2:6], ["codex", "--no-daemon", "-c", 'x={":root"="read"}'])
-        self.assertEqual(row["continued"], {"from_round": 1, "head": a[:12], "session": SID, "kind": "codex"})
+        self.assertEqual(row["continued"], {"from_round": 1, "head": a[:12], "session": SID, "kind": "codex",
+                                            "log": self.task["reviews"][0]["log"]})
         self.assertNotIn("fresh_why", row)
 
     def test_what_a_continued_reviewer_is_handed(self):
@@ -284,7 +308,7 @@ class RoundTwoOnTheTasksOwnRepo(unittest.TestCase):
         [r1, r2] = self.task["reviews"]
         self.assertNotIn("continued", r1)
         self.assertNotIn("continued_words", r1, "round 1 is always fresh and says nothing")
-        self.assertEqual(r2["continued"], {"from_round": 1, "head": a[:12], "session": SID, "kind": "codex"})
+        self.assertEqual(r2["continued"], {"from_round": 1, "head": a[:12], "session": SID, "kind": "codex", "log": r1["log"]})
         self.assertEqual(r2["continued_words"], "continued round 1's reviewer (session 33333333)")
         self.assertEqual(r2["text"], SECOND, "the answer is the resumed turn's, not round 1's")
         self.assertEqual(r2["verdict"], "clear")
@@ -324,6 +348,33 @@ class RoundTwoOnTheTasksOwnRepo(unittest.TestCase):
         self.reviewed()
         self.assertEqual(self.task["reviews"][-1]["continued_words"],
                          "started a fresh reviewer: its last session's log is no longer on this machine")
+
+    def test_a_cli_that_wont_resume_fails_the_launch_and_the_next_one_is_fresh_with_its_why(self):
+        _, call, row = self.round_two()
+        self.hc.terms[row["address"]].update(state="finished", turn=0, status={"state": "idle"})   # exited, no new turn
+        v, text = self.reviewed()
+        self.assertEqual((row["state"], row["why"], row.get("resume_failed")), ("failed", "not this launch", True))
+        self.assertEqual(self.task["review_unresumable"], [SID])
+        self.assertEqual(len(self.task.get("reviews") or []), 1, "no round used")
+        self.reviewed()
+        call, again = self.hc.calls[-1], self.task["review_launches"][-1]
+        self.assertNotIn("resume", call)
+        self.assertEqual(again["fresh_why"], "the reviewer's CLI wouldn't resume its last session")
+        self.assertIn("with fresh eyes", call[-1])
+
+    def test_a_start_adopted_after_a_crash_keeps_its_continuation(self):
+        # the slot saved "starting" with its continuation before `hc run`; a crash left no launch row: adopting reads the resumed turn
+        a, call, row = self.round_two()
+        self.hc.terms[row["address"]].update(turn=1, status={"state": "idle"})
+        self.resumed_answer(row, SECOND)
+        sl = {"slot": 1, "agent": "codex", "launch": row["id"], "name": row["name"], "at": row["at"], "command": row["command"],
+              "continued": row["continued"]}
+        rnd = {"id": "rd-1", "sha": row["sha"], "round": 2, "slots": [sl]}
+        with mock.patch.object(review_slots, "hc_json", lambda *a: {"terminals": []}):
+            adopted = review_slots.pending(app(self.store.loc["folder"]), self.task, rnd, sl)
+        self.assertEqual(adopted["continued"], row["continued"])
+        self.assertEqual(adopted["log"], row["continued"]["log"])
+        self.assertEqual(review_log.first_answer(adopted["log"], row["id"], resumed=True), (SECOND, None))
 
     def test_the_final_check_is_always_fresh(self):
         a, _, _ = self.round_two()

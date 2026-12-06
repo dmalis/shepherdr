@@ -382,8 +382,11 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     return "\n\n".join(parts)
 
 
+_ASK = object()   # start's `plan` not given: it asks review_continue itself
+
+
 def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False, design=None, answer=None, reviewer=None,
-          slot=None, launch_id=None, last="round"):
+          slot=None, launch_id=None, last="round", plan=_ASK):
     """Starts the reviewer on sha (the task's HEAD) as the worker's own child and keeps its launch row. Returns it.
     final: the final check (#5), one more round once all are used. design: (its copy's path, its text, its hash), a
     design to review before it is built (review_design.py): a design round, which uses none of the review rounds.
@@ -428,8 +431,8 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     seen_answers = None if design or not issues_file else seen_by_reviewer(t, review_issues.given(s, t))
     # dmalis/shepherdr#1149: round 2 and later resume the session of the reviewer that gave the round before (when the
     # switch is on and that session can be resumed), else start fresh and say why
-    again = None if design else review_continue.plan(s, t, last_round(t, wt, sha, final) if last == "round" else last, sha,
-                                                     agent, final, note=note, answer=answer)
+    again = plan if plan is not _ASK else (None if design else review_continue.plan(
+        s, t, last_round(t, wt, sha, final) if last == "round" else last, sha, agent, final, note=note, answer=answer))
     cont = again if again and again.get("session") else None
     if design:
         prompt = review_design.prompt_for(s, t, wt, sha, launch, design, issues)
@@ -712,6 +715,11 @@ def collect(s, t, row, note=None):
             s.dirty = True
             if now() - since < LOST_MS:
                 return None, "waiting", k
+        if row.get("continued") and why == "not this launch" and not error and not live:
+            # dmalis/shepherdr#1149: its CLI ended without the new turn in the session's log (it wouldn't resume it): the
+            # next round starts a fresh reviewer and says why, never the same session again
+            t.setdefault("review_unresumable", []).append(row["continued"].get("session"))
+            row["resume_failed"] = True
         row["state"], row["why"] = "failed", why
         row["exit"] = exit_of(row, k, log)   # dmalis/shepherdr#775: how it ended, for its card
         s.dirty = True
