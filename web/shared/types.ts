@@ -2136,6 +2136,10 @@ export interface LevelConfig {
   buildToLast?: boolean
   /** dmalis/shepherdr#1118, Working: Recover stopped tasks (tasks.recover_stopped), on unless set off */
   recoverStopped?: boolean
+  /** dmalis/shepherdr#1147, Starting: Task agents start without (tasks.starts_without) and Working: Command output in
+   *  context (tasks.command_output, characters; 0: Claude Code's own) */
+  startsWithout?: string[]
+  commandOutput?: number
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2309,6 +2313,9 @@ export interface Config {
   /** fork #784: Settings › Agents › Trust task folders (agents.codex_trust_tasks): Everywhere's, and the spaces that set
    *  their own */
   codexTrust?: { all: boolean; spaces: Record<string, boolean> }
+  /** dmalis/shepherdr#1147: Settings › Agents › Chats start without (agents.chats_start_without): Everywhere's, and the
+   *  spaces that set their own */
+  chatsStartWithout?: { all: string[]; spaces: Record<string, string[]> }
   /** layer 11f: Settings › Agents › Shepherdr may install and restart itself (agents.may_install): the spaces that
    *  turned it on, and each space's last run it let through ("`<command>`, 5 Dec 14:02"), by the space's id */
   mayInstall?: { spaces: Record<string, boolean>; last: Record<string, string> }

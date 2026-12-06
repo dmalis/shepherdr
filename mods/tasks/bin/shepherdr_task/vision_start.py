@@ -33,6 +33,7 @@ import shlex
 import shutil
 import subprocess
 import time
+from types import SimpleNamespace
 
 from . import durable
 from .base import STORE
@@ -193,7 +194,6 @@ def copy_for(folder, text, sha):
 def wanted(folder, space=None):
     """(rel, text, sha) of the vision a Claude Code Assistant on folder gets in its instructions, or None: the plugin
     off, the project turned it off, no vision there, or one that can't be used."""
-    from types import SimpleNamespace
     if not vision.on() or not folder:
         return None
     rel, _ = vision.path_of(SimpleNamespace(loc={"folder": folder}), None, space)
@@ -383,12 +383,16 @@ def session_part(how, folder, rel, path, sure=True):
 
 
 def cmd_assistant_vision(args):
-    """`shepherdr-task _assistant-vision -- <argv>`: the argv an Assistant starts with here (with_vision, and its question
-    hook's day: launch.assistant_ask_wait), shell-quoted for ASSISTANT_SH's eval; nothing when it is unchanged."""
+    """`shepherdr-task _assistant-vision -- <argv>`: the argv an Assistant starts with here (with_vision, its question
+    hook's day: launch.assistant_ask_wait, and what chats start without: starts_without.apply), shell-quoted for
+    ASSISTANT_SH's eval; nothing when it is unchanged."""
     words = list(args.words or [])
     if words[:1] == ["--"]:
         words = words[1:]
+    from . import starts_without
     from .launch import assistant_ask_wait
-    out = assistant_ask_wait(with_vision(words, os.getcwd()))   # dmalis/shepherdr#670: its question hook's day
+    cwd = os.getcwd()
+    out = assistant_ask_wait(with_vision(words, cwd))   # dmalis/shepherdr#670: its question hook's day
+    out = starts_without.apply(out, "chat", SimpleNamespace(loc={"folder": folder_of(cwd)}), None, cwd)   # dmalis/shepherdr#1147
     if out != words:
         print(" ".join(shlex.quote(a) for a in out))

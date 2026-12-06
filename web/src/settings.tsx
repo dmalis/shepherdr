@@ -39,6 +39,7 @@ import { repoMachine, tilde } from './applies-to.tsx'
 import { isPart, type Part } from './settings-index.ts'
 import { AgentRow } from './agent-rows.tsx'
 import { CodexTrustRow } from './codex-trust-row.tsx'
+import { ChatsStartWithoutRow, CommandOutputRow, StartsWithoutRow } from './starts-without-row.tsx'
 import { MayInstallRow } from './may-install-row.tsx'
 
 // Settings' vision rows come with the vision reader, a later part (later.tsx): never on the first screen, which has
@@ -130,6 +131,8 @@ function Agents({ snap, place, only }: { snap: Snapshot; place: string; only?: R
       {place === 'all' && !only && <CodexPerm value={c.codexPerm ?? 'auto'} />}
       {/* fork #784: Everything's and a space's, never a repo's (its tasks follow their space) */}
       {!repo && <CodexTrustRow snap={snap} place={place} />}
+      {/* dmalis/shepherdr#1147: Everything's and a space's, never a repo's */}
+      {!repo && <ChatsStartWithoutRow snap={snap} place={place} />}
       {/* layer 11f: a space's own only */}
       <MayInstallRow snap={snap} place={place} />
     </>
@@ -199,6 +202,8 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
       <StartRows place={place} lv={lv} own={own} />
       {/* fork #581: the project's vision file and, for a repo, its state */}
       <VisionRow snap={snap} place={place} lv={lv} own={own} />
+      {/* dmalis/shepherdr#1147: the skills, servers and plugins a task's agent starts without */}
+      <StartsWithoutRow place={place} lv={lv} own={own} />
 
       {title('working')}
       <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /><small>Each task shows real proof of its work in one artifact, linked from Accept.</small></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
@@ -210,6 +215,7 @@ function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: 
       <SRow label={<>{RECOVER_LABEL}<Own place={place} own={own(RECOVER_KEY)} k={RECOVER_KEY} /><small>{RECOVER_HINT}</small></>}>
         <Tgl label={RECOVER_LABEL} on={lv.recoverStopped !== false} onChange={(v) => void set(place, RECOVER_KEY, v)} />
       </SRow>
+      <CommandOutputRow place={place} lv={lv} own={own} />
       </>}
 
       {/* #995: Review and Merge and landing are their own pages: the page's title is the group's */}

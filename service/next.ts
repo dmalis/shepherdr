@@ -27,6 +27,8 @@ import { typedAskOf } from "./typed-ask.ts";
 import { landedOf } from "./landing-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { CODEX_TRUST_KEY, codexTrustOf, setCodexTrust } from "./codex-trust.ts";  // fork #784
+import { chatsStartWithoutOf, setChatsStartWithout } from "./chats-start-without.ts";  // fork #1147
+import { CHATS_KEY, COMMAND_OUTPUT_DEFAULT, COMMAND_OUTPUT_KEY, commandOutputOf, entriesIn, entriesOf, STARTS_WITHOUT_DEFAULT, STARTS_WITHOUT_KEY } from "../web/shared/starts-without.ts";  // fork #1147
 import { MAY_INSTALL_KEY, mayInstallOf, setMayInstall } from "./may-install.ts";  // layer 11f
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
@@ -206,6 +208,10 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   if (buildToLast !== null) own.push(BUILD_TO_LAST_KEY);
   const recoverStopped = recoverOf(t[RECOVER_KEY]);  // fork #1118
   if (recoverStopped !== null) own.push(RECOVER_KEY);
+  const startsWithout = Array.isArray(t[STARTS_WITHOUT_KEY]) ? entriesIn(t[STARTS_WITHOUT_KEY]) : null;  // fork #1147
+  if (startsWithout) own.push(STARTS_WITHOUT_KEY);
+  const commandOutput = commandOutputOf(t[COMMAND_OUTPUT_KEY]);
+  if (commandOutput !== null) own.push(COMMAND_OUTPUT_KEY);
   const textOf = (k: string, was?: string) => (text(k)?.trim() ? text(k)! : was ?? "");
   if (preset) own.push("preset");
   const byPreset = Object.fromEntries(Object.entries(base.byPreset ?? {}).filter(([id]) => !own.includes(id)));
@@ -245,6 +251,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       dailyNote: dailyNote ?? base.dailyNote ?? DAILY_NOTE_DEFAULT,
       buildToLast: buildToLast ?? base.buildToLast ?? BUILD_TO_LAST_DEFAULT,
       recoverStopped: recoverStopped ?? base.recoverStopped ?? RECOVER_DEFAULT,
+      startsWithout: startsWithout ?? base.startsWithout ?? STARTS_WITHOUT_DEFAULT,
+      commandOutput: commandOutput ?? base.commandOutput ?? COMMAND_OUTPUT_DEFAULT,
       preset: preset ?? base.preset ?? PRESET_DEFAULT,
       ...(gatesSet.length ? { gatesSet } : {}),
       ...(Object.keys(byPreset).length ? { byPreset } : {}),
@@ -382,6 +390,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     ...(off.includes("triage") ? {} : { triage: triageConfig(f, repos) }),
     codexPerm: (SC as any).codexPermOf(f),
     codexTrust: codexTrustOf(f),  // fork #784: Settings › Agents › Trust task folders
+    chatsStartWithout: chatsStartWithoutOf(f),  // fork #1147: Settings › Agents › Chats start without
     mayInstall: mayInstallOf(f),  // layer 11f: Settings › Agents › Shepherdr may install and restart itself
     ...(input.addMachine ? { addMachine: input.addMachine } : {}),
     ...(input.desktops?.length ? { desktops: input.desktops } : {}),
@@ -438,6 +447,8 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   // fork #784: Settings › Agents › Trust task folders, Everywhere's or a space's (service/codex-trust.ts)
   if (key === CODEX_TRUST_KEY) return writeSettings(next, { allow: setCodexTrust(next, place, value, scope) });
+  // fork #1147: Settings › Agents › Chats start without, Everywhere's or a space's (service/chats-start-without.ts)
+  if (key === CHATS_KEY) return writeSettings(next, { allow: setChatsStartWithout(next, place, value, scope) });
   // layer 11f: Settings › Agents › Shepherdr may install and restart itself, a space's own (service/may-install.ts)
   if (key === MAY_INSTALL_KEY) return writeSettings(next, { allow: setMayInstall(next, place, value, scope) });
   if (key.startsWith("triage.")) {
@@ -452,7 +463,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
   const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY, BAN_KEY,
-    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, RECOVER_KEY, MAIN_BREAKS_KEY].includes(key) || key === PRESET_KEY;
+    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, RECOVER_KEY, STARTS_WITHOUT_KEY, COMMAND_OUTPUT_KEY, MAIN_BREAKS_KEY].includes(key) || key === PRESET_KEY;
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -607,6 +618,15 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && typeof value !== "string" && !Array.isArray(value)) throw new Error("Not a list of phrases.");
     if (Array.isArray(value) && value.length > ITEMS_MAX) throw new Error(`At most ${ITEMS_MAX} of them.`);
     task(ASK_FIRST_KEY, value === null ? null : itemsOf(value));
+  } else if (key === STARTS_WITHOUT_KEY) {
+    // fork #1147: Task agents start without, a list of entries (a string is split at commas and lines); null: as
+    // Everything's; [] here: nothing, over Everything's. A wrong entry says which.
+    if (value !== null && typeof value !== "string" && !Array.isArray(value)) throw new Error("Not a list of entries.");
+    task(STARTS_WITHOUT_KEY, value === null ? null : entriesOf(value));
+  } else if (key === COMMAND_OUTPUT_KEY) {
+    // fork #1147: Command output in context, one of its declared choices (0: Claude Code's own); null: as Everything's
+    if (value !== null && commandOutputOf(value) === null) throw new Error("Not one of its choices.");
+    task(COMMAND_OUTPUT_KEY, value);
   } else if (key === BAN_KEY) {
     // fork #730: Ban risk, "ask" or "decides" as shepherdr-task reads it (landing.py ban_risk); null: as Everything's
     // (Everything's own null: Ask me)
