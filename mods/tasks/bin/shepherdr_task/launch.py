@@ -979,13 +979,16 @@ def boundary_proof(pol, runner):
                    "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
 
 
-def bounded(argv, folder, rw=(), checkout=False, made=None, view=None):
+def bounded(argv, folder, rw=(), checkout=False, made=None, view=None, unwalled=False):
     """argv inside the execution boundary when this machine requires it, else argv as it is. rw: more it may change
     (the task's own temp folder). checkout: folder may be a repo's own checkout (the person's accept command; an
     agent's start never). view: the agent of a read-only start (walled()): its task's worktree read-only (view_paths).
     Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an untrusted runner, an agent
-    in a repo's own checkout)."""
+    in a repo's own checkout). unwalled: the install step's own run (channel_run.install_run), outside the wall on
+    purpose: argv as it is. Never set for a reviewer or any other task (docs/boundary.md, "The install run")."""
     from . import boundary
+    if unwalled:
+        return argv
     pol, again, required = wall_policy()
     if not required:
         return argv
@@ -1901,7 +1904,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     cmd = mcp_wrap(cmd, folder_for(s, task))
     # dmalis/shepherdr#1069: inside the execution boundary, a Codex runs without its own sandbox, and a reviewer (or a
     # read-only Codex) with a read-only view of its task (walled); elsewhere as it is
-    cmd, view = walled(cmd, agent_key(argv) if role else None)
+    install = not role and channel_run.install_run(s, task)   # the install step's own run: outside the wall (below)
+    cmd, view = (cmd, None) if install else walled(cmd, agent_key(argv) if role else None)
     if message:
         cmd = cmd + [message]
     if setup and not role:
@@ -1927,9 +1931,9 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
            *github_ssh.shell_env(folder_for(s, task)),  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
            *SHELL_QUIET]
     # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all; the
-    # install step's own run (not its reviewer) also writes what only the install step owns
+    # install step's own run (never its reviewer) is outside it, on purpose (docs/boundary.md, "The install run")
     inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
-                    rw=[tmp, *([] if role else channel_run.install_grant(s, task))], made=task.get("worktree_own"), view=view)
+                    rw=[tmp], made=task.get("worktree_own"), view=view, unwalled=install)
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
                                *low_priority(inner, name)],

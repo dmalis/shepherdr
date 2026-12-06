@@ -167,15 +167,27 @@ its launch is recorded as failed (`review_records.collect`), and the next `revie
 
 ### The install run
 
-AGENTS.md lets only the install step change the install folders, and since the wall that step runs inside it too.
-So one run more gets more (dmalis/shepherdr#1042): a run, on Stable, of a schedule the person let install a channel
-(`shepherdr insiders allow "<schedule>"`, kept in that channel's `config/install-allow.json`: the one record that a
-schedule is the install step). It may also write each channel's root whole (its install, releases and its own
-pipeline state) and Stable's pipeline state (`layout.FORK_SYNC`, `~/.local/state/shepherdr-fork/sync`). That is
-`channel_run.install_grant`, which `launch()` passes to `bounded` for the run itself, never for its reviewer. Every
-other task and every other schedule's run gets nothing more. Stable's data root (`~/.local/share/shepherdr`, which
-layout.py also names as Stable's install place) stays walled even for the install run: it holds every task's
-worktree and the task store, and a run never updates Stable.
+AGENTS.md lets only the install step change the install folders. That step is the run, on Stable, of a schedule the
+person let install a channel (`shepherdr insiders allow "<schedule>"`, kept in that channel's `config/install-allow.json`:
+the one record that a schedule is the install step), and **its own start runs outside the wall**
+(`channel_run.install_run`, which `launch()` turns into `bounded(..., unwalled=True)`). Never its reviewer's start
+(`not role`), and no other task's or schedule's. This replaces the grant dmalis/shepherdr#1042 gave it (the roots and
+Stable's pipeline state, writable inside the wall).
+
+**Why (incident 2026-12-06: no install ran for a day).** The step stops and starts the channel's service and scheduler
+and writes its unit, templates and root. Inside the wall the home is read-only, `/run/user` is hidden and the process
+namespace is private: the boot guard's write into the unit's folder was refused, `systemctl --user` found no bus, `hc`
+no core, and the installer's scheduler check (`ps`, `/proc`) can't see a scheduler Herdr starts outside. What the step
+installs then runs outside the wall as the service, as the person, so the wall around the step added no safety and only
+stopped the install.
+
+**Turned down:** (1) a wider grant inside the wall (the unit's whole folder, which holds Stable's `shepherdr.service`,
+the user bus, which starts any user unit, and the channel's core socket): the installer replaces files by rename in
+their folder, so no narrower write works, and the scheduler check would still fail; (2) the machine policy's `rw`
+(root's file, the same two gaps). **Cost:** the step's agent can do what the person can on this machine while it runs;
+its reviewer, every other task and every other schedule stay walled, and a channel's own root (its runs install
+nothing) never counts. The child's own failures are the outcome's words (`cmd_child`): a tail and a log, never an empty
+`failed`. Stable's launcher decides this, so it takes effect when Stable is updated.
 
 An agent starts only in a git worktree of its own: the one Shepherdr made for its task (`worktree_own`, written
 only at its `git worktree add` or by its start's confirm, below: its path and a token that Shepherdr also writes into that
@@ -258,8 +270,6 @@ the runner or policy files in the middle of one start.
 
 ## What this does not do yet (later)
 
-- **The install run's services.** Inside the wall `systemctl --user` can't reach the person's user bus (`/run/user`
-  stays hidden), so an install that stops and starts a channel's service from the run can't do it there yet.
 - **The control socket.** See "Stage 1": the socket is reachable inside, so a task can still start something outside
   its sandbox, as the same user. With the agent user that is the agent's own account. Without it, it is the
   person's. Next: a socket that passes a task only its own verbs (`run` only through the runner).

@@ -20,7 +20,9 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
+import traceback
 
 from . import channel_core, durable, layout
 from .base import Fail
@@ -116,15 +118,18 @@ def allowed(root, main, schedule_id):
                for r in (_json(allow_path(root)) or {}).get("schedules") or [])
 
 
-def install_grant(s, t):
-    """What the execution boundary lets this task's own start write beyond its task, only for a run, on Stable, of a
-    schedule the person let install a channel (the install step): each channel's root whole, and Stable's pipeline
-    state (layout.FORK_SYNC). Never Stable's data root, which holds every task's worktree and the store; [] for any
-    other task (docs/boundary.md, "The install run")."""
+def install_run(s, t):
+    """Whether this task is the install step: a run, on Stable, of a schedule the person let install a channel
+    (`shepherdr insiders allow`). Its own start, never its reviewer's or any other task's, runs outside the execution
+    boundary (launch.bounded): it stops and starts the channel's service and scheduler and writes its unit, templates
+    and root, which the wall hides (no user bus, no core, a read-only home, its own process namespace) and what it
+    installs runs outside the wall as the service anyway. Turned down: a wider grant inside the wall (the unit's whole
+    folder, the user bus and Stable's units with it; the installer's scheduler check can't see the scheduler from the
+    wall's process namespace) and the machine policy's `rw` (root's, and the same two gaps). docs/boundary.md, "The
+    install run". False in a channel's own root: its runs install nothing."""
     a = t.get("automation")
-    if a is None or layout.is_root() or not any(allowed(layout.channel_root(n), s.loc.get("folder"), a) for n in layout.CHANNELS):
-        return []
-    return [layout.channel_root(n) for n in layout.CHANNELS] + [os.path.join(os.path.expanduser("~"), *layout.FORK_SYNC)]
+    return not (a is None or layout.is_root()) and any(
+        allowed(layout.channel_root(n), s.loc.get("folder"), a) for n in layout.CHANNELS)
 
 
 # ---- the runner ----------------------------------------------------------------------------------
@@ -164,6 +169,9 @@ def child_env(root, env=None):
         e.pop(k, None)
     e.update(put)
     e["PATH"] = ":".join([os.path.join(root, "bin"), e.get("PATH") or "/usr/bin:/bin"])
+    run = channel_core.xdg(e).get("XDG_RUNTIME_DIR")
+    if run:
+        e.setdefault("XDG_RUNTIME_DIR", run)    # `systemctl --user` finds its bus there, hc its core's socket
     e["SHEPHERDR_HANDED_OVER"] = "1"   # the candidate's installer runs it: no hand-over to another copy
     return e
 
@@ -392,27 +400,61 @@ def install(root, src, log):
         return finish(p, log)
 
 
+def open_log(root):
+    """The install's log, made at once (install() starts it over with its own lines): in the root's installs folder, else,
+    when that can't be written, a file of its own in the temp folder: an install's words are never left with no place."""
+    log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
+    try:
+        os.makedirs(os.path.dirname(log), exist_ok=True)
+        open(log, "ab").close()
+        return log
+    except OSError:
+        fd, log = tempfile.mkstemp(prefix="shepherdr-install-", suffix=".log")
+        os.close(fd)
+        return log
+
+
+def note_in(log, text):
+    try:
+        with open(log, "ab") as out:
+            out.write(text.encode(errors="replace"))
+    except OSError:
+        pass        # the outcome's tail has the same words
+
+
 def cmd_child(args):
-    """`_channel-install`: stop both, install, start both (always tried: start_safe), and keep the outcome."""
+    """`_channel-install`: stop both, install, start both (always tried: start_safe), and keep the outcome. This child's
+    stderr goes nowhere (cmd_update), so an exception anywhere in it is the outcome's tail in its words and its trace
+    the log (incident 2026-12-06: the boot guard's write was refused inside the wall and the outcome said nothing)."""
     root = layout.root()
     u = _json(outcome_path(root)) or {}
     if u.get("state") != "running" or u.get("run") != args.run:
         return 0
     u["pid"] = os.getpid()      # settle_dead tells a child that died from one still at work
     _write(outcome_path(root), u)
-    log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
-    os.makedirs(os.path.dirname(log), exist_ok=True)
-    code, tail = None, ""
-    started = []
+    code, tail, started, log = None, "", [], None
     try:
+        log = open_log(root)
         from .channel_install import Root, guard
         guard(Root(root, os.path.expanduser("~")))      # before any installer runs, an older one included (#846)
         still = stop_both(root, confirm=True)       # current moves only after a confirmed stop (#846)
         booted = None if still else boot(root)      # the first install: its activation needs the core up
         started += [booted] if booted else []
         code, tail = (1, f"{still}: nothing was installed") if still else install(root, os.path.realpath(args.source), log)
+    except Exception as e:
+        tail = f"the install's runner failed before the installer finished: {type(e).__name__}: {e}"
+        log = log or open_log(root)
+        note_in(log, traceback.format_exc())
     finally:
-        started += start_safe(root, ok=code == 0)
+        try:
+            started += start_safe(root, ok=code == 0)
+        except Exception as e:      # the install itself may have gone through, but both aren't seen started: failed
+            words = f"starting its service and scheduler again failed: {type(e).__name__}: {e}"
+            started.append(words)
+            tail = f"{tail}\n{words}" if tail else words
+            code = None if code == 0 else code      # not "ok": the pipeline's rollback must see it
+            log = log or open_log(root)
+            note_in(log, traceback.format_exc())
         u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)
         try:
             u["release"] = os.path.basename(os.readlink(os.path.join(root, "current")))
