@@ -288,7 +288,7 @@ function startDialog(t: Task) {
         if (busy) return
         setBusy(true)
         // Start task starts it and opens its thread
-        // a queued one (added --after, dmalis/shepherdr#54): the person's Start is their go, as the dialog says
+        // a queued one (started --after, dmalis/shepherdr#54): the person's Start is their go, as the dialog says
         if (await tryAct({ type: 'task-start', chat: taskChat(t), ...(now ? { now: true } : {}), ...(pick === initial ? {} : { agent: pick }) })) {
           close()
           openTask(t.id)

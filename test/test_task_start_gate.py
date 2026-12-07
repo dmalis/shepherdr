@@ -2899,9 +2899,15 @@ class CommandLineWords(unittest.TestCase):
         second = self.ht("add", "Second", "--space", "sp1", "--here", "--json")
         self.assertEqual((first["ref"], first["id"]), (f"{first['prefix']}-1", 1))  # #366: the key commands take
         v = self.ht("add", "Waits", "--space", "sp1", "--here", "--after", "First", "--after", second["ref"], "--json")
-        self.assertEqual((v["after"], v["reason"]), ([1, 2], 'after "First", "Second"'))
+        self.assertEqual((v["after"], v["state"]), ([1, 2], "todo"))  # dmalis/shepherdr#1176: added, it waits for its start
         v = self.ht("edit", v["ref"], "--after", "Second", "--json")
-        self.assertEqual(v["after"], [2])
+        self.assertEqual((v["after"], v["after_dropped"]),
+                         ([2], 'No longer waits for "First" (edit --add-after adds one and keeps the rest).'))
+        v = self.ht("edit", v["ref"], "--add-after", "First", "--json")
+        self.assertEqual((v["after"], v.get("after_dropped")), ([2, 1], None))
+        # both at once: what it no longer waits for is read from the list as saved
+        v = self.ht("edit", v["ref"], "--after", "Second", "--add-after", "First", "--json")
+        self.assertEqual((v["after"], v.get("after_dropped")), ([2, 1], None))
 
     def test_status_done_is_a_percent(self):
         v = self.ht("add", "Work", "--space", "sp1", "--here", "--json")

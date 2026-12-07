@@ -221,6 +221,22 @@ class Leftovers(unittest.TestCase):
         L.attribute(procs, self.lists)
         self.assertEqual(procs[5]["owner"], "dev-shop#1")
         self.assertEqual(procs[6]["owner"], "dev-shop#1")
+        # dmalis/shepherdr#1176: its agent's scratch folder says the task started it; its worktree folder alone doesn't
+        self.assertEqual((procs[5]["started_by"], procs[6]["started_by"]), (True, False))
+
+    def test_one_only_working_in_a_done_tasks_worktree_keeps_running(self):
+        """dmalis/shepherdr#1176 (its review): the worktree's removal left the person's emulator running there, and the
+        next leftover pass stopped it by its folder. Neither stops it now; the task's own tagged one still stops."""
+        wt = "/home/demo/.local/share/shepherdr/worktrees/shop/task-fix-login"
+        self.lists["dev-shop"]["1"]["worktree"] = wt
+        table = lambda: {7: {"pid": 7, "ppid": 1, "kb": 1, "cmd": "emulator -avd pixel", "cwd": wt, "key": None, "profile": None},  # noqa: E731
+                         8: {"pid": 8, "ppid": 1, "kb": 1, "cmd": "node vite", "cwd": wt + "/web", "key": "dev-shop#1", "profile": None}}
+        stopped = []   # a recording stopper: nothing is signalled
+        with mock.patch.object(L, "scan", table), \
+                mock.patch.object(L, "_stop", lambda procs, tops, why, force=False: stopped.extend(p["pid"] for p in tops) or []):
+            self.assertEqual(L.not_its_own([7, 8], "dev-shop#1", wt), [7])
+            self.passes(1)
+        self.assertEqual(stopped, [8])
 
     def test_usage_by_task_and_space_browser(self):
         procs = {1: {"pid": 1, "ppid": 0, "kb": 2048, "owner": "dev-shop#1", "space_browser": None, "cmd": "", "cwd": ""},

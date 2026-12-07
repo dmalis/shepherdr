@@ -1106,7 +1106,8 @@ the message. What follows is the first plan's, kept as that spec's starting poin
     it permits nothing. VISION.md's "From talk to work" says when work starts: on the Start card, on "Go", or at
     once with Understand first off. None of them is an add.
     - The intent is `{when: now | at a time | after named tasks, by, at}`. What authorizes the work writes it:
-      `start`, `add --after` and `add --at` (as today, #54), a schedule's run, the person's Start card.
+      `start`, `add --start` and `add --at`, a schedule's run, the person's Start card. `add --after` alone writes
+      none (#1176: it was #54's exception, and a task added for later started by itself once its tasks were done).
     - The gate's pass starts only a task that has one. A task with none is never started on Shepherdr's own.
   - **Adding a task is two explicit actions, and no setting** ([decision 7](#decisions-for-the-person), decided
     2026-12-01). Both are named the same in the app, the commands and the template:
@@ -1146,8 +1147,8 @@ the message. What follows is the first plan's, kept as that spec's starting poin
   can give work out with one command, not two, while a plain `add` stays what it is today.
 - **Dependencies:** in-process, plus herdr-core for "room on the machine" (the port, candidate 10).
 - **Slices:**
-  1. The start intent: `start`, `add --start`, `add --after` and `add --at` record it, the gate's pass starts only
-     what has one, and the template's two commands become one. Its tests:
+  1. The start intent: `start`, `add --start` and `add --at` record it (`add --after` alone doesn't, #1176), the
+     gate's pass starts only what has one, and the template's two commands become one. Its tests:
      - a task added with a plain `add` (Add for later) stays in To do through any number of passes, and its row
        says "Not started" and who added it;
      - one added with `add --start` (Start) starts with no second command, and its intent and the task are one

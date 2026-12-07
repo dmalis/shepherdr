@@ -2618,6 +2618,50 @@ class MainRedTestedMerges(unittest.TestCase):
         self.assertIn('"Add skills" (#41, key SHEP-9)', self.notice(after))
 
 
+class CheckedOutBranchesStay(unittest.TestCase):
+    """dmalis/shepherdr#1176: a main checkout was left with phantom modified files after "fetch updated the current
+    branch head" (git pull's words). Shepherdr's own catch-up after a merge never moves a branch checked out in a
+    checkout: it fast-forwards only one checked out nowhere. A real repo, its clone and a second worktree."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import shepherdr_task.github as github
+        self.github = github
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.g = lambda cwd, *a: subprocess.run(["git", "-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", *a],
+                                                check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        self.origin = os.path.join(self.tmp, "origin")
+        os.makedirs(self.origin)
+        self.g(self.origin, "init", "-q", "-b", "main")
+        self.g(self.origin, "commit", "-q", "--allow-empty", "-m", "start")
+        self.g(self.origin, "branch", "dev")
+        self.g(self.origin, "branch", "rel")
+        self.main = os.path.join(self.tmp, "app")
+        self.g(self.tmp, "clone", "-q", self.origin, self.main)
+        for b in ("dev", "rel"):
+            self.g(self.main, "branch", b, f"origin/{b}")
+        self.other = os.path.join(self.tmp, "app-dev")
+        self.g(self.main, "worktree", "add", "-q", self.other, "dev")
+        self.start = self.g(self.main, "rev-parse", "dev")
+        for b in ("dev", "rel"):   # both move on GitHub
+            self.g(self.origin, "checkout", "-q", b)
+            self.g(self.origin, "commit", "-q", "--allow-empty", "-m", f"more on {b}")
+
+        class S:
+            loc = {"folder": self.main}
+        self.s = S()
+
+    def test_one_checked_out_in_another_checkout_stays_where_it_is(self):
+        self.github.update_main(self.s, {"base": "dev"})
+        self.assertEqual(self.g(self.main, "rev-parse", "dev"), self.start)
+        self.assertEqual(self.g(self.other, "status", "--porcelain"), "")
+
+    def test_one_checked_out_nowhere_catches_up(self):
+        self.github.update_main(self.s, {"base": "rel"})
+        self.assertEqual(self.g(self.main, "rev-parse", "rel"), self.g(self.origin, "rev-parse", "rel"))
+
+
 class WorktreeRemovalStopsItsServers(unittest.TestCase):
     """#1127: a done task's dev server still running in its worktree kept writing there, so the removal left part of
     the folder behind (git's record gone) and the server ran on. Now it is stopped first, the folder is really gone,
@@ -2645,15 +2689,27 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
         class S:
             loc = {"folder": self.main}
             dirty = False
+
+            def key(self, t):
+                return f"app#{t['id']}"
         self.s = S()
         self.task = {"id": 1, "worktree": self.wt, "branch": "task/1"}
+        import shepherdr_task.leftovers as leftovers
+        from unittest import mock
+        self.leftovers = leftovers
+        p = mock.patch.object(leftovers, "DIR", os.path.join(self.tmp, "leftovers"))
+        p.start()
+        self.addCleanup(p.stop)
 
-    def server(self, ignore_term=False):
-        """A stand-in dev server: started in the worktree, writing a file there every 20 ms."""
+    def server(self, ignore_term=False, task="app#1"):
+        """A stand-in dev server: started in the worktree by task `task` (its tag; None: by someone else, the person in a
+        terminal of their own), writing a file there every 20 ms."""
         code = ("import os,signal,time\n" + ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" if ignore_term else "") +
                 "os.makedirs('.next', exist_ok=True)\nprint(1, flush=True)\n"
                 "while True:\n    open(os.path.join(os.getcwd(), '.next', 'dev.log'), 'a').write('x')\n    time.sleep(0.02)\n")
-        p = subprocess.Popen([sys.executable, "-c", code], cwd=self.wt, stdout=subprocess.PIPE)
+        env = {k: v for k, v in os.environ.items() if k != self.leftovers.TAG}
+        p = subprocess.Popen([sys.executable, "-c", code], cwd=self.wt, stdout=subprocess.PIPE,
+                             env={**env, **({self.leftovers.TAG: task} if task else {})})
         self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close()))
         p.stdout.readline()
         return p
@@ -2676,6 +2732,32 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
             self.assertTrue(self.github.remove_worktree(self.s, self.task))
         self.assertEqual(p.wait(timeout=5), -9)
         self.assertFalse(os.path.exists(self.wt))
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "reads /proc")
+    def test_what_it_didnt_start_keeps_running_and_keeps_the_folder(self):
+        """dmalis/shepherdr#1176: a finished task's removal killed what ran in its worktree that it hadn't started (a
+        local e2e stack, emulators) and took their logs. Left running, the folder and its logs kept, and said; once it
+        ends, a later try removes the folder."""
+        for task in (None, "app#2"):   # the person's own, another task's
+            p = self.server(task=task)
+            self.assertFalse(self.github.remove_worktree(self.s, self.task))
+            self.assertIsNone(p.poll())
+            self.assertTrue(os.path.isfile(os.path.join(self.wt, ".next", "dev.log")))
+            self.assertEqual(self.task["worktree_left"]["running"], [f"{os.path.basename(sys.executable)[:15]} (pid {p.pid})"])
+            self.assertTrue(self.task["worktree_left"]["not_its_own"])
+            p.kill()
+            p.wait()
+        self.assertTrue(self.github.remove_worktree(self.s, self.task))
+        self.assertFalse(os.path.exists(self.wt))
+        self.assertNotIn("worktree_left", self.task)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "reads /proc")
+    def test_one_it_kept_for_the_person_keeps_running(self):
+        p = self.server()
+        self.leftovers.keep(pid=p.pid, why="the e2e stack the person tries", key="app#1")
+        self.assertFalse(self.github.remove_worktree(self.s, self.task))
+        self.assertIsNone(p.poll())
+        self.assertTrue(os.path.isdir(self.wt))
 
     def test_a_leftover_folder_is_removed_on_a_later_try(self):
         """What the old removal left: git's record gone, files still there; git worktree remove can't take it."""

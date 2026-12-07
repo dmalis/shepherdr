@@ -71,7 +71,6 @@ class StartIntent(unittest.TestCase):
                    mock.patch.object(start_gate, "default_space", lambda: "sp1"),
                    mock.patch.object(start_gate, "caller_space", lambda: None),
                    mock.patch.object(start_gate, "worker_argv", argv), mock.patch.object(tick, "worker_argv", argv),
-                   mock.patch.object(start_after, "worker_argv", argv),
                    mock.patch.object(start_gate, "live_agents", lambda key: []),
                    mock.patch.object(queues, "machine_hold", lambda: None),
                    mock.patch.object(tick, "machine_hold", lambda: None),
@@ -218,10 +217,25 @@ class StartIntent(unittest.TestCase):
         self.assertEqual((self.tick_at(NOW), self.tick_at(NOW + 3600_000), self.started), ([], [], []))
         self.assertEqual(self.tick_at(t["scheduled_for"] + 1000), ["APP-1"])
 
-    def test_add_after_records_after(self):
+    def test_add_after_alone_records_no_intent(self):
+        """dmalis/shepherdr#1176: add --after authorizes no work, as a plain add: To do, no intent, until a start, also
+        once what it comes after is done. Its answer says so."""
         self.add("First")
-        t = self.task(self.add("Second", after=["1"])["ref"])
-        self.assertEqual((t["state"], t["start_intent"]["when"]), ("queued", "after"))
+        with store.Store(store.locate(self.folder)) as s:
+            s.find(1).update(state="done", done_at=NOW)
+            s.dirty = True
+        v = self.add("Second", after=["1"])
+        for k in range(3):
+            self.assertEqual(self.tick_at(NOW + k * 3600_000), [])
+        t = self.task(v["ref"])
+        self.assertEqual((t["state"], t.get("start_intent"), self.started), ("todo", None, []))
+        said = self.add("Third", after=["1"], json=False)
+        self.assertIn("Not started: nothing starts it until a start (shepherdr-task start \"Third\", or add --start to add "
+                      "and start in one), also once the tasks it comes after are done. Started, it waits for them and "
+                      "then begins by itself.", said)
+        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"}):
+            self.run_cmd(start_gate.cmd_start, id=v["ref"])
+        self.assertEqual(self.started, [v["ref"]])
 
     def test_start_records_its_intent(self):
         self.add("Now")

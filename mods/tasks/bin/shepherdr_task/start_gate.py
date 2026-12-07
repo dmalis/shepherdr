@@ -16,14 +16,14 @@ from .launch import (
 from .merge_gate import moved_words, set_base, take_pr
 from .output import say, view
 from .queue_stall import go_past
-from .queues import after_texts, parse_after, queue_reason, set_after
+from .queues import add_after, after_names, after_texts, dropped_after, parse_after, queue_reason, set_after
 from .scheduler import ensure_scheduler
 from .sessions import refresh_sessions
 from .settings import (
     agent_argv, agent_key, AGENTS, argv_compact, argv_for, bare, check_automatic_agent, compact_own, require_task_cli,
     reviewer_pick, SET_BY, set_opts, set_task, task_settings, worker_argv, worktrees_on,
 )
-from .start_after import first_start, follow_move, moved_to, queue_at_add, wake
+from .start_after import first_start, follow_move, moved_to, wake
 from .store import bare_by_mistake, locate, open_store, Store
 from .task_records import NOT_STARTED
 from .when import when_from
@@ -78,10 +78,10 @@ def cmd_add(args):
         if at:
             # Started later by the scheduler, with no caller to ask: its space is kept now.
             schedule(s, t, at, {"space": space or default_space()}, args)
-        elif after and not getattr(args, "start", False):  # --start: its start queues it, after start's checks
-            # dmalis/shepherdr#54: --after starts it by itself afterwards (start_after.py)
-            queue_at_add(s, t, space or default_space())
-            launch_gate.intend(t, "after", args=args)
+        # dmalis/shepherdr#1176: --after alone queues nothing. Adding permits no work (docs/specs/deep-modules.md, "A start
+        # intent is recorded when work is authorized"): it stays in To do, also once its --after tasks are done, until
+        # a start (or add --start) queues it behind them. Turned down: #54's add --after that queued at once, which
+        # started a task the Assistant had only added for later.
         if getattr(args, "start", False) and t["state"] == "todo":
             launch_gate.intend(t, "now", args=args)  # saved before any launch (add_start); To do: the queue leaves it
         v = view(s, t)
@@ -110,7 +110,9 @@ def cmd_add(args):
         # Feedback f073dac835: an Assistant ran only add and said its worker would do it. A plain add starts nothing,
         # with start-intent's switch on or off (off, nothing starts a To do task either): it says so, and how
         + ("" if at or t["state"] != "todo" else f"\nNot started: nothing starts it until a start (shepherdr-task start "
-                                                  f"{s.name(t)}, or add --start to add and start in one).")
+                                                  f"{s.name(t)}, or add --start to add and start in one)"
+                                                  + (", also once the tasks it comes after are done. Started, it waits for "
+                                                     "them and then begins by itself." if after else "."))
         + (f"\nIt is queued ({waits}) and starts by itself when it can: no start needed." if waits else
            "\nIt is queued and starts by itself in a moment: no start needed." if t["state"] == "queued" else "")
         + (f"\nIts settings: {said}." if said else "")
@@ -665,8 +667,13 @@ def cmd_edit(args):
                 q["argv"] = worker_argv(s, t, q.get("space"))
         restacked = set_base(s, t, args.base, args=args)
         set_notes(t, args)
+        had = after_names(s, t)
         if args.after is not None:
             set_after(s, t, *parse_after(s, args.after))
+        if after_texts(getattr(args, "add_after", None)):
+            add_after(s, t, *parse_after(s, args.add_after))
+        # dmalis/shepherdr#1176: --after replaces the list; what went is said, read from the list as saved
+        dropped = dropped_after(s, t, had) if args.after is not None else ""
         at = scheduled_at(args) if (args.at or "").strip() or args.in_ is not None else None
         if at:
             schedule(s, t, at)
@@ -694,10 +701,11 @@ def cmd_edit(args):
     if at:
         ensure_scheduler_quietly()
     say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {}),
-               **({"worker_told": told.strip()} if told else {})},
+               **({"worker_told": told.strip()} if told else {}), **({"after_dropped": dropped} if dropped else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
         + (f": {v['why']}." if v["status"] == "scheduled" else ".") + told + put_back + moved_words(s, t, restacked)
         + (f"\nSet by the Assistant: {own}." if (own := overrides.assistant_words(t, short=True)) and overrides.is_own(auth) else "")
+        + (f"\nHeads-up: {dropped}" if dropped else "")
         + (f"\nHeads-up: {heads}" if heads else ""))
 
 

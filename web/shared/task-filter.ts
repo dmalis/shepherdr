@@ -131,18 +131,32 @@ export function inView(t: Task, view: View | undefined, now: number, yours: Set<
   return !!t.urgent && s !== 'done' && s !== 'archived'
 }
 
+/** does the list show this task: the one rule for the list's rows and every line about a task above them (the stall
+ *  lines, dmalis/shepherdr#1176: a Space picked still showed other spaces' lines over its own). skip: a group whose own
+ *  picks are left out (its choices' counts); yours: the tasks with an action of yours (the Needs you view's) */
+export function taskFits(snap: Snapshot, f: TaskFilter, at: string, t: Task, now = Date.now(), skip?: GroupKey,
+  yours: Set<string> = f.view === 'needs' ? yourTasks(snap) : new Set<string>()): boolean {
+  return (
+    (!hereOn(snap, f, at) || taskInSpace(t, at)) &&
+    !(f.hideDone && doneLike(t)) &&
+    (!f.needs?.length || needsTask(snap, t, f.needs)) &&
+    inView(t, f.view, now, yours) &&
+    GROUPS.every((g) => g.key === skip || !f[g.key].length || f[g.key].includes(g.of(snap, t)))
+  )
+}
+
+/** does the list show a line of no task, said in a space (place; none: of Shepherdr itself): in that space when the
+ *  list is one space's, and in the Space and Machine picked. A Project or State picked is a task's, never its. */
+export const placeFits = (snap: Snapshot, f: TaskFilter, at: string, place?: string) =>
+  (!hereOn(snap, f, at) || (!!place && place === at)) &&
+  (!f.space.length || (!!place && f.space.includes(place))) &&
+  (!f.machine.length || (!!place && f.machine.includes(snap.places.find((p) => p.id === place)?.machine ?? ''))) &&
+  !f.repo.length && !f.state.length
+
 /** the tasks the panel lists. skip: a group whose own picks are left out (its choices' counts) */
 export function filterTasks(snap: Snapshot, f: TaskFilter, at: string, now = Date.now(), skip?: GroupKey): Task[] {
-  const here = hereOn(snap, f, at)
   const yours = f.view === 'needs' ? yourTasks(snap) : new Set<string>()
-  return snap.tasks.filter(
-    (t) =>
-      (!here || taskInSpace(t, at)) &&
-      !(f.hideDone && doneLike(t)) &&
-      (!f.needs?.length || needsTask(snap, t, f.needs)) &&
-      inView(t, f.view, now, yours) &&
-      GROUPS.every((g) => g.key === skip || !f[g.key].length || f[g.key].includes(g.of(snap, t))),
-  )
+  return snap.tasks.filter((t) => taskFits(snap, f, at, t, now, skip, yours))
 }
 
 /** the Tasks button's number: what needs you among the tasks the list shows. dmalis/shepherdr#756: the tasks an open

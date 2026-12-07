@@ -1741,6 +1741,16 @@ def remove_worktree(s, task):
                 return False
         elif not (task.get("worktree_removing") or removal_leftover(wt)):
             return False  # a folder git doesn't list, not one of our own removals: never ours to delete
+        # dmalis/shepherdr#1176: what this task didn't start (the person's e2e stack, an emulator) or kept for the
+        # person keeps the folder, logs and all: left running, said (worktree_left), looked at again by the tidy pass
+        from . import leftovers
+        others = leftovers.not_its_own([p for p, _ in procs_in(wt)], s.key(task), wt)
+        if others:
+            names = dict(procs_in(wt))
+            task["worktree_left"] = {"at": now(), "running": [f"{names.get(p, '?')} (pid {p})" for p in others][:5],
+                                     "stopped": [], "not_its_own": True}
+            s.dirty = True
+            return False
         task["worktree_removing"] = True
         s.dirty = True
         stopped = stop_in(wt)

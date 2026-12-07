@@ -185,3 +185,27 @@ test('the waits never count: Needs you is the same with and without them, everyw
   expect(needsCount(s)).toBe(needsCount(none))
   for (const p of s.places ?? []) expect(needsCount(s, p.id)).toBe(needsCount(none, p.id))
 })
+
+test('a Space picked shows only the lines of that space: in Everything, or with All spaces (dmalis/shepherdr#1176)', () => {
+  const s = withStalls()
+  // where each line was said: its task's space (where it was asked), else the space it is in
+  const spaceOf = (task?: string, place?: string) => {
+    const t = task ? taskOf(s, task) : undefined
+    return t ? t.asked || t.place : place
+  }
+  for (const at of [EV, 'p:mac-mini:blog']) {
+    for (const p of s.places ?? []) {
+      const f = { ...NO_FILTER, space: [p.id], allSpaces: at !== EV }
+      expect(waitsHere(s, f, at).map((w) => w.id)).toEqual(STALL_WAITS.filter((w) => spaceOf(w.task, w.place) === p.id).map((w) => w.id))
+      expect(heldHere(s, f, at).every((h) => spaceOf(h.task) === p.id)).toBe(true)
+      expect(menusHere(s, f, at).every((n) => spaceOf(n.task, n.place) === p.id)).toBe(true)
+    }
+  }
+  // the shop's: its held install and its agent on its own menu; never the blog's
+  const shop = { ...NO_FILTER, space: [taskOf(s, 'SHOP-16')!.asked || taskOf(s, 'SHOP-16')!.place] }
+  expect(heldHere(s, shop, EV).map((h) => h.id)).toEqual(['12'])
+  expect(menusHere(s, shop, EV)).toHaveLength(1)
+  expect(heldHere(s, { ...NO_FILTER, space: ['p:mac-mini:blog'] }, EV)).toEqual([])
+  // a Machine or Project picked narrows them as it narrows the tasks: a line of no task has no project
+  expect(waitsHere(s, { ...NO_FILTER, repo: ['nowhere'] }, EV)).toEqual([])
+})
