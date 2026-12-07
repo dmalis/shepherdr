@@ -2618,6 +2618,50 @@ class MainRedTestedMerges(unittest.TestCase):
         self.assertIn('"Add skills" (#41, key SHEP-9)', self.notice(after))
 
 
+class CheckedOutBranchesStay(unittest.TestCase):
+    """dmalis/shepherdr#1176: a main checkout was left with phantom modified files after "fetch updated the current
+    branch head" (git pull's words). Shepherdr's own catch-up after a merge never moves a branch checked out in a
+    checkout: it fast-forwards only one checked out nowhere. A real repo, its clone and a second worktree."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        import shepherdr_task.github as github
+        self.github = github
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.g = lambda cwd, *a: subprocess.run(["git", "-C", cwd, "-c", "user.name=T", "-c", "user.email=t@example.com", *a],
+                                                check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        self.origin = os.path.join(self.tmp, "origin")
+        os.makedirs(self.origin)
+        self.g(self.origin, "init", "-q", "-b", "main")
+        self.g(self.origin, "commit", "-q", "--allow-empty", "-m", "start")
+        self.g(self.origin, "branch", "dev")
+        self.g(self.origin, "branch", "rel")
+        self.main = os.path.join(self.tmp, "app")
+        self.g(self.tmp, "clone", "-q", self.origin, self.main)
+        for b in ("dev", "rel"):
+            self.g(self.main, "branch", b, f"origin/{b}")
+        self.other = os.path.join(self.tmp, "app-dev")
+        self.g(self.main, "worktree", "add", "-q", self.other, "dev")
+        self.start = self.g(self.main, "rev-parse", "dev")
+        for b in ("dev", "rel"):   # both move on GitHub
+            self.g(self.origin, "checkout", "-q", b)
+            self.g(self.origin, "commit", "-q", "--allow-empty", "-m", f"more on {b}")
+
+        class S:
+            loc = {"folder": self.main}
+        self.s = S()
+
+    def test_one_checked_out_in_another_checkout_stays_where_it_is(self):
+        self.github.update_main(self.s, {"base": "dev"})
+        self.assertEqual(self.g(self.main, "rev-parse", "dev"), self.start)
+        self.assertEqual(self.g(self.other, "status", "--porcelain"), "")
+
+    def test_one_checked_out_nowhere_catches_up(self):
+        self.github.update_main(self.s, {"base": "rel"})
+        self.assertEqual(self.g(self.main, "rev-parse", "rel"), self.g(self.origin, "rev-parse", "rel"))
+
+
 class WorktreeRemovalStopsItsServers(unittest.TestCase):
     """#1127: a done task's dev server still running in its worktree kept writing there, so the removal left part of
     the folder behind (git's record gone) and the server ran on. Now it is stopped first, the folder is really gone,
