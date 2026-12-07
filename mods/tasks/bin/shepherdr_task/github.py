@@ -1317,6 +1317,23 @@ def actions_on(repo):
     return found
 
 
+def no_checks(repo):
+    """dmalis/shepherdr#1171: why repo has no GitHub checks at all, from GitHub's own documented answers (its Actions
+    permissions' `enabled`, its workflows list and their states), in a few words; None when it has an active workflow,
+    or GitHub couldn't say (a read it didn't answer is never "no checks"). Checks another service posts are no Actions
+    workflow: a caller that saw some on a pull request believes those."""
+    if actions_on(repo) is False:
+        return "GitHub Actions is off for it"
+    states = workflow_states(repo)
+    if states is None:
+        return None
+    if not states:
+        # an empty list is GitHub's no only with its own count of none (an answer with no body is no answer)
+        ok, out, _ = gh("api", f"repos/{repo}/actions/workflows?per_page=1", "--jq", ".total_count")
+        return "it has no GitHub Actions workflows" if ok and out.strip() == "0" else None
+    return None if any(st == "active" for st in states.values()) else "every workflow of it is switched off"
+
+
 def ci_turned_off(repo, folder, base, oid, fetched=None):
     """Layer 8 (#832): True only when GitHub says no workflow can run on pushes to base at commit oid: Actions off for
     the repo, no workflow listed, every one switched off, or none of the active ones there runs on pushes to it. False
@@ -1674,7 +1691,7 @@ def finish(s, task, even_if_busy=False, quiet=False):
     later = False
     if "unproven" in task:
         from .unproven import checks
-        checks(task, done=True)
+        checks(task, done=True, s=s)
     if task.get("merged"):
         base_moved(s, task)
         from .after_merge import note_merged, record, unsaved

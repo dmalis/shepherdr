@@ -2480,7 +2480,9 @@ class MainRedTestedMerges(unittest.TestCase):
         with open(gh, "w") as f:
             f.write("#!/usr/bin/env python3\nimport json, sys\n"
                     f"a = json.load(open({os.path.join(self.dir, 'answers.json')!r}))\nargs = sys.argv[1:]\n"
-                    "if args[:2] == ['run', 'list']:\n    print(json.dumps(a['runs']))\n"
+                    # GitHub's own --event filter (a run's event, push when a test leaves it out)
+                    "if args[:2] == ['run', 'list']:\n    ev = args[args.index('--event') + 1] if '--event' in args else None\n"
+                    "    print(json.dumps([r for r in a['runs'] if ev in (None, r.get('event', 'push'))]))\n"
                     "elif args[0] == 'api' and args[1].startswith('repos/o/r/commits?'):\n    print(json.dumps(a['history']))\n"
                     "elif args[0] == 'api' and args[1].startswith('repos/o/r/compare/'):\n"
                     "    c = a['compare'].get(args[1].split('/compare/')[1])\n"
@@ -2545,6 +2547,63 @@ class MainRedTestedMerges(unittest.TestCase):
         self.assertIn('the failing commit includes: "Add skills" (#41, key SHEP-9).', text)
         self.assertIn("11 more merged after that commit", text)
         self.assertNotIn("Later", text)
+
+    def look(self, runs):
+        """One main_check of main at the merge, its runs these: (its report, its watch)."""
+        self.answers.update(history=self.git("rev-list", "main").split(), runs=runs)
+        with open(os.path.join(self.dir, "answers.json"), "w") as f:
+            json.dump(self.answers, f)
+        w = {"repo": "o/r", "space": "sp1", "merged": [{"ref": "SHEP-9", "title": "Add skills", "pr": 41, "at": 1, "sha": self.merge}]}
+        report = {}
+        self.ghnews.main_check(self.store, "main", w, report)
+        return report, w
+
+    def run_(self, name, event, conclusion="success", n=7):
+        return {"headSha": self.merge, "status": "completed", "conclusion": conclusion, "event": event, "databaseId": n,
+                "url": f"https://github.com/o/r/actions/runs/{n}", "workflowName": name}
+
+    def test_a_deploy_that_fails_after_the_check_passed_is_main_red(self):
+        """dmalis/shepherdr#1171: a deploy started by the check's run (workflow_run), not by the push, fails on main."""
+        report, w = self.look([self.run_("Check", "push"), self.run_("Deploy", "workflow_run", "failure", 8)])
+        self.assertEqual(report["main_red"], [{"folder": self.repo, "branch": "main", "commit": self.merge}])
+        self.assertIn("main went red after merges: Deploy (https://github.com/o/r/actions/runs/8)", w["notice"]["text"])
+        self.assertNotIn("Check (", w["notice"]["text"])
+
+    def test_a_repo_without_ci_hears_of_its_failed_deploy(self):
+        report, w = self.look([self.run_("Deploy", "workflow_dispatch", "failure", 9)])
+        self.assertIn("Deploy (https://github.com/o/r/actions/runs/9)", w["notice"]["text"])
+
+    def later(self):
+        """A newer commit on main after the merge: its sha."""
+        self.git("commit", "-q", "--allow-empty", "-m", "later", day="2026-11-29")
+        return self.git("rev-parse", "HEAD")
+
+    def test_a_newer_commit_that_ran_only_the_check_never_hides_the_merges_failed_deploy(self):
+        b = self.later()
+        report, w = self.look([{**self.run_("Check", "push", n=12), "headSha": b}, self.run_("Check", "push"),
+                               self.run_("Deploy", "workflow_run", "failure", 8)])
+        self.assertEqual(report["main_red"], [{"folder": self.repo, "branch": "main", "commit": self.merge}])
+        self.assertIn("Deploy (https://github.com/o/r/actions/runs/8)", w["notice"]["text"])
+
+    def test_a_deploy_that_passed_on_a_newer_commit_answers_the_failed_one(self):
+        b = self.later()
+        report, w = self.look([{**self.run_("Check", "push", n=12), "headSha": b},
+                               {**self.run_("Deploy", "workflow_run", n=13), "headSha": b},
+                               self.run_("Check", "push"), self.run_("Deploy", "workflow_run", "failure", 8)])
+        self.assertNotIn("main_red", report)
+        self.assertEqual(w.get("green"), b)
+
+    def test_a_failure_older_than_the_watched_merge_is_no_news(self):
+        report, w = self.look([self.run_("Check", "push"),
+                               {**self.run_("Nightly", "schedule", "failure", 14), "headSha": self.old}])
+        self.assertNotIn("main_red", report)
+
+    def test_a_pull_requests_run_on_a_branch_named_main_is_no_run_of_main(self):
+        """A pull request from a fork's main, or a merge group's: its head only shares the branch's name."""
+        report, w = self.look([self.run_("Check", "push"), self.run_("Check", "pull_request", "failure", 10),
+                               self.run_("Check", "merge_group", "failure", 11)])
+        self.assertNotIn("main_red", report)
+        self.assertEqual(w.get("green"), self.merge)
 
     def test_a_shallow_clone_asks_github(self):
         """A shallow clone holds both commits but not the history between them: its "not included" is no answer."""

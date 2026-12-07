@@ -1045,7 +1045,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
         if len(findings) > FINDINGS_MAX:
             findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
         diff = diff_words(s, t, head, last.get("head"))
-    checks = checks or checks_words(t, head)
+    checks = checks or checks_words(t, head, no_checks_of(s, t))
     green = state in ("off", "passed") or not_green(s, t)[0] == "merge"
     # dmalis/shepherdr#882: a green task under Your Assistant decides is offered all four, rounds left or not
     one_fix = not fixes(t) and (not rounds_left or (merge and green and not ban))
@@ -1069,8 +1069,9 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
         middle = f"Asked again: {why}. " if prev else ""
     elif merge and green:
         # dmalis/shepherdr#882: Merge is Your Assistant decides: a green task is asked too, once per commit
-        middle = (f"Merge is Your Assistant decides, and its checks finished: its landing on {head[:7]} is yours to "
-                  "decide. " +
+        middle = (f"Merge is Your Assistant decides, and "
+                  f"{'no checks run on it' if checks_word == NONE_COMING else 'its checks finished'}: its landing on "
+                  f"{head[:7]} is yours to decide. " +
                   (f"Asked again: {why}. " if prev else ""))
     else:
         middle = f"{'Review' if ban else 'review'} isn't fully green on {head[:7]} ({why}). "
@@ -1438,17 +1439,32 @@ def checks_state(t, head):
     return "running" if pr.get("number") or pr.get("url") else "not started"
 
 
-def checks_words(t, head):
-    """GitHub's checks as Shepherdr last read them, said for the commit they ran on, never assumed green."""
+def checks_words(t, head, none=None):
+    """GitHub's checks as Shepherdr last read them, said for the commit they ran on, never assumed green. none: why its
+    repo has no GitHub checks at all (github.no_checks), so no merge is promised a wait for checks that never come."""
     pr = t.get("pr") or {}
     word = pr.get("checks")
     at = (pr.get("checks_at") or {}).get("head") or (t.get("pushed") or {}).get("sha")
+    if (not pr or not word) and none:
+        return (f"none: its repo has no GitHub checks ({none}), so no GitHub check will run; a merge on this decision "
+                "waits only for checks another service may post, and is held on any red one")
     if not pr or not word:
         return ("none read yet for this commit: they run once it is handed in, and a merge on this decision waits "
                 "for all of them to finish and is held on any red one")
     if at and at != head:
         return f"{word} on an earlier commit ({at[:7]}); none read yet for {head[:7]}"
     return f"{word} on {head[:7]}"
+
+
+def no_checks_of(s, t):
+    """github.no_checks for t's repo while none of its checks were read (else None: what was read is said): its pull
+    request's, else its folder's on GitHub (a decision ready opens before its first pull request)."""
+    pr = t.get("pr") or {}
+    if pr.get("checks"):
+        return None
+    from .github import github, no_checks
+    repo = pr.get("repo") or (github(s) if s is not None else None)
+    return no_checks(repo) if repo else None
 
 
 def answer_refused(s, t, a, args, other, person=True):
