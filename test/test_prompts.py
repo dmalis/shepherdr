@@ -102,6 +102,19 @@ class CatchUpBeforeReview(Words):
             self.assertIn(words, line)
         self.assertNotIn("a conflict you resolved", line)  # a resolution keeping both sides keeps the round (#1178)
 
+    def test_a_task_in_the_folder_itself_hears_its_folder_is_read_only_where_the_wall_is_required(self):
+        """#1175: where the execution boundary is required, a --here task starts with its folder read-only
+        (launch.here_paths), and its brief says so first; a worktree task, or the wall off, hears nothing of it."""
+        t = self.task(1, "A")
+        here = {**t, "mode": "here"}
+        said = "this task's folder and its repo's git folder are read-only inside it, so change no files there"
+        self.patch(self.launch, "wall_policy", lambda: ({}, "", False))
+        self.assertNotIn(said, self.brief(here))
+        self.patch(self.launch, "wall_policy", lambda: ({}, "", True))
+        self.assertIn(said, self.brief(here))
+        self.assertIn("put your result in an artifact", self.brief(here))
+        self.assertNotIn(said, self.brief(t))
+
     def test_its_own_base_is_named(self):
         t = {**self.task(1, "A"), "base": "develop"}
         line = self.brief(t)
