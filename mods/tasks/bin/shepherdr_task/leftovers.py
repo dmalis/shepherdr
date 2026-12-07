@@ -195,6 +195,25 @@ def attribute(procs, lists):
     return procs
 
 
+def not_its_own(pids, key, procs=None):
+    """dmalis/shepherdr#1176: of these processes (running in task `key`'s worktree as it is removed), the ones the
+    removal must leave running: not started by that task (no task's tag, or another's: the person's own e2e stack, an
+    emulator) or kept for the person (it or what started it). A finished task's removal killed them and took their
+    logs. A process already gone is left out."""
+    procs = scan() if procs is None else procs
+    keep_list = kept()
+    out = []
+    for pid in pids:
+        p = procs.get(pid)
+        if not p:
+            continue
+        up = _chain(procs, pid)
+        owner = p["key"] or next((a["key"] for a in up if a["key"]), None)
+        if owner != key or any(is_kept(x, keep_list) for x in (p, *up)):
+            out.append(pid)
+    return out
+
+
 # ---- kept for the person ---------------------------------------------------------------------------------------------
 
 def kept():
