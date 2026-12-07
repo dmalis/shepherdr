@@ -23,7 +23,7 @@ from .settings import (
     agent_argv, agent_key, AGENTS, argv_compact, argv_for, bare, check_automatic_agent, compact_own, require_task_cli,
     reviewer_pick, SET_BY, set_opts, set_task, task_settings, worker_argv, worktrees_on,
 )
-from .start_after import first_start, follow_move, moved_to, queue_at_add, wake
+from .start_after import first_start, follow_move, moved_to, wake
 from .store import bare_by_mistake, locate, open_store, Store
 from .task_records import NOT_STARTED
 from .when import when_from
@@ -78,10 +78,10 @@ def cmd_add(args):
         if at:
             # Started later by the scheduler, with no caller to ask: its space is kept now.
             schedule(s, t, at, {"space": space or default_space()}, args)
-        elif after and not getattr(args, "start", False):  # --start: its start queues it, after start's checks
-            # dmalis/shepherdr#54: --after starts it by itself afterwards (start_after.py)
-            queue_at_add(s, t, space or default_space())
-            launch_gate.intend(t, "after", args=args)
+        # dmalis/shepherdr#1176: --after alone queues nothing. Adding permits no work (docs/specs/deep-modules.md, "A start
+        # intent is recorded when work is authorized"): it stays in To do, also once its --after tasks are done, until
+        # a start (or add --start) queues it behind them. Turned down: #54's add --after that queued at once, which
+        # started a task the Assistant had only added for later.
         if getattr(args, "start", False) and t["state"] == "todo":
             launch_gate.intend(t, "now", args=args)  # saved before any launch (add_start); To do: the queue leaves it
         v = view(s, t)
@@ -110,7 +110,9 @@ def cmd_add(args):
         # Feedback f073dac835: an Assistant ran only add and said its worker would do it. A plain add starts nothing,
         # with start-intent's switch on or off (off, nothing starts a To do task either): it says so, and how
         + ("" if at or t["state"] != "todo" else f"\nNot started: nothing starts it until a start (shepherdr-task start "
-                                                  f"{s.name(t)}, or add --start to add and start in one).")
+                                                  f"{s.name(t)}, or add --start to add and start in one)"
+                                                  + (", also once the tasks it comes after are done. Started, it waits for "
+                                                     "them and then begins by itself." if after else "."))
         + (f"\nIt is queued ({waits}) and starts by itself when it can: no start needed." if waits else
            "\nIt is queued and starts by itself in a moment: no start needed." if t["state"] == "queued" else "")
         + (f"\nIts settings: {said}." if said else "")

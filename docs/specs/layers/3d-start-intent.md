@@ -48,7 +48,7 @@ Two fields on the task record, each with one writer (`launch_gate.py`):
   - A To do task's row says "Not started" without "added by" when the record has no `added_by`.
 - **Who writes and clears the intent.** Every path that authorizes, through `intend`:
   - `schedule()`, the one place a task becomes scheduled (`add --at`, `start --at`, `edit --at`): `at`;
-  - `queue_at_add` (`add --after`, `edit --after` does not queue: it stays inert, as today): `after`;
+  - `add --after` and `edit --after` queue nothing: they stay inert until a start (#1176 took out `queue_at_add`);
   - `start_in` (below): `now`, or `after` when it waits for tasks it comes after;
   - `automations.fire` and `after_merge`'s follow-up: `now`.
   Every path that sends a task back to To do takes it back: `unschedule()` (`edit --at ""`) and `reopen` to To do
@@ -87,7 +87,7 @@ alone), so there it would test nothing; the launch is where a forgotten intent w
 | `add` (Add for later) | To do | To do, `added_by`, no intent; its answer says "Not started: nothing starts it until a start" |
 | `add --start` (new) | `add`, then `start` | write 1: the task, `added_by`, intent, queued with its plan; then the same start as `start` (section 4) |
 | `add --start --at` / `--in` | | refused before anything is written: "--start starts it now; --at or --in start it later: give one" |
-| `add --after` | queued (`queue_at_add`) | the same, with the intent `after` |
+| `add --after` | queued (`queue_at_add`) | To do, no intent, until a start (#1176) |
 | `add --at` / `--in` | scheduled, starts nothing now | the same, with the intent `at`; must-add test: it starts nothing before its time |
 | `start` (also `--at`, `--now`) | begins, queues or schedules | the same, with the intent by the caller |
 | `edit --at` / `edit --at ""` | schedules / back to To do | the same; the intent `at`, or taken back |

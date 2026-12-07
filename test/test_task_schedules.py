@@ -1048,8 +1048,8 @@ class Next32(unittest.TestCase):
         self.add("Third", after="2")
         base = dict(title=None, prompt=None, prompt_file=None, after=None, at=None, in_=None, here=False, worktree=False, base=None)
         v = self.run_cmd(self.commands.cmd_edit, id="2", space="sp9", move_to=other, **base)
-        # added --after: queued at once (dmalis/shepherdr#54), and still queued where it moved to
-        self.assertEqual((v["moved_from"], v["folder"], v["space"], v["model"], v["state"]), ("APP-2", other, "sp9", "opus", "queued"))
+        # added --after: To do until a start (dmalis/shepherdr#1176), and still To do where it moved to
+        self.assertEqual((v["moved_from"], v["folder"], v["space"], v["model"], v["state"]), ("APP-2", other, "sp9", "opus", "todo"))
         self.assertNotEqual(v["ref"], "APP-2")
         self.assertEqual([x["ref"] for x in v["after_ext"]], ["APP-1"])  # what it waited for, by its ref now
         with self.assertRaises(self.Fail):
@@ -2409,7 +2409,13 @@ class StartAfter(unittest.TestCase):
     start needed, a start stays harmless), and a task becoming done, whichever way, wakes the scheduler so it starts
     within seconds; the tick stays the fallback and it starts once. Schedules32's real task list on disk."""
     run_cmd, tick_at, task, auto, ready = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task, Schedules32.auto, Schedules32.ready
-    add = Schedules32.add
+
+    def add(self, title, **kw):
+        """As the Assistant gives work out: added and started in one (add --start). dmalis/shepherdr#1176: --after alone
+        queues nothing; start=False adds it for later."""
+        if kw.get("after") and "start" not in kw:
+            kw["start"] = True
+        return Schedules32.add(self, title, **{k: v for k, v in kw.items() if v is not False or k != "start"})
 
     def setUp(self):
         Schedules32.setUp(self)
@@ -2420,7 +2426,7 @@ class StartAfter(unittest.TestCase):
         import shepherdr_task.start_after as start_after
         self.sa, self.queues, self.github, self.time = start_after, queues, github, time
         self.wake_file = os.path.join(self.tmp, "queue-wake")
-        for mod, name, value in ((start_after, "WAKE", self.wake_file), (start_after, "worker_argv", lambda s, t, space, key=None: ["claude"]),
+        for mod, name, value in ((start_after, "WAKE", self.wake_file),
                                  (github, "after_accept", lambda s, t: None), (github, "live_agents", lambda key: []),
                                  (github, "live_helpers", lambda key: []), (github, "mid_turn", lambda s, t: False),
                                  (self.tick, "live_agents", lambda key: []), (self.tick, "prefetch", lambda s: {})):
@@ -2456,13 +2462,26 @@ class StartAfter(unittest.TestCase):
         """Mark as done: the menu's, the person's call (shepherdr-task done)."""
         self.run_cmd(lambda a: self.commands.cmd_state(a, "done"), id=ref)
 
-    # ---- added --after: queued, no start needed ----
+    # ---- added --after: To do until a start (#1176) ----
 
-    def test_added_after_alone_is_queued_and_starts_once_when_it_is_done(self):
+    def test_added_after_alone_stays_to_do_when_its_task_is_done(self):
+        """dmalis/shepherdr#1176: a task added --after and never started started by itself when its task merged. Adding
+        permits no work: it waits in To do, says so, and its start queues it."""
+        first = self.running("First")
+        v = self.add("Second", after=first, start=False)
+        self.assertEqual((v["state"], v.get("queued")), ("todo", None))
+        self.done_by_hand(first)
+        self.assertFalse(self.woken())
+        for _ in range(3):
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual((self.started, self.task(2)["state"]), ([], "todo"))
+        self.run_cmd(self.commands.cmd_start, id="2")
+        self.assertEqual((self.started_refs(), self.task(2)["state"]), (["APP-2"], "running"))
+
+    def test_added_and_started_after_waits_and_starts_once_when_it_is_done(self):
         first = self.running("First")
         v = self.add("Second", after=first)
         self.assertEqual((v["state"], v["queued"], v["reason"]), ("queued", True, 'after "First"'))
-        self.assertEqual(self.task(2)["queue"], {"space": "sp1", "parent": None, "added": True})
         self.assertEqual(self.tick_at(self.now_ms()), [])  # First still at work
         self.assertFalse(self.woken())
         self.done_by_hand(first)
@@ -2516,14 +2535,16 @@ class StartAfter(unittest.TestCase):
         self.run_cmd(self.commands.cmd_start, id="2", now=True)
         self.assertEqual(self.started_refs(), ["APP-2"])
 
-    def test_added_after_a_task_already_done_starts_at_the_next_round(self):
+    def test_added_after_a_task_already_done_waits_for_its_start(self):
         first = self.running("First")
         self.done_by_hand(first)
         self.woken()
-        v = self.add("Second", after=first)
-        self.assertEqual((v["state"], v.get("reason")), ("queued", None))
-        self.assertTrue(self.woken())
-        self.assertEqual(self.tick_at(self.now_ms()), ["APP-2"])
+        v = self.add("Second", after=first, start=False)
+        self.assertEqual(v["state"], "todo")
+        self.assertFalse(self.woken())
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        v = self.add("Third", after=first)  # added and started: nothing left to wait for, it goes at once
+        self.assertEqual((self.started_refs(), self.task(3)["state"]), (["APP-3"], "running"))
 
     def test_a_person_can_still_hold_one_for_their_start(self):
         """The way the code already had: added without --after, then edit --after. It waits for the person's Start."""
@@ -2838,7 +2859,7 @@ class StartAfter(unittest.TestCase):
         for n in range(1, 4):
             self.add(f"After {n}", after=f"APP-{n}")
         self.add("After the archived done one", after="APP-4")
-        self.assertEqual(self.tick_at(self.now_ms()), ["APP-8"])
+        self.assertEqual((self.tick_at(self.now_ms()), self.started_refs()), ([], ["APP-8"]))  # its start went at once
         self.assertEqual([self.task(n)["state"] for n in (5, 6, 7)], ["queued"] * 3)
 
     def test_several_wait_for_all(self):
@@ -2935,7 +2956,7 @@ class StartAfter(unittest.TestCase):
         only its --after tasks still hold it."""
         from unittest import mock
         a = self.running("A")
-        self.add("After A", after=a)
+        self.add("After A", after=a, start=False)
         self.done_by_hand(a)
         with mock.patch.object(self.queues, "machine_hold", lambda: "vm-a's memory is 92% full"):
             out = self.run_cmd(self.commands.cmd_start, id="2")
@@ -2965,7 +2986,7 @@ class StartAfter(unittest.TestCase):
             s.dirty = True
         third = os.path.join(self.tmp, "docs")
         os.makedirs(third)
-        v = self.run_cmd(self.commands.cmd_add, title="Waits in a third", after="APP-1", folder=third)
+        v = self.run_cmd(self.commands.cmd_add, title="Waits in a third", after="APP-1", folder=third, start=True)
         self.assertEqual(v["state"], "queued")
         base = dict(title=None, prompt=None, prompt_file=None, after=None, at=None, in_=None, here=False, worktree=False, base=None)
         from unittest import mock
@@ -3104,14 +3125,14 @@ class StartAfter(unittest.TestCase):
 
     def test_pinned_seams(self):
         """dmalis/shepherdr#54 relies on: Store.save() calling the wake hook with its before-snapshot, the scheduler's
-        sleep being nap(15, <its round's start>), add queueing a task added --after, a queued task started again
+        sleep being nap(15, <its round's start>), add --after alone never queueing (#1176), a queued task started again
         still waiting for its --after tasks, and the tick's queue starting queued tasks with begin()."""
         import inspect
         self.assertIn("saved(self, self.before)", inspect.getsource(self.store_mod.Store.save))
         self.assertIn("nap(15, began)", self.source("automations.py"))
         self.assertIn("began = time.time()", self.source("automations.py"))
         add = inspect.getsource(self.commands.cmd_add)
-        self.assertIn("queue_at_add(s, t, space or default_space())", add)
+        self.assertNotIn("queue_at_add", add)  # dmalis/shepherdr#1176: add --after alone queues nothing
         self.assertIn("queue_reason(s, t, hold=first_start(t))", inspect.getsource(self.commands.start_in))
         self.assertIn("follow_move(", inspect.getsource(self.commands.move_task))
         self.assertIn("new_ref, new_id = move_into(t, loc, old_ref, old_prefix)\n        s.data[\"tasks\"].remove(t)", inspect.getsource(self.commands.move_task))
@@ -3130,7 +3151,7 @@ class QueueStall(unittest.TestCase):
     came after was done: each was archived by hand, which holds a queued task until it is back (#54, kept), and nothing
     said so. Its row says why, one held up for good goes to Needs you after a while, a start brings it back, and Triage
     counts it as being fixed only while it can still start. StartAfter's real task list on disk."""
-    run_cmd, tick_at, task, add = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task, Schedules32.add
+    run_cmd, tick_at, task, add = Scheduled.run_cmd, Scheduled.tick_at, Scheduled.task, StartAfter.add
     running, done_by_hand, now_ms, change, started_refs = (StartAfter.running, StartAfter.done_by_hand, StartAfter.now_ms,
                                                            StartAfter.change, StartAfter.started_refs)
     other_folder = StartAfter.other_folder

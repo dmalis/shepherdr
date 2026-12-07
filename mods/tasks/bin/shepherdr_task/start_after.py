@@ -1,8 +1,10 @@
-"""Start after (dmalis/shepherdr#54): a task added --after others starts by itself once they are all done.
+"""Start after (dmalis/shepherdr#54): a task started --after others waits for them and starts by itself once they
+are all done.
 
-`add --after` queues it at once, with what a start would use, as dependent jobs do in CI and task runners
-(GitHub Actions' needs:): no separate start is needed, and a start on it stays harmless (it keeps waiting). A
-task that comes after others but waits for the person's Start is still made the old way: add, then edit --after.
+dmalis/shepherdr#1176: only a start queues it (`start`, `add --start`). `add --after` alone records what it comes
+after and leaves it in To do, also once those are done: adding permits no work (docs/specs/deep-modules.md). #54 had
+add --after queue at once, and a task an Assistant added for later started by itself. A task an older add queued
+that way (queue "added") still goes when its tasks are done, and its first start is checked as a To do one's.
 
 The moment a task's done state is saved, whichever way it got there (a merge, Accept, Mark as done, nothing to
 merge, ready --nothing / --told), a task here waiting for it wakes the scheduler: its next round, the queue's own
@@ -12,8 +14,7 @@ the fallback, and a task starts once: the queue starts only tasks still queued, 
 import os
 import time
 
-from .base import STORE, now
-from .settings import check_automatic_agent, worker_argv
+from .base import STORE
 from .store import Store, locate, read_list, store_files
 
 # In the task lists' folder, as its .tick.lock (not a .json, so never read as a list): one wake per store.
@@ -21,21 +22,8 @@ WAKE = os.path.join(STORE, ".queue-wake")
 NAP_STEP = 0.5  # how often a sleeping scheduler looks for a wake (s)
 
 
-def queue_at_add(s, t, space):
-    """add --after: queued now, to start by itself once what it comes after is done. Its agent is worked out
-    when it starts (a later edit --agent or --model still counts); its parent is then its space's Assistant."""
-    if t["state"] != "todo":
-        return
-    check_automatic_agent(worker_argv(s, t, space))
-    t["state"], t["queued_at"] = "queued", now()
-    # added: queued by add, not by a start, so its first start still waits for a busy machine as a To do one's
-    # would (cmd_start). A start replaces the plan, so a second start goes past it, as a queued task started again.
-    t["queue"] = {"space": space, "parent": None, "added": True}
-    s.dirty = True
-
-
 def first_start(t):
-    """Whether a start on it is its first: To do, or queued by add --after and not started since."""
+    """Whether a start on it is its first: To do, or queued by an older add --after (#54) and not started since."""
     return t["state"] != "queued" or bool((t.get("queue") or {}).get("added"))
 
 
