@@ -5,10 +5,12 @@
     "docs/specs/cli-output.md",
     "mods/tasks/bin/shepherdr_task/cli.py",
     "mods/tasks/bin/shepherdr_task/output.py",
+    "mods/tasks/bin/shepherdr_task/applied_once.py",
     "bin/shepherdr-secret"
   ],
   "tests": [
     "test/test_task_records.py",
+    "test/test_applied_once.py",
     "test/test_secret_wall.py"
   ]
 }

@@ -15,6 +15,10 @@ below is what a caller gets, and where it lives.
   escaped". No JSON encoding survives that echo (it rewrites `\\` and `\u000a` too), so the fix is in the words:
   each `--json` help says stdout is only JSON and to pipe it straight to jq (or `printf '%s'`), never through
   `echo`.
+- **One answer with `--re` too** (found in review): `add`/`start` with `--re` record their result after the command
+  said it (`applied_once.wrap`). Under `--json` that answer now waits for the record: saved, it prints as before; not
+  saved, the one answer is `{"error": ..., ...the task as saved}` (`applied_once.NotRecorded`, carried by
+  `cli._refused` as a save error's details are), never the task and then an error.
 - **Guard:** a test through the real command (test/harness.py) adds a task whose prompt holds a newline, a tab and
   a bell, and with the list past its bound: stdout parses strictly as one JSON object and the warning is on stderr.
 
@@ -31,7 +35,8 @@ is what `show --json` gives, without show's extras.
   last agent started for the task (`agents[-1].address`, `t["agents"]` holds workers only; reviewers are in
   `reviewers`). `null` before its first start. It names the last one started, running or not: `live` says which
   agents run now. Read from another machine (`--on`), it carries that machine's name first, as `start`'s does
-  (cli.py `remote`).
+  (cli.py `remote`), in `show` and in each of `list`'s tasks (`--all` too). `live`'s addresses stay that machine's
+  own, as before.
 - **Where:** `output.view`, so `list --json`'s tasks carry it too.
 
 ## `shepherdr-secret run` and `env`: names apart or together, and under another name

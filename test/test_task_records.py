@@ -448,3 +448,38 @@ class WorkerTerminal(unittest.TestCase):
         t = self.task(state="done", agents=[{"address": "t1", "agent": "claude", "at": 1}, {"address": "t9", "agent": "codex", "at": 2}],
                       reviewers=[{"address": "t12", "agent": "codex", "at": 3}])
         self.assertEqual(self.view(t)["terminal"], "t9")
+
+
+class RemoteTerminal(unittest.TestCase):
+    """#1169: read from another machine (--on), show's and each listed task's worker terminal carry its name first."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import shepherdr_task.cli as cli
+        self.cli, self.answer = cli, ""
+        for p in (mock.patch.object(cli, "remote_run", lambda m, argv: subprocess.CompletedProcess(argv, 0, self.answer, "")),
+                  mock.patch.object(cli, "name_tabs", lambda pairs: [])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def remote(self, argv, answer):
+        from unittest import mock
+        import io
+        self.answer = json.dumps(answer)
+        with mock.patch.object(sys, "stdout", io.StringIO()) as out:
+            self.cli.remote("vm-b", argv)
+        return json.loads(out.getvalue())
+
+    def group(self):
+        return {"folder": "/w", "name": "w", "kind": "repo", "archived": 0,
+                "tasks": [{"ref": "W-1", "terminal": "t7"}, {"ref": "W-2", "terminal": None}]}
+
+    def test_show(self):
+        self.assertEqual(self.remote(["show", "W-1", "--json"], {"ref": "W-1", "terminal": "t7"})["terminal"], "vm-b/t7")
+
+    def test_list_and_list_all(self):
+        got = self.remote(["list", "--json"], self.group())
+        self.assertEqual([t["terminal"] for t in got["tasks"]], ["vm-b/t7", None])
+        got = self.remote(["list", "--all", "--json"], [self.group()])
+        self.assertEqual([t["terminal"] for t in got[0]["tasks"]], ["vm-b/t7", None])

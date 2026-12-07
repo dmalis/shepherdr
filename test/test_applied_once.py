@@ -99,6 +99,24 @@ class AppliedOnce(unittest.TestCase):
         self.assertTrue(again["again"])
         self.assertEqual(self.titles(), ["Fix login"])
 
+    def test_a_record_not_saved_after_the_start_is_one_json_answer_with_the_task(self):
+        """#1169 (docs/specs/cli-output.md): start --json --re whose record can't be saved once the task started prints
+        one JSON object, never the task and then an error: its error, and the task as it was saved."""
+        import contextlib
+        import io
+        from shepherdr_task import cli, durable
+        self.add("Fix login")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(outbox, "applied", side_effect=durable.NotSaved("disk full")), \
+                mock.patch.object(sys, "argv", ["shepherdr-task", "start", "1", "--re", CHAT, "--json", "--folder", self.folder]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main()
+        self.assertEqual(code, 1, err.getvalue())
+        said = json.JSONDecoder(strict=True).decode(out.getvalue())
+        self.assertIn("its record for --re couldn't be saved", said["error"])
+        self.assertEqual((said["title"], said["state"]), ("Fix login", "running"), "the task as it was saved")
+        self.assertEqual(len(self.started), 1)
+
     def test_switched_off_re_records_nothing(self):
         self.switch(False)
         wrapped = applied_once.wrap("add", lambda a: a.title, start_gate.cmd_add)

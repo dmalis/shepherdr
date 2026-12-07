@@ -204,6 +204,13 @@ def remote(machine, argv):
                 if isinstance(d.get(k), str) and "/" not in d[k]:
                     d[k] = f"{machine}/{d[k]}"
             out = json.dumps(d) + "\n"
+        if argv[:1] == ["list"]:
+            # #1169: each listed task's worker terminal named as show's is, with that machine first (list --all: a list)
+            for g in d if isinstance(d, list) else [d] if isinstance(d, dict) else []:
+                for t in (g.get("tasks") or []) if isinstance(g, dict) else []:
+                    if isinstance(t, dict) and isinstance(t.get("terminal"), str) and "/" not in t["terminal"]:
+                        t["terminal"] = f"{machine}/{t['terminal']}"
+            out = json.dumps(d) + "\n" if d is not None else out
         # An automation's view (auto list, show, add...) is that machine's: it says so (SHEP-43).
         if argv[:1] == ["auto"] and argv[1:2] != ["feed"]:
             views = d if isinstance(d, list) else [d] if isinstance(d, dict) else []
@@ -499,7 +506,8 @@ def main():
     c.add_argument("--evidence", action="store_true", help="with what its Accept card shows: commits, changed files, checks and its proof")
     c = cmd("start", applied_once.wrap("start", lambda a: a.id, cmd_start),
             "start a task's agent (no tab: an hc child of the space's coordinator)",
-            json_help='. The task as show --json gives it, its "terminal" the agent just started')
+            json_help='. The task as show --json gives it; once its agent started, its "terminal" is that agent (queued '
+                      'or scheduled instead, no agent started: queued, or its state, says so)')
     applied_once.options(c)
     agent_opts(c)
     c.add_argument("--space")
@@ -1250,6 +1258,9 @@ def main():
         rc = args.fn(args)
     except durable.SaveError as e:
         # dmalis/shepherdr#599: the task list not saved, or saved but not confirmed on disk: the command's one answer
+        return _refused(args, str(e), e.details())
+    except applied_once.NotRecorded as e:
+        # #1169: done, its --re record not saved: one JSON answer, the error and the task as saved
         return _refused(args, str(e), e.details())
     except Fail as e:
         return _refused(args, str(e))
