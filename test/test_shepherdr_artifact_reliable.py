@@ -23,6 +23,10 @@ from test_shepherdr_artifact import A, Base, ROOT
 
 
 class Picture(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ.pop(A.WALL, None)   # outside a task's sandbox unless a test says (Base's patch puts it back)
+
     def chrome(self, body):
         """A stand-in Chrome: logs each start (its args), then runs body (sh)."""
         p = os.path.join(self.dir, "chrome")
@@ -55,6 +59,31 @@ class Picture(Base):
         self.assertEqual(shots["why"], "Chrome drew nothing (it ended with exit 3)")
         self.assertEqual(len(self.started()), 2, "light and dark, once each")
         self.assertFalse(any("--no-sandbox" in x for x in self.started()))
+
+    def test_inside_the_wall_a_chrome_that_cant_sandbox_itself_says_so(self):
+        """#1175, dmalis/shepherdr#1167: inside a task's sandbox on Linux, Chrome ends at once for want of its own sandbox:
+        the reason is the wall, never the page, and the picture still keeps Chrome's sandbox on."""
+        fatal = 'echo "FATAL:zygote_host_impl_linux.cc No usable sandbox!" >&2; exit 134'
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome(fatal), A.WALL: "bwrap"}):
+            shots = A.shoot(self.page())
+        self.assertEqual(shots["why"], A.NESTED)
+        self.assertIn("can't start its own sandbox inside this task's sandbox", shots["why"])
+        self.assertFalse(any("--no-sandbox" in x for x in self.started()))
+        # outside the wall the same end is Chrome's own, and so is any other end inside it
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome(fatal)}):
+            self.assertEqual(A.shoot(self.page())["why"], "Chrome drew nothing (it ended with exit 134)")
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome("exit 3"), A.WALL: "bwrap"}):
+            self.assertEqual(A.shoot(self.page())["why"], "Chrome drew nothing (it ended with exit 3)")
+
+    def test_inside_a_macs_wall_no_chrome_waits_for_helpers_that_never_start(self):
+        """dmalis/shepherdr#1167: a Mac refuses Seatbelt inside Seatbelt, so Chrome there would only wait SHOT_WAIT
+        seconds: none starts, and the reason is said at once."""
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome("exec sleep 60"), A.WALL: "sandbox-exec"}):
+            t = time.time()
+            shots = A.shoot(self.page())
+        self.assertLess(time.time() - t, 1)
+        self.assertEqual(shots, {"why": A.NESTED})
+        self.assertFalse(os.path.exists(self.starts))
 
     def test_no_browser_is_said_as_no_browser(self):
         self.assertEqual(A.shoot(self.page()), {"why": "no browser here"})
