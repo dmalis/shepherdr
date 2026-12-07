@@ -15,8 +15,28 @@ inside its own transaction, on the authority keys' copy committed there (authori
 Today's wait record stays written after the settle (asks.cmd_answer): it carries the answer to its worker until 10d
 moves the sends. Switch off, nothing here runs and every answer path is as before."""
 
+import time
+
 from . import authority, needs_rule, outbox
 from .base import Fail
+
+# dmalis/shepherdr#1174: an answer that finds the settings' copy behind the file waits a moment for it, rather than
+# failing: ready() catches the copy up, so it is looked at again a few times (CATCH_UP_TRIES, CATCH_UP_S apart) before
+# BEING_APPLIED is said. Turned down: queueing the answer, a second path beside kept_writes for the same answer.
+CATCH_UP_TRIES = 4
+CATCH_UP_S = 0.5
+
+
+def _ready(path=None, storage=None):
+    """None once a settle may read the settings' copy, after up to CATCH_UP_TRIES looks; else BEING_APPLIED."""
+    no = None
+    for i in range(CATCH_UP_TRIES):
+        no = authority.ready(path, storage)
+        if not no:
+            return None
+        if i + 1 < CATCH_UP_TRIES:
+            time.sleep(CATCH_UP_S)
+    return no
 
 SWITCH = authority.SWITCH
 STAFF = ("worker", "reviewer", "helper")
@@ -109,7 +129,7 @@ def check(s, t, wait, labels, by_person=False, storage=None, path=None):
     """Before an answer does anything (its decision checked and kept, its words staged), whether the caller may settle
     t's wait as the store's copy stands now: Fail with who may, or BEING_APPLIED, and nothing is written. answer()
     decides again inside settle's transaction: this only keeps a refused answer from starting its side effects."""
-    no = authority.ready(path, storage)
+    no = _ready(path, storage)
     if no:
         raise Fail(no)
     copy = authority.copy(storage)
@@ -127,7 +147,7 @@ def answer(s, t, wait, how, words, labels, by_person=False, storage=None, path=N
     a refusal. The same answer again is the first result, so a retry after a failed save of the task's own record
     finishes it."""
     path = path or authority.default_path()
-    no = authority.ready(path, storage)
+    no = _ready(path, storage)
     if no:
         raise Fail(no)
     ref, space = s.ref(t), space_of(t)
@@ -143,10 +163,18 @@ def answer(s, t, wait, how, words, labels, by_person=False, storage=None, path=N
         facts = needs if conversation == mid else [{"source": "hand-up", "space": space}]
         said[conversation] = _judged(facts, caller, authority_for(copy, s, t))
         return said[conversation]["may"]
-    try:
+    def settle():
         return outbox.settle(mid, outbox.How.NO_ANSWER_NEEDED if how == "settled" else outbox.How.ANSWERED,
                              words or "", by=sender, may_settle=may_settle, storage=storage,
                              ready=lambda copy: None if authority.current(copy, path) else authority.BEING_APPLIED)
+    try:
+        try:
+            return settle()
+        except outbox.NotReady:
+            # dmalis/shepherdr#1174: a save landed between the look above and settle's transaction: caught up, once more
+            if _ready(path, storage):
+                raise
+            return settle()
     except outbox.NotReady:
         authority.catch_up(path, storage)
         raise Fail(authority.BEING_APPLIED) from None

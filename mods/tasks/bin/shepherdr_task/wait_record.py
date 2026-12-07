@@ -250,7 +250,60 @@ def prev_of(w, at=None):
     late tap on it can say so; and its answer when it had one (dmalis/shepherdr#591: an answer still held for its worker
     goes once the next wait took the record, answer_first.saved)."""
     out = w.get("outcome") or ({"how": "replaced", "at": at} if at else {})
-    return {"id": w["id"], **out, **({"answer": w["answer"]} if answered(w) else {})}
+    # dmalis/shepherdr#1174: its question too, so an answer to it that raced the new one can carry over (successor)
+    return {"id": w["id"], **out, **({"answer": w["answer"]} if answered(w) else {}),
+            **({"why": str(w["why"])[:200]} if w.get("why") else {})}
+
+
+def _same(a, b):
+    a, b = (" ".join(str(x or "").split()).casefold() for x in (a, b))
+    return bool(a) and a == b and a not in {x.casefold() for x in STOCK}
+
+
+def successor(t, wid):
+    """dmalis/shepherdr#1174: an answer to wait wid that raced a new wait: the task's open wait that replaced wid while
+    asking the same question (its words the same, never only the stock ones), else None. The answer goes to it; one
+    that asks something else is refused, as before."""
+    w = open_wait(t)
+    prev = (w or {}).get("prev") if isinstance((w or {}).get("prev"), dict) else {}
+    if not w or w["id"] == wid or prev.get("id") != wid or answered(w):
+        return None
+    was = prev.get("why")
+    if not was:   # a typed ask it replaced: its question is on its closed notice (ask_closed.closed)
+        was = next((n.get("q") for n in reversed(t.get("ask_closed") or []) if isinstance(n, dict) and n.get("id") == wid), None)
+    return w if _same(w.get("why"), was) else None
+
+
+# dmalis/shepherdr#1174: a hold stays quiet until something changes. A reply wait its Assistant settled or parked
+# (`answer --settled`, `answer --waits-on`: a settled `up`) stays open while its worker rests; a worker that only
+# rewords its status ("Parked: waits on owner", "Still holding") makes a new mark, so a new wait, which was told again
+# and went late every few minutes. The new wait keeps the hold (its settled up, whose step it is, and its condition)
+# when nothing changed: the one it replaces was still open (nobody wrote to its worker, it never worked past it), its
+# condition hasn't held, and its new words ask no question ("?"). A question is a new wait, told. Turned down: reading
+# the worker's last message (agents.last_question), which is still the question that was settled.
+def carry_hold(w, mark):
+    """The hold a new reply wait (its mark `mark`) takes from open wait w, which it replaces: {"up", "on"?, "held"},
+    else None."""
+    up = w.get("up") if isinstance(w.get("up"), dict) else None
+    if w.get("kind") != REPLY or w.get("outcome") or not (up and up.get("settled")) or "?" in str(mark or ""):
+        return None
+    on = w.get("on") if isinstance(w.get("on"), dict) else None
+    if on and isinstance(on.get("until"), dict) and on["until"].get("cleared"):
+        return None   # what it waited for happened: that is a change
+    return {"up": dict(up), **({"on": dict(on, **({"until": dict(on["until"])} if isinstance(on.get("until"), dict) else {}))}
+                               if on else {}), "held": w.get("held") or w["id"]}
+
+
+def quiet_news(w):
+    """dmalis/shepherdr#1174: an open reply wait its Assistant isn't told of as a new wait: it keeps a settled hold
+    (carry_hold), or it has only the stock words right after its answered wait (nothing to answer yet: told once its
+    worker's own words come, news.py)."""
+    if not w or w.get("kind") != REPLY:
+        return False
+    if w.get("held"):
+        return True
+    why = " ".join(str(w.get("why") or "").split())
+    return why in STOCK and bool(((w.get("prev") or {}) if isinstance(w.get("prev"), dict) else {}).get("answer"))
 
 
 def new_ask(t, ask):
@@ -602,4 +655,8 @@ def _track(t, v, live, settings, began, wrote, asked):
     carried = carry_until(w) if w and kind == REPLY and not typed else None
     if carried:
         t["wait"]["on"] = carried
+    # dmalis/shepherdr#1174: its worker only reworded while it rests on a settled or parked hold: the hold, kept
+    hold = carry_hold(w, mark) if w and kind == REPLY and not typed else None
+    if hold:
+        t["wait"].update(hold, up=dict(hold["up"], lead=t["wait"]["id"]))
     return True, superseded

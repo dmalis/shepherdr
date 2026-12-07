@@ -730,7 +730,8 @@ def main():
                    help="whose step the task now waits on, the words saying what: developer (a step only the person can "
                         "take: it is theirs, under Needs you), task or project (another task's or project's change), or "
                         "shepherdr (a Shepherdr fix being installed), or parked (the person parked it on purpose: the words say "
-                        "what resumes it). Tasks › Now groups it so; the words go to its worker")
+                        "what resumes it). Tasks › Now groups it so. It settles the wait (with or without --settled) and sends its worker "
+                        "nothing: it rests until --until holds or someone writes to it")
     c.add_argument("--until", help="with --waits-on shepherdr, task or project: what it waits for, which Shepherdr re-checks "
                                    "and wakes its worker on once it holds: install:<commit> (Shepherdr at or after it "
                                    "installed), task:<key> (that task done) or request:<space>/<id> (that project answers "

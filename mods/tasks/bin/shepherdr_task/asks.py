@@ -282,16 +282,29 @@ def cmd_answer(args):
                        "Nothing was answered.")
         on = whose
         text = text or wait_record.until_words(until)
-    if on is not None and (decided or settled or not text):
+    if on is not None and (decided or not text):
         raise Fail(f"--waits-on {on} goes alone, with words saying what it waits on: answer <task> --wait <id> "
                    f"--waits-on {on} \"<what>\". Nothing was answered.")
-    if bool(text) == settled and not decided:
+    if on is None and bool(text) == settled and not decided:
         raise Fail("Give the answer's words, or --settled when nothing more is needed (not both).")
+    # dmalis/shepherdr#1174: a parked wait (--waits-on, with or without --settled) is settled, and its worker is sent
+    # nothing: its words say whose step it waits on and what, kept on the wait. Sent to its worker, they made it answer
+    # back, a new wait each time, and `--until task:<key>`'s "task <key> done" read as if that task were done. Its
+    # worker rests until the condition holds (wait_until wakes it) or someone writes to it. Turned down: sending words
+    # that ask it to stay quiet, which an agent still answers.
+    parked = on is not None
+    settled = settled or parked
     me = caller()
     try:
         with open_store(args, wait=turn_wait()) as s:
             t = s.find(args.id)
             name, ref, key = s.name(t), s.ref(t), s.key(t)
+            # dmalis/shepherdr#1174: an answer that raced its task's newer wait asking the same question answers that one
+            raced = wait_record.successor(t, args.wait) if t.get("state") == "running" else None
+            if raced:
+                carried, args.wait = args.wait, raced["id"]
+            else:
+                carried = None
             # a task's own agents (any task's worker, reviewer or helper) never answer: the Assistant does, or the person
             if me.get("shepherdr.role") != "coordinator" and (me.get("shepherdr.task") or me.get("shepherdr.role") in ("reviewer", "helper")):
                 raise Fail(f"Only {name}'s Assistant answers its waits: ask yours with shepherdr-task ask instead.")
@@ -396,7 +409,7 @@ def cmd_answer(args):
                 typed = bool(a and a.get("id") == w["id"] and w.get("typed"))
             if typed and not a.get("outcome"):
                 a["outcome"] = {"how": how, "at": at, "token": token}
-            line = answer_line(ref, args.wait, None if settled else text) if (typed or not settled) else None
+            line = answer_line(ref, args.wait, None if settled else text) if (typed or not settled) and not parked else None
             if line and not settled:
                 from .whole_words import keep   # dmalis/shepherdr#598: the task keeps the words its worker gets, whole
                 keep(t, "answer", text, "assistant" if me.get("shepherdr.role") == "coordinator" else "person", args.wait, at)
@@ -443,12 +456,20 @@ def cmd_answer(args):
     if me.get("shepherdr.role") == "coordinator":
         from .ask_outbox import cited
         cited(ref, args.wait)
+    over = (f" Wait {carried} was replaced by this one, which asks the same: the answer went to it." if carried else "")
+    if parked:
+        resumes = (f"its worker is woken once {wait_record.until_words(until)}" if until else
+                   "a message to its worker, or an answer with words, resumes it")
+        say(args, {"wait": args.wait, "how": how, "waits_on": on, "sent": False, **({"carried": carried} if carried else {})},
+            f"{name}: wait {args.wait} now waits on {WAITS_ON_WORDS[on]}: settled and quiet, and nothing was sent to its "
+            f"agent ({resumes}).{over}")
+        return
     if not line:
         if worker:  # dmalis/shepherdr#580: what waited for this wait (review-more's notice) goes now
             from .news import held_pass
             held_pass({}, only={worker})
-        say(args, {"wait": args.wait, "how": how, "sent": False},
-            f"{name}: wait {args.wait} settled. It stays with Shepherdr, quiet, until its agent moves on; nothing was sent.")
+        say(args, {"wait": args.wait, "how": how, "sent": False, **({"carried": carried} if carried else {})},
+            f"{name}: wait {args.wait} settled. It stays with Shepherdr, quiet, until its agent moves on; nothing was sent.{over}")
         return
     if kept:
         say(args, {"wait": args.wait, "how": how, "kept": True},
@@ -459,5 +480,6 @@ def cmd_answer(args):
     held_pass(report, only={to})
     with held_messages() as held:
         waiting = any(str(x.get("text") or "").startswith(line) for x in held.get(to) or [])
-    say(args, {"wait": args.wait, "how": how, "to": to, "sent": not waiting, **({"held": True} if waiting else {})},
-        f"{name}: wait {args.wait} {how}; " + ("held for its agent until its turn ends." if waiting else "sent to its agent."))
+    say(args, {"wait": args.wait, "how": how, "to": to, "sent": not waiting, **({"held": True} if waiting else {}),
+               **({"carried": carried} if carried else {})},
+        f"{name}: wait {args.wait} {how}; " + ("held for its agent until its turn ends." if waiting else "sent to its agent.") + over)

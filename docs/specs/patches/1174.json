@@ -1,0 +1,19 @@
+{
+  "issue": 1174,
+  "name": "Waits stay quiet when parked",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/asks.py",
+    "mods/tasks/bin/shepherdr_task/wait_record.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/settlement.py",
+    "mods/tasks/bin/shepherdr_task/ask_closed.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "templates/assistant.md"
+  ],
+  "tests": [
+    "test/test_waits_on.py",
+    "test/test_task_needs.py",
+    "test/test_settlement.py",
+    "test/test_promise_failures.py"
+  ]
+}

@@ -162,14 +162,23 @@ class AtThatMoment(Base):
         t["set"] = {"review_not_green": "decides", "decides": "assistant"}
         self.assertEqual(self.answer(t)["state"], "closed")
 
-    def test_a_copy_behind_the_file_waits_once_then_goes(self):
-        """A hand edit (or a crash between the save and its copy): refused, nothing written; caught up for the next."""
+    def test_a_copy_behind_the_file_is_caught_up_and_the_answer_goes(self):
+        """A hand edit (or a crash between the save and its copy): the answer waits a moment while the copy is caught
+        up, then goes (dmalis/shepherdr#1174: "kept failing with Not settled yet", the same command run again by hand)."""
         self.settings({"decides": "assistant", "review_not_green": "decides"}, hand_edit=True)
-        with self.assertRaises(Fail) as e:
-            self.answer(task(person=True))
+        with mock.patch.object(settlement, "CATCH_UP_S", 0):
+            self.assertEqual(self.answer(task(person=True))["state"], "closed")
+
+    def test_a_copy_that_stays_behind_is_refused_after_a_few_looks_and_nothing_is_written(self):
+        self.settings({"decides": "assistant", "review_not_green": "decides"})
+        looks = []
+        with mock.patch.object(authority, "ready", lambda *a, **k: looks.append(1) or authority.BEING_APPLIED), \
+                mock.patch.object(settlement, "CATCH_UP_S", 0):
+            with self.assertRaises(Fail) as e:
+                self.answer(task(person=True))
         self.assertEqual(str(e.exception), authority.BEING_APPLIED)
+        self.assertEqual(len(looks), settlement.CATCH_UP_TRIES)
         self.assertIsNone(self.conv(), "nothing recorded on a refusal")
-        self.assertEqual(self.answer(task(person=True))["state"], "closed")
 
 
     def test_a_save_whose_copy_didnt_commit_is_never_read_as_the_old_value(self):

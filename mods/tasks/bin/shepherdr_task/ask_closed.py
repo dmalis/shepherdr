@@ -460,7 +460,9 @@ def closed(t, a, how, at, **more):
     """Task t's ask `a` closes unanswered (how: moved-on, replaced): its outcome, and a notice kept on the task until an
     Assistant took its line (tell(), sent())."""
     a["outcome"] = {"how": how, "at": at, **more}
-    t.setdefault("ask_closed", []).append({"id": a["id"], "q": str(a.get("q") or ""), "how": how, "at": at})
+    # dmalis/shepherdr#1174: the newer question's wait, so its Assistant knows where its work for this one goes
+    t.setdefault("ask_closed", []).append({"id": a["id"], "q": str(a.get("q") or ""), "how": how, "at": at,
+                                           **({"by": more["by"]} if how == "replaced" and more.get("by") else {})})
 
 
 def _attr(x):
@@ -484,9 +486,13 @@ def worker_line(ref, n):
 
 def assistant_line(s, t, n):
     """What its Assistant is told of notice n: the question, and that it closed without an answer."""
-    text = (f"{s.name(t)}'s question closed without an answer ({ASSISTANT_WHY.get(n['how'], n['how'])}): {_q(n)} · "
-            + ASSISTANT_NEXT.get(n["how"], "Its worker was told; if it still needs an answer, send it to its worker, or "
-                                           "it asks again."))
+    nxt = ASSISTANT_NEXT.get(n["how"], "Its worker was told; if it still needs an answer, send it to its worker, or "
+                                       "it asks again.")
+    if n["how"] == "replaced" and n.get("by"):
+        # dmalis/shepherdr#1174: work still running for this one isn't lost: it answers the newer one
+        nxt = (f"Its newer question (wait {n['by']}) comes as its own line: answer that one, with what your work on this "
+               "one found; an answer to this one by its id goes there when the newer one asks the same.")
+    text = f"{s.name(t)}'s question closed without an answer ({ASSISTANT_WHY.get(n['how'], n['how'])}): {_q(n)} · " + nxt
     return f'<shepherdr-news task="{_attr(s.ref(t))}" event="{EVENT}" wait="{_attr(n["id"])}">{_esc(text)}</shepherdr-news>'
 
 
