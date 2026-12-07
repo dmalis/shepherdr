@@ -118,7 +118,8 @@ SETTLED = ("auth login", "not logged in", "could not resolve to a repository", "
 
 
 def settled(err):
-    return any(x in (err or "").lower() for x in SETTLED)
+    # dmalis/shepherdr#1166: gh signed out only where it ran (a task's sandbox) is never "not on GitHub"
+    return not ghbudget.signed_out(err) and any(x in (err or "").lower() for x in SETTLED)
 
 
 def on_github(folder):

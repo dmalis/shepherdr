@@ -132,10 +132,26 @@ def rate_limit():
 # no GraphQL at all). Such an answer is a sign-in problem of that one caller, never the account's budget: kept, it held
 # every signed-in call on the machine for an hour, the hour sliding on each retry.
 ANON_CORE, ANON_GRAPHQL = 60, 0
-SIGNED_OUT = ("gh isn't signed in to GitHub where it ran, so GitHub answered as if signed out (60 calls an hour). "
+SIGNED_OUT_HEAD = "gh isn't signed in to GitHub where it ran"
+SIGNED_OUT = (f"{SIGNED_OUT_HEAD}, so GitHub answered as if signed out (60 calls an hour). "
               "Inside a task's sandbox on macOS gh can't read its sign-in from the keychain. Fix: run "
               "`gh auth login --insecure-storage` on this machine (gh then keeps its sign-in in its own config file), or "
               "give gh a GH_TOKEN; then run the step again.")
+
+
+_MET = [0]       # when a gh call of this process last met a signed-out answer (ms): this process's own, never kept
+MET_FOR = 60000  # how long after it a call that lost gh's words (pr_view()) still names it (signed_out_met())
+
+
+def signed_out(err):
+    """The words say gh isn't signed in where it ran (SIGNED_OUT), never gh's own "never signed in" (github.SETTLED)."""
+    return SIGNED_OUT_HEAD in str(err or "")
+
+
+def signed_out_met():
+    """SIGNED_OUT when a gh call of this process met a signed-out answer within MET_FOR, else None: for a step whose read
+    keeps no words of gh's (merge_gate's pr_view())."""
+    return SIGNED_OUT if _MET[0] and now() - _MET[0] < MET_FOR else None
 
 
 def anonymous(res, err=""):
@@ -178,14 +194,16 @@ def refused(args, err):
     know (dmalis/shepherdr#1166): then nothing is kept and nothing held, the rest of the machine's calls go on."""
     name = resource(args)
     d = read()
+    if anonymous(None, err):
+        _MET[0] = now()
+        return SIGNED_OUT
     if secondary(err):
         d["secondary"] = max(d.get("secondary") or 0, now() + SECONDARY_WAIT)
         write(d)
         return err
-    if anonymous(None, err):
-        return SIGNED_OUT
     res = rate_limit()
     if res and anonymous(res):
+        _MET[0] = now()
         return SIGNED_OUT
     if res:
         d = keep(res, d)

@@ -2892,6 +2892,9 @@ class GitHubLimit(PrLooks):
         p = mock.patch.dict(ghbatch._METHODS, clear=True)
         p.start()
         self.addCleanup(p.stop)
+        p = mock.patch.object(ghbudget, "_MET", [0])  # a signed-out answer met is this process's: none from another test
+        p.start()
+        self.addCleanup(p.stop)
         self.rate(core=5000, graphql=5000)
 
     def rate(self, core, graphql, reset=None, limits=(5000, 5000)):
@@ -3164,13 +3167,15 @@ class GitHubLimit(PrLooks):
         self.assertEqual(self.ghbudget.slow(), 1)
         self.assertNotIn("limit", self.ghbudget.read().get("core") or {})
 
-    def test_a_signed_out_merge_never_waits_for_the_limit(self):
+    def test_a_signed_out_merge_tells_its_cause_and_fix_and_never_waits_for_the_limit(self):
         t = self.tasks(1, auto_merge="auto")[0]
         self.github_says(checks=[self.PASSED])
         self.rate(core=0, graphql=0, limits=self.SIGNED_OUT)
         self.limit("all")
         err = self.commands.merge_now(self.store, t)
         self.assertNotIn(self.ghbudget.LIMIT, err)
+        self.assertIn("gh auth login --insecure-storage", err)
+        self.assertIn("GH_TOKEN", err)
         self.assertNotIn("wait", t["pr"])
         self.assertIsNone(self.ghbudget.held(["pr", "merge"]))  # a signed-in gh's merge goes out at once
 
@@ -3193,6 +3198,29 @@ class GitHubLimit(PrLooks):
         for said in (msg, t.get("attention") or ""):
             self.assertIn("gh auth login --insecure-storage", said)
             self.assertNotIn(self.ghbudget.LIMIT, said)
+
+    def test_a_signed_out_ready_never_takes_the_repo_for_one_without_github(self):
+        # review: the sign-in words hold "gh auth login", gh's own "never signed in", and the repo was kept as not on
+        # GitHub: its ready then asked for a merge here, past GitHub
+        t = self.tasks(1, state="running")[0]
+        t.pop("pr")
+        t.setdefault("set", {})["proof"] = "off"
+        self.rate(core=0, graphql=0, limits=self.SIGNED_OUT)
+        self.limit("all")
+        github = self.tick.github_mod
+        from unittest import mock
+        with mock.patch.object(github.shutil, "which", lambda x: x), \
+                mock.patch.object(github, "pushed_repo", lambda folder: "o/r"), \
+                mock.patch.object(github, "on_github", lambda folder: True), \
+                mock.patch.object(self.commands, "merge_policy", lambda s, t: "checks"):
+            self.store.loc.update(kind="repo", folder=self.dir)
+            msg = self.commands.finalize(self.store, t)
+        self.assertNotIn("repo", self.store.data.get("github") or {})  # never kept as "not on GitHub"
+        self.assertIn(self.commands.READY_BUT, msg)
+        for said in (msg, t.get("attention") or ""):
+            self.assertIn("gh auth login --insecure-storage", said)
+            self.assertNotIn(self.ghbudget.LIMIT, said)
+        self.assertNotIn("merges here", msg)
 
     def test_a_signed_in_answer_with_nothing_left_still_holds(self):
         reset = self.rate(core=5000, graphql=0)
