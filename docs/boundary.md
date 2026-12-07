@@ -235,6 +235,44 @@ boundary` there said agents can't start): Codex's view (`walled`), `bounded`, a 
 Inside, a root policy file read as "off" still goes through the wall, where its changed mark refuses it; Settings'
 own switch off counts as it does outside.
 
+### Secrets inside the wall (`shepherdr-secret`)
+
+An agent inside the wall uses `list`, `run`, `env`, `ask`, `cancel` and `set` like one outside. Inside, `shepherdr-secret`
+can't prove its terminal itself: the wall has its own PID namespace, so `$HC_TERMINAL_ID`'s pids are never among its
+ancestors there (the old check refused every call), and the vault may be hidden or read-only. The runner's mark
+(`SHEPHERDR_BOUNDARY`) routes the call through the request path another machine's agent already used, with the proof moved
+outside:
+
+- The tool makes two pipes (`<nonce>.out` for the answer, `<nonce>.in` for a value it hands over) in a folder of the
+  wall's own, its `TMPDIR`, and puts the request on its terminal as a label (`shepherdr.secret.want=<nonce>:<what>`:
+  names, never a value).
+- Shepherdr's service sees the label and runs `shepherdr-secret serve <terminal>` **outside** the wall. It finds the
+  terminal's processes by host pid (`hc get`: its pid and foreground pid, and everything below them in `/proc`), looks for
+  one that holds the pipe with that nonce open, and writes the answer into that very pipe, or reads the value out of it
+  (`/proc/<pid>/fd/<n>`, so the folder needn't be visible outside). Nobody else's process is answered, whoever put the
+  label there: a process of another task's wall holds no pipe of this terminal's tree, so it gets nothing and nothing is
+  written. On another machine (an agent user's own core, a linked machine), `serve` has `shepherdr-secret pipe` do that
+  step there, outside that machine's wall, over `hc exec`.
+- A value never passes a label, an argument, a log or a file: `run` gets it in the command's environment and masks its
+  output as before, and `set` writes it into its `.in` pipe and the keeper reads it from there.
+- `ask` and `cancel` first have the keeper prove the terminal the same way, and do nothing (no label) when it won't: a
+  process that only names another agent's terminal can't open or withdraw its card.
+- Only bubblewrap's mark (`SHEPHERDR_BOUNDARY=bwrap`) takes this path. A Mac's `sandbox-exec` has no pid namespace, its
+  pids match, and the broker needs Linux's `/proc`, so there it stays on the ancestors check as before.
+- `set` from an agent (inside the wall) is for its **own reach only**: its space, its machine, Everywhere, and only from
+  stdin (never `--value-file`, never a terminal prompt). Another space or machine is refused by `serve`
+  (`agent_scope`). Reviewers get nothing, as before. Outside the wall `set` is as it was (the person's, any scope).
+
+**Turned down:** a pid translation inside (not possible: a PID namespace shows no host pid); a per-terminal nonce bound
+into the wall at start (the terminal's id is only known after `hc run` starts it, and any process of the terminal could
+read it anyway); a socket the broker listens on (a new daemon, for what a label and a pipe already do); reading the vault
+inside (that gives every process of the wall every scope). **Cost:** a request waits for the keeper's service (a few
+hundred milliseconds), and with no service running it says so after its timeout (`SHEPHERDR_SECRET_WAIT`, 90 s). What it
+leaves as it was: stage 1 stops accidents, not an agent set on escaping (below): a process that can reach herdr-core's socket
+can still set a label on any terminal, so it can ask the keeper to answer, but the answer only ever goes to a pipe held by
+a process of that terminal. `test/test_secret_wall.py` runs the real command through it, and in bubblewrap's own PID
+namespace where bwrap runs.
+
 ### Stage 1: as the person, inside the sandbox (no agent user yet)
 
 The restart after the incident runs agents as the person, with `required` and no user. **Stage 1 stops accidents, not

@@ -26,9 +26,10 @@ export function spawn<
   return Bun.spawn(cmd, { ...options, env: childEnv(options.env) });
 }
 
-/** A program run to its end in Shepherdr's session: its exit code and what it wrote. input: its stdin (none: ignored). */
-export async function capture(cmd: string[], input?: string): Promise<{ code: number; out: string; err: string }> {
-  const p = spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : "pipe" });
+/** A program run to its end in Shepherdr's session: its exit code and what it wrote. input: its stdin (none: ignored).
+ *  env: its whole environment (default process.env now). */
+export async function capture(cmd: string[], input?: string, env?: Env): Promise<{ code: number; out: string; err: string }> {
+  const p = spawn(cmd, { stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : "pipe", env });
   if (input !== undefined) { (p.stdin as any).write(input); (p.stdin as any).end(); }
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   return { code: await p.exited, out, err };

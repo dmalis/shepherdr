@@ -54,6 +54,7 @@ class Machine(unittest.TestCase):
         for p in self.patches:
             p.start()
         os.environ.pop("HC_SESSION", None)  # inside the patched environment: back when the test ends, for the next module's
+        os.environ.pop("SHEPHERDR_BOUNDARY", None)  # a task runs these inside the wall: its mark would route set through the broker
 
     def tearDown(self):
         for p in self.patches:

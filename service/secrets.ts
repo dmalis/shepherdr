@@ -53,7 +53,11 @@ export async function secretValue(name: string, hub?: Pick<Hub, "call">): Promis
   return b64 ? Buffer.from(b64, "base64").toString("utf8") : undefined;
 }
 
-const run = (args: string[], input?: string) => capture([BIN, ...args], input);
+// The service keeps what the person's masked box gives: the execution boundary's mark (a throwaway service started from
+// inside a task's wall inherits it) doesn't make it an agent, whose `set` goes through the main machine's broker instead
+// (docs/boundary.md, "Secrets inside the wall").
+const keeper = () => { const e = { ...process.env }; delete e.SHEPHERDR_BOUNDARY; return e; };
+const run = (args: string[], input?: string) => capture([BIN, ...args], input, keeper());
 async function hc(args: string[]) {
   const p = spawn([process.env.SHEPHERDR_HC || "hc", ...args], { stdout: "ignore", stderr: "ignore", stdin: "ignore" });
   return p.exited;
@@ -308,7 +312,8 @@ export class SecretsHome {
     if (!this.me || !this.here()) return;
     for (const t of this.hub.terminals.values()) {
       const w = t.labels?.["shepherdr.secret.want"];
-      if (!w || !t.address.includes("/") || this.served.has(w)) continue;
+      // another machine's terminal, or one here inside the execution boundary (shepherdr-secret proves which: its pipes)
+      if (!w || this.served.has(w)) continue;
       this.served.add(w);
       void spawn([BIN, "serve", t.address], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited.catch(() => {});
     }
