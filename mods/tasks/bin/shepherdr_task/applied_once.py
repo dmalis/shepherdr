@@ -10,11 +10,36 @@ Delivery's (outbox.operation, outbox.applied); this is the commands' side: who c
 
 Behind the layer's switch, `safe-delivery` (off): off, --re is taken and nothing is recorded (today's behaviour)."""
 
+import contextlib
+import io
+import json
+import sys
+
 from . import durable, outbox
 from .base import Fail
 from .output import say
 
 COMMANDS = ("add", "start")
+
+
+class NotRecorded(Fail):
+    """Done, but its --re record wasn't saved, under --json: details() is the answer the command had for it (the task
+    as saved), which the CLI's refusal carries beside the error, in one JSON object (cli._refused)."""
+
+    def __init__(self, why, said):
+        super().__init__(why)
+        self.said = said
+
+    def details(self):
+        try:
+            d = json.loads(self.said)
+        except ValueError:
+            d = None
+        if isinstance(d, dict):
+            return {k: v for k, v in d.items() if k != "error"}
+        if self.said.strip():
+            sys.stderr.write(self.said)   # not one object: kept, on stderr, so stdout stays only JSON
+        return {}
 
 
 def caller_address():
@@ -67,16 +92,29 @@ def wrap(command, target_of, fn):
                 "done again; --op new makes another on purpose.")
             return None
         args._once = op["op"]
+        # #1169 (docs/specs/cli-output.md): with --json its answer waits for its record, so a record not saved is one
+        # JSON answer (the error and the task as saved), never the task and then an error
+        held = io.StringIO() if getattr(args, "json", False) else None
         try:
-            out = fn(args)
+            with contextlib.redirect_stdout(held) if held else contextlib.nullcontext():
+                out = fn(args)
         except BaseException:
+            if held:
+                sys.stdout.write(held.getvalue())   # what it said before it failed, as it would have
             if not getattr(args, "_once_done", False):
                 try:
                     outbox.forget(op["op"])   # refused before its effect: nothing was applied
                 except (outbox.Refused, durable.NotSaved):
                     pass
             raise
-        done(args, {"target": target_of(args)})
+        try:
+            done(args, {"target": target_of(args)})
+        except Fail as e:
+            if held is None:
+                raise
+            raise NotRecorded(str(e), held.getvalue()) from e
+        if held:
+            sys.stdout.write(held.getvalue())
         return out
     run.__name__ = getattr(fn, "__name__", command)
     run.__doc__ = fn.__doc__

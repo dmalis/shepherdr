@@ -37,6 +37,11 @@ from .person_ask import cmd_ask_answer
 TITLE_HELP = (f"at most {ROW_MAX} characters, so a phone's task row shows it uncut: the thing and the change in a few plain "
               f"words, no colon-and-list, no \"and\" (\"Call button in the message box\"); details go in the prompt")
 
+# #1169 (docs/specs/cli-output.md): what --json promises, in the help of the commands that keep it (add, start, show,
+# list). zsh's echo rewrites every JSON escape, so no encoding survives it: the help says how to read it instead.
+JSON_HELP = ("only JSON on stdout: one value, its strings escaped as JSON escapes them; warnings go to stderr. Pipe it "
+             "straight to jq (or printf '%%s'), never through echo: zsh's echo turns each \\n back into a raw newline")
+
 # dmalis/shepherdr#616, #754: what an agent's terminal sends on as a job (--detach) or to another machine (--on), where
 # its terminal can't be read, carries --by-agent (main): never the person's Accept, Merge, close or launch
 BY_AGENT = link.ACTIONS | {"auto", "review"}
@@ -199,6 +204,13 @@ def remote(machine, argv):
                 if isinstance(d.get(k), str) and "/" not in d[k]:
                     d[k] = f"{machine}/{d[k]}"
             out = json.dumps(d) + "\n"
+        if argv[:1] == ["list"]:
+            # #1169: each listed task's worker terminal named as show's is, with that machine first (list --all: a list)
+            for g in d if isinstance(d, list) else [d] if isinstance(d, dict) else []:
+                for t in (g.get("tasks") or []) if isinstance(g, dict) else []:
+                    if isinstance(t, dict) and isinstance(t.get("terminal"), str) and "/" not in t["terminal"]:
+                        t["terminal"] = f"{machine}/{t['terminal']}"
+            out = json.dumps(d) + "\n" if d is not None else out
         # An automation's view (auto list, show, add...) is that machine's: it says so (SHEP-43).
         if argv[:1] == ["auto"] and argv[1:2] != ["feed"]:
             views = d if isinstance(d, list) else [d] if isinstance(d, dict) else []
@@ -400,12 +412,12 @@ def main():
                 epilog="Run on another machine's folder: shepherdr-task --on <machine> <command> ...")
     sub = p.add_subparsers(dest="cmd")
 
-    def cmd(name, fn, help, id=True):
+    def cmd(name, fn, help, id=True, json_help=None):
         c = sub.add_parser(name, help=help)
         if id:
             c.add_argument("id", help="task id (4, #4 or its key)")
         c.add_argument("--folder", help="the task folder (default: here)")
-        c.add_argument("--json", action="store_true")
+        c.add_argument("--json", action="store_true", help=None if json_help is None else JSON_HELP + json_help)
         # from an agent's terminal, sent on as a job or to another machine (main): never the person's (vision_hold.by_person)
         c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)
         c.set_defaults(fn=fn)
@@ -458,11 +470,16 @@ def main():
         g.add_argument("--in", dest="in_", metavar="SPAN", help="start it by itself this long from now: \"6h\", \"90m\", \"2 days\"")
 
     cmd("where", cmd_where, "the task folder and store for a folder", id=False)
-    c = cmd("list", cmd_list, "list tasks", id=False)
+    c = cmd("list", cmd_list, "list tasks", id=False,
+            json_help=". Its shape: an object {folder, name, kind, tasks: [...], archived, not_shown} (archived: how many "
+                      "archived tasks it leaves out; not_shown, only then: that in words; each task as show --json gives "
+                      "it); with --all, a list of those, one per folder; with --archived, tasks are the archived ones, "
+                      "without archived and not_shown")
     c.add_argument("--all", action="store_true", help="every folder's tasks on this machine")
     c.add_argument("--archived", action="store_true", help="the archived tasks instead (Done ones archive themselves after Archive after (days), 3 by default), latest first")
     from . import applied_once  # layer 9d: --re, applied once per operation of its message
-    c = cmd("add", applied_once.wrap("add", lambda a: a.title, cmd_add), "add a task; prints its id", id=False)
+    c = cmd("add", applied_once.wrap("add", lambda a: a.title, cmd_add), "add a task; prints its id", id=False,
+            json_help=". The task, as show --json gives it (its key in ref)")
     applied_once.options(c)
     c.add_argument("--why", help="an agent's reason for a change to Review, Review rounds, Final check, Merge or Who decides, kept with its request, in shepherdr-task show (dmalis/shepherdr#617)")
     c.add_argument("title", help=TITLE_HELP)
@@ -483,10 +500,14 @@ def main():
     c.add_argument("--parent", help="with --start: a coordinator's terminal, the agent's hc parent (as start --parent)")
     urgent.flag(c)
     when_opts(c)
-    c = cmd("show", cmd_show, "one task")
+    c = cmd("show", cmd_show, "one task",
+            json_help='. An object; its "terminal" is its worker\'s terminal (the last one started, as start --json '
+                      'names it), null before a start; "live" lists the agents running now')
     c.add_argument("--evidence", action="store_true", help="with what its Accept card shows: commits, changed files, checks and its proof")
     c = cmd("start", applied_once.wrap("start", lambda a: a.id, cmd_start),
-            "start a task's agent (no tab: an hc child of the space's coordinator)")
+            "start a task's agent (no tab: an hc child of the space's coordinator)",
+            json_help='. The task as show --json gives it; once its agent started, its "terminal" is that agent (queued '
+                      'or scheduled instead, no agent started: queued, or its state, says so)')
     applied_once.options(c)
     agent_opts(c)
     c.add_argument("--space")
@@ -1237,6 +1258,9 @@ def main():
         rc = args.fn(args)
     except durable.SaveError as e:
         # dmalis/shepherdr#599: the task list not saved, or saved but not confirmed on disk: the command's one answer
+        return _refused(args, str(e), e.details())
+    except applied_once.NotRecorded as e:
+        # #1169: done, its --re record not saved: one JSON answer, the error and the task as saved
         return _refused(args, str(e), e.details())
     except Fail as e:
         return _refused(args, str(e))

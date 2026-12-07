@@ -29,6 +29,9 @@ def view(s, task, live=None, helpers=()):
     v = dict(task)
     v["key"] = s.key(task)
     v["folder"] = s.loc["folder"]
+    # #1169 (docs/specs/cli-output.md): its worker's terminal, the last one started (agents holds workers only), as
+    # start --json names it; None before a start. `live` says which agents run now.
+    v["terminal"] = ((task.get("agents") or [{}])[-1] or {}).get("address")
     v["status"], v["needs"], v["why"] = task_status(task, running, helpers)
     base = v["status"]  # before a typed ask's override: its own background work is read from this (own_work below)
     if v["status"] == "working" and task.get("state") == "running" and running and typed_waits(task):

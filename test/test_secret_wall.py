@@ -267,6 +267,58 @@ class Inside(Wall):
         self.assertEqual([f for f in os.listdir(self.dir) if f.startswith("shepherdr-secret-")], [])
 
 
+class NamesAndAliases(Wall):
+    """#1169 (docs/specs/cli-output.md): run and env take names apart or comma-separated, and NAME=ALIAS gives the
+    command the value as ALIAS only, inside the wall and outside it alike; the help says both."""
+
+    LENGTHS = 'echo "cf=${#CLOUDFLARE_API_TOKEN} gh=${#GH_TOKEN}"'
+
+    def test_names_apart_or_together_mean_the_same(self):
+        for wall in (False, True):
+            for names in (["CLOUDFLARE_API_TOKEN", "GH_TOKEN"], ["CLOUDFLARE_API_TOKEN,GH_TOKEN"], ["CLOUDFLARE_API_TOKEN,", "GH_TOKEN"]):
+                code, out, err = self.inside(["run", *names, "--", "sh", "-c", self.LENGTHS], wall=wall)
+                self.assertEqual((code, out.strip()), (0, "cf=16 gh=16"), (wall, names, err))
+
+    def test_an_alias_gives_the_command_the_value_under_that_name_only(self):
+        for wall in (False, True):
+            code, out, err = self.inside(["run", "CLOUDFLARE_API_TOKEN=CF_DEPLOY", "GH_TOKEN", "--", "sh", "-c",
+                                          'echo "alias=${#CF_DEPLOY} own=${CLOUDFLARE_API_TOKEN-unset} gh=${#GH_TOKEN}"; echo "$CF_DEPLOY"'],
+                                         wall=wall)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.splitlines(), ["alias=16 own=unset gh=16", "[CLOUDFLARE_API_TOKEN hidden]"], wall)
+            self.assertNotIn("mine-space-value", out + err)
+
+    def test_one_secret_under_two_names_gives_both(self):
+        code, out, err = self.inside(["run", "GH_TOKEN=A_TOKEN,GH_TOKEN=B_TOKEN", "--", "sh", "-c", 'echo "${#A_TOKEN} ${#B_TOKEN}"'], wall=False)
+        self.assertEqual((code, out.strip()), (0, "16 16"), err)
+
+    def test_two_secrets_for_one_name_or_a_bad_alias_run_nothing(self):
+        ran = os.path.join(self.dir, "ran")
+        for names in ("CLOUDFLARE_API_TOKEN=TOKEN,GH_TOKEN=TOKEN", "GH_TOKEN=1BAD", "GH_TOKEN=", "=GH_TOKEN"):
+            code, out, err = self.inside(["run", names, "--", "touch", ran], wall=False)
+            self.assertEqual(code, 1, names)
+            self.assertIn("NAME=ALIAS", err, names)
+            self.assertFalse(os.path.exists(ran), names)
+
+    def test_env_writes_the_alias(self):
+        repo = os.path.join(self.dir, "repo")
+        os.makedirs(repo)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        with open(os.path.join(repo, ".gitignore"), "w") as f:
+            f.write(".env\n")
+        code, out, err = self.inside(["env", "GH_TOKEN=GITHUB_TOKEN", "CLOUDFLARE_API_TOKEN", "--file", os.path.join(repo, ".env")], wall=False)
+        self.assertEqual(code, 0, err)
+        with open(os.path.join(repo, ".env")) as f:
+            self.assertEqual(sorted(f.read().split()), ["CLOUDFLARE_API_TOKEN=mine-space-value", "GITHUB_TOKEN=everywhere-value"])
+
+    def test_the_help_says_both(self):
+        for verb in ("run", "env"):
+            p = subprocess.run([sys.executable, SECRET, verb, "--help"], capture_output=True, text=True, env=self.env)
+            said = " ".join(p.stdout.split())
+            self.assertIn("NAME=ALIAS", said, verb)
+            self.assertIn("apart or comma-separated", said, verb)
+
+
 class NotTheTerminals(Wall):
     def test_ask_and_cancel_from_another_process_touch_no_card(self):
         code, out, err = self.inside(["ask", "NEW_KEY", "--why", "deploy"], member=False)
