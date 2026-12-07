@@ -4380,6 +4380,57 @@ class TypedAsks(unittest.TestCase):
         self.assertEqual(third["replaced"], t["ask"]["id"])
         self.assertEqual([n["id"] for n in self.task(self.ref)["ask_closed"]], [first, t["ask"]["id"]], "each one kept")
 
+    def logged(self, text, sender=None):
+        """One message to its worker, logged as Claude Code logs it, just after now (hc send's wrapper when sender)."""
+        import datetime
+        import json
+        from shepherdr_task.base import now
+        log = os.path.join(self.folder, "worker-session.jsonl")
+        at = datetime.datetime.fromtimestamp((now() + 1000) / 1000, datetime.timezone.utc)
+        words = f'<hc from="{sender}">{text}</hc>' if sender else text
+        with open(log, "a") as f:
+            f.write(json.dumps({"type": "user", "timestamp": at.isoformat().replace("+00:00", "Z"), "origin": {"kind": "human"},
+                                "message": {"role": "user", "content": words}}) + "\n")
+        self.edit(agents=[{"address": "t1", "agent": "claude", "at": 1, "log": log}])
+
+    def test_a_reply_already_in_its_chat_is_never_closed_unanswered_by_a_newer_ask(self):
+        """dmalis/shepherdr#1174, review round 1: its Assistant had replied in its worker's chat, and the worker asked
+        a newer question before the news pass read it: the old ask closed as replaced, "without an answer", and its
+        Assistant was told to answer again. The reply answers it, as the news pass would find; the person's moves it on."""
+        import shepherdr_task.ask_closed as ask_closed
+        first = self.ask()["wait"]
+        self.logged("Keep it, and say why in the PR.", sender="t9")
+        with self.mock.patch.object(ask_closed, "its_assistant", lambda t, sender: sender == "t9"):  # hc's lookup
+            out = self.ask("Should the docs say so too?")
+        self.assertNotIn("replaced", out)
+        t = self.task(self.ref)
+        self.assertEqual(t["ask"]["prev"]["outcome"]["how"], "answered")
+        self.assertNotIn("ask_closed", t, "nobody told it closed unanswered")
+        second = out["wait"]
+        self.logged("Hold on, I'll look at the docs myself.")   # the person, in its terminal
+        self.ask("Rename the docs page then?")
+        t = self.task(self.ref)
+        self.assertEqual([(n["id"], n["how"]) for n in t["ask_closed"]], [(second, "moved-on")])
+
+    def test_a_newer_ask_the_same_in_every_part_takes_an_answer_to_the_old_one(self):
+        """dmalis/shepherdr#1174, items 7 and 9: an answer that raced the worker's newer ask goes to it only when that
+        asks exactly the same (question, choices, context); its Assistant is told where it goes. Anything else
+        differing is refused, as before."""
+        first = self.ask(choice=["Rename", "Keep"], context="The flag is read by two services.")["wait"]
+        second = self.ask(choice=["Rename", "Keep"], context="The flag is read by two services.")["wait"]
+        [n] = self.task(self.ref)["ask_closed"]
+        self.assertEqual((n["id"], n.get("by")), (first, second))
+        self.me = {"shepherdr.role": "coordinator"}
+        said = self.answer(first, "Keep")
+        self.assertEqual((said["wait"], said["carried"]), (second, first))
+        self.me = {}
+        third = self.ask(choice=["Rename", "Keep"], context="Only one service reads it now.")["wait"]
+        fourth = self.ask(choice=["Rename", "Keep"], context="Only one service reads it, and it is going away.")["wait"]
+        self.assertNotIn("by", self.task(self.ref)["ask_closed"][-1], "another context: not the same question")
+        self.me = {"shepherdr.role": "coordinator"}
+        self.refused(self.answer, "is over or was replaced", wait=third, text="Keep")
+        self.assertNotEqual(fourth, third)
+
     def test_an_ask_says_its_limits_up_front_and_carries_its_context(self):
         """#833, layer 9 (Feedback 60: ce5f18fd52, b4bd07d918, 55dbdb788a, 356a24ff47, 30b68d0424, 925a04684b,
         5fc6a40d4c, 8f84a5f7fc, d6b9574f4c, b490c0ea43, 2b3109a8e7): ask's limits were found only by hitting them, and a

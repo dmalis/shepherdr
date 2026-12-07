@@ -215,7 +215,19 @@ def cmd_ask(args):
                 had = wait_record.open_ask(t)
                 if had:
                     from . import ask_closed  # dmalis/shepherdr#639: its Assistant hears the old question closed
-                    ask_closed.closed(t, had, "replaced", ask["at"], by=ask["id"])
+                    from .agents import written_since
+                    # dmalis/shepherdr#1174: a reply already in its worker's chat answered it (its Assistant's) or
+                    # moved it on (anyone else's), as the news pass would find; never closed as unanswered
+                    who = None if had.get("hidden") or wait_record.standing(had, t) else \
+                        written_since(t, wait_record.shown_since(had), wait=had["id"], who=True)
+                    if who:
+                        ask_closed.written(t, had, who, ask["at"])
+                        # its worker hears "closed without an answer" only when it did (a notice of it, kept)
+                        had = had if any(n.get("id") == had["id"] for n in t.get("ask_closed") or []) else None
+                    else:
+                        # an answer to it by its id goes to the newer one only when that asks exactly the same
+                        same = wait_record.same_ask(had, ask)
+                        ask_closed.closed(t, had, "replaced", ask["at"], **({"by": ask["id"]} if same else {}))
                 wait_record.new_ask(t, ask)
                 wait_record.open_typed(t, ask, settings=lambda: settings_for(s, t.get("space")))
                 if until:
@@ -300,7 +312,7 @@ def cmd_answer(args):
             t = s.find(args.id)
             name, ref, key = s.name(t), s.ref(t), s.key(t)
             # dmalis/shepherdr#1174: an answer that raced its task's newer wait asking the same question answers that one
-            raced = wait_record.successor(t, args.wait) if t.get("state") == "running" else None
+            raced = wait_record.successor(t, args.wait) if t.get("state") == "running" and not decided else None
             if raced:
                 carried, args.wait = args.wait, raced["id"]
             else:

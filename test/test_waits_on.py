@@ -23,6 +23,7 @@ WID = "c" * 16
 class WaitsOn(unittest.TestCase):
     setUp, edit, say, answer, held, turn_ends = A.setUp, A.edit, A.say, A.answer, A.held, A.turn_ends
     run_cmd, add, task, open_review_wait, inferred_wait = A.run_cmd, A.add, A.task, A.open_review_wait, A.inferred_wait
+    from shepherdr_task import wait_record as wr
 
     def wait(self):
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
@@ -82,8 +83,8 @@ class WaitsOn(unittest.TestCase):
             t = s.find(self.ref)
             old = t["wait"]
             t["wait"] = {"id": "d" * 16, "gen": 2, "kind": "reply", "why": "Parked:  waits on OWNER",
-                         "mark": "reply:5", "first": 5, "deadline": 6, "prev": {"id": WID, "how": "replaced", "at": 5,
-                                                                                  "why": old["why"]}}
+                         "mark": old["mark"], "first": 5, "deadline": 6, "prev": {"id": WID, "how": "replaced", "at": 5,
+                                                                                  "mark": old["mark"]}}
             s.dirty = True
         said = self.answer("Go on with the docs part", wait=WID)
         self.assertIn("sent to its agent", said)
@@ -99,6 +100,27 @@ class WaitsOn(unittest.TestCase):
             s.dirty = True
         with self.assertRaises(Fail):
             self.answer("Use main", wait="d" * 16)
+
+    def test_a_typed_ask_parked_until_a_task_keeps_its_worker_waiting(self):
+        """Review round 1: a typed ask answered --until task:<key> read settled, so its worker's wait-for said "nothing
+        more is needed" and it went on before that task was done. It reads parked until Shepherdr's check holds."""
+        from shepherdr_task import ask_wait
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["ask"] = {"id": WID, "q": "Rebase on the other task's change?", "at": 1}
+            t["wait"] = {"id": WID, "gen": 1, "kind": "reply", "typed": True, "why": "Rebase on the other task's change?",
+                         "mark": f"ask:{WID}", "first": 1, "deadline": 2}
+            s.dirty = True
+        self.answer("", wait=WID, until="task:SHOP-9")
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "its worker is sent nothing")
+        got = ask_wait.look(WID)
+        self.assertEqual((got["state"], got["until"]), ("parked", "task SHOP-9 done"))
+        self.assertIn("End your turn now", ask_wait.line(got, 5))
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.wr.clear_until(s.find(self.ref)["wait"], 9, "SHOP-9 is done", "tok")
+            s.dirty = True
+        self.assertNotEqual(ask_wait.look(WID)["state"], "parked", "once it held, the wait is over for its worker")
 
     def test_each_of_the_four(self):
         for whose in ("developer", "task", "project", "shepherdr", "parked"):
@@ -187,6 +209,15 @@ class HoldsStayQuiet(unittest.TestCase):
         self.assertTrue(t["wait"]["up"]["settled"])
         self.assertEqual(t["wait"]["held"], WID)
 
+    def test_a_request_without_a_question_mark_is_a_new_wait_told(self):
+        """Review round 1: "Need your approval before I can continue" has no "?", and it was kept quiet as the hold."""
+        for words in ("Need your approval before I can continue", "Holding: please confirm the token is made",
+                      "Waiting for your go-ahead on the rebase", "Docs part is done"):
+            t = self.task()
+            self.rest(t, words)
+            self.assertNotIn("up", t["wait"], words)
+            self.assertFalse(self.wr.quiet_news(t["wait"]), words)
+
     def test_a_new_question_is_a_new_wait_told(self):
         t = self.task()
         self.rest(t, "Should I take the other base instead?")
@@ -205,6 +236,34 @@ class HoldsStayQuiet(unittest.TestCase):
         self.wr.clear_until(t["wait"], 4, "done", "tok")
         self.rest(t, "Still holding")
         self.assertNotIn("up", t["wait"])
+
+    def raced(self, old, new, notice_by=None, landing=None):
+        """A task whose typed ask `old` was replaced by `new` (its open wait), its closed notice as kept."""
+        a = dict(new, at=5, **({"landing": landing} if landing else {}))
+        return {"id": 1, "state": "running", "ask": a,
+                "ask_closed": [{"id": old["id"], "q": old["q"], "how": "replaced", "at": 5, **({"by": notice_by} if notice_by else {})}],
+                "wait": {"id": new["id"], "gen": 2, "kind": "reply", "typed": True, "why": new["q"][:200],
+                         "mark": f"ask:{new['id']}", "first": 5, "deadline": 6, "prev": {"id": old["id"], "how": "replaced", "at": 5}}}
+
+    def test_a_raced_answer_carries_only_to_the_same_ask_never_a_landing_request(self):
+        """Review round 1: an old merge answer cleared a newer landing request that shared its first 200 characters,
+        and an old answer went after the ask's context changed. A typed ask carries only to a newer one the same in
+        every part (the asking side kept it as `by`), and never to a landing decision request."""
+        long = "Merge it? Its reviewer flagged a possible ban risk: " + "x" * 200
+        old = {"id": "a" * 16, "q": long + " in the login flow", "context": "one"}
+        same, other = dict(old, id="b" * 16), dict(old, id="b" * 16, q=long + " in the token store")
+        self.assertTrue(self.wr.same_ask(old, same))
+        self.assertFalse(self.wr.same_ask(old, other), "the first 200 characters alike are not the same question")
+        self.assertFalse(self.wr.same_ask(old, dict(same, context="two")), "nor is the same question in another context")
+        self.assertEqual(self.wr.successor(self.raced(old, same, notice_by=same["id"]), old["id"])["id"], same["id"])
+        self.assertIsNone(self.wr.successor(self.raced(old, other), old["id"]))
+        self.assertIsNone(self.wr.successor(self.raced(old, same, notice_by=same["id"], landing={"head": "abc"}), old["id"]),
+                          "a landing decision is bound to its own request")
+        # a question read from words: all its words (its mark), never its first 200 characters
+        t = self.task(why=long + " in the login flow", settled=False)
+        t["wait"] = dict(t["wait"], id="c" * 16, mark="words:" + (long + " in the token store").lower(),
+                         prev={"id": WID, "how": "replaced", "at": 5, "mark": t["wait"]["mark"]})
+        self.assertIsNone(self.wr.successor(t, WID))
 
     def test_stock_words_right_after_an_answer_are_no_news(self):
         """Item 8: after an ask was answered, "Waits for a reply" with no question came: nothing to answer."""

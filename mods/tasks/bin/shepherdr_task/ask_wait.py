@@ -220,6 +220,13 @@ def look(ask_id):
     # disagreement is logged (settle_shadow)
     from .ask_outbox import stored as stored_
     stored = stored_(ref, ask_id) if ref else None
+    # dmalis/shepherdr#1174: settled to wait until a condition holds (answer --waits-on --until) is not over for its
+    # worker: it is woken, by a <shepherdr-answer>, once that holds (wait_until.wake); told settled, it went on early
+    from . import wait_record
+    w = wait_record.open_wait(t)
+    held = wait_record.open_until(w) if w and w.get("id") == ask_id else None
+    if held and "settled" in ((stored or {}).get("state"), out.get("how")):
+        return {**now, "state": "parked", "until": wait_record.until_words(held)}
     if stored and not out:
         return {**now, **stored, **_typed(ref, ask_id)}
     if stored and stored["state"] != {"answered": "answered", "settled": "settled"}.get(out.get("how"), "closed"):
@@ -252,7 +259,9 @@ def say(text):
 
 
 SAYS = {"queued": "queued: your Assistant can't take it yet (busy, or its own dialog is open); it goes once it can",
-        "delivered": "delivered to your Assistant; waiting for its answer"}
+        "delivered": "delivered to your Assistant; waiting for its answer",
+        "parked": "parked by your Assistant until what it waits on happens: you are woken then, by a <shepherdr-answer> "
+                  "message"}
 
 
 def held_words(got):
@@ -319,6 +328,9 @@ def line(got, timeout):
         return "wait-for: your Assistant settled it: nothing more is needed."
     if st == "closed":
         return f"wait-for: your question closed unanswered ({got.get('how')}): ask again if you still need it."
+    if st == "parked":
+        return (f"wait-for: your Assistant parked it until {got.get('until')}: you are woken then, by a "
+                "<shepherdr-answer> message. End your turn now.")
     if st == "unknown":
         return "wait-for: no task list has that question: check the id your shepherdr-task ask printed."
     return (f"wait-for: no answer in {timeout} s; it is still {held_words(got) or st}. Wait again (in the foreground), "

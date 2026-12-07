@@ -489,9 +489,10 @@ def assistant_line(s, t, n):
     nxt = ASSISTANT_NEXT.get(n["how"], "Its worker was told; if it still needs an answer, send it to its worker, or "
                                        "it asks again.")
     if n["how"] == "replaced" and n.get("by"):
-        # dmalis/shepherdr#1174: work still running for this one isn't lost: it answers the newer one
-        nxt = (f"Its newer question (wait {n['by']}) comes as its own line: answer that one, with what your work on this "
-               "one found; an answer to this one by its id goes there when the newer one asks the same.")
+        # dmalis/shepherdr#1174: set only when the newer ask is the same in every part (wait_record.same_ask): work
+        # still running for this one isn't lost
+        nxt = (f"Its newer question (wait {n['by']}) asks exactly the same and comes as its own line: your answer to "
+               "this one by its id goes there.")
     text = f"{s.name(t)}'s question closed without an answer ({ASSISTANT_WHY.get(n['how'], n['how'])}): {_q(n)} · " + nxt
     return f'<shepherdr-news task="{_attr(s.ref(t))}" event="{EVENT}" wait="{_attr(n["id"])}">{_esc(text)}</shepherdr-news>'
 

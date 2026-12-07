@@ -919,17 +919,29 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         self.begin(ago_ms=5_000)
         self.tick()
         old = self.task["ask"]
-        ask_closed.closed(self.task, old, "replaced", self.now(), by="e" * 16)
+        ask_closed.closed(self.task, old, "replaced", self.now())   # another question: no `by` (asks.cmd_ask)
         self.task["ask"] = {"id": "e" * 16, "q": "Keep it?", "at": self.now()}
         self.wr.open_typed(self.task, self.task["ask"])
         lines = self.tick() + self.tick(status="needs", needs="reply", why="Keep it?")
         [line] = self.closed(lines)
         self.assertIn(f'wait="{"d" * 16}"', line)
         self.assertIn(f"question closed without an answer (its worker asked a newer question): {self.Q}", line)
-        # dmalis/shepherdr#1174, item 9: work still running for the old one isn't lost: it names where it goes
-        self.assertIn(f"Its newer question (wait {'e' * 16}) comes as its own line: answer that one", line)
+        self.assertNotIn("Its newer question (wait", line, "another question: nothing says to carry the old one's answer")
         self.assertTrue([x for x in lines if f'wait="{"e" * 16}" ask="typed"' in x], "the new one as its own line")
         self.assertEqual(self.held, [])
+
+    def test_a_newer_question_the_same_says_where_an_answer_to_the_old_one_goes(self):
+        """dmalis/shepherdr#1174, item 9: its Assistant's work for the old question still runs: when the newer one asks
+        exactly the same (asks.cmd_ask keeps it as `by`), its line says an answer by the old id goes there."""
+        import shepherdr_task.ask_closed as ask_closed
+        self.begin(ago_ms=5_000)
+        self.tick()
+        ask_closed.closed(self.task, self.task["ask"], "replaced", self.now(), by="e" * 16)
+        self.task["ask"] = {"id": "e" * 16, "q": self.Q, "at": self.now()}
+        self.wr.open_typed(self.task, self.task["ask"])
+        [line] = self.closed(self.tick() + self.resting())
+        self.assertIn(f"Its newer question (wait {'e' * 16}) asks exactly the same and comes as its own line: your "
+                      "answer to this one by its id goes there.", line)
 
     def outbox(self):
         import json
