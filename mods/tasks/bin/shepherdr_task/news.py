@@ -651,6 +651,9 @@ def news_pass(report, folder=None):
                         if wait_record.remark(t, v, live, began=lambda: turn_began(t), asked=lambda: bool(last_question(t))):
                             s.dirty = True
                 wait = (wait_record.open_wait(t) or {}).get("id")
+                # dmalis/shepherdr#1174: a new reply wait that keeps its settled or parked hold, or has only the stock
+                # words right after its answer, is no news: one held back so is told once its words say something
+                hush = event == "waiting" and wait_record.quiet_news(wait_record.open_wait(t))
                 # Stalls 2d: `shepherdr-task ask` opens its wait between passes, so the wait last told counts too
                 told_wait = ((mine.get(str(t["id"])) or {}).get("wait") if "wait" in (mine.get(str(t["id"])) or {}) else waited)
                 regen = bool(waited and wait and waited != wait) or bool(told_wait and wait and told_wait != wait)
@@ -728,6 +731,7 @@ def news_pass(report, folder=None):
                                       **({"needs": v["needs"]} if v.get("needs") else {}),
                                       **({"event": event} if v["status"] == "needs" and event else {}),
                                       **({"wait": wait} if wait else {}),
+                                      **({"untold": wait} if hush and wait else {}),
                                       # feedback 5e26511521: the open ask last told, so it is told once on its own
                                       **({"ask": (prev or {})["ask"]} if ask and (prev or {}).get("ask") == ask["id"] else {})}
                 # Its "When a task is accepted" command failed (after_accept.py): told once, even on a first look.
@@ -785,8 +789,10 @@ def news_pass(report, folder=None):
                 handed = v["status"] == "needs" and (prev or {}).get("status") == "needs" and was not in (None, event)
                 # A new question in the same status (a new wait, wait_record.py) is news again.
                 again = regen and event in ("waiting", "failed") and was == event
+                # dmalis/shepherdr#1174: a wait held back from news (hush) is told once it says something
+                again = again or bool(event == "waiting" and wait and (prev or {}).get("untold") == wait)
                 if event and ((prev or {}).get("status") != v["status"] or handed or again) and not t.get("quiet") \
-                        and not (settle and event == "waiting"):  # #745: its settle line is that line
+                        and not (settle and event == "waiting") and not hush:  # #745: its settle line is that line
                     words = "its earlier question or wait has cleared" if event == "working-again" and wait_cleared else None
                     lines.append((event, news_line(s, t, v, event, words)))
                 # #965: late while its Assistant rests: what became of its question is kept on its wait, and an idle

@@ -478,6 +478,38 @@ class WaitChangesHands(unittest.TestCase):
         self.assertIn('event="needs-you" needs="asks"', self.sent[0][1])
 
 
+class HoldStaysQuiet(unittest.TestCase):
+    """dmalis/shepherdr#1174, items 3 and 6: a task holding for an outside fix raised a new "waits for a reply" every
+    few minutes, then late, as its worker reworded its status; its Assistant settled six by hand. Once settled, a
+    reworded status keeps the hold and is told to no one; a new question is told. Through news_pass, its tracking real."""
+    setUp = AcceptCommandNews.setUp
+
+    def test_a_settled_hold_reworded_is_no_news_and_a_question_is(self):
+        import shepherdr_task.wait_record as wr
+        self.news.news_pass({})  # a first look
+        self.task.update(state="running", merged=False)
+        v = {"status": "needs", "needs": "reply", "why": "Should I hold for the uninstall fix?"}
+        told = []
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), \
+                self.mock.patch.object(self.news, "stall_of", lambda *a: None):
+            def rest(why):
+                v["why"] = why
+                self.sent.clear()
+                self.news.news_pass({})
+                told.append([line for _, text in self.sent for line in text.split("\n") if 'event="waiting"' in line])
+            rest("Should I hold for the uninstall fix?")
+            wr.settle_answered(self.task["wait"], "settled")   # its Assistant: answer --settled (or --waits-on)
+            first = self.task["wait"]["id"]
+            rest("Parked: waits on owner")
+            rest("Still holding for the uninstall fix")
+            self.assertNotEqual(self.task["wait"]["id"], first, "each rewording is a new record")
+            self.assertTrue(self.task["wait"]["up"]["settled"], "that keeps the hold")
+            rest("The fix is out: rebase now, or keep holding?")
+        self.assertEqual([len(x) for x in told], [1, 0, 0, 1])
+        self.assertIn("rebase now, or keep holding?", told[-1][0])
+
+
 class TypedAskOutlivesOtherWaits(unittest.TestCase):
     """feedback 5e26511521: a worker asked its Assistant typed (shepherdr-task ask) while a conflict it had set its status
     line on stood. Its view read Working ("on it"), so no waiting line went out; once that ran out the conflict's wait
@@ -887,15 +919,29 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         self.begin(ago_ms=5_000)
         self.tick()
         old = self.task["ask"]
-        ask_closed.closed(self.task, old, "replaced", self.now(), by="e" * 16)
+        ask_closed.closed(self.task, old, "replaced", self.now())   # another question: no `by` (asks.cmd_ask)
         self.task["ask"] = {"id": "e" * 16, "q": "Keep it?", "at": self.now()}
         self.wr.open_typed(self.task, self.task["ask"])
         lines = self.tick() + self.tick(status="needs", needs="reply", why="Keep it?")
         [line] = self.closed(lines)
         self.assertIn(f'wait="{"d" * 16}"', line)
         self.assertIn(f"question closed without an answer (its worker asked a newer question): {self.Q}", line)
+        self.assertNotIn("Its newer question (wait", line, "another question: nothing says to carry the old one's answer")
         self.assertTrue([x for x in lines if f'wait="{"e" * 16}" ask="typed"' in x], "the new one as its own line")
         self.assertEqual(self.held, [])
+
+    def test_a_newer_question_the_same_says_where_an_answer_to_the_old_one_goes(self):
+        """dmalis/shepherdr#1174, item 9: its Assistant's work for the old question still runs: when the newer one asks
+        exactly the same (asks.cmd_ask keeps it as `by`), its line says an answer by the old id goes there."""
+        import shepherdr_task.ask_closed as ask_closed
+        self.begin(ago_ms=5_000)
+        self.tick()
+        ask_closed.closed(self.task, self.task["ask"], "replaced", self.now(), by="e" * 16)
+        self.task["ask"] = {"id": "e" * 16, "q": self.Q, "at": self.now()}
+        self.wr.open_typed(self.task, self.task["ask"])
+        [line] = self.closed(self.tick() + self.resting())
+        self.assertIn(f"Its newer question (wait {'e' * 16}) asks exactly the same and comes as its own line: your "
+                      "answer to this one by its id goes there.", line)
 
     def outbox(self):
         import json

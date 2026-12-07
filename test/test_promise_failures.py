@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
@@ -59,9 +60,15 @@ class Promises(st.Base):
         with self.assertRaises(authority.NotConfirmed):
             authority.save(nxt, base, path=self.path, storage=self.store)
         self.store.commit_fault = False
-        with self.assertRaises(Fail) as e:
-            self.answer(st.task())
+        # dmalis/shepherdr#1174: the settle waits a moment while its copy is caught up, then reads the saved value
+        # (it failed, "Not settled yet", and the Assistant ran it again by hand); one that stays behind still says so
+        with mock.patch.object(settlement, "CATCH_UP_S", 0), \
+                mock.patch.object(authority, "catch_up", lambda *a, **k: None):
+            with self.assertRaises(Fail) as e:
+                self.answer(st.task())
         self.assertEqual(str(e.exception), authority.BEING_APPLIED)
+        with mock.patch.object(settlement, "CATCH_UP_S", 0):
+            self.assertEqual(self.answer(st.task())["state"], "closed")
 
     def test_5_staff_never_fans_out_and_never_settles(self):
         """The developer talks only to the Assistant: a worker's fan-out and its settle are refused, said."""
