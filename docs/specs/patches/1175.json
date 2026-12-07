@@ -13,6 +13,7 @@
     "test/test_boundary.py",
     "test/test_guard.py",
     "test/test_shepherdr_artifact_reliable.py",
+    "test/test_prompts.py",
     "test/test_repo.py"
   ]
 }
