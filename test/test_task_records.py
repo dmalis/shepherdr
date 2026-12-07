@@ -357,3 +357,94 @@ class TaskListSaveSeams(unittest.TestCase):
         src = inspect.getsource(store.Store.save) + inspect.getsource(store.Store.commit)
         self.assertIn("durable.replace(self.path", src)
         self.assertNotIn("os.replace", src)
+
+
+class JsonOnly(unittest.TestCase):
+    """#1169 (docs/specs/cli-output.md): add, start, show and list with --json print one JSON value on stdout and nothing
+    else, its strings escaped (a prompt's newline is never raw), a warning on stderr; the help says so, list's names
+    its shape, and show's names its worker's terminal."""
+
+    PROMPT = "Line one\nLine two\twith a tab, a bell \x07 and a carriage return\r\nend"
+
+    @classmethod
+    def setUpClass(cls):
+        import harness
+        cls.th = harness.Throwaway(name="json", settings={"tasks": {"merge": "auto", "proof": False}})
+        cls.repo = cls.th.repo("jsonly")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.th.close()
+
+    def ht(self, *args):
+        r = self.th.ht(*args, cwd=self.repo)
+        self.assertEqual(r["code"], 0, r["err"])
+        return r
+
+    def only_json(self, out):
+        """stdout as jq reads it: one strict JSON value, nothing before or after."""
+        return json.JSONDecoder(strict=True).decode(out)
+
+    def test_a_prompt_with_control_characters_comes_back_escaped(self):
+        added = self.only_json(self.ht("add", "Control", "--prompt", self.PROMPT, "--json")["out"])
+        self.assertEqual(added["prompt"], self.PROMPT)
+        shown = self.only_json(self.ht("show", added["ref"], "--json")["out"])
+        self.assertEqual(shown["prompt"], self.PROMPT)
+        self.assertIsNone(shown["terminal"], "no worker started yet")
+        listed = self.only_json(self.ht("list", "--json")["out"])
+        self.assertIn(self.PROMPT, [t["prompt"] for t in listed["tasks"]])
+
+    def test_the_size_warning_goes_to_stderr_and_stdout_stays_json(self):
+        big = os.path.join(self.th.root, "big-prompt.txt")
+        with open(big, "w") as f:
+            f.write("x" * (4 * 1024 * 1024 + 1024))   # past the list's 4 MB bound
+        r = self.ht("add", "Big", "--prompt-file", big, "--json")
+        self.assertIn("past its 4 MB bound", r["err"])
+        self.assertEqual(self.only_json(r["out"])["title"], "Big")
+        r = self.ht("add", "After it", "--prompt", self.PROMPT, "--json")
+        self.assertIn("past its 4 MB bound", r["err"])
+        self.assertEqual(self.only_json(r["out"])["prompt"], self.PROMPT)
+        r = self.ht("list", "--json")
+        self.assertEqual({t["title"] for t in self.only_json(r["out"])["tasks"]} >= {"Big", "After it"}, True)
+
+    def test_each_json_help_says_stdout_is_only_json(self):
+        for verb in ("add", "start", "show", "list"):
+            out = " ".join(self.ht(verb, "--help")["out"].split())
+            self.assertIn("only JSON on stdout", out, verb)
+            self.assertIn("warnings go to stderr", out, verb)
+            self.assertIn("never through echo", out, verb)
+
+    def test_list_help_names_its_shape(self):
+        out = " ".join(self.ht("list", "--help")["out"].split())
+        self.assertIn("an object {folder, name, kind, tasks: [...], archived, not_shown}", out)
+        self.assertIn("with --all, a list of those, one per folder", out)
+
+    def test_show_help_names_the_terminal_field(self):
+        out = " ".join(self.ht("show", "--help")["out"].split())
+        self.assertIn('"terminal"', out)
+
+
+class WorkerTerminal(unittest.TestCase):
+    """#1169: a task's view names its worker's terminal at the top: the last worker started, reviewers never."""
+
+    def view(self, task):
+        sys.path.insert(0, BIN)
+        from unittest import mock
+        from shepherdr_task import output
+
+        class S:
+            write, loc, prefix = False, {"folder": "/f"}, "X"
+            key = ref = lambda self, t: "X-7"
+        with mock.patch.object(output, "waiting_for", lambda s, t: []), mock.patch.object(output, "waiting_ext", lambda t: []):
+            return output.view(S(), task)
+
+    def task(self, **more):
+        return {"id": 7, "title": "Fix it", "prompt": "", "mode": "here", "state": "todo", "created": 1, "agents": [], **more}
+
+    def test_none_before_a_start(self):
+        self.assertIsNone(self.view(self.task())["terminal"])
+
+    def test_the_last_worker_started(self):
+        t = self.task(state="done", agents=[{"address": "t1", "agent": "claude", "at": 1}, {"address": "t9", "agent": "codex", "at": 2}],
+                      reviewers=[{"address": "t12", "agent": "codex", "at": 3}])
+        self.assertEqual(self.view(t)["terminal"], "t9")
