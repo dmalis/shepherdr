@@ -125,5 +125,95 @@ class Checks(unittest.TestCase):
         self.assertEqual(self.lines([self.run_("unit")]), [])
 
 
+class NoGitHubChecks(unittest.TestCase):
+    """dmalis/shepherdr#1171: a repo with no GitHub checks at all (no workflows, every one switched off, or Actions off,
+    from GitHub's own answers) is said once on a done task, never on every one; a pull request whose checks GitHub
+    can't account for is still named."""
+
+    def setUp(self):
+        from unittest import mock
+        from shepherdr_task import github
+        self.github = github
+        self.said = {"permissions": {"enabled": True}, "workflows": ""}
+
+        def gh(*a, **k):
+            if a[:1] == ("api",) and a[1].endswith("/actions/permissions"):
+                p = self.said["permissions"]
+                return (False, "", "HTTP 502") if p is None else (True, json.dumps(p), "")
+            if a[:2] == ("api", "--paginate") and "/actions/workflows" in a[2]:
+                w = self.said["workflows"]
+                return (False, "", "HTTP 502") if w is None else (True, w, "")
+            if a[:1] == ("api",) and "/actions/workflows?per_page=1" in a[1]:
+                w, n = self.said["workflows"], self.said.get("count")
+                return (False, "", "HTTP 502") if w is None else (True, n if n is not None else str(len(w.splitlines())), "")
+            return False, "", "unexpected"
+        for p in (mock.patch.object(github, "gh", gh), mock.patch.dict(github._ACTIONS_ON, clear=True),
+                  mock.patch.dict(github._WORKFLOW_STATES, clear=True)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.store = types.SimpleNamespace(data={"tasks": []}, dirty=False)
+
+    def done(self, runs=()):
+        """A task whose pull request on o/r merged with these checks, its check lines once done."""
+        forge = MemoryForge(prs=[{"repo": "o/r", "number": 7, "state": "MERGED",
+                                  "statusCheckRollup": [{"name": n, "status": "COMPLETED", "conclusion": "SUCCESS"}
+                                                        for n in runs]}])
+        t = {"pr": {"repo": "o/r", "number": 7}, "unproven": []}
+        checkwait.keep(types.SimpleNamespace(data={"tasks": [t]}, dirty=False), t, forge.pr_view("o/r", 7))
+        self.github._ACTIONS_ON.clear()
+        self.github._WORKFLOW_STATES.clear()
+        unproven.checks(t, done=True, s=self.store)
+        return t["unproven"]
+
+    def test_a_repo_without_workflows_is_said_once_then_never_again(self):
+        first = self.done()
+        self.assertEqual(first, ["Check not run: none, as its repo has no GitHub checks (it has no GitHub Actions "
+                                 "workflows); said once, not on every done task there"])
+        self.assertTrue(self.store.dirty)
+        self.assertEqual(self.done(), [], "the next done task there says nothing of checks")
+        self.assertEqual(self.done(), [])
+
+    def test_actions_off_is_said_once_too(self):
+        self.said["permissions"] = {"enabled": False}
+        self.said["workflows"] = ".github/workflows/check.yml\tactive"
+        self.assertEqual(len(self.done()), 1)
+        self.assertIn("GitHub Actions is off for it", self.store.data["no_checks_told"]["o/r"])
+        self.assertEqual(self.done(), [])
+
+    def test_every_workflow_switched_off_counts_as_none(self):
+        self.said["workflows"] = ".github/workflows/check.yml\tdisabled_manually"
+        self.assertIn("every workflow of it is switched off", self.done()[0])
+
+    def test_a_repo_with_an_active_workflow_still_names_a_check_never_seen(self):
+        self.said["workflows"] = ".github/workflows/check.yml\tactive"
+        self.assertEqual(self.done(), ["Check not run: no GitHub check was seen to finish"])
+        self.assertEqual(self.done(), ["Check not run: no GitHub check was seen to finish"], "said every time: a miss")
+
+    def test_an_empty_answer_without_githubs_count_of_none_is_never_no_checks(self):
+        self.said["count"] = ""
+        self.assertEqual(self.done(), ["Check not run: no GitHub check was seen to finish"])
+
+    def test_github_not_answering_is_never_no_checks(self):
+        self.said["permissions"] = None
+        self.said["workflows"] = None
+        self.assertEqual(self.done(), ["Check not run: no GitHub check was seen to finish"])
+
+    def test_checks_seen_again_and_then_none_says_it_once_more(self):
+        self.done()
+        self.assertEqual(self.done(["Check"]), [])
+        self.assertNotIn("o/r", self.store.data.get("no_checks_told") or {})
+        self.assertEqual(len(self.done()), 1, "back to none: said once more")
+
+    def test_its_assistants_done_news_says_it_once(self):
+        from shepherdr_task.news import news_line
+        s = types.SimpleNamespace(ref=lambda t: "A-1", name=lambda t: "Add neg", data={"tasks": []},
+                                  loc={"folder": "/nowhere", "kind": "repo"})
+        first = dict(state="done", merged=True, title="Add neg", unproven=self.done())
+        second = dict(state="done", merged=True, title="Add neg", unproven=self.done())
+        self.assertIn("Unproven: Check not run: none, as its repo has no GitHub checks",
+                      news_line(s, first, {"status": "done"}, "done"))
+        self.assertNotIn("Unproven", news_line(s, second, {"status": "done"}, "done"))
+
+
 if __name__ == "__main__":
     unittest.main()

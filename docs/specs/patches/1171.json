@@ -1,0 +1,15 @@
+{
+  "issue": 1171,
+  "name": "Repos without GitHub checks: said once, no promised wait, and main-red hears every failing run on the base",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/github.py",
+    "mods/tasks/bin/shepherdr_task/unproven.py",
+    "mods/tasks/bin/shepherdr_task/landing.py",
+    "mods/tasks/bin/shepherdr_task/ghnews.py"
+  ],
+  "tests": [
+    "test/test_task_unproven.py",
+    "test/test_landing.py",
+    "test/test_task_merge_gate.py"
+  ]
+}

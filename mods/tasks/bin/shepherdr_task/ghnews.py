@@ -379,31 +379,37 @@ def verdict(runs, sha):
     return "pass", []
 
 
-def base_history(repo, base):
+# dmalis/shepherdr#1171: the events whose runs on a base branch are no run of the branch itself (a pull request's or a
+# merge group's, whose head only shares the branch's name); every other run there, a deploy after the check included
+# (workflow_run, a dispatch), is main-red's to watch
+NOT_THE_BRANCH = frozenset(("pull_request", "pull_request_target", "merge_group"))
+
+
+def base_history(repo, base, every=False):
     """A base branch on GitHub: (its newest commits, newest first; its push runs), or None when GitHub
-    didn't answer."""
+    didn't answer. every: every workflow run on it (main_check), not only those a push started."""
     ok, out, _ = gh("api", f"repos/{repo}/commits?sha={base}&per_page=50", "--jq", "map(.sha)")
     try:
         history = json.loads(out) if ok else None
     except ValueError:
         history = None
-    ok, out, _ = gh("run", "list", "--repo", repo, "--branch", base, "--event", "push", "--limit", "100",
-                    "--json", "headSha,status,conclusion,url,workflowName,databaseId,createdAt")
+    ok, out, _ = gh("run", "list", "--repo", repo, "--branch", base, *(() if every else ("--event", "push")),
+                    "--limit", "100", "--json", "headSha,status,conclusion,url,workflowName,databaseId,createdAt,event")
     try:
         runs = json.loads(out) if ok else None
     except ValueError:
         runs = None
     if not isinstance(history, list) or not isinstance(runs, list):
         return None
-    return history, runs
+    return history, [r for r in runs if isinstance(r, dict) and r.get("event") not in NOT_THE_BRANCH]
 
 
 def main_check(s, base, w, report):
-    """One look at a watched base branch on GitHub: its newest commit whose push runs all finished
-    decides. Red for the first time since it was green: news for the Assistant (w["notice"]),
+    """One look at a watched base branch on GitHub: its newest commit whose runs all finished decides (every
+    workflow's run on it, dmalis/shepherdr#1171: a deploy that fails after the check passed turns it red too). Red for the first time since it was green: news for the Assistant (w["notice"]),
     with the failing runs, the end of a failed log and what merged since it was last green."""
     repo = w["repo"]
-    got = base_history(repo, base)
+    got = base_history(repo, base, every=True)
     if not got:
         w["error"] = "GitHub didn't answer."
         return

@@ -34,12 +34,41 @@ def keep(s, t):
     t["unproven"] = [x for x in (review(s, t), proof, sized) if x]
 
 
-def checks(t, done=False):
-    """Its check lines anew. Not done, a pull request's checks are still to come (its card shows them live)."""
+def checks(t, done=False, s=None):
+    """Its check lines anew. Not done, a pull request's checks are still to come (its card shows them live). Done with
+    none seen, s (its folder's Store) tells a repo with no GitHub checks at all (no_checks_once) from a run that never
+    finished."""
     pr = t.get("pr") or {}
     runs = pr.get("runs") or []
     got = [] if pr.get("number") else ["no GitHub checks, as it has no pull request"]
     if done and pr.get("number"):
-        got = [f"{r['n']} ({'skipped' if r['s'] == 'skipped' else 'not finished'})" for r in runs
-               if r["s"] in ("skipped", "queued", "running")] if runs else ["no GitHub check was seen to finish"]
+        if runs:
+            got = [f"{r['n']} ({'skipped' if r['s'] == 'skipped' else 'not finished'})" for r in runs
+                   if r["s"] in ("skipped", "queued", "running")]
+            if s is not None and (s.data.get(NO_CHECKS_TOLD) or {}).pop(pr.get("repo"), None):
+                s.dirty = True   # it has checks again: going back to none is said once more
+        else:
+            got = no_checks_once(s, pr.get("repo")) if s is not None else NOT_SEEN
     t["unproven"] = [x for x in t.get("unproven") or [] if not x.startswith(CHECK)] + [CHECK + x for x in got]
+
+
+# dmalis/shepherdr#1171: a done task whose pull request showed no check names it only while GitHub can't say its repo has
+# none; a repo with none at all (local checks by design, Actions off) is said once, on its first such done task, never
+# on each. Kept per folder: {repo: the words said}; new words (Actions turned off after no workflows) are said again.
+NO_CHECKS_TOLD = "no_checks_told"
+NOT_SEEN = ["no GitHub check was seen to finish"]
+
+
+def no_checks_once(s, repo):
+    """The check lines of a done task in repo whose pull request showed no check: the repo's lack of GitHub checks
+    (github.no_checks) once, then none; NOT_SEEN when GitHub didn't say it has none."""
+    from .github import no_checks
+    why = no_checks(repo) if repo else None
+    if not why:
+        return NOT_SEEN
+    told = s.data.setdefault(NO_CHECKS_TOLD, {})
+    if told.get(repo) == why:
+        return []
+    told[repo] = why
+    s.dirty = True
+    return [f"none, as its repo has no GitHub checks ({why}); said once, not on every done task there"]
