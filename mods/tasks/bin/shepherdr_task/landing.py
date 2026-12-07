@@ -532,7 +532,7 @@ def decision(s, t, head, carried=None):
         now_at = point(s, t, head)
         if now_at and now_at != d["point"]:
             return None   # the base's history under it changed: what was decided isn't what merges
-    if base_moved(s, t, d.get("base_at"), d.get("head")):
+    if base_moved(s, t, d.get("base_at"), d.get("head"), replays=d.get("by") != "person"):
         return None   # SD-576: the base moved under it in what the decided change touches: asked again
     # #1037: a fix asked for speaks only for its own commit: any commit after it is the fix (pending_fix), an empty one too,
     # never carried over as a review's same own changes (CARRIES: every answer but a fix)
@@ -636,12 +636,15 @@ def base_at(s, t):
     return (out.strip() or None) if ok else None
 
 
-def base_moved(s, t, was, head, now_at=None):
+def base_moved(s, t, was, head, now_at=None, replays=True):
     """SD-576 (dmalis/shepherdr#750): the base branch moved since `was` (its commit when a decision was asked or taken)
-    in a way that changes what lands with head: it was rewritten, or a commit since touched a file this change touches.
-    A move elsewhere in the repo lands the same change, and keeps the decision. False when `was` is unknown (a decision
-    taken before this) or the base can't be read here. now_at: the base's commit as GitHub has it at the merge
-    (view_hold); else the remote-tracking ref here, which may be behind."""
+    in a way that changes what lands with head: it was rewritten, or a commit since touched a file this change touches
+    and head's own change doesn't merge onto it as it is (applies). A move elsewhere in the repo, or one git merges
+    with head's change with no conflict, lands the same change, and keeps the decision (#1173: one task was asked again
+    at each of 8 merges to main; carry_rebase's rule, before the rebase is made). replays=False: the person's own
+    answer (#923), bound to the base it was given on: any move in what it touches asks again. False when `was` is
+    unknown (a decision taken before this) or the base can't be read here. now_at: the base's commit as GitHub has it
+    at the merge (view_hold); else the remote-tracking ref here, which may be behind."""
     now_at = now_at or base_at(s, t)
     if not (was and head and now_at) or now_at == was:
         return False
@@ -652,7 +655,21 @@ def base_moved(s, t, was, head, now_at=None):
         return True   # rewritten, or the old commit isn't here: nothing says it lands the same
     ok_moved, moved, _ = git(wt, "diff", "--name-only", was, now_at)
     ok_mine, mine, _ = git(wt, "diff", "--name-only", f"{was}...{head}")
-    return not (ok_moved and ok_mine) or bool(set(moved.split("\n")) & set(mine.split("\n")) - {""})
+    if not (ok_moved and ok_mine):
+        return True
+    if not set(moved.split("\n")) & set(mine.split("\n")) - {""}:
+        return False
+    return not (replays and applies(wt, was, now_at, head))
+
+
+def applies(wt, was, now_at, head):
+    """#1173: head's own change (from where it parts from `was`) merges onto now_at with no conflict, and no file it
+    changes has a merge driver of its own (driven): git lands the very edit that was decided, as a clean rebase onto
+    now_at would (replayed). -> bool; False when it can't be read."""
+    ok, at, _ = git(wt, "merge-base", was, head)
+    if not (ok and at.strip()) or driven(wt, at.strip(), head):
+        return False
+    return git(wt, "merge-tree", "--write-tree", "--merge-base", at.strip(), now_at, head)[0]   # exit 1 on a conflict
 
 
 def base_ref(s, t):
@@ -688,7 +705,7 @@ def open_request(t, head, base=None, at=None, s=None):
         return None
     if at and a.get("landing_point") and a["landing_point"] != at:
         return None
-    return None if s is not None and base_moved(s, t, a.get("landing_base_at"), head) else a
+    return None if s is not None and base_moved(s, t, a.get("landing_base_at"), head, replays=not a.get("person")) else a
 
 
 def merge_decides(s, t):
@@ -1563,7 +1580,7 @@ def answer(s, t, wid, how, words, by):
                    "answered.")
     base, at_point = a.get("landing_base", base_of(t)), a.get("landing_point")
     if (base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)) or
-            base_moved(s, t, a.get("landing_base_at"), head)) and not rebased_only(s, t, a, head, by):
+            base_moved(s, t, a.get("landing_base_at"), head, replays=by != "person")) and not rebased_only(s, t, a, head, by):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
     if a.get("red") and how in LANDS:
@@ -2029,7 +2046,7 @@ def view_hold(t, v, accept=False, s=None):
                 owe = t["vision_fetch"] = {"name": into or base_of(t) or "main", "oid": on, "since": now()}
             if now() - (owe.get("since") or 0) < vh.FETCH_GRACE_MS:
                 return vh.fetching(t)
-        if base_moved(s, t, d["base_at"], head, on):
+        if base_moved(s, t, d["base_at"], head, on, replays=d.get("by") != "person"):
             return hold_it(t, BASE_COMMIT_MOVED + ".")
     if s is not None and not accept and not accepted(t, head) and assistant_merges(s, t, head):
         why = checks_now_hold(t, v, d)   # dmalis/shepherdr#882: its Assistant's Merge, read again at the merge

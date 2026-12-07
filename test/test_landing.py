@@ -3995,6 +3995,73 @@ class ADecisionSurvivesARebase(Base):
         self.assertEqual(self.policy("decides"), "checks")
         self.assertTrue(self.merged(b))
 
+    def main_moves_far(self):
+        """Another task merges a change to the file's first line, far from the task's own: git merges both cleanly."""
+        main = self.store.loc["folder"]
+        self.write(main, ["line A"] + self.LINES[1:])
+        self.git(main, "commit", "-q", "-am", "another task's change in the same file, far from it")
+        return self.git(main, "rev-parse", "HEAD")
+
+    def test_main_moving_cleanly_in_its_file_keeps_its_decision_through_every_merge(self):
+        """dmalis/shepherdr#1173 (items 1 and 2): Merge is Your Assistant decides; its Assistant decided, and then
+        another task merged into main, in a file this change touches but with no conflict. The same commit's checks
+        and its ready ask nothing again, its merge isn't held for the moved base, and once Herdr rebases it the
+        decision carries to the rebased commit. A conflicting move still asks again (AtEveryMergePoint)."""
+        self.settings({"merge": "decides"})
+        a = self.work()
+        self.assertIsNone(self.ready_cmd())
+        ask = self.checks_passed()
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        for n in range(2):   # two merges to main, one after the other
+            on = self.main_moves_far() if n == 0 else self.main_commit_elsewhere_too()
+            self.assertIsNone(self.checks_passed(), "the same commit's checks ask nothing again")
+            self.assertIsNone(self.ready_cmd(), "ready on the same commit asks nothing again")
+            self.assertEqual(self.task["ask"]["id"], ask["id"], "never asked again")
+            v = {"baseRefName": "main", "headRefOid": a, "baseRefOid": on,
+                 "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+            self.assertIsNone(landing.view_hold(self.task, v, s=self.store), "the merge isn't held for the moved base")
+        self.assertEqual(self.policy("decides"), "checks")
+        self.git(self.wt, "rebase", "-q", "main")   # Herdr's own clean rebase (land_line.bring_up)
+        b = self.head()
+        self.task.setdefault("moved_heads", []).append({"from": a, "to": b})   # as stack.rebase_branch records it
+        self.assertNotEqual(a, b)
+        self.assertIsNone(self.checks_passed(), "the rebased commit's checks ask nothing again")
+        self.assertEqual(self.task["ask"]["id"], ask["id"])
+        self.assertTrue(self.merged(b))
+
+    def main_commit_elsewhere_too(self):
+        """A second merge to main, in the same file and another: still no conflict with the task's line."""
+        main = self.store.loc["folder"]
+        self.write(main, ["line A"] + self.LINES[1:9] + ["line J"])
+        with open(os.path.join(main, "other.txt"), "w") as f:
+            f.write("elsewhere\n")
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "a third task's change")
+        return self.git(main, "rev-parse", "HEAD")
+
+    def test_main_moving_cleanly_keeps_a_not_green_decision_at_ready(self):
+        """dmalis/shepherdr#1173 (item 2): When review isn't fully green: Shepherdr decides, Merge on its own when
+        checks pass. Its Assistant answered for the commit; main then moved cleanly in its file: ready on that same
+        commit hands in on that answer, never asking again."""
+        a = self.decided()
+        wid = self.task["ask"]["id"]
+        self.main_moves_far()
+        self.assertIsNone(self.ready_cmd(), "the same commit: no second decision")
+        self.assertEqual(self.task["ask"]["id"], wid)
+        self.assertEqual(self.task["landing_decision"]["head"], a)
+
+    def test_the_persons_merge_anyway_still_asks_again_when_main_moves_in_its_file(self):
+        """dmalis/shepherdr#1173 keeps #923: the person's own answer binds its commit and the base it was given on; a
+        move in what it touches asks again, conflict or not."""
+        self.use("ask")
+        self.work()
+        self.ready_cmd()
+        ask = self.task["ask"]
+        self.main_moves_far()
+        with self.assertRaises(Fail):
+            landing.answer(self.store, self.task, ask["id"], "merge", "", "person")
+
     def test_the_persons_own_answer_is_never_carried(self):
         self.use("ask")   # When review isn't fully green: Ask me (the person's card)
         a = self.work()
