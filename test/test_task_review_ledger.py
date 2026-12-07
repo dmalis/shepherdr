@@ -93,6 +93,23 @@ class ReviewAsAHelperAgent(unittest.TestCase):
                 f.write(templates.TEMPLATE_HEADS["reviewer"] + "My own words.")
             self.assertEqual(templates.instructions("reviewer"), "My own words.")
 
+    def test_a_reviewer_from_before_the_explicit_flag_gets_it(self):
+        """dmalis/shepherdr#1173: an item is named for what the change does (ban risk as `ban risk: <what>`): today's
+        reviewer says so; one from before gets it, unedited whole, and edited in place with the rest of it kept."""
+        sys.path.insert(0, BIN)
+        from unittest import mock
+        from shepherdr_task import templates
+        self.assertIn("ban risk: <what in this change does it>", templates.REVIEWER_MD)
+        self.assertNotIn("ban risk: <what", templates.REVIEWER_MD_BEFORE_FLAG)
+        d = tempfile.mkdtemp()
+        with mock.patch.object(templates, "TEMPLATES", d):
+            for body, want in ((templates.REVIEWER_MD_BEFORE_FLAG, templates.REVIEWER_MD.strip()),
+                               ("My own line.\n" + templates.REVIEWER_MD_BEFORE_FLAG,
+                                ("My own line.\n" + templates.REVIEWER_MD).strip())):
+                with open(os.path.join(d, "reviewer.md"), "w") as f:
+                    f.write(templates.TEMPLATE_HEADS["reviewer"] + body)
+                self.assertEqual(templates.instructions("reviewer"), want)
+
     def test_the_reviewer_says_which_checks_its_sandbox_cant_run(self):
         """#840: a page can't be published and doctor can't reach the service in Codex's read-only sandbox."""
         sys.path.insert(0, BIN)

@@ -10,6 +10,7 @@
     "web/plugins/chat/landing-answer.tsx",
     "templates/assistant.md",
     "templates/reviewer.md",
+    "mods/tasks/bin/shepherdr_task/templates.py",
     "docs/specs/last-mile.md"
   ],
   "tests": [
@@ -17,6 +18,7 @@
     "test/test_whole_words.py",
     "test/test_person_ask.py",
     "test/test_task_merge_gate.py",
+    "test/test_task_review_ledger.py",
     "service/own-calls.test.ts",
     "web/plugins/chat/landing-answer.test.tsx"
   ]

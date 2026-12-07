@@ -414,8 +414,15 @@ REVIEWER_LANDING_RULE = (REVIEWER_LANDING_OLD + "- When your prompt lists what t
 # dmalis/shepherdr#801: ban risk is on that list only by the Ban risk switch, and the prompt's own list (prompt_words)
 # names it then: the template no longer says it is always there
 REVIEWER_BAN_OLD = " (ban risk is always on it: could this change get an agent or provider account banned?)"
-REVIEWER_MD = REVIEWER_MD_BEFORE_LANDING.replace(REVIEWER_LANDING_OLD,
-                                                 REVIEWER_LANDING_RULE.replace(REVIEWER_BAN_OLD, ""))
+REVIEWER_MD_BEFORE_FLAG = REVIEWER_MD_BEFORE_LANDING.replace(REVIEWER_LANDING_OLD,
+                                                            REVIEWER_LANDING_RULE.replace(REVIEWER_BAN_OLD, ""))
+# dmalis/shepherdr#1173: an item is named for what the change does, ban risk in its explicit form, never a copy of the
+# list (a reviewer echoing the rule was held as a ban-risk flag); any template still without it gets it in place
+REVIEWER_FLAG_OLD = "say none only when it touches none of them.\n"
+REVIEWER_FLAG_RULE = ("say none only when it touches none of them. Name an item only for what this change itself does "
+                      "(ban risk as `ban risk: <what in this change does it>`), never by copying the list or a settings "
+                      "line.\n")
+REVIEWER_MD = REVIEWER_MD_BEFORE_FLAG.replace(REVIEWER_FLAG_OLD, REVIEWER_FLAG_RULE)
 
 
 # Earlier worker defaults: a file still saying one, unedited, gets today's.
@@ -465,7 +472,8 @@ def instructions(role):
                                                     REVIEWER_MD_BEFORE_SANDBOX.strip(), REVIEWER_MD_BEFORE_CLAUDE.strip(),
                                                     REVIEWER_MD_BEFORE_PAGES.strip(), REVIEWER_MD_BEFORE_DELTA.strip(),
                                                     REVIEWER_MD_BEFORE_FIXCHECK.strip(), REVIEWER_MD_BEFORE_CHECKS.strip(),
-                                                    REVIEWER_MD_BEFORE_SOCKETS.strip(), REVIEWER_MD_BEFORE_NAME.strip())):
+                                                    REVIEWER_MD_BEFORE_SOCKETS.strip(), REVIEWER_MD_BEFORE_NAME.strip(),
+                                                    REVIEWER_MD_BEFORE_FLAG.strip())):
         body = WORKER_MD if role == "worker" else REVIEWER_MD
     if role == "worker":
         body = body.replace(WAIT_OLD, WAIT_RULE).replace(FOREGROUND_OLD, FOREGROUND_RULE)
@@ -480,6 +488,8 @@ def instructions(role):
     # dmalis/shepherdr#801: whether ban risk is on the list is the switch's, said in the brief and the prompt: any
     # template still saying it is always there loses those words, the rest of it kept
     body = body.replace(WORKER_BAN_OLD, WORKER_BAN_RULE) if role == "worker" else body.replace(REVIEWER_BAN_OLD, "")
+    if role == "reviewer" and REVIEWER_FLAG_RULE not in body:
+        body = body.replace(REVIEWER_FLAG_OLD, REVIEWER_FLAG_RULE)   # dmalis/shepherdr#1173
     new = head + body.strip() + "\n"
     if text is None or new.strip() != text.strip():
         try:
