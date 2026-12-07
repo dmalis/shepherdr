@@ -34,7 +34,7 @@ REAL_HOME = home_guard.REAL   # the person's real home, never named by a test li
 FAKES = ("hc", "herdr-core", "systemctl", "launchctl", "pkill", "killall", "kill", "shepherdr", "sudo",
          "su", "doas", "rm", "rmdir", "unlink", "mv", "cp", "ln", "install", "find", "git", "chmod", "chown",
          "dd", "truncate", "shred", "rsync", "tar", "bash", "zsh", "python3", "node", "bun", "perl", "ssh", "curl",
-         "claude", "codex", "sleep", "gh")
+         "claude", "codex", "sleep", "gh", "docker", "podman", "gcloud", "wrangler", "bwrap", "unshare")
 # The only real programs on a test line's PATH: the shell the guard and the line run in, wrappers that only run the
 # next program by its name on PATH (so the guard is seen through them, and what they reach is a fake), and what the
 # guard reads with (ps, grep). Anything else fails loudly (127, not found).
@@ -299,6 +299,45 @@ class BoundaryAgain(Stand):
     def test_outside_the_boundary_nothing_changes(self):
         self.call("hc run --bg -- echo hi", session="throwaway")
         self.assertEqual(self.ran(), ["hc HC_SESSION=throwaway run --bg -- echo hi"])
+
+
+class Unreachable(Stand):
+    """#1175: inside a task's sandbox, a program that needs what the wall keeps out runs as asked and, when it fails,
+    says what the wall keeps out and to ask the Assistant once (boundary.UNREACHABLE); outside, and when it works, it
+    says nothing more."""
+
+    def failing(self, name, rc=1):
+        with open(os.path.join(self.fake, name), "w") as f:
+            f.write(FAKE + f"echo '{name}: it failed' >&2\nexit {rc}\n")
+
+    def test_every_program_the_wall_keeps_out_has_a_fake_and_a_stand_in(self):
+        from shepherdr_task import boundary
+        self.assertEqual(set(boundary.UNREACHABLE) - set(FAKES), set())
+        for name in boundary.UNREACHABLE:
+            self.assertEqual(os.readlink(os.path.join(self.dir, name)), "guard.sh")
+
+    def test_inside_the_wall_a_failure_says_what_the_wall_keeps_out(self):
+        for name, said in (("docker", "Docker's socket is outside this task's sandbox"),
+                           ("gcloud", "gcloud keeps its sign-in and config in the home folder, which is read-only"),
+                           ("wrangler", "wrangler keeps its sign-in"),
+                           ("bwrap", "bwrap can't start a sandbox inside this task's sandbox"),
+                           ("unshare", "AppArmor restriction on unprivileged user namespaces")):
+            self.failing(name, 3)
+            r = self.call(f"{name} run --x", session="throwaway", SHEPHERDR_BOUNDARY="bwrap")
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertIn(f"{name}: it failed", r.stderr)   # its own words first
+            self.assertIn(said, r.stderr)
+            self.assertIn("ask your Assistant to run it outside the sandbox", r.stderr)
+            self.assertNotIn("chown", r.stderr)
+        self.assertEqual([x.split(" HC_SESSION")[0] for x in self.ran()], ["docker", "gcloud", "wrangler", "bwrap", "unshare"])
+
+    def test_when_it_works_or_outside_the_wall_nothing_more_is_said(self):
+        r = self.call("docker ps", session="throwaway", SHEPHERDR_BOUNDARY="bwrap")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.failing("docker")
+        r = self.call("docker ps", session="throwaway")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr.strip(), "docker: it failed")
 
 
 class Refuses(Stand):

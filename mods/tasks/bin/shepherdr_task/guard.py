@@ -44,9 +44,11 @@ template (an Assistant revived or restarted from the stock one), and writing a f
 (docs/guard.md).
 """
 import os
+import shlex
 import time
 
 from . import durable
+from .boundary import INSIDE, UNREACHABLE, UNREACHABLE_NEXT
 from .base import SESSION, plugin_on
 from .guard_intent import SWITCH as INTENT, risky_sh
 from .wait_words import wait_line
@@ -494,6 +496,15 @@ while [ -n "$rest" ]; do
   real=$d/$me; break
 done
 
+# #1175: inside a task's sandbox (the execution boundary), a program that needs what the wall keeps out (Docker's
+# socket, the person's cloud sign-ins, a nested sandbox) runs as asked and, when it fails, says what the wall keeps out
+# and what to do (boundary.UNREACHABLE). Outside the wall it runs as before.
+if [ -n "${@INSIDE@:-}" ] && [ -n "$real" ]; then
+  case "$me" in
+@WALLED@
+  esac
+fi
+
 # Layer 11 (docs/specs/layers/11-guards-and-prompts.md): with the switch guard-intent on (this folder's `intent` file,
 # guard_dir), a call whose words could match a rule asks the one decision (shepherdr_task/guard_intent.py) first: 77
 # stops it with its words, 0 lets it on to the sh rules below, which still run until the layer's contract part
@@ -576,6 +587,11 @@ exec "$real" "$@"
 # inside an echo's double quotes
 SCRIPT = SCRIPT.replace("@WAIT_T@", wait_line("$t").replace("`", "\\`")).replace(
     "@WAIT_SUB@", wait_line("$sub").replace("`", "\\`"))
+# #1175: one case per program the wall keeps something from (boundary.UNREACHABLE), its words quoted for sh
+SCRIPT = SCRIPT.replace("@INSIDE@", INSIDE).replace("@WALLED@", "\n".join(
+    f'    {name}) "$real" "$@"; rc=$?\n'
+    f'      [ "$rc" = 0 ] || printf \'%s\\n\' {shlex.quote("Shepherdr: " + words + ".")} {shlex.quote(UNREACHABLE_NEXT)} >&2\n'
+    f'      exit "$rc" ;;' for name, words in UNREACHABLE.items()))
 # layer 11: the words a call must hold before the decision is asked come from its rule table (guard_intent.RISKY)
 SCRIPT = SCRIPT.replace("@RISKY@", risky_sh())
 
@@ -600,7 +616,7 @@ def guard_dir(store=None):
         os.chmod(tmp, 0o755)
         durable.move(tmp, main)
     _intent(os.path.join(d, "intent"))
-    for name in (*GUARDED, "shepherdr-guard"):
+    for name in (*GUARDED, *UNREACHABLE, "shepherdr-guard"):
         p = os.path.join(d, name)
         if os.path.islink(p) and os.readlink(p) == "guard.sh":
             continue

@@ -38,6 +38,24 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # What gives a process inside a way out or the person's keys. The sandbox hides most of these sockets on Linux anyway.
 DROP_ENV = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "SUDO_ASKPASS",
             "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN")
+# #1175: what a task can't reach inside the wall, by the program that meets it. The guard's stand-in for each runs the
+# real one and, when it fails inside, says this (docs/boundary.md, "What a task can't reach"), so a task asks its
+# Assistant once instead of trying again and again. Access for a task is a switch of its own (a follow-up), never here.
+_HOME_RO = ("keeps its sign-in and config in the home folder, which is read-only inside this task's sandbox (the "
+            "execution boundary), and the person's own credentials are not a task's")
+_NO_NEST = ("can't start a sandbox inside this task's sandbox (the execution boundary) on this machine: its kernel keeps "
+            "user namespaces made inside bubblewrap without the rights to set one up (Ubuntu's AppArmor restriction on "
+            "unprivileged user namespaces)")
+UNREACHABLE = {
+    "docker": "Docker's socket is outside this task's sandbox (the execution boundary hides /run and DOCKER_HOST)",
+    "podman": "Podman needs user namespaces and its socket, which this task's sandbox (the execution boundary) keeps out",
+    "gcloud": "gcloud " + _HOME_RO,
+    "wrangler": "wrangler " + _HOME_RO,
+    "bwrap": "bwrap " + _NO_NEST,
+    "unshare": "unshare " + _NO_NEST,
+}
+UNREACHABLE_NEXT = ("If that is why it failed, ask your Assistant to run it outside the sandbox (`shepherdr-task ask`), "
+                    "once, naming the command; don't work round the sandbox (docs/boundary.md, \"What a task can't reach\").")
 # macOS: programs that run something outside the sandbox or as someone else
 MAC_DENY_EXEC = ("/usr/bin/sudo", "/usr/bin/su", "/bin/launchctl", "/usr/bin/osascript", "/usr/bin/open",
                  "/usr/bin/login", "/usr/sbin/sshd")
