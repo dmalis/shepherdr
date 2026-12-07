@@ -168,9 +168,34 @@ def after_refs(s, task):
     return [f"{s.prefix}-{i}" for i in task.get("after") or []] + [x["ref"] for x in task.get("after_ext") or []]
 
 
-def set_after(s, task, ids, ext=()):
+def add_after(s, task, ids, ext=()):
+    """edit --add-after (dmalis/shepherdr#1176): these too, beside what it already comes after (edit --after replaces
+    the list, and an Assistant that meant to add one started a task hours early). Only the new ones are checked."""
+    have = list(task.get("after") or [])
+    refs = {x.get("ref") for x in task.get("after_ext") or [] if isinstance(x, dict)}
+    set_after(s, task, have + [i for i in ids if i not in have], [x for x in ext if x["ref"] not in refs],
+              kept=[dict(x) for x in task.get("after_ext") or [] if isinstance(x, dict)])
+
+
+def after_names(s, task):
+    """{key: its name in words} of what it comes after: this folder's tasks by id, others by their ref."""
+    known = {t["id"]: t for t in s.data["tasks"]}
+    out = {i: quoted(known[i].get("title")) if i in known else f"{s.prefix}-{i}" for i in task.get("after") or []}
+    for x in task.get("after_ext") or []:
+        if isinstance(x, dict) and x.get("ref"):
+            out[x["ref"]] = quoted(x["title"]) if x.get("title") else x["ref"]
+    return out
+
+
+def dropped_after(s, task, was):
+    """What an edit --after left out of the list it had (was: after_names before), in words, or ""."""
+    gone = [name for k, name in was.items() if k not in after_names(s, task)]
+    return ("No longer waits for " + ", ".join(gone) + " (edit --add-after adds one and keeps the rest).") if gone else ""
+
+
+def set_after(s, task, ids, ext=(), kept=()):
     """Sets the tasks this one comes after, refusing unknown tasks and loops. Other folders' and
-    machines' tasks must be there now (asked once here)."""
+    machines' tasks must be there now (asked once here). kept: other tasks' entries it already had, kept unasked."""
     known = {t["id"]: t for t in s.data["tasks"]}
     for i in ids:
         if i == task["id"]:
@@ -187,7 +212,7 @@ def set_after(s, task, ids, ext=()):
             continue
         seen.add(i)
         todo.extend(known[i].get("after") or [])
-    checked = []
+    checked = list(kept)
     for x in ext:
         x = dict(x)
         try:

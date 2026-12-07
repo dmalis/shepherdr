@@ -16,7 +16,7 @@ from .launch import (
 from .merge_gate import moved_words, set_base, take_pr
 from .output import say, view
 from .queue_stall import go_past
-from .queues import after_texts, parse_after, queue_reason, set_after
+from .queues import add_after, after_names, after_texts, dropped_after, parse_after, queue_reason, set_after
 from .scheduler import ensure_scheduler
 from .sessions import refresh_sessions
 from .settings import (
@@ -667,8 +667,13 @@ def cmd_edit(args):
                 q["argv"] = worker_argv(s, t, q.get("space"))
         restacked = set_base(s, t, args.base, args=args)
         set_notes(t, args)
+        dropped = ""
         if args.after is not None:
+            had = after_names(s, t)
             set_after(s, t, *parse_after(s, args.after))
+            dropped = dropped_after(s, t, had)  # dmalis/shepherdr#1176: --after replaces the list; what went is said
+        if after_texts(getattr(args, "add_after", None)):
+            add_after(s, t, *parse_after(s, args.add_after))
         at = scheduled_at(args) if (args.at or "").strip() or args.in_ is not None else None
         if at:
             schedule(s, t, at)
@@ -696,10 +701,11 @@ def cmd_edit(args):
     if at:
         ensure_scheduler_quietly()
     say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {}),
-               **({"worker_told": told.strip()} if told else {})},
+               **({"worker_told": told.strip()} if told else {}), **({"after_dropped": dropped} if dropped else {})},
         (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
         + (f": {v['why']}." if v["status"] == "scheduled" else ".") + told + put_back + moved_words(s, t, restacked)
         + (f"\nSet by the Assistant: {own}." if (own := overrides.assistant_words(t, short=True)) and overrides.is_own(auth) else "")
+        + (f"\nHeads-up: {dropped}" if dropped else "")
         + (f"\nHeads-up: {heads}" if heads else ""))
 
 

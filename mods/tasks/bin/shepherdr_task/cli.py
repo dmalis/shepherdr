@@ -842,6 +842,8 @@ def main():
     c.add_argument("--after", action="append", help="start only once these tasks are done, instead of what it waited for: "
                                                     "titles or keys, comma-separated or one --after each, WEB-2, vm-b:HAT-12 "
                                                     "(\"\" clears)")
+    c.add_argument("--add-after", action="append", metavar="TASKS",
+                   help="start only once these tasks are done too, keeping what it already waits for (as --after)")
     g = c.add_mutually_exclusive_group()
     g.add_argument("--here", action="store_true")
     g.add_argument("--worktree", action="store_true")

@@ -2934,6 +2934,27 @@ class StartAfter(unittest.TestCase):
         v = self.run_cmd(self.commands.cmd_edit, id="3", after=[""], **edit)
         self.assertEqual(v["after"], [])
 
+    def test_edit_add_after_keeps_the_rest_and_after_names_what_it_dropped(self):
+        """dmalis/shepherdr#1176: edit --after replaces the list; an Assistant meant to add one, and the task started
+        hours early. --add-after adds one and keeps the rest (another folder's unasked); --after says what it left out."""
+        from unittest import mock
+        other, ref = self.other_folder()
+        a, b = self.running("A"), self.running("B")
+        self.add("Later", after=f"{a},{ref}")
+        edit = dict(title=None, prompt=None, prompt_file=None, here=False, worktree=False, base=None, at=None, in_=None)
+        asked = []
+        real = self.queues.ext_state
+        with mock.patch.object(self.queues, "ext_state", lambda x: (asked.append(x["ref"]), real(x))[1]):
+            v = self.run_cmd(self.commands.cmd_edit, id="3", add_after=[b, a], **edit)
+        self.assertEqual((v["after"], [x["ref"] for x in self.task(3)["after_ext"]], v.get("after_dropped")), ([1, 2], [ref], None))
+        self.assertEqual(asked, [])  # what it already waited for is kept as it was, never asked again
+        self.done_by_hand(a)
+        self.done_by_hand(b)
+        self.assertEqual(self.tick_at(self.now_ms()), [])  # still after their task
+        self.assertEqual(self.task(3)["state"], "queued")
+        v = self.run_cmd(self.commands.cmd_edit, id="3", after=[b], **edit)
+        self.assertEqual(v["after_dropped"], 'No longer waits for "A", "Their API" (edit --add-after adds one and keeps the rest).')
+
     def test_a_removed_one_stops_holding_it(self):
         a = self.running("A")
         self.add("After A", after=a)
