@@ -453,6 +453,12 @@ class Recovery(unittest.TestCase):
         dev = next(b for b in sent if b["chat"] == "p:dev")
         self.assertIn("pinned bar", dev["text"])
         self.assertIn("Jobs on", dev["text"])
+        # dmalis/shepherdr#1170: an Assistant ran the bare `shepherdr-task reconcile done` it named, which needs the
+        # plan and is the person's alone: the note and the refusal name it as the person's, with its plan
+        for words in (dev["text"], recovery.WHY):
+            self.assertNotIn("`shepherdr-task reconcile done`", words)
+            self.assertIn("`shepherdr-task reconcile done <plan.json>`", words)
+            self.assertIn("never an agent's", words)
         self.assertTrue(dev["cid"].startswith("recovery-"))
         home = next(b for b in sent if b["chat"] == "p:home")
         self.assertIn("pinned bar", home["text"])           # the home space's Assistant gets the whole list

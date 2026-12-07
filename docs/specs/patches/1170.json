@@ -1,0 +1,13 @@
+{
+  "issue": 1170,
+  "name": "Quiet exit after merge",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/github.py",
+    "mods/tasks/bin/shepherdr_task/recovery.py"
+  ],
+  "tests": [
+    "test/test_task_merge_gate.py",
+    "test/test_lsof.py",
+    "test/test_task_recovery.py"
+  ]
+}

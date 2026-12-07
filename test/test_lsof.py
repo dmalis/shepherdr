@@ -57,7 +57,7 @@ class LsofNotOnPath(unittest.TestCase):
     def test_a_process_folder_is_found(self):
         me = os.getpid()
         self.lsof_says(f"p{me}\nfcwd\nn{self.dir}\n")
-        self.assertEqual([(pid, folder) for pid, _, _, folder in github._cwds()], [(me, self.dir)])
+        self.assertEqual([(pid, folder) for pid, _, _, folder, _ in github._cwds()], [(me, self.dir)])
 
     def test_a_listening_port_is_found(self):
         self.lsof_says("p999999\nf3\nn127.0.0.1:4321\n")

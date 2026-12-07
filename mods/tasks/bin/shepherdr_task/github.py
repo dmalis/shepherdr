@@ -1771,13 +1771,18 @@ def removal_leftover(wt):
 # left part of the folder behind, and the server holding GBs ran on for hours. Before a removal everything whose
 # folder is inside it is stopped, but never a terminal's own program (its shell or agent: a child of
 # herdr-core), Herdr itself, an agent CLI, shepherdr-task itself or what started it.
+# #1170: nor what stands between herdr-core and an agent or a terminal's program in front (the execution boundary's
+# sandbox and the person's shell inside it): stopping that shell ended the sandbox with exit 137, which herdr-core
+# typed into the Assistant as "exited (exit 137)" on every Done task, like a crash. The agent ends with its task
+# (tick.end_done), asked as its parent, so no note is typed.
 KEEP_NAMES = re.compile(r"(?:herdr|shepherdr|hc$|claude$|codex$|pi$|opencode$)")
 STOP_WAIT = 5.0
 
 
 def _cwds():
-    """[(pid, parent pid, name, folder)] of every process whose folder can be read: /proc on Linux, else lsof
-    and ps (macOS)."""
+    """[(pid, parent pid, name, folder, front)] of every process whose folder can be read: /proc on Linux, else lsof
+    and ps (macOS). front: it is its terminal's program in front (its process group's leader, and that group is the
+    terminal's foreground); always False on macOS, where no sandbox stands between herdr-core and the shell."""
     out = []
     if os.path.isdir("/proc/self"):
         for n in os.listdir("/proc"):
@@ -1790,7 +1795,8 @@ def _cwds():
             except OSError:
                 continue
             name = st[st.index("(") + 1:st.rindex(")")]
-            out.append((int(n), int(st[st.rindex(")") + 2:].split()[1]), name, cwd))
+            f = st[st.rindex(")") + 2:].split()   # state ppid pgrp session tty_nr tpgid ...
+            out.append((int(n), int(f[1]), name, cwd, f[5] == n))
         return out
     if not (lsof := lsof_path()):
         return out
@@ -1804,7 +1810,7 @@ def _cwds():
         if line.startswith("p") and line[1:].isdigit():
             pid = int(line[1:])
         elif line.startswith("n") and pid in parent:
-            out.append((pid, parent[pid][0], parent[pid][1], line[1:]))
+            out.append((pid, parent[pid][0], parent[pid][1], line[1:], False))
     return out
 
 
@@ -1812,16 +1818,23 @@ def procs_in(folder, table=None):
     """[(pid, name)] of what runs with its folder inside `folder` and may be stopped (see KEEP_NAMES)."""
     table = _cwds() if table is None else table
     real = os.path.realpath(folder) + os.sep
-    by = {p: (pp, n) for p, pp, n, _ in table}
+    by = {p: (pp, n) for p, pp, n, _, _ in table}
     mine, p = set(), os.getpid()
     while p and p not in mine:
         mine.add(p)
         p = by.get(p, (0,))[0]
+    # a terminal's own line (#1170): an agent CLI or the program in front, and every process up to herdr-core
+    own = set()
+    for pid, _, name, _, front in table:
+        p = pid if KEEP_NAMES.match(name) or front else None
+        while p in by and p not in own and not by[p][1].startswith("herdr-core"):
+            own.add(p)
+            p = by[p][0]
     out = []
-    for pid, ppid, name, cwd in table:
-        if not (os.path.realpath(cwd) + os.sep).startswith(real) or pid in mine:
+    for pid, ppid, name, cwd, _ in table:
+        if not (os.path.realpath(cwd) + os.sep).startswith(real) or pid in mine or pid in own:
             continue
-        if KEEP_NAMES.match(name) or by.get(ppid, (0, ""))[1].startswith("herdr-core"):
+        if by.get(ppid, (0, ""))[1].startswith("herdr-core"):
             continue
         out.append((pid, name))
     return out

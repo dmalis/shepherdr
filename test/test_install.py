@@ -504,7 +504,7 @@ class Install(unittest.TestCase):
 
     def test_doctor_keeps_the_sync_hold_while_the_recovery_hold_is_there(self):
         """The 2026-12-04 incident's recovery (docs/recovery.md): the sync to other machines stays held through an
-        update's doctor until Jobs on (`shepherdr-task reconcile done`) lets go of both."""
+        update's doctor until Jobs on (`shepherdr-task reconcile done <plan.json>`) lets go of both."""
         run("install", "--root", self.root, "--yes")
         recovery = self.p(".local/state/shepherdr/recovery-hold")
         for f in (".herdr/sync-hold", ".local/state/shepherdr/recovery-hold"):
