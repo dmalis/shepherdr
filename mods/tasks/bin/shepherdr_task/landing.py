@@ -1045,7 +1045,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
         if len(findings) > FINDINGS_MAX:
             findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
         diff = diff_words(s, t, head, last.get("head"))
-    checks = checks or checks_words(t, head, no_checks_of(t))
+    checks = checks or checks_words(t, head, no_checks_of(s, t))
     green = state in ("off", "passed") or not_green(s, t)[0] == "merge"
     # dmalis/shepherdr#882: a green task under Your Assistant decides is offered all four, rounds left or not
     one_fix = not fixes(t) and (not rounds_left or (merge and green and not ban))
@@ -1456,14 +1456,15 @@ def checks_words(t, head, none=None):
     return f"{word} on {head[:7]}"
 
 
-def no_checks_of(t):
-    """github.no_checks for t's pull request's repo while none of its checks were read (else None: what was read
-    is said)."""
+def no_checks_of(s, t):
+    """github.no_checks for t's repo while none of its checks were read (else None: what was read is said): its pull
+    request's, else its folder's on GitHub (a decision ready opens before its first pull request)."""
     pr = t.get("pr") or {}
-    if pr.get("checks") or not pr.get("repo"):
+    if pr.get("checks"):
         return None
-    from .github import no_checks
-    return no_checks(pr["repo"])
+    from .github import github, no_checks
+    repo = pr.get("repo") or (github(s) if s is not None else None)
+    return no_checks(repo) if repo else None
 
 
 def answer_refused(s, t, a, args, other, person=True):

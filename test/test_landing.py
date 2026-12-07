@@ -4381,7 +4381,7 @@ class NoGitHubChecksWords(unittest.TestCase):
     def test_none_read_in_a_repo_without_github_checks_promises_no_wait(self):
         t = {"pr": {"repo": "o/r", "number": 7}}
         with mock.patch("shepherdr_task.github.no_checks", lambda repo: "GitHub Actions is off for it"):
-            words = landing.checks_words(t, "a" * 40, landing.no_checks_of(t))
+            words = landing.checks_words(t, "a" * 40, landing.no_checks_of(None, t))
         self.assertTrue(words.startswith("none: its repo has no GitHub checks (GitHub Actions is off for it), so no "
                                          "GitHub check will run"), words)
         self.assertNotIn("waits for all of them", words)
@@ -4389,13 +4389,25 @@ class NoGitHubChecksWords(unittest.TestCase):
     def test_where_github_cant_say_the_wait_is_still_named(self):
         t = {"pr": {"repo": "o/r", "number": 7}}
         with mock.patch("shepherdr_task.github.no_checks", lambda repo: None):
-            words = landing.checks_words(t, "a" * 40, landing.no_checks_of(t))
+            words = landing.checks_words(t, "a" * 40, landing.no_checks_of(None, t))
         self.assertIn("a merge on this decision waits for all of them to finish", words)
+
+    def test_before_its_first_pull_request_its_folders_repo_is_asked(self):
+        """A decision ready opens before its pull request (review isn't fully green): the folder's repo on GitHub."""
+        t = {"title": "Add neg"}
+        asked = []
+        with mock.patch("shepherdr_task.github.github", lambda s: "o/r"), \
+                mock.patch("shepherdr_task.github.no_checks", lambda repo: asked.append(repo) or "GitHub Actions is off for it"):
+            words = landing.checks_words(t, "a" * 40, landing.no_checks_of(object(), t))
+        self.assertEqual(asked, ["o/r"])
+        self.assertTrue(words.startswith("none: its repo has no GitHub checks (GitHub Actions is off for it)"), words)
+        with mock.patch("shepherdr_task.github.github", lambda s: None):
+            self.assertIsNone(landing.no_checks_of(object(), t), "no repo on GitHub: nothing asked")
 
     def test_checks_read_are_said_as_read_without_asking_github_again(self):
         t = {"pr": {"repo": "o/r", "number": 7, "checks": "passing", "checks_at": {"head": "a" * 40}}}
         with mock.patch("shepherdr_task.github.no_checks", lambda repo: self.fail("GitHub asked again")):
-            self.assertIsNone(landing.no_checks_of(t))
+            self.assertIsNone(landing.no_checks_of(None, t))
         self.assertEqual(landing.checks_words(t, "a" * 40, None), "passing on aaaaaaa")
 
 if __name__ == "__main__":

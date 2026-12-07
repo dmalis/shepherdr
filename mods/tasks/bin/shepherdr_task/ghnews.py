@@ -404,6 +404,29 @@ def base_history(repo, base, every=False):
     return history, [r for r in runs if isinstance(r, dict) and r.get("event") not in NOT_THE_BRANCH]
 
 
+def hidden_failures(runs, history, sha, merged):
+    """dmalis/shepherdr#1171: failed runs a green newer commit sha doesn't answer, newest first: on a commit older
+    than sha and not older than the first merge watched, a workflow whose newest run there failed and that has no
+    run on any newer commit (a deploy that failed on a merge, and the next commit ran only the check). A failure
+    older than the watch is no news of it."""
+    at = {h: i for i, h in enumerate(history)}
+    first = max((at[m["sha"]] for m in merged or [] if m.get("sha") in at), default=None)
+    if first is None or at[sha] >= first:
+        return []
+    newer, out = set(), []
+    for i in range(first + 1):
+        rows = sorted((r for r in runs if r.get("headSha") == history[i]), key=lambda r: r.get("createdAt") or "",
+                      reverse=True)
+        for r in rows:
+            name = r.get("workflowName") or r.get("url")
+            if name in newer:
+                continue
+            newer.add(name)
+            if i > at[sha] and r.get("status") == "completed" and (r.get("conclusion") or "") in RED:
+                out.append(r)
+    return out
+
+
 def main_check(s, base, w, report):
     """One look at a watched base branch on GitHub: its newest commit whose runs all finished decides (every
     workflow's run on it, dmalis/shepherdr#1171: a deploy that fails after the check passed turns it red too). Red for the first time since it was green: news for the Assistant (w["notice"]),
@@ -420,13 +443,16 @@ def main_check(s, base, w, report):
         if state == "pending":
             continue
         if state == "pass":
-            # What merged before this green commit is no longer news.
-            older = set(history[history.index(sha):])
-            w["merged"] = [m for m in w.get("merged") or [] if m.get("sha") not in older]
-            w["green"] = sha
-            w.pop("red", None)
-            w.pop("notice", None)
-            return
+            hidden = hidden_failures(runs, history, sha, w.get("merged"))
+            if not hidden:
+                # What merged before this green commit is no longer news.
+                older = set(history[history.index(sha):])
+                w["merged"] = [m for m in w.get("merged") or [] if m.get("sha") not in older]
+                w["green"] = sha
+                w.pop("red", None)
+                w.pop("notice", None)
+                return
+            failed, sha = hidden, hidden[0]["headSha"]   # a failed run the green commit doesn't answer decides
         if w.get("red"):
             return  # told once; again only after it was green
         w["red"] = sha

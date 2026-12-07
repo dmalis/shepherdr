@@ -2573,6 +2573,31 @@ class MainRedTestedMerges(unittest.TestCase):
         report, w = self.look([self.run_("Deploy", "workflow_dispatch", "failure", 9)])
         self.assertIn("Deploy (https://github.com/o/r/actions/runs/9)", w["notice"]["text"])
 
+    def later(self):
+        """A newer commit on main after the merge: its sha."""
+        self.git("commit", "-q", "--allow-empty", "-m", "later", day="2026-11-29")
+        return self.git("rev-parse", "HEAD")
+
+    def test_a_newer_commit_that_ran_only_the_check_never_hides_the_merges_failed_deploy(self):
+        b = self.later()
+        report, w = self.look([{**self.run_("Check", "push", n=12), "headSha": b}, self.run_("Check", "push"),
+                               self.run_("Deploy", "workflow_run", "failure", 8)])
+        self.assertEqual(report["main_red"], [{"folder": self.repo, "branch": "main", "commit": self.merge}])
+        self.assertIn("Deploy (https://github.com/o/r/actions/runs/8)", w["notice"]["text"])
+
+    def test_a_deploy_that_passed_on_a_newer_commit_answers_the_failed_one(self):
+        b = self.later()
+        report, w = self.look([{**self.run_("Check", "push", n=12), "headSha": b},
+                               {**self.run_("Deploy", "workflow_run", n=13), "headSha": b},
+                               self.run_("Check", "push"), self.run_("Deploy", "workflow_run", "failure", 8)])
+        self.assertNotIn("main_red", report)
+        self.assertEqual(w.get("green"), b)
+
+    def test_a_failure_older_than_the_watched_merge_is_no_news(self):
+        report, w = self.look([self.run_("Check", "push"),
+                               {**self.run_("Nightly", "schedule", "failure", 14), "headSha": self.old}])
+        self.assertNotIn("main_red", report)
+
     def test_a_pull_requests_run_on_a_branch_named_main_is_no_run_of_main(self):
         """A pull request from a fork's main, or a merge group's: its head only shares the branch's name."""
         report, w = self.look([self.run_("Check", "push"), self.run_("Check", "pull_request", "failure", 10),
