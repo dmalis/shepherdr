@@ -201,7 +201,16 @@ Any other is never trusted: where the boundary is required, the start moves the 
 branch, the old one letting go of the branch with its files kept (`worktree_moved`)), a linked worktree inside one of Shepherdr's task
 worktree folders (the layout's, or a Worktree folder the settings name). Never a repo's own checkout, a person's own linked worktree,
 a plain folder (a home-folder task) or the home folder, each of which would be writable whole. Under `required` such a start fails and says to use a
-worktree. HOME is read-only otherwise. Before each start the runner's `check` runs. If it fails, or
+worktree, except a task that works in the folder itself (mode `here`: a research task's `--here`, a folder without git,
+worktrees off), below. HOME is read-only otherwise.
+
+**A task in the folder itself starts with it read-only (#1175).** Its folder and its repo's git folder are bound
+read-only (`launch.here_paths`); its task store, artifacts, browser profiles, temp folder and agent state stay
+writable, so a research task reads, publishes its artifact and says ready. Its next hop (a helper, its reviewer) keeps
+the same view. Its brief says so first (`closing_line`), and a write there gets "Read-only file system". Turned down:
+refusing `--here` at add time where the wall is required, which would give every research task a worktree, a branch
+and its setup command for work that changes nothing. Cost: a `here` task that should write (worktrees off) can't
+under `required`; it needs a worktree there. Before each start the runner's `check` runs. If it fails, or
 there is no sandbox, or the runner can't be trusted, `launch` raises `Fail` and `hc run` is never called. So scheduled
 work stays off too. `shepherdr-task boundary` shows the policy and the proof.
 
@@ -306,6 +315,41 @@ grants. What is left is the moment between that check and the sandbox's own moun
 machine at that instant (the person, root) can swap a checkout in it, and they are trusted, as with root changing
 the runner or policy files in the middle of one start.
 
+## What a task can't reach (#1175)
+
+Inside the wall a task can't use:
+- **Docker (and Podman):** `/run` is a private tmpfs and `DOCKER_HOST` is dropped, so the daemon's socket is out of
+  reach. Builds and deploys that need it run outside: the Assistant runs them.
+- **The person's cloud sign-ins (gcloud, wrangler and the like):** they keep their config and tokens in the home
+  folder, which is read-only inside, and the person's own credentials are not a task's. A task that needs a cloud API
+  asks for a scoped token through `shepherdr-secret`.
+- **A sandbox of its own (`bwrap`, `unshare`, a check script that cuts the network with `bwrap --unshare-net`, an
+  emulator):** on Ubuntu 24.04 and later, `kernel.apparmor_restrict_unprivileged_userns` is on, and bwrap's own
+  AppArmor profile (`bwrap-userns-restrict`) runs everything below it as `bwrap//&unpriv_bwrap`, which denies every
+  capability. A nested `unshare -U` gets its namespace but can't write its `uid_map`, and a nested bwrap says "No
+  permissions to create a new namespace". A machine without that restriction nests as usual.
+- **Chrome's own sandbox:** for the same reason on Linux, and on a Mac because Seatbelt can't start inside
+  Seatbelt. shepherdr-artifact's tile picture is never taken with `--no-sandbox` (it draws a page an agent wrote), so
+  inside the wall it says why there is no picture (`NESTED`), and on a Mac it doesn't start Chrome at all (its helpers
+  would never start and headless Chrome would wait out `SHOT_WAIT`).
+
+When one of `boundary.UNREACHABLE`'s programs fails inside the wall, the guard's stand-in for it (on every agent's
+`PATH`, `guard.py`) adds what the wall keeps out and says to ask the Assistant once, naming the command. It runs the
+real program as asked, says nothing when it works, and does nothing outside the wall. A program called by its full
+path, or through `npx`, isn't seen.
+
+**Turned down: letting nested sandboxes through.** A nested sandbox only narrows rights, but the capabilities it
+needs are what Ubuntu's restriction takes away from every unprivileged user namespace, to keep their kernel surface
+from anything a process can start. Giving them back needs root: a site-local `unpriv_bwrap` rule (every bwrap on the
+machine) or an AppArmor profile for the runner's own bwrap, installed by the machine's setup with the agent user
+(stage 2). Not a change Shepherdr makes from a task. **Later:** that profile, on the owner's yes; and an "allow this
+task cloud tools" switch for deploy tasks (Docker's socket, a named cloud sign-in), shown on the task as such.
+
+**The owner check's words.** Where root's files show as nobody's (a user namespace), `trusted()` says the owner can't
+be seen here and needs no change, never "not root's": an agent once read the old words as a file to change the owner
+of, and its card asked the person to (the file was root's all along). No Shepherdr words suggest changing an owner
+(`test_repo.OneOwnerCheck`).
+
 ## What this does not do yet (later)
 
 - **The control socket.** See "Stage 1": the socket is reachable inside, so a task can still start something outside
@@ -321,7 +365,8 @@ the runner or policy files in the middle of one start.
   so Codex runs without it there under `required`, as on Linux (above), with only the wall's write limits. On a Mac,
   keep `off` (and Codex's own sandbox), or run agents in a Linux VM with the agent user.
 - **Chrome inside.** shepherdr-browser's Chrome needs a nested user namespace for its own sandbox. Check it on the
-  machine before turning `required` on, and never answer with `--no-sandbox`.
+  machine before turning `required` on, and never answer with `--no-sandbox` ("What a task can't reach" says why
+  it can't nest on Ubuntu or a Mac).
 - **The default.** `off` until the agent user and the control broker are in, because `required` on a machine where
   agents run as the person with the person's core gives a wall with a door. The release that turns `required` on by
   default is the owner's call.

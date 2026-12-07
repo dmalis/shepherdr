@@ -1,0 +1,18 @@
+{
+  "issue": 1175,
+  "name": "Sandbox lets repo checks run: --here starts read-only, unreachable tools say why, Chrome's tile names the wall",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/launch.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/boundary.py",
+    "mods/tasks/bin/shepherdr_task/guard.py",
+    "mods/artifacts/bin/shepherdr-artifact",
+    "docs/boundary.md"
+  ],
+  "tests": [
+    "test/test_boundary.py",
+    "test/test_guard.py",
+    "test/test_shepherdr_artifact_reliable.py",
+    "test/test_repo.py"
+  ]
+}
