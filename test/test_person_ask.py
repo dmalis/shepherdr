@@ -464,6 +464,35 @@ class PersonAsks(unittest.TestCase):
         self.assertNotIn("queued", x["answered"])
         self.assertEqual(len(self.held), 3)   # held once when answered, for t9; never again
 
+    def test_an_answer_goes_to_whoever_asked_and_says_whose_card_to_another(self):
+        """dmalis/shepherdr#1172: an answer came to an Assistant for a card it never made, with no way to tell who made
+        it. The one that asked gets it while it runs as the space's Assistant, even beside another there; once it ended,
+        the space's Assistant now gets it, told whose card it was."""
+        import shepherdr_task.base as base
+        live = {"t5": {"state": "live", "labels": dict(ASSISTANT), "foreground": {"name": "claude"}}}
+        a = self.asked()["ask"]
+        self.coordinator = "t7"   # a second Assistant in the space, listed first
+        with mock.patch.object(base, "hc_json", lambda *args: live.get(args[1]) if args[:1] == ("get",) else None):
+            out = self.answered(a, "Ship it")
+        self.assertEqual(out["to"], "t5")
+        self.assertIn("The person answered your question “Ship the dark theme first?”: Ship it", self.held[0][1])
+        # its agent exited, a plain shell left in its terminal: the space's Assistant now, never the shell
+        live["t5"]["foreground"] = {"name": "bash", "argv": ["bash"]}
+        c = self.asked("Which colour?")["ask"]
+        with mock.patch.object(base, "hc_json", lambda *args: live.get(args[1]) if args[:1] == ("get",) else None):
+            self.assertEqual(self.answered(c, "Blue")["to"], "t7")
+        self.held.pop()
+        # it ended before the next answer: the space's Assistant now gets it, and is told it wasn't its own
+        b = self.asked("Rename it?")["ask"]
+        with mock.patch.object(base, "hc_json", lambda *args: None):
+            out = self.answered(b, "Keep the name")
+        self.assertEqual(out["to"], "t7")
+        line = self.held[1][1]
+        self.assertIn(f'ask="{b}"', line)
+        self.assertIn("this space's earlier Assistant (t5, now ended) asked on its card “Rename it?”", line)
+        self.assertIn("You didn't ask it", line)
+        self.assertNotIn("your question", line)
+
     def test_a_failing_hand_over_says_retrying_never_stopped(self):
         # Shepherdr's targeted fix for #756: the Assistant runs but its hold fails: "not delivered yet, retrying"
         import shepherdr_task.news as news

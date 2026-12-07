@@ -151,17 +151,39 @@ def caller():
 
 
 def assistant_of(x):
-    """Where its answer goes: the space's Assistant running now, or None (it stays untold). Keyed to the space, never
-    to the terminal that asked: one that has ended gets nothing."""
+    """Where its answer goes: the Assistant that asked while it still runs as its space's Assistant
+    (dmalis/shepherdr#1172: an answer goes to whoever asked), else the space's Assistant running now, or None (it stays
+    untold). A terminal that has ended gets nothing."""
     from .launch import coordinator_in
+    by = x.get("by")
+    if by and "/" not in str(by):
+        from .base import hc_json
+        try:
+            k = hc_json("get", by) or {}
+        except Exception:  # noqa: BLE001 - hc refused: not known to run, so the space's Assistant now
+            k = {}
+        labels = k.get("labels") or {}
+        from .agents import agent_running   # its agent still runs there, not a plain shell left after it exited
+        if (k.get("state") == "live" and agent_running(k) and labels.get("shepherdr.role") == "coordinator"
+                and space_of(labels) == x.get("space")):
+            return by
     return coordinator_in(x.get("space"))
+
+
+MARK = "person-ask:"
 
 
 def mark_of(x):
     """The held message's mark for this answer's current try (held_marks: held, sent or lost). Made from the answer
     itself, so a list whose save was lost after the hold finds the same message, never holds it twice."""
     a = x["answered"]
-    return f"person-ask:{x['id']}:{a.get('at')}:{a.get('tries') or 0}"
+    return f"{MARK}{x['id']}:{a.get('at')}:{a.get('tries') or 0}"
+
+
+def retries_itself(held_item):
+    """A held message that is an answer's try (its mark): taken out of the held list, its card holds it again for the
+    space's next Assistant (deliver), so it never waits on a terminal that is gone (dmalis/shepherdr#1172)."""
+    return str((held_item or {}).get("mark") or "").startswith(MARK)
 
 
 def deliver(x):
@@ -203,7 +225,7 @@ def deliver(x):
             a.pop("retrying", None)   # none runs there: kept until one does, as its card says
             return changed, None
         from .news import hold
-        hold(to, answer_line(x, a.get("text") or "", a.get("how") or "words"), how="news", mark=mark_of(x))
+        hold(to, answer_line(x, a.get("text") or "", a.get("how") or "words", to=to), how="news", mark=mark_of(x))
         a["queued"] = {"to": to, "at": now()}
         a.pop("retrying", None)
         return True, to
@@ -354,8 +376,17 @@ def esc(text):
     return e(text)
 
 
-def answer_line(x, text, how="words"):
-    body = f"The person answered your question “{esc(x.get('q') or '')}”: {esc(text)}"
+def answer_line(x, text, how="words", to=None):
+    """The answer as its Assistant gets it. to: the terminal it goes to; another than the one that asked (that one
+    ended) is told whose card it was (dmalis/shepherdr#1172), never left to think it asked."""
+    q = esc(x.get("q") or "")
+    by = x.get("by")
+    if to and by and to != by:
+        body = (f"The person answered a question this space's earlier Assistant ({esc(by)}, now ended) asked on its card "
+                f"“{q}” (ask {esc(x['id'])}): {esc(text)}. You didn't ask it: act on it only as far as this space's work "
+                f"still needs it")
+    else:
+        body = f"The person answered your question “{q}”: {esc(text)}"
     return f'<shepherdr-news event="answer" ask="{esc(x["id"])}">{body}</shepherdr-news>'
 
 

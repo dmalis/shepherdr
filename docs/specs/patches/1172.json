@@ -1,0 +1,22 @@
+{
+  "issue": 1172,
+  "name": "Messages reach the right Assistant",
+  "files": [
+    "docs/specs/right-assistant.md",
+    "mods/tasks/bin/shepherdr_task/old_addresses.py",
+    "mods/tasks/bin/shepherdr_task/base.py",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/machines.py",
+    "mods/tasks/bin/shepherdr_task/overdue.py",
+    "mods/tasks/bin/shepherdr_task/person_ask.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "templates/assistant.md"
+  ],
+  "tests": [
+    "test/test_task_news.py",
+    "test/test_other_machines.py",
+    "test/test_person_ask.py",
+    "test/test_assistant_settings.py",
+    "test/tools/test_held_there.py"
+  ]
+}

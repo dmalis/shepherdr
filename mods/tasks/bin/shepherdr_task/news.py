@@ -11,7 +11,7 @@ import time
 from contextlib import contextmanager
 
 from . import durable
-from .base import guard, hc_json, json_dict, now, run, STORE
+from .base import guard, hc_forgot, hc_json, json_dict, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
     agent_log, agent_running, asking, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
@@ -1071,7 +1071,18 @@ def news_read(quiet):
             break
 
 
-def news_send(address, text, check=True, unheld=(), mark=None, for_task=None, claim=None):
+# dmalis/shepherdr#1172 (item 8): herdr-core refuses a send while its agent's program is still starting ("t8 is still
+# starting: its output has not settled"): nothing was typed, and it can go once the start settles. Told by hc's words,
+# as the service tells it (core/send.js stillStarting, dmalis/shepherdr#921): held, never a failure the sender retries.
+STILL_STARTING = re.compile(r"\bis still starting: its output has not settled\b")
+
+
+def still_starting(r):
+    """Whether hc's answer r (a finished hc send) is its refusal of an agent still starting."""
+    return getattr(r, "returncode", 0) != 0 and bool(STILL_STARTING.search(f"{getattr(r, 'stdout', '') or ''}\n{getattr(r, 'stderr', '') or ''}"))
+
+
+def news_send(address, text, check=True, unheld=(), mark=None, for_task=None, claim=None, refused=None):
     """Delivers news with herdr-core's own send (paste + Enter), only while the agent is idle: never pushed into a turn
     (no key of its own, AGENTS.md "Nothing that risks a ban"). Not as a message from this terminal: no <hc from>.
     False when it can't take it now (it works, a dialog of its own is open, or the person is writing to it:
@@ -1112,6 +1123,8 @@ def news_send(address, text, check=True, unheld=(), mark=None, for_task=None, cl
         if claim is None:
             raise
         return False   # hc never started: its claimed try goes back to owed (the caller's), never left as maybe sent
+    if refused is not None and still_starting(r):
+        refused.append("starting")
     return r.returncode == 0
 
 
@@ -1158,7 +1171,11 @@ def person_send(address, text):
     if f == "other" or typing(address, k) or gate_holds(k):
         hold(address, text)
         return "held"
-    if run(["hc", "send", address, text]).returncode != 0:
+    r = run(["hc", "send", address, text])
+    if still_starting(r):
+        hold(address, text)   # item 8: its agent is still starting: goes once it has begun, never a failure
+        return "held"
+    if r.returncode != 0:
         return None
     return "sent"
 
@@ -1166,7 +1183,7 @@ def person_send(address, text):
 GATED = "gated"   # plain_send's last read: the send gate holds it now (layer 9d); nothing was typed or kept
 
 
-def plain_send(address, text, mark=None, for_task=None):
+def plain_send(address, text, mark=None, for_task=None, refused=None):
     """An agent's message (hc send) to `address`, herdr-core's send alone. Never typed into a terminal whose agent isn't
     in front (SHEP-324: not_typed()): then "kept" (dmalis/shepherdr#741: held for its task's next agent, not
     delivered; truthy, as before) or "restarted:<address>" (an Assistant started with it), else False. GATED: its
@@ -1183,7 +1200,10 @@ def plain_send(address, text, mark=None, for_task=None):
         return GATED
     from .ask_closed import sent_to
     sent_to(text, address)  # dmalis/shepherdr#653: a notice of Herdr's in it is for this agent, unless it went before
-    return run(["hc", "send", address, text]).returncode == 0
+    r = run(["hc", "send", address, text])
+    if refused is not None and still_starting(r):
+        refused.append("starting")
+    return r.returncode == 0
 
 
 # ---- the person is writing ------------------------------------------------------------------
@@ -1451,14 +1471,15 @@ def _save_held(held):
     durable.write_json(HELD, held)
 
 
-def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task=None):
+def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task=None, space=None):
     """Keeps a message for an agent the person is writing to, or one waiting on a question (a Mark up note, #1213);
     held_pass sends it once they've stopped, or it's answered. how: "send" (a plain hc send, as an agent's message)
     or "news" (news_send). task: the task whose agent it is for (its key), when that agent has stopped: kept for the
     agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS). keep_ms: kept this long instead
     of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
     mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535). for_task: the task (its key)
-    a notice is about: never delivered while the person has it stopped (asks.held_back; dmalis/shepherdr#730)."""
+    a notice is about: never delivered while the person has it stopped (asks.held_back; dmalis/shepherdr#730). space:
+    the space whose Assistant `address` is (dmalis/shepherdr#1172: its space's Assistant gets it if that one ends)."""
     from .ask_closed import sent_to
     sent_to(text, address)  # dmalis/shepherdr#653: its notices are for this agent (or its task's next: start_again)
     with held_messages() as held:
@@ -1466,13 +1487,14 @@ def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task
         # the same agent, it is the one already waiting; held for another (its space's Assistant started again under a
         # new address), it waits there only
         rid = request_id(text)
-        if rid and any(request_id(x.get("text")) == rid for x in held.get(address) or []):
+        if rid and (any(request_id(x.get("text")) == rid for x in held.get(address) or []) or delivered_before(address, text)):
             return
         if rid:
             settle_requests([rid], held)
         held.setdefault(address, []).append(held_item(text, how, **({"task": task} if task else {}),
                                                       **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {}),
-                                                      **({"for_task": for_task} if for_task else {})))
+                                                      **({"for_task": for_task} if for_task else {}),
+                                                      **({"space": space} if space else {})))
 
 
 # task "Handoff rows say what": a request from another space or machine (machines.tell's <shepherdr-assistant …>) carries
@@ -1484,6 +1506,43 @@ def request_id(text):
     """The request id of a request from another space (machines.tell), else None."""
     m = REQUEST_TAG.match(str(text or ""))
     return m.group(1) if m else None
+
+
+# dmalis/shepherdr#1172: a request delivered once is delivered: the same one again (a resend after "not known whether
+# it reached", a broadcast run twice) within ONCE_MS reaches its Assistant once, here or on the machine it lands on
+ONCE_MS = 3600000
+
+
+def _delivered_file():
+    """{"<address> <request id>": when it went}, kept beside the held list (the one delivery record it settles)."""
+    return os.path.join(os.path.dirname(HELD), ".requests-delivered.json")
+
+
+def _delivered_key(address, rid):
+    return f"{address} {rid}"
+
+
+def delivered_before(address, text):
+    """Whether this request (machines.tell's, by its id) already went to `address` within ONCE_MS."""
+    rid = request_id(text)
+    if not rid:
+        return False
+    at = json_dict(_delivered_file()).get(_delivered_key(address, rid))
+    return isinstance(at, (int, float)) and now() - at < ONCE_MS
+
+
+def note_delivered(address, texts):
+    """These messages went to `address`: each request among them is kept as delivered there for ONCE_MS."""
+    keys = [_delivered_key(address, r) for r in {request_id(x) for x in texts} if r]
+    if not keys:
+        return
+    path = _delivered_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with durable.Lock(path + ".lock"):
+        t = now()
+        d = {k: at for k, at in json_dict(path).items() if isinstance(at, (int, float)) and t - at < ONCE_MS}
+        d.update({k: t for k in keys})
+        durable.write_json(path, d)
 
 
 def settle_requests(ids, held=None):
@@ -1612,25 +1671,34 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
     front). Returns "sent", "held", NO_AGENT (its agent isn't running: a plain shell is in front; nothing was typed or
     kept, the caller decides) or None when it couldn't go (hc refused it). for_task: the task it is about (hold's).
     dmalis/shepherdr#741: "held" too when its agent exited between the two reads (kept for the agent that restarts its
-    task: not delivered). mark: what the caller asks after a held one by (held_marks)."""
+    task: not delivered). mark: what the caller asks after a held one by (held_marks). dmalis/shepherdr#1172: the
+    same request again within ONCE_MS of its delivery is "sent" with nothing typed: one delivery per message."""
+    if delivered_before(address, text):
+        settle_requests([request_id(text)])
+        return "sent"
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
         return NO_AGENT
     from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
     from .send_gate import held as gate_holds  # layer 9c: starting or asking, never typed (switch safe-delivery)
+    # dmalis/shepherdr#1172: held for an Assistant, it keeps the space it serves from the start, so it still finds that
+    # space's Assistant should this terminal end before any held pass reads it
+    whose = {"space": assistant_space(address, k)} if is_assistant(k) and _space_label(k) else {}
     if (f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address)
             or gate_holds(k)):
-        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
+        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}), **whose)
         return "held"
-    got = (news_send(address, text, check=False, mark=mark, for_task=for_task) if how == "news"
-           else plain_send(address, text, mark=mark, for_task=for_task))
-    if got == GATED:   # layer 9d: its word changed between the two reads
-        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
+    refused = []
+    got = (news_send(address, text, check=False, mark=mark, for_task=for_task, refused=refused) if how == "news"
+           else plain_send(address, text, mark=mark, for_task=for_task, refused=refused))
+    if got == GATED or refused:   # layer 9d: its word changed between the two reads; item 8: hc said it's starting
+        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}), **whose)
         return "held"
     kept = got in ("held", "kept")
     if got and not kept:
         settle_requests([request_id(text)])  # a resend that went: the copy held before is the same request, delivered
+        note_delivered(address, [text])
     return "held" if kept else "sent" if got else None
 
 
@@ -1638,6 +1706,84 @@ def wake(x):
     """A held review wake (reviewers.WAKE_MARK, dmalis/shepherdr#741), about its task (for_task)."""
     from .reviewers import WAKE_MARK
     return str(x.get("mark") or "").startswith(WAKE_MARK) and bool(x.get("for_task"))
+
+
+# ---- dmalis/shepherdr#1172: what was held for an Assistant that has ended goes to its space's Assistant now ---------
+
+def _space_label(k):
+    labels = (k or {}).get("labels") or {}
+    return labels.get("shepherdr.space") or labels.get("shepherdr.coordinator.space")
+
+
+def ended_record(k):
+    """A terminal record hc gave whose terminal has ended (finished, or the stand-in held_pass makes for one herdr-core
+    forgot), never a record that couldn't be read (None) nor a plain shell's. A record that doesn't say is a live one
+    (hc ls's rows), as agent_word reads it."""
+    return k is not None and k.get("state", "live") != "live"
+
+
+def assistant_space(addr, k):
+    """The space Assistant terminal `addr` serves (k: its live record), its address kept with it (old_addresses), so
+    both still say whose it was once herdr-core forgets the terminal. None: no space on its record."""
+    space = _space_label(k)
+    if space:
+        from .old_addresses import note_one
+        note_one(addr, space)
+    return space
+
+
+def stamp_space(addr, items, k):
+    """Each message held for Assistant terminal `addr` (k: its live record) keeps the space it serves."""
+    space = assistant_space(addr, k)
+    for x in items if space else ():
+        x.setdefault("space", space)
+
+
+# How long what was held for an ended Assistant waits for its space's next one, its overdue row saying so
+ENDED_KEEP_MS = 14 * 86400000
+
+
+def ended_space(addr, items, k):
+    """The space whose Assistant ended terminal `addr` was (k: its finished record, or a stand-in for one herdr-core
+    forgot), or None: not an Assistant's (a task's agent, or never known as one)."""
+    if (k or {}).get("labels"):
+        return _space_label(k) if is_assistant(k) else None
+    space = next((x.get("space") for x in items if x.get("space")), None)
+    if space:
+        return space
+    from .old_addresses import space_of
+    return space_of(addr)
+
+
+def ended_assistant(held, addr, items, k, report):
+    """Held messages for an Assistant whose terminal has ended (`addr`, front gone): its space's Assistant running now
+    gets them (moved to its address, each as it was: its mark, id and time; a request already waiting there is not
+    moved twice). None runs: they wait here for the next one, the overdue row saying its Assistant ended. An answer to
+    the person's card is never moved or kept here: it goes back to its card, which holds it again for the space's
+    Assistant, saying whose card it was (person_ask.deliver), never promising a terminal that is gone.
+    -> False when `addr` wasn't an Assistant's (the caller goes on)."""
+    mine = [x for x in items if not x.get("task")]
+    space = ended_space(addr, items, k) if mine else None
+    if not space:
+        return False
+    from .overdue import saw
+    from .person_ask import retries_itself
+    items[:] = [x for x in items if x.get("task") or not retries_itself(x)]
+    mine = [x for x in items if not x.get("task")]
+    to = coordinator_in(space) if mine else None
+    if to and to != addr:
+        # each as it was, its keep counted again from the move (held_pass's age): never lost to the time it waited
+        there = held.setdefault(to, [])
+        rids = {request_id(x.get("text")) for x in there} - {None}
+        there += [{**x, "space": space, "moved": now()} for x in mine if not (request_id(x.get("text")) in rids)]
+        items[:] = [x for x in items if x.get("task")]
+        report.setdefault("moved", []).append({"from": addr, "to": to, "messages": len(mine)})
+        return True
+    items[:] = [x for x in items if x.get("task") or now() - (x.get("at") or 0) < ENDED_KEEP_MS]
+    if any(not x.get("task") for x in items):
+        saw(addr, {"labels": {"shepherdr.coordinator.space": space}}, "ended")
+        kept_why(items, "ended")
+    return True
 
 
 def held_pass(report, only=None):
@@ -1662,7 +1808,11 @@ def held_pass(report, only=None):
             # dmalis/shepherdr#580: an answer whose save never came, its notices given back (dmalis/shepherdr#591)
             k = hc_json("get", addr) if items else None
             from . import send_gate
-            if items and k is None and send_gate.on():
+            if items and k is None and hc_forgot(addr):
+                # dmalis/shepherdr#1172: herdr-core has no such terminal any more (removed at a restart, or forgotten
+                # long after it ended): gone, never "unread" for days. An Assistant's go to its space's Assistant now
+                k = {"address": addr, "state": "forgotten"}
+            elif items and k is None and send_gate.on():
                 # layer 9d: a record that couldn't be read says nothing of its agent: what waits stays (its age and
                 # since when kept), never dropped as gone, and is looked at again next pass
                 kept_why(items, "unread")
@@ -1673,7 +1823,15 @@ def held_pass(report, only=None):
             if k and gate_holds(k):
                 for x in items:
                     x["gated"] = now()
-            items[:] = prune([x for x in items if now() - max(x.get("at") or 0, x.get("gated") or 0) < held_keep_ms(x)], tasks)
+            # dmalis/shepherdr#1172: an ended Assistant's go to its space's Assistant now, or wait for the next one,
+            # before any is dropped by its age; known ended only from a record hc gave (finished, or forgotten): an
+            # unreadable one stays as before
+            if ended_record(k) and ended_assistant(held, addr, items, k, report):
+                if not items:
+                    held.pop(addr)
+                continue
+            items[:] = prune([x for x in items if now() - max(x.get("at") or 0, x.get("gated") or 0, x.get("moved") or 0)
+                              < held_keep_ms(x)], tasks)
             k = k if items else None
             f = front(k)
             if f == "gone":
@@ -1686,6 +1844,8 @@ def held_pass(report, only=None):
                 if not items:
                     held.pop(addr)
                 continue
+            if is_assistant(k):
+                stamp_space(addr, items, k)   # dmalis/shepherdr#1172: known by its space, also after it ends
             if f == "shell":
                 # never typed into its shell: a task's waits for its next agent, an Assistant's starts it again
                 task = ((k or {}).get("labels") or {}).get("shepherdr.task")
@@ -1764,6 +1924,7 @@ def held_pass(report, only=None):
                     answers_typed(text, addr)  # layer 9d, U2's mark (#861): an answer typed into its worker, tied to its ask
                     items[:] = [x for x in items if x not in batch]
                     went += [request_id(x.get("text")) for x in batch]
+                    note_delivered(addr, [x.get("text") for x in batch])
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})
             if not items:
                 held.pop(addr)

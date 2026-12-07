@@ -1040,6 +1040,11 @@ def probe(depth=REACH_DEPTH, timeout=90, relink=False):
     except (ValueError, IndexError):
         raise Fail(f"the reach check failed: {(r.stderr or r.stdout).strip()[-300:]}")
     _name_reached_spaces(graph)
+    try:  # dmalis/shepherdr#1172: each live Assistant's address kept with its space, for after it ends
+        from .old_addresses import note_graph
+        note_graph(graph)
+    except Exception:  # noqa: BLE001 - never stops the map
+        pass
     d = {"at": now(), "graph": graph}
     os.makedirs(STORE, exist_ok=True)
     durable.write_json(REACH, d)
@@ -1348,7 +1353,48 @@ def _find(rows, target):
         hits = [a for a in rows if t == a.get("space")]
     if not hits:
         hits = [a for a in rows if t == a.get("space_name") or (a["route"] and t == f"{a['route']}/{a.get('space_name')}")]
+    if not hits and not t.startswith(("[", "space:")) and ("/" in t or t.startswith("~")):
+        # dmalis/shepherdr#1172: a space's folder (this machine's: another machine's folders read alike)
+        def same(f):
+            return bool(f) and os.path.realpath(os.path.expanduser(str(f))) == os.path.realpath(os.path.expanduser(t))
+        hits = [a for a in rows if not a["route"] and same(a.get("folder"))]
     return hits
+
+
+def _normal_target(graph, target):
+    """dmalis/shepherdr#1172: an address as any agent may have been given it, written the way the directory keys it:
+    this machine's own name or herdr-core id before it (<name>/t14, <id>/t14) is this machine (t14), and another
+    machine's name or id is its route from here."""
+    t = target.strip()
+    m = re.fullmatch(r"([\w.-]+)/(t\d[0-9a-z]*)", t)
+    if not m:
+        return t
+    machine, address = m.groups()
+    for n in nodes(graph):
+        core = n["node"].get("core") or {}
+        route = route_text(n["route"])
+        if machine == route:
+            return t
+        if machine in (core.get("name"), core.get("id")):
+            return f"{route}/{address}" if route else address
+    return t
+
+
+def _old_target(graph, rows, target):
+    """dmalis/shepherdr#1172: an address an Assistant had before it was started again (its terminal ended): the space
+    it served, and that space's Assistant now (a list of directory rows; [] when none runs there), or None when the
+    address was never an Assistant's (old_addresses)."""
+    route, _, address = target.strip().rpartition("/")
+    if not ADDRESS.fullmatch(address):
+        return None
+    node = next((n for n in nodes(graph) if route_text(n["route"]) == route), None)
+    if node is None:
+        return None
+    from .old_addresses import space_of
+    space = space_of(address, (node["node"].get("core") or {}).get("id") if route else None)
+    if not space:
+        return None
+    return space, [a for a in rows if (a["route"] or "") == route and a.get("space") == space]
 
 
 def _path_back(graph, start_id, goal_id):
@@ -1475,16 +1521,46 @@ def _peer_message(attrs, text):
     return f"<shepherdr-assistant {tag}>" + text.replace("</shepherdr-assistant", "&lt;/shepherdr-assistant") + "</shepherdr-assistant>"
 
 
+def _ended_here(row):
+    """dmalis/shepherdr#1172: a directory row (maybe cached) for a terminal on this machine that herdr-core says has
+    ended (finished, or forgotten): the directory is read again before anything is sent to it."""
+    if row.get("route"):
+        return False
+    k = hc_json("get", row["address"])
+    from .base import hc_forgot
+    from .news import ended_record
+    return hc_forgot(row["address"]) if k is None else ended_record(k)
+
+
+def receiver_of(row):
+    """Who a request's id names as its receiver (request_id_of): an Assistant by its machine and space, the same across
+    its restarts, so a retry to its old address or a message moved to its next one stays the one request
+    (dmalis/shepherdr#1172); a task's terminal by its target."""
+    if row.get("space") and not row.get("task"):
+        return f"{row.get('route') or ''}/space:{row['space']}"
+    return row["target"]
+
+
 def tell(target, text, sender=None):
     d, rows = directory()
+    target = _normal_target(d["graph"], target)
     hits = _find(rows, target)
+    if len(hits) == 1 and _ended_here(hits[0]):
+        hits = []   # a cached row for a terminal that ended: look again, and at old addresses
     if not hits:
         d, rows = directory(refresh=True)
-        hits = _find(rows, target)
+        target = _normal_target(d["graph"], target)
+        hits = [a for a in _find(rows, target) if not _ended_here(a)]
         if not hits:
             task = _task_target(d["graph"], target)
             if task:
                 hits = [task]
+        if not hits:
+            old = _old_target(d["graph"], rows, target)
+            if old and not old[1]:
+                raise Fail(f"{target} was that space's Assistant before it was started again, and no Assistant runs in "
+                           "that space now. Open its space to start one, then send again")
+            hits = old[1] if old else hits
     if not hits:
         t = _space_target(target)
         for n in nodes(d["graph"]):
@@ -1515,7 +1591,7 @@ def tell(target, text, sender=None):
         attrs["task"] = mine["task"]
     # task "Handoff rows say what": its request id, the same for the same asker, receiver and words, so a resend is
     # the same request (news.request_id): one held copy, and none left once one is delivered
-    attrs["id"] = request_id_of(attrs["from"], to["target"], text)
+    attrs["id"] = request_id_of(attrs["from"], receiver_of(to), text)
     msg = _peer_message(attrs, text)
     held, restarted, why = False, None, None
     if not to["route"]:
@@ -1572,13 +1648,13 @@ def _leave(graph, target, text, sender=None):
     _prune_outbox()
     item = {"for": machine, "to": address, "from": me, "machine": here.get("name") or "", "at": now(), "text": text,
             "space": _space_of(mine), "task": (mine or {}).get("task"), "reply": bool(mine)}
-    name = f"{now()}-{secrets_token()}.json"
-    durable.write_json(os.path.join(OUTBOX, name), item)   # its temp file ends .tmp: take_outbox skips it
+    # dmalis/shepherdr#1172: one reply, one entry: the same words left again for the same agent, while the first still
+    # waits to be fetched, are that one (its id names the file)
+    item["id"] = request_id_of(me, f"{machine}/{address}", text)
+    if not any(n.endswith(f"-{item['id']}.json") for n in os.listdir(OUTBOX)):
+        name = f"{now()}-{item['id']}.json"
+        durable.write_json(os.path.join(OUTBOX, name), item)   # its temp file ends .tmp: take_outbox skips it
     return {"to": target, "left": True, "machine": machine, "can_reply": bool(mine), "from": me, "held": False}
-
-
-def secrets_token():
-    return base64.b32encode(os.urandom(5)).decode().lower()
 
 
 def _prune_outbox():
@@ -1668,12 +1744,29 @@ def replies_pass(report):
             if not ADDRESS.fullmatch(to) or not ADDRESS.fullmatch(str(x.get("from") or "")):
                 continue
             k = hc_json("get", to)
+            space = None
             if not is_assistant(k) and not _task_terminal({}, to, k):
-                continue
+                # dmalis/shepherdr#1172: for an Assistant that has ended since it asked: its space's Assistant now, or
+                # held for the next one there (the overdue row says so), never dropped once fetched
+                from .launch import coordinator_in
+                from .old_addresses import space_of
+                space = space_of(to)
+                if not space:
+                    continue
+                to = coordinator_in(space) or to
             attrs = {"from": f"{route}/{x['from']}", "machine": x.get("machine") or v.get("name") or "", "space": x.get("space") or "",
                      "can-reply": "yes" if x.get("reply") else "no"}
             if x.get("task"):
                 attrs["task"] = x["task"]
+            # one reply, one delivery: the same one fetched twice (left twice, or a fetch retried) is the same request
+            labels = (k or {}).get("labels") or {}
+            whose = space or ((labels.get("shepherdr.space") or labels.get("shepherdr.coordinator.space")) if is_assistant(k) else None)
+            attrs["id"] = request_id_of(attrs["from"], receiver_of({"target": to, "space": whose}), str(x.get("text") or ""))
+            if space and to == x.get("to"):
+                from .news import hold
+                hold(to, _peer_message(attrs, str(x.get("text") or "")), "news", space=space)
+                report.setdefault("replies", []).append({"from": attrs["from"], "to": to, "got": "held"})
+                continue
             msg = _peer_message(attrs, str(x.get("text") or ""))
             got = send_or_hold(to, msg, "news")
             report.setdefault("replies", []).append({"from": attrs["from"], "to": to, "got": got if isinstance(got, str) else bool(got)})

@@ -1196,12 +1196,147 @@ class ReplyBack(unittest.TestCase):
             self.run_on(self.mac, lambda: machines.replies_pass(report))  # again at once: not asked again so soon
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][:5], ["hc", "exec", "--on", "vm-kil", "--"])
-        self.assertEqual(given, [("t13", '<shepherdr-assistant from="vm-kil/t3" machine="vm-kil" space="root" can-reply="yes">Disk is at 40%, all fine.</shepherdr-assistant>', "news")])
+        rid = machines.request_id_of("vm-kil/t3", "t13", "Disk is at 40%, all fine.")
+        self.assertEqual(given, [("t13", '<shepherdr-assistant from="vm-kil/t3" machine="vm-kil" space="root" can-reply="yes" '
+                                         f'id="{rid}">Disk is at 40%, all fine.</shepherdr-assistant>', "news")])
         self.assertEqual(report["replies"], [{"from": "vm-kil/t3", "to": "t13", "got": "sent"}])
+
+    def fetch(self, given, assistant=None, coordinator=None):
+        """The Mac fetches what waits for it on the VM; its t13 runs as `assistant` (None: herdr-core has no such terminal),
+        and its space sp0's Assistant now is `coordinator`."""
+        from shepherdr_task import launch
+        self.run_on(self.mac, lambda: machines._await("vm-kil", ["herdr-core"], "vm-kil", "mac"))
+
+        def run(argv, **kw):
+            out = json.dumps(self.run_on(self.vm, lambda: machines.take_outbox(argv[-1])))
+            return subprocess.CompletedProcess(argv, 0, out + "\n", "")
+        report = {}
+        with self.mock.patch.object(machines.subprocess, "run", run), self.mock.patch.object(machines, "guard", lambda a: None), \
+                self.mock.patch.object(machines, "FETCH_EVERY_MS", 0), self.mock.patch.object(machines, "hc_json", return_value=assistant), \
+                self.mock.patch.object(launch, "coordinator_in", lambda space: coordinator if space == "sp0" else None), \
+                self.mock.patch.object(machines, "send_or_hold", lambda a, t, how: given.append((a, t)) or "sent"):
+            self.run_on(self.mac, lambda: machines.replies_pass(report))
+        return report
+
+    def test_a_reply_left_twice_is_one_and_reaches_the_spaces_assistant_now(self):
+        """dmalis/shepherdr#1172: the Mac's Assistant that asked (t13) was started again as t20 before the answer was
+        fetched: t20 gets it, never dropped. The same answer left twice is one entry, one message."""
+        from shepherdr_task import news, old_addresses
+        self.vm_answers()
+        self.vm_answers()
+        self.assertEqual(len(os.listdir(os.path.join(self.vm, "outbox"))), 1)
+        with self.mock.patch.object(old_addresses, "FILE", os.path.join(self.mac, ".old-addresses.json")), \
+                self.mock.patch.object(news, "HELD", os.path.join(self.mac, ".held.json")):
+            old_addresses.note({"t13": "sp0"})
+            given = []
+            self.assertEqual(self.fetch(given, coordinator="t20")["replies"], [{"from": "vm-kil/t3", "to": "t20", "got": "sent"}])
+            [(to, msg)] = given
+            self.assertEqual(to, "t20")
+            self.assertIn('id="', msg)
+            self.assertIn("Disk is at 40%, all fine.", msg)
+            # none runs there now: held for the next one (held_pass moves it), never dropped
+            self.vm_answers(text="Second answer.")
+            given = []
+            self.assertEqual(self.fetch(given)["replies"], [{"from": "vm-kil/t3", "to": "t13", "got": "held"}])
+            self.assertEqual(given, [])
+            with open(news.HELD) as f:
+                [x] = json.load(f)["t13"]
+            self.assertIn("Second answer.", x["text"])
+            self.assertEqual(x["space"], "sp0")
+            # an address never an Assistant's: as before, not given to anyone
+            self.vm_answers(target="mac/t99", text="Third.")
+            given = []
+            self.assertNotIn("replies", self.fetch(given))
 
     def test_nothing_asked_means_no_call(self):
         with self.mock.patch.object(machines.subprocess, "run", lambda *a, **k: self.fail("called")):
             self.run_on(self.mac, lambda: machines.replies_pass({}))
+
+
+class TellTargets(unittest.TestCase):
+    """dmalis/shepherdr#1172: tell-assistant reaches a space's Assistant now by any address an agent was given for it:
+    this machine's own name or herdr-core id before its terminal (from= as written), another machine's name or id,
+    the space's folder, and the address its Assistant had before it was started again. The reach map, the delivery
+    and the old addresses are fakes; tell() and the directory are real."""
+
+    def setUp(self):
+        self.tmp = scratch(self)
+        self.shop = os.path.join(self.tmp, "shop")
+        os.makedirs(self.shop)
+        self.graph = {"core": {"id": "c0ffee", "name": "box"}, "spaces": [{"id": "sp1", "name": "shop", "folder": self.shop}],
+                      "assistants": [{"address": "t20", "space": "sp1", "space_name": "shop", "folder": self.shop}],
+                      "links": [{"how": "herdr-core", "to": "vm", "ok": True, "id": "beef01", "next": {
+                          "core": {"id": "beef01", "name": "vm-real"}, "links": [], "spaces": [{"id": "sp9", "name": "ops"}],
+                          "assistants": [{"address": "t7", "space": "sp9", "space_name": "ops"}]}}]}
+        self.sent, self.remote, self.texts, self.forgot, self.cached = [], [], [], set(), None
+        from shepherdr_task import base, held_there, old_addresses
+        for p in (mock.patch.object(machines, "reach", lambda refresh=False, max_age=0: {
+                      "graph": self.cached if self.cached and not refresh else self.graph}),
+                  mock.patch.object(machines, "send_or_hold", lambda a, t, how: self.sent.append(a) or self.texts.append(t) or "sent"),
+                  mock.patch.object(held_there, "deliver", lambda n, h, a, t: self.remote.append((n, a)) or (True, False, None)),
+                  mock.patch.object(machines, "hc_json", lambda *a: None),
+                  mock.patch.object(base, "hc_forgot", lambda a: a in self.forgot),
+                  mock.patch.object(machines, "_task_target", lambda g, t: None),
+                  mock.patch.object(machines, "STORE", self.tmp), mock.patch.object(machines, "OUTBOX", os.path.join(self.tmp, "outbox")),
+                  mock.patch.object(old_addresses, "FILE", os.path.join(self.tmp, "old.json"))):
+            p.start()
+            self.addCleanup(p.stop)
+        old_addresses.note_graph(self.graph)
+
+    def tell(self, target):
+        return machines.tell(target, "hi", sender="t3")
+
+    def test_this_machines_own_name_or_id_before_the_terminal(self):
+        for target in ("t20", "box/t20", "c0ffee/t20"):
+            self.assertEqual(self.tell(target)["to"], "t20", target)
+        self.assertEqual(self.sent, ["t20"] * 3)
+
+    def test_another_machines_name_or_id_is_its_route(self):
+        for target in ("vm/t7", "vm-real/t7", "beef01/t7"):
+            self.assertEqual(self.tell(target)["to"], "vm/t7", target)
+        self.assertEqual(self.remote, [(["vm"], "t7")] * 3)
+
+    def test_the_spaces_folder(self):
+        self.assertEqual(self.tell(self.shop)["to"], "t20")
+        self.assertEqual(self.tell(self.shop + "/")["to"], "t20")
+
+    def test_an_assistants_old_address_reaches_the_one_now(self):
+        """The space's Assistant was t14 before a restart: t14 (bare, or with this machine before it) reaches t20; an
+        old address on another machine reaches that machine's Assistant of the same space."""
+        from shepherdr_task import old_addresses
+        old_addresses.note({"t14": "sp1", old_addresses.key("t2", "beef01"): "sp9"})
+        for target in ("t14", "box/t14", "c0ffee/t14"):
+            self.assertEqual(self.tell(target)["to"], "t20", target)
+        self.assertEqual(self.tell("vm/t2")["to"], "vm/t7")
+        # its space has no Assistant now: said so, never "no live Assistant" for an address it can't place
+        self.graph["assistants"] = []
+        with self.assertRaises(machines.Fail) as e:
+            self.tell("t14")
+        self.assertIn("no Assistant runs in that space now", str(e.exception))
+        # an address never seen as an Assistant is still unknown
+        with self.assertRaises(machines.Fail) as e:
+            self.tell("t99")
+        self.assertIn("no live Assistant or task terminal", str(e.exception))
+
+    def test_a_cached_row_for_an_ended_terminal_is_read_again(self):
+        """The directory (cached for 30 s) still lists t20, which herdr-core has forgotten since: its space's Assistant
+        now (t21) gets it, never "couldn't deliver to t20"."""
+        import copy
+        self.cached = copy.deepcopy(self.graph)
+        self.graph["assistants"] = [{"address": "t21", "space": "sp1", "space_name": "shop", "folder": self.shop}]
+        self.forgot.add("t20")
+        for target in ("t20", "shop"):
+            self.assertEqual(self.tell(target)["to"], "t21", target)
+
+    def test_one_request_keeps_one_id_however_its_assistant_is_named(self):
+        """A retry by the old address, the new one, the name or the folder is the same request (one id), so the copy
+        held for the old one and moved, and the retry, are one delivery (news.send_or_hold, test_task_news)."""
+        from shepherdr_task import news, old_addresses
+        old_addresses.note({"t14": "sp1"})
+        for target in ("t14", "t20", "shop", self.shop, "box/t20"):
+            self.tell(target)
+        self.assertEqual(len(self.texts), 5)
+        self.assertEqual(len({news.request_id(t) for t in self.texts}), 1, self.texts)
 
 
 class SyncedMachineCore(unittest.TestCase):
