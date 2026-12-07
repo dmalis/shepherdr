@@ -840,6 +840,23 @@ def view_paths(folder, more=(), extra=()):
     return out, locked
 
 
+def here_paths(rw, locked):
+    """What a task in the folder itself may change (#1175): its worker's grants (boundary_paths) without its folder, its
+    repo's git folder or anything holding them, which it reads (locked, view_paths'). Its task store, artifacts, temp
+    folder and agent state stay writable, so a research task publishes and says ready; a write to its folder gets
+    "Read-only file system", and its brief says so first (closing_line). Fail when one of those grants lies inside its
+    folder (a home-folder task holds the agent's own state): mounted writable over the read-only folder it would make
+    part of it writable, and the agent can't run without it. Turned down: refusing --here where the wall is required
+    (research would need a worktree, a branch and its setup for a task that changes nothing)."""
+    inside = [p for p in rw if any(_inside(p, x) and not _inside(x, p) for x in locked)]
+    if inside:
+        raise Fail(f"Shepherdr won't start this task in {locked[0]} here: it works in the folder itself, which the "
+                   "execution boundary keeps read-only, and the folder holds what its agent must write ("
+                   + ", ".join(inside) + "). Start it in a worktree, or from a folder that doesn't hold them "
+                   "(docs/boundary.md).")
+    return [p for p in rw if not any(_inside(x, p) for x in locked)]
+
+
 def view_of(again, who):
     """The again script of an agent's read-only view, written beside its worker's own (bounded)."""
     base = re.sub(r"(\.view-\w+)?\.again$", "", again)
@@ -979,13 +996,15 @@ def boundary_proof(pol, runner):
                    "hold.\n" + boundary.words(got) + "\n(docs/boundary.md; `shepherdr-task boundary` checks it again)")
 
 
-def bounded(argv, folder, rw=(), checkout=False, made=None, view=None, unwalled=False):
+def bounded(argv, folder, rw=(), checkout=False, made=None, view=None, unwalled=False, here=False):
     """argv inside the execution boundary when this machine requires it, else argv as it is. rw: more it may change
     (the task's own temp folder). checkout: folder may be a repo's own checkout (the person's accept command; an
     agent's start never). view: the agent of a read-only start (walled()): its task's worktree read-only (view_paths).
     Fail when it is required and doesn't hold here (no sandbox, a failed canary check, an untrusted runner, an agent
     in a repo's own checkout). unwalled: the install step's own run (channel_run.install_run), outside the wall on
-    purpose: argv as it is. Never set for a reviewer or any other task (docs/boundary.md, "The install run")."""
+    purpose: argv as it is. Never set for a reviewer or any other task (docs/boundary.md, "The install run"). here: a
+    task that works in the folder itself (mode "here", a research task's --here): it starts with that folder and its
+    repo's git folder read-only (here_paths), never refused for not being a worktree (#1175)."""
     from . import boundary
     if unwalled:
         return argv
@@ -1009,7 +1028,7 @@ def bounded(argv, folder, rw=(), checkout=False, made=None, view=None, unwalled=
     # by own_worktree's confirm of one its record says Shepherdr made; never by a reuse or an adopt), and a linked
     # worktree in Shepherdr's own folders
     own = own_checkout(made, folder)
-    why = "" if checkout else (workspace_problem(folder) or ("" if own else "it isn't the worktree Shepherdr made for "
+    why = "" if checkout or here else (workspace_problem(folder) or ("" if own else "it isn't the worktree Shepherdr made for "
                                                                            "this task (one taken over with --branch, say)"))
     if why:
         raise Fail(f"Shepherdr won't start an agent in {folder} here: {why}, and this machine requires the execution "
@@ -1022,6 +1041,8 @@ def bounded(argv, folder, rw=(), checkout=False, made=None, view=None, unwalled=
     more, extra = [p for p in rw if p], pol.get("rw") or []
     rw, tmp = boundary_paths(folder, more, extra)
     views, locked = view_paths(folder, more, extra)
+    if here:
+        rw = here_paths(rw, locked)
 
     def flags(rw, ro=()):
         return [*(w for p in rw for w in ("--rw", p)), *(w for p in ro for w in ("--ro", p)), "--ro", HOME,
@@ -1049,7 +1070,7 @@ def bounded(argv, folder, rw=(), checkout=False, made=None, view=None, unwalled=
                       shlex.join([sys.executable, ENTRY, "_boundary-again"]) + ' "$0" || exit 70\nexec ' +
                       shlex.join([*runner, "run", *words]) + ' --again "$0" -- "$@"\n')
         os.chmod(path, 0o755)
-    script(again, flags(rw))
+    script(again, flags(rw, locked if here else ()))
     # dmalis/shepherdr#1069: beside it, each agent's read-only view (view_paths), for the reviewer it starts from inside;
     # its own next hop keeps that view
     for who, vrw in views.items():
@@ -1057,7 +1078,7 @@ def bounded(argv, folder, rw=(), checkout=False, made=None, view=None, unwalled=
     if view:
         return [*runner, "run", *flags(views.get(view, views["any"]), locked), "--again", view_of(again, view),
                 "--cwd", folder, "--", *argv]
-    return [*runner, "run", *flags(rw), "--again", again, "--cwd", folder, "--", *argv]
+    return [*runner, "run", *flags(rw, locked if here else ()), "--again", again, "--cwd", folder, "--", *argv]
 
 
 def again_problem(script, write=True):
@@ -1266,6 +1287,12 @@ def closing_line(s, task, parent=None, argv=None):
         # dmalis/shepherdr#441: who opens the pull request, said once (a brief had the agent open it by hand)
         text += (" In a repo on GitHub, ready pushes your branch and opens its pull request itself: never `gh pr create` "
                  "it yourself.")
+    elif wall_policy()[2]:
+        # #1175: a task in the folder itself starts with that folder read-only inside the wall (here_paths): said first,
+        # so a research task publishes its result instead of meeting "Read-only file system"
+        text += (" This machine requires the execution boundary (docs/boundary.md): this task's folder and its repo's git "
+                 "folder are read-only inside it, so change no files there. Your task's temp folder ($TMPDIR) and "
+                 "Shepherdr's artifacts are writable: put your result in an artifact (`shepherdr-artifact`).")
     on, rounds = review_limits(s, task)
     if on:
         # dmalis/shepherdr#388: "--commit <sha> if you committed fixes since" was read two ways (the reviewed commit or
@@ -1933,7 +1960,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     # bounded: inside the execution boundary where the machine requires it (docs/boundary.md), or no start at all; the
     # install step's own run (never its reviewer) is outside it, on purpose (docs/boundary.md, "The install run")
     inner = bounded(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), folder_for(s, task),
-                    rw=[tmp], made=task.get("worktree_own"), view=view, unwalled=install)
+                    rw=[tmp], made=task.get("worktree_own"), view=view, unwalled=install,
+                    here=task.get("mode") != "worktree")
     from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
     r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
                                *low_priority(inner, name)],

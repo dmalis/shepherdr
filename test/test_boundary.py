@@ -204,6 +204,19 @@ class Trust(unittest.TestCase):
             self.assertIn("not root's", boundary.trusted(f))
         self.assertIn("not there", boundary.trusted(os.path.join(t, "none")))
 
+    def test_inside_a_namespace_it_never_says_not_roots(self):
+        """#1175: where root's files show as nobody's, the refusal says the owner can't be seen here, never that the
+        file is not root's (an agent's card once told the person to chown root's own policy file). Still refused."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        f = os.path.join(t, "boundary.json")
+        open(f, "w").close()
+        with mock.patch.object(boundary, "_root_hidden", return_value=True):
+            got = boundary.trusted(f)
+        self.assertIn("can't be seen from inside a sandbox", got)
+        self.assertIn("needs no change", got)
+        self.assertNotIn("not root's", got)
+
     def test_policy(self):
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
@@ -523,15 +536,16 @@ class Bounded(unittest.TestCase):
         # #1029 (Codex 6): the creation-only record, never worktree_made, which older reuses wrote too
         # the install step's own run is outside the wall; its reviewer (role) never is (#1042, incident 2026-12-06)
         self.assertIn('install = not role and channel_run.install_run(s, task)', src)
-        self.assertIn('rw=[tmp], made=task.get("worktree_own"), view=view, unwalled=install)', src)
+        self.assertIn('rw=[tmp], made=task.get("worktree_own"), view=view, unwalled=install,\n'
+                      '                    here=task.get("mode") != "worktree")', src)
         self.assertIn("*low_priority(inner, name)]", src)
         self.assertEqual(src.count('["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task)'), 1)
         here = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
         with open(os.path.join(here, "after_accept.py")) as f:
             self.assertIn('bounded(["/bin/sh", "-c", cmd], cwd, checkout=True)', f.read())
         with open(os.path.join(here, "review_records.py")) as f:   # a reviewer its worker starts (reviewed)
-            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"), view=view)]',
-                          f.read())
+            self.assertIn('*bounded([*argv, prompt], wt, rw=[tmp] if tmp else [], made=t.get("worktree_own"), view=view,\n'
+                          '                        here=t.get("mode") != "worktree")]', f.read())
 
     # dmalis/shepherdr#1069: a Codex inside the wall, where its own bubblewrap can't start (a sandbox inside a sandbox)
     REVIEWER = ["env", "PATH=/x", "codex", "--no-daemon",
@@ -783,6 +797,78 @@ class Bounded(unittest.TestCase):
             with mock.patch.object(subprocess, "run", return_value=ok):
                 argv = self.launch.bounded(["/bin/sh", "-c", "make clean"], repo, checkout=True)
         self.assertEqual(argv[argv.index("--") + 1:], ["/bin/sh", "-c", "make clean"])
+
+    def test_a_task_in_the_folder_itself_starts_with_it_read_only(self):
+        """#1175: a --here task (a research task, a folder without git) where the wall is required starts, never refused
+        for not being a worktree: its folder and its repo's git folder read-only, its temp folder, task store and
+        artifacts writable, and the same view on its next hop (a helper, its reviewer)."""
+        from shepherdr_task import base
+        repo, _ = self.worktree()
+        plain = os.path.join(self.t, "plain")
+        os.makedirs(plain)
+        tmp = os.path.join(self.t, "task-tmp")
+        os.makedirs(tmp)
+        os.makedirs(base.STORE, exist_ok=True)
+        self.opts["boundary"] = "required"
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        for folder in (repo, plain):
+            with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem), \
+                    mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                    mock.patch.object(subprocess, "run", return_value=ok):
+                with self.assertRaises(self.launch.Fail):   # a worker that writes its folder: still a worktree's alone
+                    self.launch.bounded(["claude"], folder, rw=[tmp])
+                argv = self.launch.bounded(["claude"], folder, rw=[tmp], here=True)
+            flags = argv[:argv.index("--")]
+            rw = [flags[i + 1] for i, w in enumerate(flags) if w == "--rw"]
+            ro = [flags[i + 1] for i, w in enumerate(flags) if w == "--ro"]
+            self.assertIn(folder, ro)
+            self.assertFalse([p for p in rw if p == folder or folder.startswith(p.rstrip("/") + "/")], rw)
+            self.assertIn(tmp, rw)
+            self.assertIn(base.STORE, rw)
+            self.assertNotIn("--own", flags)
+            if folder == repo:
+                self.assertNotIn(os.path.join(repo, ".git"), rw)
+            with open(argv[argv.index("--again") + 1]) as f:
+                text = f.read()
+            self.assertIn(f"--ro {folder} ", text)
+            self.assertNotIn(f"--rw {folder} ", text)
+
+    def test_a_task_in_the_folder_itself_never_gets_a_grant_inside_it(self):
+        """Review round 1: a grant inside the read-only folder (a home-folder task holds the agent's own state) would be
+        mounted writable over it: such a start is refused, naming what lies inside."""
+        folder = os.path.join(self.t, "plain")
+        inner = os.path.join(folder, "state")
+        os.makedirs(inner)
+        self.opts["boundary"] = "required"
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem), \
+                mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(subprocess, "run", return_value=ok):
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["claude"], folder, rw=[inner], here=True)
+        self.assertIn("holds what its agent must write", str(e.exception))
+        self.assertIn(inner, str(e.exception))
+        self.assertEqual(self.launch.here_paths([os.path.join(self.t, "tmp")], [folder]), [os.path.join(self.t, "tmp")])
+
+    @unittest.skipUnless(REAL, "no sandbox on this machine")
+    @unittest.skipIf(os.environ.get(gate.CANARY_ENV) or os.environ.get(boundary.INSIDE),
+                     "inside a sandbox already: it can't nest (CI runs it outside)")
+    def test_a_task_in_the_folder_itself_can_not_write_it_for_real(self):
+        self.opts["boundary"] = "required"
+        repo, _ = self.worktree()
+        tmp = os.path.join(self.t, "task-tmp")
+        os.makedirs(tmp)
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem):
+            argv = self.launch.bounded(["true"], repo, rw=[tmp], here=True)
+        argv = argv[:argv.index("--") + 1] + ["sh", "-c", 'echo x > "$0/f.txt"; echo $? > "$1/wrote"; cat "$0/.git/HEAD" > "$1/read"',
+                                                 repo, tmp]
+        r = subprocess.run(argv, cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                           timeout=60)
+        self.assertFalse(os.path.exists(os.path.join(repo, "f.txt")), r.stderr)
+        with open(os.path.join(tmp, "wrote")) as f:
+            self.assertNotEqual(f.read().strip(), "0")
+        with open(os.path.join(tmp, "read")) as f:
+            self.assertIn("ref:", f.read(), r.stderr)   # it reads its folder and its git folder
 
     def test_the_again_script_starts_through_the_same_boundary(self):
         """Stage 1 (option A): what the guard's `hc run` inside starts goes through the runner with the same flags,

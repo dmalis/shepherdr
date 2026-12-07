@@ -38,6 +38,25 @@ SANDBOX_EXEC = "/usr/bin/sandbox-exec"
 # What gives a process inside a way out or the person's keys. The sandbox hides most of these sockets on Linux anyway.
 DROP_ENV = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "DOCKER_HOST", "SUDO_ASKPASS",
             "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN")
+# #1175: what a task can't reach inside the wall, by the program that meets it. The guard's stand-in for each runs the
+# real one and, when it fails inside, says this (docs/boundary.md, "What a task can't reach"), so a task asks its
+# Assistant once instead of trying again and again. Access for a task is a switch of its own (a follow-up), never here.
+_HOME_RO = ("writes its config, logs and token cache in the home folder, which is read-only inside this task's sandbox "
+            "(the execution boundary)")
+_NO_NEST = ("may be unable to start a sandbox inside this task's sandbox (the execution boundary): where the kernel "
+            "restricts unprivileged user namespaces (Ubuntu's AppArmor restriction), one made inside bubblewrap gets "
+            "no rights to set itself up")
+UNREACHABLE = {
+    "docker": ("Docker's socket may be out of reach inside this task's sandbox (the execution boundary drops DOCKER_HOST, "
+               "and on Linux hides /run)"),
+    "podman": "Podman needs user namespaces and its socket, which this task's sandbox (the execution boundary) keeps out",
+    "gcloud": "gcloud " + _HOME_RO,
+    "wrangler": "wrangler " + _HOME_RO,
+    "bwrap": "bwrap " + _NO_NEST,
+    "unshare": "unshare " + _NO_NEST,
+}
+UNREACHABLE_NEXT = ("If that is why it failed, ask your Assistant to run it outside the sandbox (`shepherdr-task ask`), "
+                    "once, naming the command; don't work round the sandbox (docs/boundary.md, \"What a task can't reach\").")
 # macOS: programs that run something outside the sandbox or as someone else
 MAC_DENY_EXEC = ("/usr/bin/sudo", "/usr/bin/su", "/bin/launchctl", "/usr/bin/osascript", "/usr/bin/open",
                  "/usr/bin/login", "/usr/sbin/sshd")
@@ -332,6 +351,11 @@ def trusted(path):
     while True:
         st = os.stat(cur)
         if st.st_uid != 0:
+            if _root_hidden():
+                # #1175: never "not root's" where root's own files show as nobody's (a user namespace): an agent read that
+                # as a file whose owner to change, and its card told the person to (it was root's all along)
+                return (f"who owns {cur} can't be seen from inside a sandbox, where root's files show as nobody's: it is "
+                        "checked outside, and its owner needs no change")
             return f"{cur} is not root's"
         if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not (stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_ISVTX):
             return f"{cur} can be changed by others"
