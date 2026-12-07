@@ -43,8 +43,14 @@ const ABOUT: [CallAbout, RegExp][] = [
   ['retry', /\b(retry|retrying|re-?run|rerunning)\b|\btry (it |that |this )?again\b|\brun (it|that|this|the \w+) again\b/i],
 ]
 
-/** what an ask's words are about, when it is one of those calls: the first that names it, else undefined */
+// dmalis/shepherdr#1173 (item 9): a preset (Prototype, Live product) is applied only by the person, so an ask that names
+// one is theirs whatever else it says ("suggests Live product once it merges" was told back as the Assistant's landing)
+const PRESET = /\bpresets?\b|\b(prototype|live product)\b/i
+
+/** what an ask's words are about, when it is one of those calls: the first that names it, else undefined (never for an
+ *  ask about a preset) */
 export function askAbout(words: string): CallAbout | undefined {
+  if (PRESET.test(words)) return undefined
   return ABOUT.find(([, re]) => re.test(words))?.[0]
 }
 

@@ -50,6 +50,10 @@ describe("what an ask is about", () => {
     ["Should I run the optional device check?", "optional-check"],
     ["Which name do you prefer?", undefined],
     ["Do you want the dark or the light header?", undefined],
+    // #1173 (item 9): only the person applies a preset, so an ask about one is never the Assistant's own call
+    ["The Prototype preset suggests Live product once a task merges: switch this space to it?", undefined],
+    ["Apply the Live product preset now that it lands on main?", undefined],
+    ["Should I merge it now, under the Prototype preset's rules?", undefined],
   ] as const)("%s → %s", (words, about) => {
     expect(askAbout(words)).toBe(about);
   });

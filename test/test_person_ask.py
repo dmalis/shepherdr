@@ -219,6 +219,21 @@ class PersonAsks(unittest.TestCase):
         self.refused(self.asked, "can't offer a task's Accept too", q="Merge Light theme?", accept_task=other,
                      setting="review_rounds=2")
 
+    def test_an_accept_choice_without_the_tasks_accept_is_never_offered(self):
+        """dmalis/shepherdr#1173 (item 7): the person tapped "Accept it" on an Assistant's card whose choices were only
+        words, and nothing merged. A choice that reads as an Accept is offered only as the task's own
+        one-tap Accept (--accept <task>), which merges as accept does; plain words that say it are refused, nothing
+        asked."""
+        ref = self.ready("Dark theme")
+        self.edit_task(ref, head="a" * 40)
+        for choice in (["Accept it", "Hold it"], ["Hold it", "accept now"], ["Accept “Dark theme”"]):
+            with self.subTest(choice=choice):
+                self.refused(self.asked, "--accept", "Nothing was asked.", q="Land Dark theme?", choice=choice)
+        self.assertEqual(self.asks(), [])
+        out = self.asked("Land Dark theme?", accept_task=ref, choice=["Hold it"])
+        self.assertEqual(out["accepts"]["task"], ref, "the card's own Accept, beside the words")
+        self.asked("Ship the dark theme first?", choice=["Yes, dark first", "Accepting light later is fine"])   # not an Accept
+
     def test_a_re_ask_never_overtakes_an_accept_under_way(self):
         """Part 6's review, its first blocker: the card asked again to offer another task while its tap's Accept runs.
         The card is claimed before the Accept starts, so the re-ask is refused and only the task it showed is
