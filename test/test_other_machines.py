@@ -1204,6 +1204,70 @@ class ReplyBack(unittest.TestCase):
             self.run_on(self.mac, lambda: machines.replies_pass({}))
 
 
+class TellTargets(unittest.TestCase):
+    """dmalis/shepherdr#1172: tell-assistant reaches a space's Assistant now by any address an agent was given for it:
+    this machine's own name or herdr-core id before its terminal (from= as written), another machine's name or id,
+    the space's folder, and the address its Assistant had before it was started again. The reach map, the delivery
+    and the old addresses are fakes; tell() and the directory are real."""
+
+    def setUp(self):
+        self.tmp = scratch(self)
+        self.shop = os.path.join(self.tmp, "shop")
+        os.makedirs(self.shop)
+        self.graph = {"core": {"id": "c0ffee", "name": "box"}, "spaces": [{"id": "sp1", "name": "shop", "folder": self.shop}],
+                      "assistants": [{"address": "t20", "space": "sp1", "space_name": "shop", "folder": self.shop}],
+                      "links": [{"how": "herdr-core", "to": "vm", "ok": True, "id": "beef01", "next": {
+                          "core": {"id": "beef01", "name": "vm-real"}, "links": [], "spaces": [{"id": "sp9", "name": "ops"}],
+                          "assistants": [{"address": "t7", "space": "sp9", "space_name": "ops"}]}}]}
+        self.sent, self.remote = [], []
+        from shepherdr_task import held_there, old_addresses
+        for p in (mock.patch.object(machines, "reach", lambda refresh=False, max_age=0: {"graph": self.graph}),
+                  mock.patch.object(machines, "send_or_hold", lambda a, t, how: self.sent.append(a) or "sent"),
+                  mock.patch.object(held_there, "deliver", lambda n, h, a, t: self.remote.append((n, a)) or (True, False, None)),
+                  mock.patch.object(machines, "hc_json", lambda *a: None),
+                  mock.patch.object(machines, "_task_target", lambda g, t: None),
+                  mock.patch.object(machines, "STORE", self.tmp), mock.patch.object(machines, "OUTBOX", os.path.join(self.tmp, "outbox")),
+                  mock.patch.object(old_addresses, "FILE", os.path.join(self.tmp, "old.json"))):
+            p.start()
+            self.addCleanup(p.stop)
+        old_addresses.note_graph(self.graph)
+
+    def tell(self, target):
+        return machines.tell(target, "hi", sender="t3")
+
+    def test_this_machines_own_name_or_id_before_the_terminal(self):
+        for target in ("t20", "box/t20", "c0ffee/t20"):
+            self.assertEqual(self.tell(target)["to"], "t20", target)
+        self.assertEqual(self.sent, ["t20"] * 3)
+
+    def test_another_machines_name_or_id_is_its_route(self):
+        for target in ("vm/t7", "vm-real/t7", "beef01/t7"):
+            self.assertEqual(self.tell(target)["to"], "vm/t7", target)
+        self.assertEqual(self.remote, [(["vm"], "t7")] * 3)
+
+    def test_the_spaces_folder(self):
+        self.assertEqual(self.tell(self.shop)["to"], "t20")
+        self.assertEqual(self.tell(self.shop + "/")["to"], "t20")
+
+    def test_an_assistants_old_address_reaches_the_one_now(self):
+        """The space's Assistant was t14 before a restart: t14 (bare, or with this machine before it) reaches t20; an
+        old address on another machine reaches that machine's Assistant of the same space."""
+        from shepherdr_task import old_addresses
+        old_addresses.note({"t14": "sp1", old_addresses.key("t2", "beef01"): "sp9"})
+        for target in ("t14", "box/t14", "c0ffee/t14"):
+            self.assertEqual(self.tell(target)["to"], "t20", target)
+        self.assertEqual(self.tell("vm/t2")["to"], "vm/t7")
+        # its space has no Assistant now: said so, never "no live Assistant" for an address it can't place
+        self.graph["assistants"] = []
+        with self.assertRaises(machines.Fail) as e:
+            self.tell("t14")
+        self.assertIn("no Assistant runs in that space now", str(e.exception))
+        # an address never seen as an Assistant is still unknown
+        with self.assertRaises(machines.Fail) as e:
+            self.tell("t99")
+        self.assertIn("no live Assistant or task terminal", str(e.exception))
+
+
 class SyncedMachineCore(unittest.TestCase):
     """#1507: a synced machine whose task agents were refused while sync said "current". Sync now also looks at what file
     shas can't see there (the core's session, a socket pinned for every session, the shepherdr-task its shell really runs)."""

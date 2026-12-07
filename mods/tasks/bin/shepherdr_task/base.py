@@ -526,6 +526,23 @@ def json_dict(path):
         return {}
 
 
+def hc_forgot(address):
+    """Whether herdr-core answers that it has no terminal `address` at all (its not_found: removed, or forgotten long
+    after it ended). False when hc couldn't be asked or said anything else: an unreadable record is never gone
+    (dmalis/shepherdr#1172)."""
+    try:
+        r = run(["hc", "get", address, "--json"], timeout=_hc_limit[-1] if _hc_limit else None)
+    except (FileNotFoundError, subprocess.TimeoutExpired, Fail):   # not asked (Fail: the guard refused hc here)
+        return False
+    if r.returncode == 0:
+        return False
+    try:
+        e = json.loads(r.stdout or r.stderr or "null")
+    except ValueError:
+        return False
+    return isinstance(e, dict) and isinstance(e.get("error"), dict) and e["error"].get("kind") == "not_found"
+
+
 def hc_json(*args, hc="hc"):
     """hc's answer as JSON, None when it fails. A terminal's status as it really is (at_rest): background work alone
     is no turn. hc: the one to run (a path found once, for a long-lived watcher: _track)."""

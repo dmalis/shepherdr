@@ -115,7 +115,8 @@ def repo_lines(d):
             said.append(who_decides.repo_words(t))  # dmalis/shepherdr#551
         if build_to_last.repo_words(t):
             said.append(build_to_last.repo_words(t))  # dmalis/shepherdr#794
-        rest = [k for k in t if k not in ("merge", "review_rounds", "proof", "base", who_decides.KEY, build_to_last.KEY)
+        # sorted: the settings file's key order is no change (dmalis/shepherdr#1172: the same notice twice, only reordered)
+        rest = [k for k in sorted(t) if k not in ("merge", "review_rounds", "proof", "base", who_decides.KEY, build_to_last.KEY)
                 and t[k] not in (None, "", [])]
         if rest:
             said.append("also " + ", ".join(k.replace("_", " ") for k in rest))

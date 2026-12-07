@@ -174,6 +174,8 @@ HELD_WHY = {"typing": "the person is writing to it", "busy": "its agent is busy"
             "other": "another program is in front of it", "stopped": "its agent stopped: kept for its next agent",
             "answer": "an answer before it waits for its go", "shell": "its agent exited: nothing is typed into its shell",
             "starting": "its agent hasn't begun yet: nothing is typed until it has",  # layer 9c, the send gate
+            # dmalis/shepherdr#1172: never a promise to a terminal that is gone
+            "ended": "its Assistant ended: it goes to the space's next Assistant once one runs",
             "unread": "Shepherdr couldn't read its terminal: it tries again"}  # layer 9d: kept, never dropped as gone
 
 

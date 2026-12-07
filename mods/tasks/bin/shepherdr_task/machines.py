@@ -1040,6 +1040,11 @@ def probe(depth=REACH_DEPTH, timeout=90, relink=False):
     except (ValueError, IndexError):
         raise Fail(f"the reach check failed: {(r.stderr or r.stdout).strip()[-300:]}")
     _name_reached_spaces(graph)
+    try:  # dmalis/shepherdr#1172: each live Assistant's address kept with its space, for after it ends
+        from .old_addresses import note_graph
+        note_graph(graph)
+    except Exception:  # noqa: BLE001 - never stops the map
+        pass
     d = {"at": now(), "graph": graph}
     os.makedirs(STORE, exist_ok=True)
     durable.write_json(REACH, d)
@@ -1348,7 +1353,48 @@ def _find(rows, target):
         hits = [a for a in rows if t == a.get("space")]
     if not hits:
         hits = [a for a in rows if t == a.get("space_name") or (a["route"] and t == f"{a['route']}/{a.get('space_name')}")]
+    if not hits and not t.startswith(("[", "space:")) and ("/" in t or t.startswith("~")):
+        # dmalis/shepherdr#1172: a space's folder (this machine's: another machine's folders read alike)
+        def same(f):
+            return bool(f) and os.path.realpath(os.path.expanduser(str(f))) == os.path.realpath(os.path.expanduser(t))
+        hits = [a for a in rows if not a["route"] and same(a.get("folder"))]
     return hits
+
+
+def _normal_target(graph, target):
+    """dmalis/shepherdr#1172: an address as any agent may have been given it, written the way the directory keys it:
+    this machine's own name or herdr-core id before it (<name>/t14, <id>/t14) is this machine (t14), and another
+    machine's name or id is its route from here."""
+    t = target.strip()
+    m = re.fullmatch(r"([\w.-]+)/(t\d[0-9a-z]*)", t)
+    if not m:
+        return t
+    machine, address = m.groups()
+    for n in nodes(graph):
+        core = n["node"].get("core") or {}
+        route = route_text(n["route"])
+        if machine == route:
+            return t
+        if machine in (core.get("name"), core.get("id")):
+            return f"{route}/{address}" if route else address
+    return t
+
+
+def _old_target(graph, rows, target):
+    """dmalis/shepherdr#1172: an address an Assistant had before it was started again (its terminal ended): the space
+    it served, and that space's Assistant now (a list of directory rows; [] when none runs there), or None when the
+    address was never an Assistant's (old_addresses)."""
+    route, _, address = target.strip().rpartition("/")
+    if not ADDRESS.fullmatch(address):
+        return None
+    node = next((n for n in nodes(graph) if route_text(n["route"]) == route), None)
+    if node is None:
+        return None
+    from .old_addresses import space_of
+    space = space_of(address, (node["node"].get("core") or {}).get("id") if route else None)
+    if not space:
+        return None
+    return space, [a for a in rows if (a["route"] or "") == route and a.get("space") == space]
 
 
 def _path_back(graph, start_id, goal_id):
@@ -1477,14 +1523,22 @@ def _peer_message(attrs, text):
 
 def tell(target, text, sender=None):
     d, rows = directory()
+    target = _normal_target(d["graph"], target)
     hits = _find(rows, target)
     if not hits:
         d, rows = directory(refresh=True)
+        target = _normal_target(d["graph"], target)
         hits = _find(rows, target)
         if not hits:
             task = _task_target(d["graph"], target)
             if task:
                 hits = [task]
+        if not hits:
+            old = _old_target(d["graph"], rows, target)
+            if old and not old[1]:
+                raise Fail(f"{target} was that space's Assistant before it was started again, and no Assistant runs in "
+                           "that space now. Open its space to start one, then send again")
+            hits = old[1] if old else hits
     if not hits:
         t = _space_target(target)
         for n in nodes(d["graph"]):
