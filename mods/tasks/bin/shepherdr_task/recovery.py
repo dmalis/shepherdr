@@ -42,8 +42,12 @@ from .store import Store, TaskState, locate, read_list, store_files, store_path
 STATE = WHERE.roots["state"]
 HOLD = os.path.join(STATE, "recovery-hold")
 TOLD = "recovery-told.json"
-WHY = ("Shepherdr is in recovery after the 2026-12-04 incident: nothing starts until the person presses Jobs on "
-       "(`shepherdr-task reconcile done`). Nothing ran.")
+# dmalis/shepherdr#1170: Jobs on is the person's own command, with its plan (docs/recovery.md): never named bare, or an
+# Assistant tries it
+JOBS_ON = ("Jobs on (`shepherdr-task reconcile done <plan.json>`, the person's own, in a terminal of theirs outside "
+           "Shepherdr: never an agent's)")
+WHY = ("Shepherdr is in recovery after the 2026-12-04 incident: nothing starts until the person presses "
+       f"{JOBS_ON}. Nothing ran.")
 # Shepherdr's own bookkeeping on a task: a carve may differ from the backup in these alone and still be the base
 BOOKKEEPING = {"worktree_kept", "after_merge_key", "heads_up", "gh_checked", "pr_looked", "after_merge_looked",
                "progress", "attention", "seen", "updated"}
@@ -367,7 +371,7 @@ def message(p, rows, everything):
     lines = [f"Shepherdr was restored after the 2026-12-04 incident (plan {p['id']}, store base: {p['base']}).",
              "Before anything else, " + ("the whole recovery list:" if everything else "what changed in your space:"),
              *([f"- {r}" for r in rows] or ["- none of your tasks changed"]),
-             "Nothing starts until the person presses Jobs on (`shepherdr-task reconcile done`). Until then, go "
+             f"Nothing starts until the person presses {JOBS_ON}. Until then, go "
                  "through these rows with the person: confirm each recreated task's brief. A stopped task's "
                  "worktree needs no answer: its next start confirms it or moves it to a fresh one. Change no files outside your space. Once Jobs on is pressed, "
                  "carry on with your tasks as before."]

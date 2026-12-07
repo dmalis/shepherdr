@@ -2674,9 +2674,49 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
 
     def test_a_terminals_own_program_and_agents_are_never_stopped(self):
         wt = os.path.realpath(self.wt)
-        table = [(10, 1, "herdr-core", "/"), (11, 10, "bash", wt), (12, 11, "claude", wt), (13, 12, "bash", wt),
-                 (14, 13, "next-server", os.path.join(wt, "apps")), (15, 1, "node", "/elsewhere"), (16, 1, "codex", wt)]
+        table = [(10, 1, "herdr-core", "/", False), (11, 10, "bash", wt, False), (12, 11, "claude", wt, True),
+                 (13, 12, "bash", wt, False), (14, 13, "next-server", os.path.join(wt, "apps"), False),
+                 (15, 1, "node", "/elsewhere", False), (16, 1, "codex", wt, False)]
         self.assertEqual(self.github.procs_in(self.wt, table), [(13, "bash"), (14, "next-server")])
+
+    def test_an_agent_inside_the_sandbox_keeps_its_sandbox_and_shell(self):
+        """dmalis/shepherdr#1170: inside the execution boundary the person's shell that runs the agent is no child of
+        herdr-core (the sandbox's two processes are between them). The removal at Done stopped it: its KILL ended the
+        sandbox, which said exit 137, and herdr-core typed "exited (exit 137)" into the Assistant like a crash."""
+        wt = os.path.realpath(self.wt)
+        table = [(10, 1, "herdr-core", "/", False), (11, 10, "bwrap", wt, False), (12, 11, "bwrap", wt, False),
+                 (13, 12, "zsh", wt, False), (14, 13, "claude", wt, True), (15, 14, "bash", wt, False),
+                 (16, 15, "next-server", wt, False)]
+        self.assertEqual(self.github.procs_in(self.wt, table), [(15, "bash"), (16, "next-server")])
+
+    def test_a_shell_left_in_front_after_its_agent_exited_is_kept(self):
+        """#1170: the agent exited and its shell is in front (SHEP-324): still the terminal's own program."""
+        wt = os.path.realpath(self.wt)
+        table = [(10, 1, "herdr-core", "/", False), (11, 10, "bwrap", wt, False), (12, 11, "bwrap", wt, False),
+                 (13, 12, "zsh", wt, True), (14, 13, "next-server", wt, False)]
+        self.assertEqual(self.github.procs_in(self.wt, table), [(14, "next-server")])
+
+    def test_a_shell_the_sandbox_detached_from_its_terminal_is_kept_too(self):
+        """#1170 review: with bwrap --new-session the shell has no terminal, so it is in no one's front; what runs
+        right under a terminal's sandbox is still the terminal's own program."""
+        wt = os.path.realpath(self.wt)
+        table = [(10, 1, "herdr-core", "/", False), (11, 10, "bwrap", wt, False), (12, 11, "bwrap", wt, False),
+                 (13, 12, "zsh", wt, False), (14, 13, "next-server", wt, False), (15, 14, "node", wt, False)]
+        self.assertEqual(self.github.procs_in(self.wt, table), [(14, "next-server"), (15, "node")])
+
+    def test_herdr_core_itself_is_never_stopped(self):
+        """#1170 review: herdr-core started from the worktree's folder."""
+        wt = os.path.realpath(self.wt)
+        table = [(10, 1, "herdr-core", wt, False), (11, 10, "zsh", wt, True), (12, 1, "next-server", wt, False)]
+        self.assertEqual(self.github.procs_in(self.wt, table), [(12, "next-server")])
+
+    @unittest.skipUnless(os.path.isdir("/proc/self"), "reads /proc")
+    def test_the_table_says_which_process_is_in_front_of_its_terminal(self):
+        """#1170: a process with no terminal is never in front; the reader's own test run may be."""
+        p = self.server()
+        row = next(r for r in self.github._cwds() if r[0] == p.pid)
+        self.assertEqual(row[3], os.path.realpath(self.wt))
+        self.assertFalse(row[4])
 
 
 class MergeableAfterAPush(PrLooks):
