@@ -5102,7 +5102,7 @@ class MergeReplay(unittest.TestCase):
                 self.mock.patch.object(github, "gh", gh), \
                 self.mock.patch.object(self.commands, "merge_method", github.merge_method), \
                 self.mock.patch.object(self.commands, "tell", lambda *a: told.append(a) or ("t9", False)), \
-                self.mock.patch.object(github.ghbudget, "refused", lambda args, err: None):
+                self.mock.patch.object(github.ghbudget, "refused", lambda args, err: err):
             err = self.commands.merge_now(self.store, t)
         self.assertEqual(asked, [("api", "graphql"), ("api", "repos/o/r")])
         self.assertTrue(err.startswith("GitHub's request limit: merging"), err)

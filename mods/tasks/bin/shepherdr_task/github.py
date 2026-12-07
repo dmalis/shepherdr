@@ -29,7 +29,7 @@ def gh(*args, cwd=None):
         return False, "", "gh isn't installed here (GitHub CLI)"
     err = (r.stderr or r.stdout).strip()
     if r.returncode != 0 and ghbudget.limited(err):
-        ghbudget.refused(args, err)
+        err = ghbudget.refused(args, err)  # dmalis/shepherdr#1166: gh signed out here says so, never a limit's wait
     return r.returncode == 0, r.stdout.strip(), err
 
 
@@ -118,7 +118,8 @@ SETTLED = ("auth login", "not logged in", "could not resolve to a repository", "
 
 
 def settled(err):
-    return any(x in (err or "").lower() for x in SETTLED)
+    # dmalis/shepherdr#1166: gh signed out only where it ran (a task's sandbox) is never "not on GitHub"
+    return not ghbudget.signed_out(err) and any(x in (err or "").lower() for x in SETTLED)
 
 
 def on_github(folder):

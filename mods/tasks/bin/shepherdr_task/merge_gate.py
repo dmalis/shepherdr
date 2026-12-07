@@ -439,7 +439,9 @@ def _merge_now(s, t, accept=False):
     v = pr_view(t)
     s.dirty = True
     if not v:
-        return f"Couldn't reach pull request #{n} on GitHub."
+        # dmalis/shepherdr#1166: gh signed out where it ran: its cause and fix said, while it waits as any unreachable read
+        why = ghbudget.signed_out_met()
+        return f"Couldn't reach pull request #{n} on GitHub." + (f" {why}" if why else "")
     note_checks(s, t, v)
     v = merge_guard.read(s, t, v)  # e84d70ba69: a red run its description's edit started again reads as running
     merge_guard.note(t, v)  # dmalis/shepherdr#327: what is red at this head, kept until it passes
