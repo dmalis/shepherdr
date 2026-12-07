@@ -8,10 +8,10 @@
 import { Fragment, useId, useState } from 'react'
 import { definePlugin, go, openTask, useUI } from '@client/kernel.ts'
 import { I } from '@client/ui.tsx'
-import { hereOn, type TaskFilter } from '@shared/task-filter.ts'
+import { placeFits, taskFits, type TaskFilter } from '@shared/task-filter.ts'
 import { tierLabel } from '@shared/needs-words.ts'
 import { attentionOf } from '@shared/attention.ts'
-import { agoShort, taskInSpace, taskOf } from '@shared/view.ts'
+import { agoShort, taskOf } from '@shared/view.ts'
 import type { Need, Snapshot, StallHeld, StallWait, WaitKind } from '@shared/types.ts'
 import './stalls.css'
 
@@ -23,12 +23,14 @@ const quietOff = (f: TaskFilter) => !!f.view || !!f.needs?.length
  *  those whose run is one of its tasks. Only under All (quietOff) */
 export function heldHere(snap: Snapshot, f: TaskFilter, place: string): StallHeld[] {
   if (quietOff(f)) return []
-  const held = snap.stalls?.held ?? []
-  if (!hereOn(snap, f, place)) return held
-  return held.filter((h) => {
-    const t = taskOf(snap, h.task)
-    return !!t && taskInSpace(t, place)
-  })
+  return (snap.stalls?.held ?? []).filter((h) => fits(snap, f, place, h.task))
+}
+
+/** dmalis/shepherdr#1176: a line shows where its task would (task-filter's one rule: the open space, the Space,
+ *  Machine, Project and State picked), a line of no task where it was said (lineAt; none: Shepherdr's own) */
+function fits(snap: Snapshot, f: TaskFilter, at: string, task?: string, lineAt?: string): boolean {
+  const t = taskOf(snap, task)
+  return t ? taskFits(snap, f, at, t) : placeFits(snap, f, at, lineAt)
 }
 
 export const HELD_LABEL = 'Install held'
@@ -67,10 +69,9 @@ function HeldRow({ h, now }: { h: StallHeld; now: number }) {
  *  tasks' */
 export function menusHere(snap: Snapshot, f: TaskFilter, place: string): Need[] {
   if (f.view) return []
-  const menus = (snap.attention ?? attentionOf(snap)).actions
+  return (snap.attention ?? attentionOf(snap)).actions
     .flatMap((a) => (a.need?.question?.menu && a.task && taskOf(snap, a.task) ? [a.need] : []))
-  if (!hereOn(snap, f, place)) return menus
-  return menus.filter((n) => taskInSpace(taskOf(snap, n.task)!, place))
+    .filter((n) => fits(snap, f, place, n.task))
 }
 
 export const MENU_LABEL = 'On its own menu'
@@ -112,12 +113,7 @@ function MenuRow({ n, now }: { n: Need; now: number }) {
  *  of its own Assistant. Only under All */
 export function waitsHere(snap: Snapshot, f: TaskFilter, place: string): StallWait[] {
   if (quietOff(f)) return []
-  const waits = snap.stalls?.waits ?? []
-  if (!hereOn(snap, f, place)) return waits
-  return waits.filter((w) => {
-    const t = taskOf(snap, w.task)
-    return t ? taskInSpace(t, place) : w.place === place
-  })
+  return (snap.stalls?.waits ?? []).filter((w) => fits(snap, f, place, w.task, w.place))
 }
 
 /** what each kind of wait is, first on its second line */
