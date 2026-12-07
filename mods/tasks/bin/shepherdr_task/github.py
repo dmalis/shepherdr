@@ -1830,11 +1830,22 @@ def procs_in(folder, table=None):
         while p in by and p not in own and not by[p][1].startswith("herdr-core"):
             own.add(p)
             p = by[p][0]
+    # ... and a terminal's program (herdr-core's child) with what runs right under its sandbox (bwrap, its pid 1, the
+    # shell it runs), found from the top: a shell detached from the terminal (bwrap --new-session) is in no one's front
+    kids = {}
+    for pid, ppid, _, _, _ in table:
+        kids.setdefault(ppid, []).append(pid)
+    top = [pid for pid, (ppid, _) in by.items() if by.get(ppid, (0, ""))[1].startswith("herdr-core")]
+    while top:
+        p = top.pop()
+        own.add(p)
+        if by[p][1] == "bwrap":
+            top += [c for c in kids.get(p, []) if c not in own]
     out = []
-    for pid, ppid, name, cwd, _ in table:
+    for pid, _, name, cwd, _ in table:
         if not (os.path.realpath(cwd) + os.sep).startswith(real) or pid in mine or pid in own:
             continue
-        if by.get(ppid, (0, ""))[1].startswith("herdr-core"):
+        if KEEP_NAMES.match(name):
             continue
         out.append((pid, name))
     return out

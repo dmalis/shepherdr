@@ -2696,6 +2696,20 @@ class WorktreeRemovalStopsItsServers(unittest.TestCase):
                  (13, 12, "zsh", wt, True), (14, 13, "next-server", wt, False)]
         self.assertEqual(self.github.procs_in(self.wt, table), [(14, "next-server")])
 
+    def test_a_shell_the_sandbox_detached_from_its_terminal_is_kept_too(self):
+        """#1170 review: with bwrap --new-session the shell has no terminal, so it is in no one's front; what runs
+        right under a terminal's sandbox is still the terminal's own program."""
+        wt = os.path.realpath(self.wt)
+        table = [(10, 1, "herdr-core", "/", False), (11, 10, "bwrap", wt, False), (12, 11, "bwrap", wt, False),
+                 (13, 12, "zsh", wt, False), (14, 13, "next-server", wt, False), (15, 14, "node", wt, False)]
+        self.assertEqual(self.github.procs_in(self.wt, table), [(14, "next-server"), (15, "node")])
+
+    def test_herdr_core_itself_is_never_stopped(self):
+        """#1170 review: herdr-core started from the worktree's folder."""
+        wt = os.path.realpath(self.wt)
+        table = [(10, 1, "herdr-core", wt, False), (11, 10, "zsh", wt, True), (12, 1, "next-server", wt, False)]
+        self.assertEqual(self.github.procs_in(self.wt, table), [(12, "next-server")])
+
     @unittest.skipUnless(os.path.isdir("/proc/self"), "reads /proc")
     def test_the_table_says_which_process_is_in_front_of_its_terminal(self):
         """#1170: a process with no terminal is never in front; the reader's own test run may be."""
