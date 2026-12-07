@@ -2521,6 +2521,18 @@ class OneOwnerCheck(unittest.TestCase):
         with open(os.path.join(self.FOLDER, "boundary.py"), encoding="utf-8") as fh:
             self.assertIn("# One rule for every owner check", fh.read())
 
+    def test_no_words_tell_anyone_to_chown(self):
+        """#1175: a refusal's words never send anyone to change a file's owner (an agent's card told the person to chown
+        root's own policy file, from the owner check's words inside the wall). The machine's setup owns its files."""
+        bad = []
+        for folder in (self.FOLDER, J("templates"), J("mods", "artifacts", "bin")):
+            for f in sorted(os.listdir(folder)):
+                path = os.path.join(folder, f)
+                if os.path.isfile(path) and not f.endswith(".pyc"):
+                    with open(path, encoding="utf-8", errors="replace") as fh:
+                        bad += [f"{f}:{i}" for i, line in enumerate(fh, 1) if re.search(r"\bchown\b", line)]
+        self.assertEqual(bad, [], "no Shepherdr words suggest a chown (#1175)")
+
 
 class OutboxGuard(unittest.TestCase):
     """Layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md, part 2): the conversation store has one writer, outbox.py.

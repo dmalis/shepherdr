@@ -332,6 +332,11 @@ def trusted(path):
     while True:
         st = os.stat(cur)
         if st.st_uid != 0:
+            if _root_hidden():
+                # #1175: never "not root's" where root's own files show as nobody's (a user namespace): an agent read that
+                # as a file whose owner to change, and its card told the person to (it was root's all along)
+                return (f"who owns {cur} can't be seen from inside a sandbox, where root's files show as nobody's: it is "
+                        "checked outside, and its owner needs no change")
             return f"{cur} is not root's"
         if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not (stat.S_ISDIR(st.st_mode) and st.st_mode & stat.S_ISVTX):
             return f"{cur} can be changed by others"

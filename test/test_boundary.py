@@ -204,6 +204,19 @@ class Trust(unittest.TestCase):
             self.assertIn("not root's", boundary.trusted(f))
         self.assertIn("not there", boundary.trusted(os.path.join(t, "none")))
 
+    def test_inside_a_namespace_it_never_says_not_roots(self):
+        """#1175: where root's files show as nobody's, the refusal says the owner can't be seen here, never that the
+        file is not root's (an agent's card once told the person to chown root's own policy file). Still refused."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        f = os.path.join(t, "boundary.json")
+        open(f, "w").close()
+        with mock.patch.object(boundary, "_root_hidden", return_value=True):
+            got = boundary.trusted(f)
+        self.assertIn("can't be seen from inside a sandbox", got)
+        self.assertIn("needs no change", got)
+        self.assertNotIn("not root's", got)
+
     def test_policy(self):
         t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, t, True)
