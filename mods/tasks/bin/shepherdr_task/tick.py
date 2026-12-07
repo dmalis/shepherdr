@@ -663,6 +663,9 @@ def tick_turn(s, report):
                     t["pr"]["wait"] = err   # dmalis/shepherdr#882: its row says it (agents.ready_wait, core's readyWait)
             t.pop("_pr_fresh", None)
     due_pass(s, report)
+    from .start_after import unqueue_added
+    for t in s.data["tasks"]:
+        unqueue_added(s, t)   # dmalis/shepherdr#1176: one an older add --after queued waits for its start, in To do
     queued = sorted((t for t in s.data["tasks"] if t["state"] == "queued"), key=lambda t: t.get("queued_at") or 0)
     budget = [3]  # other machines asked this pass, at most
     schedules = {a["id"]: a for a in s.data.get("automations") or []}

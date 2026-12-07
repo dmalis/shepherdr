@@ -4,7 +4,7 @@ are all done.
 dmalis/shepherdr#1176: only a start queues it (`start`, `add --start`). `add --after` alone records what it comes
 after and leaves it in To do, also once those are done: adding permits no work (docs/specs/deep-modules.md). #54 had
 add --after queue at once, and a task an Assistant added for later started by itself. A task an older add queued
-that way (queue "added") still goes when its tasks are done, and its first start is checked as a To do one's.
+that way (queue "added") goes back to To do at the next tick (unqueue_added); a start before that is its first.
 
 The moment a task's done state is saved, whichever way it got there (a merge, Accept, Mark as done, nothing to
 merge, ready --nothing / --told), a task here waiting for it wakes the scheduler: its next round, the queue's own
@@ -20,6 +20,21 @@ from .store import Store, locate, read_list, store_files
 # In the task lists' folder, as its .tick.lock (not a .json, so never read as a list): one wake per store.
 WAKE = os.path.join(STORE, ".queue-wake")
 NAP_STEP = 0.5  # how often a sleeping scheduler looks for a wake (s)
+
+
+def unqueue_added(s, t):
+    """dmalis/shepherdr#1176: a task an older add --after queued (queue "added") and nothing started since goes back to
+    To do, keeping what it comes after, as add leaves one now: the tick does it before it could start one. True when
+    it did. A start on it (cmd_start replaces the queue) is a start: that one stays queued."""
+    if t["state"] != "queued" or not (t.get("queue") or {}).get("added") or t.get("started"):
+        return False
+    t["state"] = "todo"
+    for k in ("queue", "queued_at", "held"):
+        t.pop(k, None)
+    if (t.get("start_intent") or {}).get("when") == "after":  # the old add's own intent: adding permits no work
+        t.pop("start_intent")
+    s.dirty = True
+    return True
 
 
 def first_start(t):

@@ -3,8 +3,11 @@ browsers, watchers) is stopped, and the private shares (tailscale serve) that po
 deleted: only processes stop, and each stop is logged (logs.py).
 
 Whose a process is: the task key its environment carries (SHEPHERDR_BROWSER_TASK, which every task's shell has and every
-process it starts inherits), else its nearest ancestor's (Chrome overwrites its own), else a Done task's worktree in
-its folder or command line. A process is only stopped when all of these hold:
+process it starts inherits), else its nearest ancestor's (Chrome overwrites its own), else a Done task's agent's
+scratch folder in its folder or command line. One only working in a Done task's worktree (or naming it) counts as
+that task's for its memory, but is never stopped (dmalis/shepherdr#1176: the person's own e2e stack or emulator runs
+there too; the worktree's removal leaves it, and the folder, the same way: not_its_own). A process is only stopped
+when all of these hold:
 - its task is finished here: Done (archived too), stopped back to the list, failed, or removed. Never a running or
   Ready task's;
 - it is an orphan: no herdr-core terminal above it (a live agent's own processes are its terminal's business);
@@ -182,9 +185,16 @@ def attribute(procs, lists):
         up = _chain(procs, pid)
         p["boxed"] = any(re.search(r"(^|/)(herdr-core|hc)(\s|$)", a["cmd"]) for a in up)
         p["owner"] = p["key"] or next((a["key"] for a in up if a["key"]), None)
+        p["started_by"] = bool(p["owner"])
         if not p["owner"]:
             for wt, mg, key in trees:
-                if p["cwd"].startswith(wt + "/") or p["cwd"] == wt or wt in p["cmd"] or mg in p["cmd"] or mg in p["cwd"]:
+                # its agent's own scratch folder (Claude Code's, named after the worktree) says the task started it
+                if mg in p["cmd"] or mg in p["cwd"]:
+                    p["owner"], p["started_by"] = key, True
+                    break
+                # dmalis/shepherdr#1176: only working in its folder (or naming it) doesn't: the person's own e2e stack
+                # or emulator runs there too. Its memory is the task's (usage), but nothing stops it (started_by False)
+                if p["cwd"].startswith(wt + "/") or p["cwd"] == wt or wt in p["cmd"]:
                     p["owner"] = key
                     break
         p["space_browser"] = None
@@ -195,21 +205,21 @@ def attribute(procs, lists):
     return procs
 
 
-def not_its_own(pids, key, procs=None):
-    """dmalis/shepherdr#1176: of these processes (running in task `key`'s worktree as it is removed), the ones the
-    removal must leave running: not started by that task (no task's tag, or another's: the person's own e2e stack, an
+def not_its_own(pids, key, folder, procs=None):
+    """dmalis/shepherdr#1176: of these processes (running in task `key`'s worktree `folder` as it is removed), the ones
+    the removal must leave running: not started by that task, as the leftover pass reads it (attribute's started_by:
+    no tag of its own and not from its agent's scratch folder, or another task's: the person's own e2e stack, an
     emulator) or kept for the person (it or what started it). A finished task's removal killed them and took their
     logs. A process already gone is left out."""
-    procs = scan() if procs is None else procs
+    slug, _, tid = key.partition("#")
+    procs = attribute(scan() if procs is None else procs, {slug: {tid: {"worktree": folder, "state": "done"}}})
     keep_list = kept()
     out = []
     for pid in pids:
         p = procs.get(pid)
         if not p:
             continue
-        up = _chain(procs, pid)
-        owner = p["key"] or next((a["key"] for a in up if a["key"]), None)
-        if owner != key or any(is_kept(x, keep_list) for x in (p, *up)):
+        if not (p["owner"] == key and p["started_by"]) or any(is_kept(x, keep_list) for x in (p, *_chain(procs, pid))):
             out.append(pid)
     return out
 
@@ -446,7 +456,7 @@ def leftover_pass(report, force=False):
     busy = None
     for pid, p in procs.items():
         key = p.get("owner")
-        if not key or key.startswith("chat:") or p["boxed"] or own(p) or p.get("space_browser") or is_kept(p, keep_list):
+        if not key or not p.get("started_by", True) or key.startswith("chat:") or p["boxed"] or own(p) or p.get("space_browser") or is_kept(p, keep_list):
             continue
         if not finished(lists, key):
             continue

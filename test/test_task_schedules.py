@@ -2478,6 +2478,26 @@ class StartAfter(unittest.TestCase):
         self.run_cmd(self.commands.cmd_start, id="2")
         self.assertEqual((self.started_refs(), self.task(2)["state"]), (["APP-2"], "running"))
 
+    def test_one_an_older_add_queued_goes_back_to_to_do(self):
+        """dmalis/shepherdr#1176 (its review): a task an older add --after queued (queue "added", its own intent) and
+        nobody started would still start by itself. The next tick puts it back in To do, what it comes after kept; its
+        start then queues it. One a start queued still goes."""
+        first = self.running("First")
+        old = self.add("Added before", start=False)
+        started = self.add("Started before", after=first)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(old["ref"])
+            t.update(state="queued", queued_at=1, after=[1], queue={"space": "sp1", "parent": None, "added": True},
+                     start_intent={"when": "after", "by": "agent", "at": 1})
+            s.dirty = True
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), [started["ref"]])
+        t = self.task(old["ref"])
+        self.assertEqual((t["state"], t["after"], "queue" in t, "start_intent" in t), ("todo", [1], False, False))
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.run_cmd(self.commands.cmd_start, id=old["ref"])
+        self.assertEqual(self.task(old["ref"])["state"], "running")
+
     def test_added_and_started_after_waits_and_starts_once_when_it_is_done(self):
         first = self.running("First")
         v = self.add("Second", after=first)

@@ -2905,6 +2905,9 @@ class CommandLineWords(unittest.TestCase):
                          ([2], 'No longer waits for "First" (edit --add-after adds one and keeps the rest).'))
         v = self.ht("edit", v["ref"], "--add-after", "First", "--json")
         self.assertEqual((v["after"], v.get("after_dropped")), ([2, 1], None))
+        # both at once: what it no longer waits for is read from the list as saved
+        v = self.ht("edit", v["ref"], "--after", "Second", "--add-after", "First", "--json")
+        self.assertEqual((v["after"], v.get("after_dropped")), ([2, 1], None))
 
     def test_status_done_is_a_percent(self):
         v = self.ht("add", "Work", "--space", "sp1", "--here", "--json")

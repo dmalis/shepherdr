@@ -6,7 +6,7 @@
     "mods/tasks/bin/shepherdr_task/start_after.py",
     "mods/tasks/bin/shepherdr_task/queues.py",
     "mods/tasks/bin/shepherdr_task/cli.py",
-    "mods/tasks/bin/shepherdr_task/brief_check.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
     "mods/tasks/bin/shepherdr_task/github.py",
     "mods/tasks/bin/shepherdr_task/leftovers.py",
     "web/shared/task-filter.ts",
@@ -19,6 +19,8 @@
     "test/test_task_schedules.py",
     "test/test_task_start_intent.py",
     "test/test_task_merge_gate.py",
+    "test/test_leftovers.py",
+    "test/test_task_start_gate.py",
     "web/plugins/stalls/stalls.test.tsx"
   ]
 }
