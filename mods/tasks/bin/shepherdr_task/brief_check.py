@@ -145,6 +145,28 @@ def check(text, schedule=False, worktree=False, taken_pr=False, own=()):
     return refused, heads
 
 
+SHARED_MIN = 200  # a brief this long or more is read for words of its own: a short one ("Fix the login") may well be part of another
+
+
+def paragraphs(text):
+    """A brief's paragraphs (split at blank lines), each with its spaces made one."""
+    return [" ".join(p.split()) for p in re.split(r"\n\s*\n", text or "") if p.strip()]
+
+
+def shared_only(text, tasks):
+    """dmalis/shepherdr#1176: a brief with no words of its own (a script's mistake: the rules several briefs share, and
+    no task text): every paragraph of it is in one other task's brief, which has more. That task's title, or None.
+    A brief the same as another's (a schedule's runs, a task added twice) is never this."""
+    own = paragraphs(text)
+    if len(" ".join(own)) < SHARED_MIN:
+        return None
+    for t in tasks:
+        other = paragraphs(t.get("prompt"))
+        if len(other) > len(own) and all(p in other for p in own):
+            return t.get("title") or "another task"
+    return None
+
+
 def refuse(text, what, **kw):
     """Fails with every hand-in a brief gets wrong (what: "This brief" or "This schedule's brief"); else returns the
     heads-up words for the rest ("" when none)."""

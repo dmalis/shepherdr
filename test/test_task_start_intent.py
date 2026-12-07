@@ -217,6 +217,22 @@ class StartIntent(unittest.TestCase):
         self.assertEqual((self.tick_at(NOW), self.tick_at(NOW + 3600_000), self.started), ([], [], []))
         self.assertEqual(self.tick_at(t["scheduled_for"] + 1000), ["APP-1"])
 
+    def test_a_brief_of_only_shared_rules_is_refused(self):
+        """dmalis/shepherdr#1176: a script left out a task's own text, and a brief holding only the rules every brief
+        shares started anyway. Refused, nothing added; the same brief twice (a schedule's runs) and a short one are not."""
+        rules = ("Work in your worktree only. Run the tests for what you touched, never the whole suite.\n\n"
+                 "Nothing private in public text: no machine names, home paths or customer names. Commit as you go, "
+                 "with clear messages, and stop what you started before ready.")
+        self.add("Fix the login", prompt="Fix the login: the button does nothing on a phone.\n\n" + rules)
+        with self.assertRaises(Fail) as e:
+            self.add("Fix the signup", prompt=rules + "\n\n")
+        self.assertIn('This brief has no words of its own: all of it is in the brief of "Fix the login"', str(e.exception))
+        self.assertEqual([t["title"] for t in self.tasks()], ["Fix the login"])
+        self.add("Fix the signup", prompt="Fix the signup: the email field.\n\n" + rules)
+        self.add("Fix the signup again", prompt="Fix the signup: the email field.\n\n" + rules)   # the same brief
+        self.add("Short", prompt="Fix the login")   # a short brief: may well be part of another
+        self.assertEqual(len(self.tasks()), 4)
+
     def test_add_after_alone_records_no_intent(self):
         """dmalis/shepherdr#1176: add --after authorizes no work, as a plain add: To do, no intent, until a start, also
         once what it comes after is done. Its answer says so."""

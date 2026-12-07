@@ -51,6 +51,12 @@ def cmd_add(args):
             raise Fail("Worktrees need a git repo; this folder isn't one.")
         # The person's setting wins: worktrees off for this repo means in the folder, --worktree or not.
         mode = "here" if args.here or not worktrees_on(s) else "worktree"
+        from .brief_check import shared_only
+        from .store import quoted
+        if (like := shared_only(prompt, s.data["tasks"])):
+            raise Fail(f"This brief has no words of its own: all of it is in the brief of {quoted(like)}, which says more. "
+                       "It holds only the rules several briefs share, so nothing was added. Add what this task is to do "
+                       "and try again.")
         t = s.new(args.title.strip(), prompt, mode)
         if triage_fix.adding():
             # dmalis/shepherdr#235: a fix Triage adds, linked in this same write (before its brief is read for settings)
