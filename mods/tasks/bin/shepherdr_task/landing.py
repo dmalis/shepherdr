@@ -62,6 +62,10 @@ NOT_GREEN_WORDS = {
              "(said in its landing record); the holds that are the person's still hold"}
 ASK_FIRST_KEY, ASK_FIRST_LABEL = "ask_first_for", "Ask me first for"
 BUILT_IN = "anything that could get an agent or provider account banned (AGENTS.md)"
+# #1173: what the built-in item names, said in every reviewer's prompt (prompt_words), and the explicit flag it asks for
+BUILT_IN_NAMES = ("only a change to how an agent signs in, its tokens, its config files, driving its screens or its plan "
+                  "usage; plain application code that does none of these isn't one")
+BAN_FLAG = "ban risk: <what in this change does it>"
 ITEM_MAX, ITEMS_MAX = 120, 12
 # dmalis/shepherdr#730: who decides a reviewer's ban-risk flag (the built-in item): the person (ask, the default) or
 # the task's Assistant, as its landing decision (decides). The Assistant's --land hold still puts it On hold for them.
@@ -209,10 +213,12 @@ def prompt_words(s, t):
     items = items_all(s, t)
     if not items:
         return ""
-    listed = "\n".join(f"- {x}" for x in items)
+    listed = "\n".join(f"- {x}: {BUILT_IN_NAMES}; name it as `{BAN_FLAG}`" if x == BUILT_IN else f"- {x}"
+                       for x in items)
     return (f"The person wants to see these before they merge, whatever else is fine:\n{listed}\nEnd your answer with "
             f"a line `{PROMPT_LINE} <the items above this change touches, in their words, separated by ;>` or `"
-            f"{PROMPT_LINE} none`, then your verdict line. Say none only when it touches none of them.")
+            f"{PROMPT_LINE} none`, then your verdict line. Say none only when it touches none of them. Name an item only "
+            "for what this change itself does: never copy this list or a settings line.")
 
 
 def parse(words):
@@ -226,7 +232,15 @@ def parse(words):
         return None
     if not found or found.lower().rstrip(".") in ("none", "no", "nothing", "-", "n/a"):
         return []
-    return [y for y in (" ".join(z.split()).strip(" .") for z in found.split(";")) if y][:ITEMS_MAX]
+    return [y for y in (" ".join(z.split()).strip(" .") for z in found.split(";")) if y and not echo(y)][:ITEMS_MAX]
+
+
+def echo(item):
+    """#1173 (item 4): an item that is only the built-in rule's own words (as the settings line or the prompt says it,
+    with or without "(AGENTS.md)"): it names nothing this change does, so it is no flag ("Ask me first: anything that
+    could get an agent or provider account banned" was held as a ban risk). A flag says what the change does."""
+    rule = plain(BUILT_IN.replace("(AGENTS.md)", ""))
+    return plain(str(item).replace("(AGENTS.md)", "").replace("(agents.md)", "")) == rule
 
 
 # ---- the review result at a commit ------------------------------------------------------------------------------
@@ -1058,7 +1072,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
         # asked once: what its last answer settled isn't asked again; only what changed since, never the old findings
         findings, diff = "", since_words(s, t, prev, head)
     else:
-        findings = " ".join(str(last.get("text") or "").split())
+        findings = findings_words(t, last, head)
         if len(findings) > FINDINGS_MAX:
             findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
         diff = diff_words(s, t, head, last.get("head"))
@@ -1095,7 +1109,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
     told = review_slots.ask_words(t)
     q = (first + middle + (f"{told} " if told else "") + YOURS + " " +
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
-         f"the finding is filed through Feedback), " +
+         f"the finding goes to the Feedback page's Found list, filed and started once the person says yes there), " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, " +
           ("through a review round, since rounds are left)" if rounds_left else "no review round)") if one_fix
           else "--land hold \"<why>\" (On hold for the person: " + ("review rounds are left, so a fix goes through "
@@ -1104,13 +1118,60 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
          f": shepherdr-task answer {s.ref(t)} --wait {wid} --land <it>. Can't decide? --land hold \"<why>\". "
          f"Brief: {brief}. {diff}. Review: {REVIEW_SAID.get(state, state)}. Proof: {proof_words(s, t)}. "
          f"Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
-         + (f" Findings: {findings}" if findings else ""))
+         + (f" {findings}" if findings else ""))
     ask = {**ask_fields(s, t, head, wid, q, choices, base_now),
            "landing_checks": bool(checks_word) or checks_read(t, head),
            **({"checks_word": checks_word} if checks_word else {}),
            **({"ban_risk": line, "ban_at": ban_mark(s, t)} if ban else {}),
            **({"landing_merge": True} if merge else {}), **({"landing_rounds_left": True} if rounds_left else {})}
     return open_landing(s, t, ask)
+
+
+# a finding's `path:line` (or `path:line-line`), as reviewers cite them: a path with a file extension
+LINE_REF = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-][\w.-]*\.\w+):(\d+)(?:-(\d+))?")
+
+
+def findings_words(t, rec, head):
+    """#1173 (item 3): a request's findings, saying the commit their round read; when head is a later commit, each
+    `path:line` a finding names whose line a commit since changed is marked with that commit ("[changed since, in
+    abc1234]"), so its Assistant sees a fix made after the round without reading git log. "" for none."""
+    text = " ".join(str(rec.get("text") or "").split())
+    if not text:
+        return ""
+    was = str(rec.get("head") or "")
+    if not was:
+        return f"Findings: {text}"
+    wt = t.get("worktree")
+    if was == head or not (wt and os.path.isdir(wt)):
+        return f"Findings (its round on {was[:7]}): {text}"
+    ok, names, _ = git(wt, "diff", "--name-only", f"{was}..{head}")
+    changed = [n for n in names.splitlines() if n.strip()] if ok else []
+    seen = {}
+
+    def lines_of(path):
+        """(the lines of path at `was` that was..head changes, the newest commit that changed it), read once."""
+        if path not in seen:
+            ok, out, _ = git(wt, "diff", "-U0", f"{was}..{head}", "--", path)
+            spans = []
+            for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? ", out if ok else "", re.M):
+                start, n = int(m[1]), int(m[2]) if m[2] is not None else 1
+                spans.append((start, start + 1) if n == 0 else (start, start + n - 1))   # n=0: added after start
+            by = git(wt, "log", "-1", "--format=%h", f"{was}..{head}", "--", path)[1][:7] if spans else ""
+            seen[path] = (spans, by)
+        return seen[path]
+
+    def mark(m):
+        name = m[1].removeprefix("./")
+        paths = [c for c in changed if c == name or c.endswith("/" + name)]
+        if len(paths) != 1:
+            return m[0]
+        spans, by = lines_of(paths[0])
+        lo, hi = int(m[2]), int(m[3] or m[2])
+        hit = any(a <= hi and lo <= b for a, b in spans)
+        return f"{m[0]} [changed since, in {by}]" if hit and by else m[0]
+    marked = LINE_REF.sub(mark, text)
+    note = "; a line a later commit changed is marked" if marked != text else ""
+    return f"Findings (its round on {was[:7]}{note}): {marked}"
 
 
 def ask_fields(s, t, head, wid, q, choices, base_now=None):
@@ -1608,8 +1669,9 @@ def answer(s, t, wid, how, words, by):
                 (", its reviewer's ban-risk flag settled" if all(is_ban(s, t, x) for x in parse(a["ban_risk"]) or [])
                  else ", its reviewer's Ask me first line settled") if green and a.get("ban_risk") else
                 "" if green else ", its last fix not reviewed again") + ". Say ready again.)",
-            "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
-                         "ready again; don't file it yourself.)",
+            "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this goes to the Feedback page as a "
+                         f"follow-up, filed once the person says yes there: {words}. Say ready again; don't file it "
+                         "yourself.)",
             "fix": f"(Shepherdr asked for one targeted fix: {words}." + (f" A check failed on its pull request: {a['red']}."
                                                                           if a.get("red") else "") +
                    " " + (FIX_ROUND if a.get("landing_rounds_left") else FIX_NEXT + " on the new commit") + ".)",

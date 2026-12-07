@@ -179,7 +179,15 @@ class ShepherdrDecides(Base):
 
     def test_merge_and_a_follow_up_saved_first_then_filed_then_started(self):
         a = self.must_fix_used()
-        self.decide("follow-up", "Say fixed on the error page too")
+        # #1173 (item 6): what the request, the answer and the Assistant's brief say is what happens: a Found row on the
+        # Feedback page, filed and started on the person's yes there, never "filed for you"
+        self.assertIn("goes to the Feedback page's Found list, filed and started once the person says yes there",
+                      self.task["ask"]["q"])
+        brief = open(os.path.join(ROOT, "templates", "assistant.md")).read()
+        self.assertIn("files and starts it once the person says yes there; never file or add it by hand", brief)
+        self.assertNotIn("filed and started for you", brief)
+        self.assertIn("goes to the Feedback page as a follow-up, filed once the person says yes there",
+                      self.decide("follow-up", "Say fixed on the error page too"))
         [f] = self.task["follow_ups"]
         self.assertEqual([f["state"], f["head"]], ["intent", a])
         self.assertIsNone(self.ready())
@@ -397,6 +405,39 @@ class BanRiskSwitch(Base):
         """A round whose reviewer flags ban risk, then ready: its words."""
         self.round(BAN)
         return self.ready()
+
+    def test_a_line_that_only_repeats_the_rule_flags_nothing(self):
+        """dmalis/shepherdr#1173 (item 4): a reviewer that echoes the settings line's rule ("Ask me first: anything
+        that could get an agent or provider account banned", with or without "(AGENTS.md)") names nothing in the change:
+        no flag, no landing decision, it hands in as a passed review."""
+        self.decides()
+        for echo in ("anything that could get an agent or provider account banned",
+                     "**Anything that could get an agent or provider account banned (AGENTS.md).**"):
+            with self.subTest(echo=echo):
+                self.assertEqual(landing.parse(f"Nothing at or above major.\nAsk me first: {echo}\nVerdict: nothing to fix"),
+                                 [], "an echo of the rule is no item")
+        self.round("Nothing at or above major.\nAsk me first: anything that could get an agent or provider account "
+                   "banned\nVerdict: nothing to fix")
+        self.assertEqual(landing.ban_flags(self.store, self.task), [])
+        self.assertIsNone(self.ready(), "no decision request: it hands in")
+        self.assertNotIn("landing", self.task.get("ask") or {})
+
+    def test_an_explicit_ban_risk_flag_still_counts(self):
+        """#1173: the flag the reviewer's prompt asks for, `ban risk: <what in this change does it>`, is a flag."""
+        self.decides()
+        self.round("Nothing at or above major.\nAsk me first: ban risk: it rewrites how the agent's token is stored\n"
+                   "Verdict: nothing to fix")
+        self.assertEqual(landing.ban_flags(self.store, self.task), ["ban risk: it rewrites how the agent's token is stored"])
+        self.assertIn("flagged a possible ban risk", self.ready())
+
+    def test_the_reviewers_prompt_says_what_the_rule_names_and_how_to_flag_it(self):
+        """#1173: the reviewer's brief names what the ban-risk rule covers, that plain application code isn't it, and
+        the explicit form a flag takes."""
+        self.decides()
+        p = landing.prompt_words(self.store, self.task)
+        for words in ("signs in", "tokens", "config files", "screens", "plan usage", "plain application code",
+                      "ban risk: <what in this change does it>", "never copy this list"):
+            self.assertIn(words, p)
 
     def test_my_assistant_decides_is_the_default(self):
         self.task.pop("brief_landing")
@@ -3676,6 +3717,38 @@ class AtEveryMergePoint(Base):
         with self.assertRaises(Fail):
             self.decide("merge")
         self.assertNotIn("landing_decision", self.task)
+
+
+class FindingsSayTheirCommit(Base):
+    """dmalis/shepherdr#1173 (item 3): a landing decision's findings say the commit their round read, and each line a
+    finding names (`path:line`) that a later commit changed is marked with that commit, so its Assistant needn't read
+    git log to see a fix after the round."""
+
+    def write_lines(self, lines):
+        with open(os.path.join(self.wt, "login.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        self.git(self.wt, "commit", "-q", "-am", "edit")
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def test_each_finding_is_dated_and_marked_when_a_later_commit_changed_its_line(self):
+        self.commit("one")
+        self.commit("two")
+        a = self.round("1. major: login.txt:1 still says one.\n2. major: `login.txt:3` still says three.\n"
+                       "Ask me first: none\nVerdict: must fix", "three")
+        b = self.write_lines(["ONE", "two", "three"])   # the fix for the first finding, after the round
+        self.assertIn("so Shepherdr decides", self.ready())
+        q = self.task["ask"]["q"]
+        self.assertIn(f"Findings (its round on {a[:7]}; a line a later commit changed is marked): ", q)
+        self.assertIn(f"login.txt:1 [changed since, in {b[:7]}] still says one", q)
+        self.assertIn("`login.txt:3` still says three", q, "a line nothing changed since: as the reviewer wrote it")
+        self.assertNotIn("login.txt:3 [changed", q)
+
+    def test_findings_on_the_commit_asked_for_say_only_their_commit(self):
+        a = self.round("1. major: login.txt:1 still says broken.\nAsk me first: none\nVerdict: must fix", "broken")
+        self.assertIn("so Shepherdr decides", self.ready())
+        q = self.task["ask"]["q"]
+        self.assertIn(f"Findings (its round on {a[:7]}): 1. major: login.txt:1 still says broken.", q)
+        self.assertNotIn("[changed since", q)
 
 
 class ToldAsRecorded(Base):
