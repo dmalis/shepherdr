@@ -255,6 +255,10 @@ outside:
   step there, outside that machine's wall, over `hc exec`.
 - A value never passes a label, an argument, a log or a file: `run` gets it in the command's environment and masks its
   output as before, and `set` writes it into its `.in` pipe and the keeper reads it from there.
+- `ask` and `cancel` first have the keeper prove the terminal the same way, and do nothing (no label) when it won't: a
+  process that only names another agent's terminal can't open or withdraw its card.
+- Only bubblewrap's mark (`SHEPHERDR_BOUNDARY=bwrap`) takes this path. A Mac's `sandbox-exec` has no pid namespace, its
+  pids match, and the broker needs Linux's `/proc`, so there it stays on the ancestors check as before.
 - `set` from an agent (inside the wall) is for its **own reach only**: its space, its machine, Everywhere, and only from
   stdin (never `--value-file`, never a terminal prompt). Another space or machine is refused by `serve`
   (`agent_scope`). Reviewers get nothing, as before. Outside the wall `set` is as it was (the person's, any scope).

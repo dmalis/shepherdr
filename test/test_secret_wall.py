@@ -71,11 +71,13 @@ class Wall(unittest.TestCase):
     """A machine of its own: vault, hc recorder, and a terminal t7 (space spMine) whose process is `self.root`."""
 
     def setUp(self):
+        # self.dir is what the wall may change (the recorder's state, its own pipes); the keeper's vault and core are apart
         self.dir = tempfile.mkdtemp(prefix="shep-secret-wall-")
+        self.keeper = tempfile.mkdtemp(prefix="shep-secret-keeper-")
         self.state = os.path.join(self.dir, "hc")
         self.bin = os.path.join(self.dir, "bin")
-        self.vault = os.path.join(self.dir, "vault.json")
-        for d in (self.state, self.bin, os.path.join(self.dir, "core")):
+        self.vault = os.path.join(self.keeper, "vault.json")
+        for d in (self.state, self.bin, os.path.join(self.keeper, "core")):
             os.makedirs(d)
         with open(os.path.join(self.bin, "hc"), "w") as f:
             f.write(FAKE_HC)
@@ -83,7 +85,7 @@ class Wall(unittest.TestCase):
         self.keep([("CLOUDFLARE_API_TOKEN", "space", SPACE, "mine-space-value"), ("OTHER_SPACE_KEY", "space", OTHER, "other-space-value"),
                    ("GH_TOKEN", "everywhere", None, "everywhere-value")])
         self.env = {**os.environ, "HOME": self.dir, "SHEPHERDR_HOME": self.dir, "SHEPHERDR_SECRET_VAULT": self.vault,
-                    "SHEPHERDR_SECRET_CORE": os.path.join(self.dir, "core"), "SHEPHERDR_SESSION": "wall-test",
+                    "SHEPHERDR_SECRET_CORE": os.path.join(self.keeper, "core"), "SHEPHERDR_SESSION": "wall-test",
                     "PATH": self.bin + os.pathsep + os.environ.get("PATH", ""), "FAKE_HC_STATE": self.state,
                     "SHEPHERDR_SECRET_WAIT": "6", "TMPDIR": self.dir}
         for k in ("HC_SESSION", "SHEPHERDR_BOUNDARY"):   # the test may itself run inside a wall
@@ -109,6 +111,7 @@ class Wall(unittest.TestCase):
             p.kill()
             p.wait()
         shutil.rmtree(self.dir, ignore_errors=True)
+        shutil.rmtree(self.keeper, ignore_errors=True)
 
     def keep(self, rows):
         with open(self.vault, "w") as f:
@@ -143,8 +146,8 @@ class Wall(unittest.TestCase):
 
     def inside(self, args, stdin=None, wall=True, member=True):
         """Runs shepherdr-secret as a process of terminal t7 (member), or as one that isn't, naming it. wall: with the mark
-        the boundary's runner sets. Returns (exit code, stdout, stderr)."""
-        env = {**self.env, "HC_TERMINAL_ID": TERMINAL, **({"SHEPHERDR_BOUNDARY": "bwrap"} if wall else {})}
+        the boundary's runner sets (a string: that mark, "sandbox-exec" on a Mac). Returns (exit code, stdout, stderr)."""
+        env = {**self.env, "HC_TERMINAL_ID": TERMINAL, **({"SHEPHERDR_BOUNDARY": "bwrap" if wall is True else wall} if wall else {})}
         cmd = [sys.executable, SECRET, *args]
         if member:
             # the terminal's own process: the client is its child (the root waits for its pid to be recorded first)
@@ -265,6 +268,26 @@ class Inside(Wall):
 
 
 class NotTheTerminals(Wall):
+    def test_ask_and_cancel_from_another_process_touch_no_card(self):
+        code, out, err = self.inside(["ask", "NEW_KEY", "--why", "deploy"], member=False)
+        self.assertEqual(code, 1)
+        self.assertIn("didn't answer", err)
+        self.assertNotIn("shepherdr.secret.ask.NEW_KEY", self.labels_now())
+        # the card another agent has open on that terminal stays
+        self.labels = {"shepherdr.secret.ask.OPEN_ONE": "its own reason"}
+        code, out, err = self.inside(["cancel", "OPEN_ONE"], member=False)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.labels_now().get("shepherdr.secret.ask.OPEN_ONE"), "its own reason")
+        self.assertNotIn(["label", TERMINAL, "shepherdr.secret.ask.OPEN_ONE="], self.asked())
+
+    def test_on_a_mac_the_boundarys_mark_changes_nothing_pids_match_there(self):
+        code, out, err = self.inside(["list"], wall="sandbox-exec")
+        self.assertEqual(code, 0, err)
+        self.assertIn("GH_TOKEN (Everywhere)", out)
+        code, out, err = self.inside(["list"], wall="sandbox-exec", member=False)
+        self.assertEqual(code, 1)
+        self.assertIn("This process doesn't run in terminal t7", err)
+
     def test_a_process_that_isnt_the_terminals_gets_nothing_and_writes_nothing(self):
         before = self.vault_rows()
         code, out, err = self.inside(["list"], member=False)
@@ -305,6 +328,12 @@ class RealWall(Wall):
         err = err.decode()
         return int(err.rsplit("rc=", 1)[1].strip()), out.decode(), err.rsplit("rc=", 1)[0]
 
+    def test_the_wall_cannot_write_the_vault(self):
+        from shepherdr_task import boundary
+        argv = boundary.wrap(["sh", "-c", f'echo planted >> "{self.vault}"'], rw=[self.dir])
+        self.assertNotEqual(subprocess.run(argv, capture_output=True, timeout=60).returncode, 0)
+        self.assertNotIn(b"planted", open(self.vault, "rb").read())
+
     def test_list_run_and_set_work_from_inside_a_real_pid_namespace(self):
         code, out, err = self.wrapped(["list"])
         self.assertEqual(code, 0, err)
@@ -315,6 +344,19 @@ class RealWall(Wall):
         code, out, err = self.wrapped(["set", "WALLED_KEY", "--machine"], stdin=(TOKEN + "\n").encode())
         self.assertEqual(code, 0, err)
         self.assertEqual(self.vault_rows()[("WALLED_KEY", "machine", None)], TOKEN)
+
+    def test_a_process_of_another_wall_naming_the_terminal_gets_nothing(self):
+        # the terminal's own wall is t7's; this one is a second wall (its own pid namespace) that merely names t7
+        from shepherdr_task import boundary
+        idle = subprocess.Popen(["sleep", "300"])
+        self.roots.append(idle)
+        self.terminal(idle.pid, self.labels)
+        ro = {ROOT, os.path.dirname(os.path.realpath(sys.executable)), sys.prefix}
+        argv = boundary.wrap(["env", "SHEPHERDR_BOUNDARY=bwrap", sys.executable, SECRET, "set", "PLANTED", "--machine"], rw=[self.dir], ro=sorted(ro))
+        before = self.vault_rows()
+        p = subprocess.run(argv, env={**self.env, "HC_TERMINAL_ID": TERMINAL}, input=b"planted-value-1\n", capture_output=True, timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.vault_rows(), before)
 
 
 if __name__ == "__main__":
