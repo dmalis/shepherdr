@@ -68,7 +68,7 @@ def fetch(repo, n, timeout):
     if r.returncode != 0:
         err = (r.stderr or r.stdout or "").strip()
         if ghbudget.limited(err):
-            ghbudget.refused(args, err)
+            err = ghbudget.refused(args, err)  # dmalis/shepherdr#1166: gh signed out here says so
         return None, (err.splitlines() or ["gh failed"])[0][:200]
     try:
         d = json.loads(r.stdout or "")

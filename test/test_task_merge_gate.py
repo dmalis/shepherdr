@@ -2894,11 +2894,11 @@ class GitHubLimit(PrLooks):
         self.addCleanup(p.stop)
         self.rate(core=5000, graphql=5000)
 
-    def rate(self, core, graphql, reset=None):
+    def rate(self, core, graphql, reset=None, limits=(5000, 5000)):
         reset = reset or (self.clock[0] + 30 * 60000)
         with open(os.path.join(self.dir, "rate.json"), "w") as f:
-            json.dump({"resources": {"core": {"limit": 5000, "remaining": core, "reset": reset // 1000},
-                                     "graphql": {"limit": 5000, "remaining": graphql, "reset": reset // 1000}}}, f)
+            json.dump({"resources": {"core": {"limit": limits[0], "remaining": core, "reset": reset // 1000},
+                                     "graphql": {"limit": limits[1], "remaining": graphql, "reset": reset // 1000}}}, f)
         return reset // 1000 * 1000
 
     def limit(self, which):
@@ -3123,6 +3123,85 @@ class GitHubLimit(PrLooks):
         self.assertEqual(self.commands.merge_now(self.store, t), words)
         self.a_pass(after=60000)
         self.assertEqual(len(self.calls()), before)
+
+    # dmalis/shepherdr#1166: GitHub's answer for a gh signed out where it ran (a task's sandbox on macOS, no keychain)
+    SIGNED_OUT = (60, 0)  # rate_limit's limits for a caller GitHub doesn't know: core 60, no GraphQL
+
+    def test_a_signed_out_answer_never_holds_the_machine(self):
+        self.github_says()
+        self.rate(core=0, graphql=0, limits=self.SIGNED_OUT)
+        self.limit("all")
+        ok, _, err = self.tick.github_mod.gh("pr", "view", "101", "--repo", "o/r")
+        self.assertFalse(ok)
+        # said as a sign-in problem with its fix, never a request-limit wait
+        self.assertFalse(self.ghbudget.limited(err), err)
+        for words in ("isn't signed in", "keychain", "gh auth login --insecure-storage", "GH_TOKEN"):
+            self.assertIn(words, err)
+        # nothing kept: every other call on the machine still goes out
+        for args in (["pr", "merge"], ["api", "repos/o/r"]):
+            self.assertIsNone(self.ghbudget.held(args), args)
+        self.assertIsNone(self.ghbudget.reset_at())
+        self.assertEqual(self.ghbudget.slow(), 1)
+        budget = self.ghbudget.read()
+        self.assertFalse(any((budget.get(r) or {}).get("until") for r in ("core", "graphql")), budget)
+        # and the signed-in calls that follow go to GitHub
+        self.limit(None)
+        self.assertTrue(self.tick.github_mod.gh("pr", "view", "101", "--repo", "o/r")[0])
+
+    def test_a_signed_out_rest_refusal_is_known_by_its_own_words(self):
+        err = ("HTTP 403: API rate limit exceeded for 203.0.113.9. (But here's the good news: Authenticated requests "
+               "get a higher rate limit. Check out the documentation for more details.)")
+        self.assertTrue(self.ghbudget.limited(err))
+        said = self.ghbudget.refused(["api", "repos/o/r"], err)
+        self.assertEqual(said, self.ghbudget.SIGNED_OUT)
+        self.assertIsNone(self.ghbudget.held(["api", "repos/o/r"]))
+
+    def test_a_signed_out_rate_limit_read_is_never_kept(self):
+        self.rate(core=0, graphql=0, limits=self.SIGNED_OUT)
+        self.ghbudget.keep(self.read_rate())
+        self.ghbudget.look()
+        self.assertIsNone(self.ghbudget.held(["pr", "view"]))
+        self.assertEqual(self.ghbudget.slow(), 1)
+        self.assertNotIn("limit", self.ghbudget.read().get("core") or {})
+
+    def test_a_signed_out_merge_never_waits_for_the_limit(self):
+        t = self.tasks(1, auto_merge="auto")[0]
+        self.github_says(checks=[self.PASSED])
+        self.rate(core=0, graphql=0, limits=self.SIGNED_OUT)
+        self.limit("all")
+        err = self.commands.merge_now(self.store, t)
+        self.assertNotIn(self.ghbudget.LIMIT, err)
+        self.assertNotIn("wait", t["pr"])
+        self.assertIsNone(self.ghbudget.held(["pr", "merge"]))  # a signed-in gh's merge goes out at once
+
+    def test_a_hand_in_whose_gh_is_signed_out_says_its_cause_and_fix(self):
+        t = self.tasks(1, state="running")[0]
+        t.pop("pr")
+        t.setdefault("set", {})["proof"] = "off"
+        self.rate(core=0, graphql=0, limits=self.SIGNED_OUT)
+        self.limit("all")
+        ok, _, err = self.tick.github_mod.gh("pr", "create", "--repo", "o/r", "--head", "b1", "--base", "main")
+        self.assertFalse(ok)
+        from unittest import mock
+        with mock.patch.object(self.commands, "pr_open", side_effect=self.commands.Fail(f"Couldn't open a pull request: {err}")), \
+                mock.patch.object(self.commands, "github", lambda s: "o/r"), \
+                mock.patch.object(self.commands, "merge_policy", lambda s, t: "checks"):
+            msg = self.commands.finalize(self.store, t)
+        # its agent hears it and its card shows it, as a problem to tell the person, never a wait for the limit
+        self.assertIn(self.commands.READY_BUT, msg)
+        self.assertIn("Tell the person.", msg)
+        for said in (msg, t.get("attention") or ""):
+            self.assertIn("gh auth login --insecure-storage", said)
+            self.assertNotIn(self.ghbudget.LIMIT, said)
+
+    def test_a_signed_in_answer_with_nothing_left_still_holds(self):
+        reset = self.rate(core=5000, graphql=0)
+        self.limit("all")
+        ok, _, err = self.tick.github_mod.gh("pr", "view", "101", "--repo", "o/r")
+        self.assertFalse(ok)
+        self.assertTrue(self.ghbudget.limited(err), err)
+        self.assertEqual(self.ghbudget.held(["pr", "merge"]), reset)
+        self.assertIsNone(self.ghbudget.held(["api", "repos/o/r"]))  # REST still has its budget
 
     def test_it_merges_by_itself_after_the_reset_with_no_agent_run(self):
         t = self.tasks(1, auto_merge="auto")[0]

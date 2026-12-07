@@ -29,7 +29,7 @@ def gh(*args, cwd=None):
         return False, "", "gh isn't installed here (GitHub CLI)"
     err = (r.stderr or r.stdout).strip()
     if r.returncode != 0 and ghbudget.limited(err):
-        ghbudget.refused(args, err)
+        err = ghbudget.refused(args, err)  # dmalis/shepherdr#1166: gh signed out here says so, never a limit's wait
     return r.returncode == 0, r.stdout.strip(), err
 
 

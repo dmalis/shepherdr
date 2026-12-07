@@ -171,7 +171,7 @@ def call(args, *, repo, text=None, body=None, write=False, create=False, yes=Fal
         r = runner([GH, *args])
         err = (r.stderr or "").strip()
         if r.returncode != 0 and ghbudget.limited(err or r.stdout):
-            ghbudget.refused(args, err)
+            err = ghbudget.refused(args, err)  # dmalis/shepherdr#1166: gh signed out here says so
         with _state() as d:
             if r.returncode != 0 and ghbudget.limited(err or r.stdout) and ghbudget.secondary(err):
                 step = min(SECONDARY_MAX_MS, max(SECONDARY_FIRST_MS, int(d.get("step") or 0) * 2))

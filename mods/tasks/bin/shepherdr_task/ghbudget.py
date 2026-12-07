@@ -128,9 +128,31 @@ def rate_limit():
     return res if isinstance(res, dict) else None
 
 
+# dmalis/shepherdr#1166: GitHub's limits for a caller it doesn't know (gh signed out where it ran: 60 REST calls an hour,
+# no GraphQL at all). Such an answer is a sign-in problem of that one caller, never the account's budget: kept, it held
+# every signed-in call on the machine for an hour, the hour sliding on each retry.
+ANON_CORE, ANON_GRAPHQL = 60, 0
+SIGNED_OUT = ("gh isn't signed in to GitHub where it ran, so GitHub answered as if signed out (60 calls an hour). "
+              "Inside a task's sandbox on macOS gh can't read its sign-in from the keychain. Fix: run "
+              "`gh auth login --insecure-storage` on this machine (gh then keeps its sign-in in its own config file), or "
+              "give gh a GH_TOKEN; then run the step again.")
+
+
+def anonymous(res, err=""):
+    """GitHub's answer is the one for a caller it doesn't know: rate_limit's anonymous limits (core 60, or GraphQL 0), or
+    the REST refusal that says signing in gives more."""
+    res = res if isinstance(res, dict) else {}
+    core, graphql = res.get("core") or {}, res.get("graphql") or {}
+    return core.get("limit") == ANON_CORE or graphql.get("limit") == ANON_GRAPHQL or \
+        "authenticated requests get a higher rate limit" in (err or "").lower()
+
+
 def keep(res, d=None):
-    """Notes what GitHub said is left ({"core": {"limit", "remaining", "reset" (s)}, ...}) in the budget file."""
+    """Notes what GitHub said is left ({"core": {"limit", "remaining", "reset" (s)}, ...}) in the budget file; a signed-out
+    caller's answer (anonymous()) is never kept."""
     d = read() if d is None else d
+    if anonymous(res):
+        return d
     for name in ("core", "graphql"):
         r = res.get(name)
         if not isinstance(r, dict) or not isinstance(r.get("remaining"), int):
@@ -151,20 +173,27 @@ def keep(res, d=None):
 def refused(args, err):
     """GitHub refused a call for the limit: no call that spends the same budget goes out until it resets (read from
     rate_limit; a secondary limit, which names no reset: a minute for every call, kept apart from the budgets so a
-    read showing some left can't end it early, and nothing asked meanwhile, rate_limit included)."""
+    read showing some left can't end it early, and nothing asked meanwhile, rate_limit included).
+    Returns the words the call fails with: its own err, or SIGNED_OUT when GitHub answered it as a caller it doesn't
+    know (dmalis/shepherdr#1166): then nothing is kept and nothing held, the rest of the machine's calls go on."""
     name = resource(args)
     d = read()
     if secondary(err):
         d["secondary"] = max(d.get("secondary") or 0, now() + SECONDARY_WAIT)
         write(d)
-        return
+        return err
+    if anonymous(None, err):
+        return SIGNED_OUT
     res = rate_limit()
+    if res and anonymous(res):
+        return SIGNED_OUT
     if res:
         d = keep(res, d)
     b = d.setdefault(name, {})
     if (b.get("until") or 0) <= now():
         b["until"] = now() + SECONDARY_WAIT
     write(d)
+    return err
 
 
 def look():
@@ -173,10 +202,11 @@ def look():
     if now() - ((d.get("core") or {}).get("at") or 0) < LOOK_EVERY:
         return
     res = rate_limit()
-    if res:
+    if res and not anonymous(res):
         keep(res, d)
     else:
-        d.setdefault("core", {})["at"] = now()  # couldn't say: asked again later, not every pass
+        # couldn't say, or gh is signed out here (#1166: never the budget): asked again later, not every pass
+        d.setdefault("core", {})["at"] = now()
         write(d)
 
 
