@@ -16,6 +16,7 @@
     "test/test_task_news.py",
     "test/test_other_machines.py",
     "test/test_person_ask.py",
-    "test/test_assistant_settings.py"
+    "test/test_assistant_settings.py",
+    "test/tools/test_held_there.py"
   ]
 }

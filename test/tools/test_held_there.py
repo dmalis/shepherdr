@@ -124,8 +124,9 @@ class HeldOnAnotherMachine(unittest.TestCase):
         got = self.sent()
         self.assertEqual(len(got), 1, "exactly one delivery")
         self.assertEqual(got[0][0], "t3")
-        # its request id (task "Handoff rows say what"): the same asker, receiver and words, the same request
-        rid = machines.request_id_of("mac/t13", "vmb/t3", "Can you check the disk?")
+        # its request id (task "Handoff rows say what"): the same asker, receiver and words, the same request; an
+        # Assistant receives by its machine and space, the same across its restarts (dmalis/shepherdr#1172)
+        rid = machines.request_id_of("mac/t13", "vmb/space:sp1", "Can you check the disk?")
         self.assertEqual(got[0][1], '<shepherdr-assistant from="mac/t13" machine="mac" space="Home" can-reply="yes" '
                                     f'id="{rid}">Can you check the disk?</shepherdr-assistant>')
 

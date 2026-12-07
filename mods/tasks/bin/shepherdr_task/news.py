@@ -1471,14 +1471,15 @@ def _save_held(held):
     durable.write_json(HELD, held)
 
 
-def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task=None):
+def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task=None, space=None):
     """Keeps a message for an agent the person is writing to, or one waiting on a question (a Mark up note, #1213);
     held_pass sends it once they've stopped, or it's answered. how: "send" (a plain hc send, as an agent's message)
     or "news" (news_send). task: the task whose agent it is for (its key), when that agent has stopped: kept for the
     agent that restarts the task (take_kept), however long that takes (TASK_KEEP_MS). keep_ms: kept this long instead
     of NEWS_KEEP_MS (restart.sh's handoff to an agent on its own menu, which waits on the person: `_hold <t> --long`).
     mark: what the page that sent it asks after it by (held_marks, dmalis/shepherdr#535). for_task: the task (its key)
-    a notice is about: never delivered while the person has it stopped (asks.held_back; dmalis/shepherdr#730)."""
+    a notice is about: never delivered while the person has it stopped (asks.held_back; dmalis/shepherdr#730). space:
+    the space whose Assistant `address` is (dmalis/shepherdr#1172: its space's Assistant gets it if that one ends)."""
     from .ask_closed import sent_to
     sent_to(text, address)  # dmalis/shepherdr#653: its notices are for this agent (or its task's next: start_again)
     with held_messages() as held:
@@ -1492,7 +1493,8 @@ def hold(address, text, how="send", task=None, keep_ms=None, mark=None, for_task
             settle_requests([rid], held)
         held.setdefault(address, []).append(held_item(text, how, **({"task": task} if task else {}),
                                                       **({"keep": keep_ms} if keep_ms else {}), **({"mark": mark} if mark else {}),
-                                                      **({"for_task": for_task} if for_task else {})))
+                                                      **({"for_task": for_task} if for_task else {}),
+                                                      **({"space": space} if space else {})))
 
 
 # task "Handoff rows say what": a request from another space or machine (machines.tell's <shepherdr-assistant …>) carries
@@ -1680,15 +1682,18 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
         return NO_AGENT
     from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
     from .send_gate import held as gate_holds  # layer 9c: starting or asking, never typed (switch safe-delivery)
+    # dmalis/shepherdr#1172: held for an Assistant, it keeps the space it serves from the start, so it still finds that
+    # space's Assistant should this terminal end before any held pass reads it
+    whose = {"space": assistant_space(address, k)} if is_assistant(k) and _space_label(k) else {}
     if (f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address)
             or gate_holds(k)):
-        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
+        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}), **whose)
         return "held"
     refused = []
     got = (news_send(address, text, check=False, mark=mark, for_task=for_task, refused=refused) if how == "news"
            else plain_send(address, text, mark=mark, for_task=for_task, refused=refused))
     if got == GATED or refused:   # layer 9d: its word changed between the two reads; item 8: hc said it's starting
-        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
+        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}), **whose)
         return "held"
     kept = got in ("held", "kept")
     if got and not kept:
@@ -1710,16 +1715,32 @@ def _space_label(k):
     return labels.get("shepherdr.space") or labels.get("shepherdr.coordinator.space")
 
 
-def stamp_space(addr, items, k):
-    """Each message held for Assistant terminal `addr` (k: its live record) keeps the space it serves, and the address
-    is kept with its space (old_addresses), so both still say whose they are once herdr-core forgets the terminal."""
+def ended_record(k):
+    """A terminal record hc gave whose terminal has ended (finished, or the stand-in held_pass makes for one herdr-core
+    forgot), never a record that couldn't be read (None) nor a plain shell's. A record that doesn't say is a live one
+    (hc ls's rows), as agent_word reads it."""
+    return k is not None and k.get("state", "live") != "live"
+
+
+def assistant_space(addr, k):
+    """The space Assistant terminal `addr` serves (k: its live record), its address kept with it (old_addresses), so
+    both still say whose it was once herdr-core forgets the terminal. None: no space on its record."""
     space = _space_label(k)
-    if not space:
-        return
-    for x in items:
+    if space:
+        from .old_addresses import note_one
+        note_one(addr, space)
+    return space
+
+
+def stamp_space(addr, items, k):
+    """Each message held for Assistant terminal `addr` (k: its live record) keeps the space it serves."""
+    space = assistant_space(addr, k)
+    for x in items if space else ():
         x.setdefault("space", space)
-    from .old_addresses import note_one
-    note_one(addr, space)
+
+
+# How long what was held for an ended Assistant waits for its space's next one, its overdue row saying so
+ENDED_KEEP_MS = 14 * 86400000
 
 
 def ended_space(addr, items, k):
@@ -1751,14 +1772,17 @@ def ended_assistant(held, addr, items, k, report):
     mine = [x for x in items if not x.get("task")]
     to = coordinator_in(space) if mine else None
     if to and to != addr:
+        # each as it was, its keep counted again from the move (held_pass's age): never lost to the time it waited
         there = held.setdefault(to, [])
         rids = {request_id(x.get("text")) for x in there} - {None}
-        there += [{**x, "space": space} for x in mine if not (request_id(x.get("text")) in rids)]
+        there += [{**x, "space": space, "moved": now()} for x in mine if not (request_id(x.get("text")) in rids)]
         items[:] = [x for x in items if x.get("task")]
         report.setdefault("moved", []).append({"from": addr, "to": to, "messages": len(mine)})
         return True
-    saw(addr, {"labels": {"shepherdr.coordinator.space": space}}, "ended")
-    kept_why(items, "ended")
+    items[:] = [x for x in items if x.get("task") or now() - (x.get("at") or 0) < ENDED_KEEP_MS]
+    if any(not x.get("task") for x in items):
+        saw(addr, {"labels": {"shepherdr.coordinator.space": space}}, "ended")
+        kept_why(items, "ended")
     return True
 
 
@@ -1799,16 +1823,18 @@ def held_pass(report, only=None):
             if k and gate_holds(k):
                 for x in items:
                     x["gated"] = now()
-            items[:] = prune([x for x in items if now() - max(x.get("at") or 0, x.get("gated") or 0) < held_keep_ms(x)], tasks)
+            # dmalis/shepherdr#1172: an ended Assistant's go to its space's Assistant now, or wait for the next one,
+            # before any is dropped by its age; known ended only from a record hc gave (finished, or forgotten): an
+            # unreadable one stays as before
+            if ended_record(k) and ended_assistant(held, addr, items, k, report):
+                if not items:
+                    held.pop(addr)
+                continue
+            items[:] = prune([x for x in items if now() - max(x.get("at") or 0, x.get("gated") or 0, x.get("moved") or 0)
+                              < held_keep_ms(x)], tasks)
             k = k if items else None
             f = front(k)
             if f == "gone":
-                # dmalis/shepherdr#1172: an Assistant's go to its space's Assistant now, or wait for the next one; known
-                # gone only from a record hc gave (finished, or forgotten): an unreadable one stays as before
-                if k is not None and ended_assistant(held, addr, items, k, report):
-                    if not items:
-                        held.pop(addr)
-                    continue
                 # dmalis/shepherdr#741: a review wake stays too, kept for its task's next agent (take_kept), so its record
                 # (the task's review_wake_held) stays visible and it is never sent a second time
                 for x in items:

@@ -163,7 +163,9 @@ def assistant_of(x):
         except Exception:  # noqa: BLE001 - hc refused: not known to run, so the space's Assistant now
             k = {}
         labels = k.get("labels") or {}
-        if k.get("state") == "live" and labels.get("shepherdr.role") == "coordinator" and space_of(labels) == x.get("space"):
+        from .agents import agent_running   # its agent still runs there, not a plain shell left after it exited
+        if (k.get("state") == "live" and agent_running(k) and labels.get("shepherdr.role") == "coordinator"
+                and space_of(labels) == x.get("space")):
             return by
     return coordinator_in(x.get("space"))
 

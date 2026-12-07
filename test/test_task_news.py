@@ -101,6 +101,36 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.held(), {})
         self.assertEqual(overdue.of_held({}), [])
 
+    def test_replaced_before_any_held_pass_and_held_for_days(self):
+        """The review's case: held for t14 while it worked, t14 replaced by t20 before the next held pass, and a
+        message held two days before: both reach t20 (each held with its space; moved before any age drops it)."""
+        self.ks["t14"] = assistant("t14", status={"state": "working", "app": "claude"})
+        t = news.now()
+        with mock.patch.object(news, "now", lambda: t - 2 * 86400000):
+            news.send_or_hold("t14", "Two days old", how="news")
+        news.send_or_hold("t14", "Just now", how="news")
+        self.ks.pop("t14")
+        self.forgot.add("t14")
+        self.ks["t20"] = assistant("t20")
+        self.now_in["sp1"] = "t20"
+        news.held_pass({})
+        news.held_pass({})
+        self.assertEqual(self.sent, [("t20", "Two days old\n\nJust now")])
+        self.assertEqual(self.held(), {})
+
+    def test_waiting_for_the_next_assistant_is_kept_for_days_not_forever(self):
+        self.ks["t14"] = assistant("t14", status={"state": "working", "app": "claude"})
+        news.send_or_hold("t14", "A note", how="news")
+        self.ks.pop("t14")
+        self.forgot.add("t14")
+        t = news.now()
+        with mock.patch.object(news, "now", lambda: t + news.NEWS_KEEP_MS + 1):
+            news.held_pass({})
+        self.assertEqual(self.held(), {"t14": ["A note"]})   # past the 6 hours a held message keeps: still waiting
+        with mock.patch.object(news, "now", lambda: t + news.ENDED_KEEP_MS + 1):
+            news.held_pass({})
+        self.assertEqual(self.held(), {})
+
     def test_an_assistant_address_known_only_from_the_reach_map_still_finds_its_space(self):
         """Held before held_pass ever read the terminal (it was gone already): its space comes from the addresses the
         reach map saw (old_addresses)."""
