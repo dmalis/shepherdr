@@ -77,13 +77,17 @@ SHOT = (800, 500)
 # A publish waits at most this long for its picture, both tries in all (#393)
 SHOT_WAIT = 20
 # #1175, dmalis/shepherdr#1167: inside a task's sandbox (the execution boundary, SHEPHERDR_BOUNDARY: "bwrap" or
-# "sandbox-exec"), Chrome's own sandbox can't start: a Mac refuses Seatbelt inside Seatbelt, so its helpers never start
-# and headless Chrome waits until it is stopped; Linux's bwrap, where the machine keeps user namespaces from nesting
-# (Ubuntu's AppArmor), ends it at once ("No usable sandbox"). The picture is never taken without Chrome's sandbox (it
-# draws a page an agent wrote), so there it is none, and these words say why, never "a script that never ends".
+# "sandbox-exec"), Chrome's own sandbox may not start. Linux's bwrap, where the machine keeps user namespaces from
+# nesting (Ubuntu's AppArmor), ends it at once and Chrome says so ("No usable sandbox"): NESTED, from its own words. A
+# Mac's Seatbelt can't nest either, so there Chrome's helpers likely never start and headless Chrome waits until it is
+# stopped: unproven on a device, so a Mac's wait inside the wall names it as the likely cause (NESTED_MAC), never as
+# certain, and the picture is still tried. Never taken without Chrome's sandbox (it draws a page an agent wrote).
 WALL = "SHEPHERDR_BOUNDARY"
 NESTED = ("Chrome can't start its own sandbox inside this task's sandbox (the execution boundary, docs/boundary.md), "
           "and the picture is never taken without it; the page itself is fine")
+NESTED_MAC = ("Chrome was still busy after {s} s, so it was stopped. Inside this task's sandbox on a Mac (the execution "
+              "boundary, docs/boundary.md) that is most likely Chrome's own sandbox failing to start inside it, not the "
+              "page: a page that draws in `shepherdr-artifact preview` is fine")
 # What a version was before `convert` made it a page (its recipe.json, its panel's code): kept, never served.
 OLD = ".old"
 # A custom panel's picture, as the old window last showed it (convert shows it on the page).
@@ -529,8 +533,6 @@ def shoot(folder, say=None):
     if not chrome:
         return {"why": "no browser here"}
     wall = os.environ.get(WALL) or ""
-    if wall == "sandbox-exec":
-        return {"why": NESTED}   # a Mac's Chrome would only wait SHOT_WAIT for helpers that never start
     if say:
         say(f"Taking the page's picture for its tile (at most {SHOT_WAIT} s)…")
     import threading
@@ -579,8 +581,11 @@ def shoot(folder, say=None):
     finally:
         srv.shutdown()
         srv.server_close()
-    if THUMB not in out and wall and re.search(r"sandbox", _said(os.path.join(tmp, THUMB + ".err")), re.I):
+    if THUMB not in out and wall and re.search(r"No usable sandbox|SUID sandbox helper|Failed to move to new namespace|sandbox_init|Seatbelt",
+                                           _said(os.path.join(tmp, THUMB + ".err")), re.I):
         out["why"] = NESTED
+    elif THUMB not in out and late and wall == "sandbox-exec":
+        out["why"] = NESTED_MAC.format(s=SHOT_WAIT)
     elif THUMB not in out:
         out["why"] = (f"the page was still busy after {SHOT_WAIT} s, so Chrome was stopped: a script that never ends, or "
                       "something that keeps loading") if late else (failed or "Chrome drew nothing")

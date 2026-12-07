@@ -75,15 +75,19 @@ class Picture(Base):
         with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome("exit 3"), A.WALL: "bwrap"}):
             self.assertEqual(A.shoot(self.page())["why"], "Chrome drew nothing (it ended with exit 3)")
 
-    def test_inside_a_macs_wall_no_chrome_waits_for_helpers_that_never_start(self):
-        """dmalis/shepherdr#1167: a Mac refuses Seatbelt inside Seatbelt, so Chrome there would only wait SHOT_WAIT
-        seconds: none starts, and the reason is said at once."""
-        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome("exec sleep 60"), A.WALL: "sandbox-exec"}):
-            t = time.time()
+    def test_inside_a_macs_wall_a_wait_names_the_likely_cause(self):
+        """dmalis/shepherdr#1167: inside a Mac's task sandbox Chrome is still tried (a cause unproven on a device never
+        stops it), and a wait out to the limit names Chrome's own sandbox as the likely cause, never "a script that never
+        ends"; outside the wall the words are as before."""
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome("exec sleep 60"), A.WALL: "sandbox-exec"}), \
+                mock.patch.object(A, "SHOT_WAIT", 1):
             shots = A.shoot(self.page())
-        self.assertLess(time.time() - t, 1)
-        self.assertEqual(shots, {"why": A.NESTED})
-        self.assertFalse(os.path.exists(self.starts))
+        self.assertEqual(len(self.started()), 2)
+        self.assertIn("most likely Chrome's own sandbox failing to start inside it", shots["why"])
+        self.assertIn("still busy after 1 s", shots["why"])
+        self.assertNotIn("a script that never ends", shots["why"])
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.chrome("exit 3"), A.WALL: "sandbox-exec"}):
+            self.assertEqual(A.shoot(self.page())["why"], "Chrome drew nothing (it ended with exit 3)")
 
     def test_no_browser_is_said_as_no_browser(self):
         self.assertEqual(A.shoot(self.page()), {"why": "no browser here"})

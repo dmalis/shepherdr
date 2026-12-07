@@ -596,9 +596,20 @@ SCRIPT = SCRIPT.replace("@INSIDE@", INSIDE).replace("@WALLED@", "\n".join(
 SCRIPT = SCRIPT.replace("@RISKY@", risky_sh())
 
 
-def guard_dir(store=None):
+def _installed(name, guard, path=None):
+    """Whether name is a program on path (this process's PATH) outside any guard folder."""
+    for d in (os.environ.get("PATH", "") if path is None else path).split(os.pathsep):
+        p = os.path.join(d or ".", name)
+        if os.path.isfile(os.path.join(d or ".", "guard.sh")) or os.path.realpath(d or ".") == os.path.realpath(guard):
+            continue
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return True
+    return False
+
+
+def guard_dir(store=None, path=None):
     """The guard's folder (written when missing or changed): beside the task lists, so every machine's shepherdr-task
-    has its own."""
+    has its own. path: where to look for the programs boundary.UNREACHABLE names (this process's PATH)."""
     if store is None:
         from .base import STORE as store
     d = os.path.join(store, ".guard", "bin")
@@ -616,7 +627,14 @@ def guard_dir(store=None):
         os.chmod(tmp, 0o755)
         durable.move(tmp, main)
     _intent(os.path.join(d, "intent"))
-    for name in (*GUARDED, *UNREACHABLE, "shepherdr-guard"):
+    # #1175: a stand-in for a program the wall keeps something from only where that program is installed, so
+    # `command -v bwrap` (a repo's check choosing its path) finds none where there is none; a stale one goes
+    there = [n for n in UNREACHABLE if _installed(n, d, path)]
+    for name in UNREACHABLE:
+        p = os.path.join(d, name)
+        if name not in there and os.path.islink(p) and os.readlink(p) == "guard.sh":
+            os.remove(p)
+    for name in (*GUARDED, *there, "shepherdr-guard"):
         p = os.path.join(d, name)
         if os.path.islink(p) and os.readlink(p) == "guard.sh":
             continue

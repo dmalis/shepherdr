@@ -833,6 +833,23 @@ class Bounded(unittest.TestCase):
             self.assertIn(f"--ro {folder} ", text)
             self.assertNotIn(f"--rw {folder} ", text)
 
+    def test_a_task_in_the_folder_itself_never_gets_a_grant_inside_it(self):
+        """Review round 1: a grant inside the read-only folder (a home-folder task holds the agent's own state) would be
+        mounted writable over it: such a start is refused, naming what lies inside."""
+        folder = os.path.join(self.t, "plain")
+        inner = os.path.join(folder, "state")
+        os.makedirs(inner)
+        self.opts["boundary"] = "required"
+        ok = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with mock.patch.object(self.launch, "workspace_problem", self.workspace_problem), \
+                mock.patch.object(self.launch, "boundary_runner", return_value=["/py", "/r.py"]), \
+                mock.patch.object(subprocess, "run", return_value=ok):
+            with self.assertRaises(self.launch.Fail) as e:
+                self.launch.bounded(["claude"], folder, rw=[inner], here=True)
+        self.assertIn("holds what its agent must write", str(e.exception))
+        self.assertIn(inner, str(e.exception))
+        self.assertEqual(self.launch.here_paths([os.path.join(self.t, "tmp")], [folder]), [os.path.join(self.t, "tmp")])
+
     @unittest.skipUnless(REAL, "no sandbox on this machine")
     @unittest.skipIf(os.environ.get(gate.CANARY_ENV) or os.environ.get(boundary.INSIDE),
                      "inside a sandbox already: it can't nest (CI runs it outside)")

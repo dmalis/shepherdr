@@ -206,7 +206,9 @@ worktrees off), below. HOME is read-only otherwise.
 
 **A task in the folder itself starts with it read-only (#1175).** Its folder and its repo's git folder are bound
 read-only (`launch.here_paths`); its task store, artifacts, browser profiles, temp folder and agent state stay
-writable, so a research task reads, publishes its artifact and says ready. Its next hop (a helper, its reviewer) keeps
+writable, so a research task reads, publishes its artifact and says ready. A start where one of those writable
+paths lies inside the folder (a task in the home folder, which holds the agent's own state) is refused, naming them:
+mounted writable over the read-only folder, it would make part of it writable. Its next hop (a helper, its reviewer) keeps
 the same view. Its brief says so first (`closing_line`), and a write there gets "Read-only file system". Turned down:
 refusing `--here` at add time where the wall is required, which would give every research task a worktree, a branch
 and its setup command for work that changes nothing. Cost: a `here` task that should write (worktrees off) can't
@@ -318,24 +320,32 @@ the runner or policy files in the middle of one start.
 ## What a task can't reach (#1175)
 
 Inside the wall a task can't use:
-- **Docker (and Podman):** `/run` is a private tmpfs and `DOCKER_HOST` is dropped, so the daemon's socket is out of
-  reach. Builds and deploys that need it run outside: the Assistant runs them.
-- **The person's cloud sign-ins (gcloud, wrangler and the like):** they keep their config and tokens in the home
-  folder, which is read-only inside, and the person's own credentials are not a task's. A task that needs a cloud API
-  asks for a scoped token through `shepherdr-secret`.
+- **Docker (and Podman):** `DOCKER_HOST` is dropped (`DROP_ENV`), and on Linux `/run` is a private tmpfs, so the
+  daemon's usual socket is out of reach there. On a Mac the socket (under the home folder) may still answer: the wall
+  doesn't guarantee it is out of reach. Builds and deploys that need Docker run outside: the Assistant runs them.
+- **Cloud tools that write to the home folder (gcloud, wrangler and the like):** the home folder is read-only inside,
+  so a tool that writes its config, logs or token cache there (a sign-in, a token refresh, gcloud's logs) fails. This
+  is not credential isolation: the home folder stays readable, and so does a credential file in it or a variable such
+  as `GOOGLE_APPLICATION_CREDENTIALS` or `CLOUDFLARE_API_TOKEN` (only `DROP_ENV`'s are dropped), so a call that only
+  reads them may work. Keeping the person's credentials from tasks is the agent user's job (option B). A task that
+  needs a cloud API asks for a scoped token through `shepherdr-secret`.
 - **A sandbox of its own (`bwrap`, `unshare`, a check script that cuts the network with `bwrap --unshare-net`, an
   emulator):** on Ubuntu 24.04 and later, `kernel.apparmor_restrict_unprivileged_userns` is on, and bwrap's own
   AppArmor profile (`bwrap-userns-restrict`) runs everything below it as `bwrap//&unpriv_bwrap`, which denies every
   capability. A nested `unshare -U` gets its namespace but can't write its `uid_map`, and a nested bwrap says "No
   permissions to create a new namespace". A machine without that restriction nests as usual.
-- **Chrome's own sandbox:** for the same reason on Linux, and on a Mac because Seatbelt can't start inside
-  Seatbelt. shepherdr-artifact's tile picture is never taken with `--no-sandbox` (it draws a page an agent wrote), so
-  inside the wall it says why there is no picture (`NESTED`), and on a Mac it doesn't start Chrome at all (its helpers
-  would never start and headless Chrome would wait out `SHOT_WAIT`).
+- **Chrome's own sandbox:** for the same reason on Linux (seen here: Chrome ends at once, "No usable sandbox"). On a
+  Mac, Seatbelt likely can't start inside Seatbelt, so Chrome's helpers never start and headless Chrome waits out
+  `SHOT_WAIT` (dmalis/shepherdr#1167): inferred, not yet compared inside and outside Seatbelt on a device.
+  shepherdr-artifact's tile picture is never taken with `--no-sandbox` (it draws a page an agent wrote). Inside the
+  wall on Linux, when Chrome's own words name its sandbox, it says why there is no picture (`NESTED`); on a Mac it
+  still tries, and a wait out to the limit names Chrome's sandbox as the likely cause (`NESTED_MAC`).
 
 When one of `boundary.UNREACHABLE`'s programs fails inside the wall, the guard's stand-in for it (on every agent's
-`PATH`, `guard.py`) adds what the wall keeps out and says to ask the Assistant once, naming the command. It runs the
-real program as asked, says nothing when it works, and does nothing outside the wall. A program called by its full
+`PATH`, `guard.py`) adds what the wall may be keeping out and says to ask the Assistant once, naming the command. It
+runs the real program as asked, says nothing when it works, and does nothing outside the wall. It is written only for
+a program that is installed, so `command -v bwrap` finds none where there is none. The words say "may": any failure
+gets them, not only one the wall caused. A program called by its full
 path, or through `npx`, isn't seen.
 
 **Turned down: letting nested sandboxes through.** A nested sandbox only narrows rights, but the capabilities it

@@ -844,8 +844,16 @@ def here_paths(rw, locked):
     """What a task in the folder itself may change (#1175): its worker's grants (boundary_paths) without its folder, its
     repo's git folder or anything holding them, which it reads (locked, view_paths'). Its task store, artifacts, temp
     folder and agent state stay writable, so a research task publishes and says ready; a write to its folder gets
-    "Read-only file system", and its brief says so first (closing_line). Turned down: refusing --here where the wall is
-    required (research would need a worktree, a branch and its setup for a task that changes nothing)."""
+    "Read-only file system", and its brief says so first (closing_line). Fail when one of those grants lies inside its
+    folder (a home-folder task holds the agent's own state): mounted writable over the read-only folder it would make
+    part of it writable, and the agent can't run without it. Turned down: refusing --here where the wall is required
+    (research would need a worktree, a branch and its setup for a task that changes nothing)."""
+    inside = [p for p in rw if any(_inside(p, x) and not _inside(x, p) for x in locked)]
+    if inside:
+        raise Fail(f"Shepherdr won't start this task in {locked[0]} here: it works in the folder itself, which the "
+                   "execution boundary keeps read-only, and the folder holds what its agent must write ("
+                   + ", ".join(inside) + "). Start it in a worktree, or from a folder that doesn't hold them "
+                   "(docs/boundary.md).")
     return [p for p in rw if not any(_inside(x, p) for x in locked)]
 
 

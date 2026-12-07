@@ -41,13 +41,14 @@ DROP_ENV = ("SSH_AUTH_SOCK", "GPG_AGENT_INFO", "DBUS_SESSION_BUS_ADDRESS", "DOCK
 # #1175: what a task can't reach inside the wall, by the program that meets it. The guard's stand-in for each runs the
 # real one and, when it fails inside, says this (docs/boundary.md, "What a task can't reach"), so a task asks its
 # Assistant once instead of trying again and again. Access for a task is a switch of its own (a follow-up), never here.
-_HOME_RO = ("keeps its sign-in and config in the home folder, which is read-only inside this task's sandbox (the "
-            "execution boundary), and the person's own credentials are not a task's")
-_NO_NEST = ("can't start a sandbox inside this task's sandbox (the execution boundary) on this machine: its kernel keeps "
-            "user namespaces made inside bubblewrap without the rights to set one up (Ubuntu's AppArmor restriction on "
-            "unprivileged user namespaces)")
+_HOME_RO = ("writes its config, logs and token cache in the home folder, which is read-only inside this task's sandbox "
+            "(the execution boundary)")
+_NO_NEST = ("may be unable to start a sandbox inside this task's sandbox (the execution boundary): where the kernel "
+            "restricts unprivileged user namespaces (Ubuntu's AppArmor restriction), one made inside bubblewrap gets "
+            "no rights to set itself up")
 UNREACHABLE = {
-    "docker": "Docker's socket is outside this task's sandbox (the execution boundary hides /run and DOCKER_HOST)",
+    "docker": ("Docker's socket may be out of reach inside this task's sandbox (the execution boundary drops DOCKER_HOST, "
+               "and on Linux hides /run)"),
     "podman": "Podman needs user namespaces and its socket, which this task's sandbox (the execution boundary) keeps out",
     "gcloud": "gcloud " + _HOME_RO,
     "wrangler": "wrangler " + _HOME_RO,

@@ -306,22 +306,30 @@ class Unreachable(Stand):
     says what the wall keeps out and to ask the Assistant once (boundary.UNREACHABLE); outside, and when it works, it
     says nothing more."""
 
+    def setUp(self):
+        super().setUp()
+        # the stand's fakes are what is installed: guard_argv writes the guard folder from this process's PATH
+        p = mock.patch.dict(os.environ, {"PATH": f"{self.fake}:{self.helpers}"})
+        p.start()
+        self.addCleanup(p.stop)
+        self.dir = guard.guard_dir(os.path.join(self.tmp, "store"))
+
     def failing(self, name, rc=1):
         with open(os.path.join(self.fake, name), "w") as f:
             f.write(FAKE + f"echo '{name}: it failed' >&2\nexit {rc}\n")
 
     def test_every_program_the_wall_keeps_out_has_a_fake_and_a_stand_in(self):
         from shepherdr_task import boundary
-        self.assertEqual(set(boundary.UNREACHABLE) - set(FAKES), set())
+        self.assertEqual(set(boundary.UNREACHABLE) - set(FAKES), set())   # each installed here: the stand's fakes
         for name in boundary.UNREACHABLE:
             self.assertEqual(os.readlink(os.path.join(self.dir, name)), "guard.sh")
 
     def test_inside_the_wall_a_failure_says_what_the_wall_keeps_out(self):
-        for name, said in (("docker", "Docker's socket is outside this task's sandbox"),
-                           ("gcloud", "gcloud keeps its sign-in and config in the home folder, which is read-only"),
-                           ("wrangler", "wrangler keeps its sign-in"),
-                           ("bwrap", "bwrap can't start a sandbox inside this task's sandbox"),
-                           ("unshare", "AppArmor restriction on unprivileged user namespaces")):
+        for name, said in (("docker", "Docker's socket may be out of reach inside this task's sandbox"),
+                           ("gcloud", "gcloud writes its config, logs and token cache in the home folder, which is read-only"),
+                           ("wrangler", "wrangler writes its config"),
+                           ("bwrap", "bwrap may be unable to start a sandbox inside this task's sandbox"),
+                           ("unshare", "where the kernel restricts unprivileged user namespaces")):
             self.failing(name, 3)
             r = self.call(f"{name} run --x", session="throwaway", SHEPHERDR_BOUNDARY="bwrap")
             self.assertEqual(r.returncode, 3, r.stderr)
@@ -330,6 +338,18 @@ class Unreachable(Stand):
             self.assertIn("ask your Assistant to run it outside the sandbox", r.stderr)
             self.assertNotIn("chown", r.stderr)
         self.assertEqual([x.split(" HC_SESSION")[0] for x in self.ran()], ["docker", "gcloud", "wrangler", "bwrap", "unshare"])
+
+    def test_a_program_that_isnt_installed_gets_no_stand_in(self):
+        """Review round 1: `command -v bwrap` (a repo's check choosing its path) finds nothing where nothing is
+        installed, and a stand-in left from when it was goes."""
+        os.remove(os.path.join(self.fake, "bwrap"))
+        d = guard.guard_dir(os.path.join(self.tmp, "store"), path=self.fake)
+        self.assertFalse(os.path.lexists(os.path.join(d, "bwrap")))
+        self.assertTrue(os.path.lexists(os.path.join(d, "docker")))
+        r = subprocess.run(["sh", "-c", "command -v bwrap"], env={"PATH": f"{d}:{self.fake}:{self.helpers}",
+                                                                   "HOME": self.canary_home},
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
 
     def test_when_it_works_or_outside_the_wall_nothing_more_is_said(self):
         r = self.call("docker ps", session="throwaway", SHEPHERDR_BOUNDARY="bwrap")
