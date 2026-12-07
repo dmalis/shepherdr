@@ -43,14 +43,16 @@ const ABOUT: [CallAbout, RegExp][] = [
   ['retry', /\b(retry|retrying|re-?run|rerunning)\b|\btry (it |that |this )?again\b|\brun (it|that|this|the \w+) again\b/i],
 ]
 
-// dmalis/shepherdr#1173 (item 9): a preset (Prototype, Live product) is applied only by the person, so an ask that names
-// one is theirs whatever else it says ("suggests Live product once it merges" was told back as the Assistant's landing)
-const PRESET = /\bpresets?\b|\b(prototype|live product)\b/i
+// dmalis/shepherdr#1173 (item 9): a preset (Prototype, Live product) is applied only by the person, so an ask whose action
+// is switching to one is theirs, whatever else it says ("Live product … now that it is ready to merge, should I switch
+// to it?" was told back as the Assistant's landing). Read off the action asked: "Should I merge the prototype UI?" lands.
+const PRESET = /\bpresets?\b|\blive product\b/i
+const SWITCH = /\b(switch\w*|mov(e|ing)|chang(e|ing)|apply\w*|adopt\w*|use|using|turn(ing)? on)\b/i
 
-/** what an ask's words are about, when it is one of those calls: the first that names it, else undefined (never for an
- *  ask about a preset) */
-export function askAbout(words: string): CallAbout | undefined {
-  if (PRESET.test(words)) return undefined
+/** what an ask's words are about, when it is one of those calls: the first that names it, else undefined. context: the
+ *  words around the ask (its closing paragraph), where the preset it switches to may be named */
+export function askAbout(words: string, context = words): CallAbout | undefined {
+  if (SWITCH.test(words) && (PRESET.test(words) || PRESET.test(context))) return undefined
   return ABOUT.find(([, re]) => re.test(words))?.[0]
 }
 
@@ -104,7 +106,8 @@ export function plainAskOf(m: LastWords | null | undefined, turn: number): Plain
   const at = typeof m.at === 'number' && m.at > 0 ? { at: m.at } : {}
   // what it asks about: the words the row shows (before they are cut short), else the closing words they close
   // ("The optional device check can only run on a phone. Should I skip it?")
-  const about = (s: string) => ((a) => (a ? { about: a } : {}))(askAbout(s) ?? askAbout(sentencesOf(closing).join(' ')))
+  const around = sentencesOf(closing).join(' ')
+  const about = (s: string) => ((a) => (a ? { about: a } : {}))(askAbout(s, around) ?? askAbout(around))
   const q = sentencesOf(closing).findLast(asks)
   if (q && !THROWAWAY.test(q)) return { what: cut(q), turn, ...at, ...about(q) }
   const handed = sentencesOf(paras).find((s) => HANDOVER.test(s))

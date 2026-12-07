@@ -28,7 +28,7 @@ export const landingWords = (t: Pick<Task, 'id' | 'name'>, choice: string) => `$
  *  and what it changes (docs/settings.md, Merge: what each answer does); unknown words: none (drafted as before) */
 export const LANDING_HOW: Record<string, { how: string; words?: string; changes: string }> = {
   'Merge': { how: 'merge', changes: 'It merges once its checks are green.' },
-  'Merge and file a follow-up': { how: 'follow-up', words: 'The finding to file', changes: 'It merges the same way, and what you write is filed as a follow-up.' },
+  'Merge and file a follow-up': { how: 'follow-up', words: 'The finding to file', changes: 'It merges the same way, and what you write goes to the Feedback page as a follow-up, filed once you say yes there.' },
   'One targeted fix': { how: 'fix', words: 'The one fix', changes: 'Its agent makes the one fix you name, then it is asked again.' },
   'Put it on hold': { how: 'hold', words: 'Why it waits for you', changes: 'It stays on hold for you, with why.' },
 }

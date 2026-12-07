@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { typedAskOf } from '../../../service/typed-ask.ts'
 import { allQuestions } from '@shared/open-questions.ts'
 import type { Snapshot, Task } from '@shared/types.ts'
-import { LandingAnswer, landingWords, landRun } from './landing-answer.tsx'
+import { LANDING_HOW, LandingAnswer, landingWords, landRun } from './landing-answer.tsx'
 
 // dmalis/shepherdr#799: a landing decision is its Assistant's (one quiet line), its deadline passing or not (#883: late
 // then, a stall). With its Assistant not running it is the person's card with the same choices the Assistant had,
@@ -144,4 +144,10 @@ test("#883's follow-up: answered on its card but its question not taken back, th
   globalThis.fetch = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response('{"ok":true}'))) as typeof fetch
   try { expect(await landRun({ id: 'AGEN-11' }, 'bd11aa', 'hold', undefined, true)()).toBeNull() } finally { globalThis.fetch = was }
   expect(sent).toEqual([{ type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'hold', again: true }])
+})
+
+test("#1173: the follow-up choice says what it does: a Found row on the Feedback page, filed on the person's yes", () => {
+  const { changes } = LANDING_HOW['Merge and file a follow-up']!
+  expect(changes).toContain('goes to the Feedback page as a follow-up, filed once you say yes there')
+  expect(changes).not.toContain('is filed as a follow-up')
 })

@@ -221,8 +221,10 @@ def prompt_words(s, t):
             "for what this change itself does: never copy this list or a settings line.")
 
 
-def parse(words):
-    """A reviewer's answer -> its Ask me first items ([] for none), or None when it gave no such line."""
+def parse(words, explicit=False):
+    """A reviewer's answer -> its Ask me first items ([] for none), or None when it gave no such line. explicit: its
+    prompt asked for ban risk's explicit form (EXPLICIT on its launch, #1173): an item that only copies the rule or the
+    prompt is none (echo). A round asked before names ban risk in the rule's own words, which still count."""
     found = None
     for line in str(words or "").splitlines():
         x = line.strip().strip("*_`> ").strip()
@@ -232,15 +234,23 @@ def parse(words):
         return None
     if not found or found.lower().rstrip(".") in ("none", "no", "nothing", "-", "n/a"):
         return []
-    return [y for y in (" ".join(z.split()).strip(" .") for z in found.split(";")) if y and not echo(y)][:ITEMS_MAX]
+    items = [y for y in (" ".join(z.split()).strip(" .") for z in found.split(";")) if y]
+    return [y for y in items if not (explicit and echo(y))][:ITEMS_MAX]
+
+
+# #1173: a review launch whose prompt asked for ban risk's explicit form (`ban risk: <what>`), kept on its launch row
+EXPLICIT = "ban_flag_form"
 
 
 def echo(item):
-    """#1173 (item 4): an item that is only the built-in rule's own words (as the settings line or the prompt says it,
-    with or without "(AGENTS.md)"): it names nothing this change does, so it is no flag ("Ask me first: anything that
-    could get an agent or provider account banned" was held as a ban risk). A flag says what the change does."""
-    rule = plain(BUILT_IN.replace("(AGENTS.md)", ""))
-    return plain(str(item).replace("(AGENTS.md)", "").replace("(agents.md)", "")) == rule
+    """#1173 (item 4), for a round asked for the explicit form: an item that is only the rule's or the prompt's own
+    words (the rule, "only" before it, a piece of what the prompt says it names) names nothing this change does, so it
+    is no flag ("Ask me first: anything that could get an agent or provider account banned" was held as a ban risk).
+    Words of its own beside them (`ban risk: it stores the token`, the rule with what the change does) are a flag."""
+    x = plain(str(item).replace("(AGENTS.md)", "").replace("(agents.md)", ""))
+    rest = x.replace(plain(BUILT_IN.replace("(AGENTS.md)", "")), " ")
+    rest = re.sub(r"^\W*(only|just|this|it)?\W*", "", re.sub(r"\W+", " ", rest)).strip()
+    return not rest or (len(x) >= 20 and x in plain(BUILT_IN_NAMES))
 
 
 # ---- the review result at a commit ------------------------------------------------------------------------------
@@ -578,9 +588,14 @@ def replayed(wt, base, was, at, head):
     own merge of that change onto at, where each conflict git left holds only what both sides made of it (kept_both)."""
     ranges = ((base, was), (at, head))
     counts = [git(wt, "rev-list", "--count", f"{a}..{b}") for a, b in ranges]
-    if not all(c[0] for c in counts) or counts[0][1] != counts[1][1] \
-            or any(git(wt, "rev-list", "--merges", f"{a}..{b}")[1] for a, b in ranges) or driven(wt, base, was):
+    if not all(c[0] for c in counts) or any(git(wt, "rev-list", "--merges", f"{a}..{b}")[1] for a, b in ranges) \
+            or driven(wt, base, was):
         return False
+    if counts[0][1] != counts[1][1]:
+        # #1173's review: git rebase drops a commit whose change main already has: fewer commits, and head's tree is
+        # each of its commits replayed onto at in turn (replay_tree), with nothing of its own changed
+        return int(counts[1][1] or 0) < int(counts[0][1] or 0) and \
+            replay_tree(wt, base, was, at) == git(wt, "rev-parse", f"{head}^{{tree}}")[1].strip()
     out = git(wt, "-c", "merge.conflictStyle=diff3", "merge-tree", "--write-tree", "--name-only", "--merge-base", base, at,
               was)[1].split("\n")   # exit 1 on a conflict: its tree is still the first line
     conflicted = set(out[1:out.index("")] if "" in out else out[1:])
@@ -593,6 +608,23 @@ def replayed(wt, base, was, at, head):
     return bool(want and got) and want.keys() == got.keys() and all(
         got[p] == want[p] or (p in conflicted and got[p][:6] == want[p][:6] and kept_both(blob(want[p]), blob(got[p])))
         for p in want)
+
+
+def replay_tree(wt, base, was, onto):
+    """The tree git rebase makes of base..was's commits replayed onto `onto` one by one, as each merges with no
+    conflict (a commit whose change `onto` already has merges as nothing: rebase drops it). None on a conflict, a
+    merge commit, or what can't be read."""
+    ok, revs, _ = git(wt, "rev-list", "--reverse", "--no-merges", f"{base}..{was}")
+    ok_tree, tree, _ = git(wt, "rev-parse", f"{onto}^{{tree}}")
+    if not (ok and ok_tree):
+        return None
+    tree = tree.strip()
+    for c in revs.split():
+        ok, out, _ = git(wt, "merge-tree", "--write-tree", "--merge-base", f"{c}^", tree, c)
+        if not ok:
+            return None   # a conflict (exit 1), or no parent to replay from
+        tree = out.split("\n")[0].strip()
+    return tree
 
 
 def driven(wt, base, was):
@@ -683,7 +715,9 @@ def applies(wt, was, now_at, head):
     ok, at, _ = git(wt, "merge-base", was, head)
     if not (ok and at.strip()) or driven(wt, at.strip(), head):
         return False
-    return git(wt, "merge-tree", "--write-tree", "--merge-base", at.strip(), now_at, head)[0]   # exit 1 on a conflict
+    # exit 1 on a conflict; else its commits one by one, as a rebase replays them (one main already has merges as none)
+    return git(wt, "merge-tree", "--write-tree", "--merge-base", at.strip(), now_at, head)[0] or \
+        replay_tree(wt, at.strip(), head, now_at) is not None
 
 
 def base_ref(s, t):
@@ -1146,32 +1180,35 @@ def findings_words(t, rec, head):
         return f"Findings (its round on {was[:7]}): {text}"
     ok, names, _ = git(wt, "diff", "--name-only", f"{was}..{head}")
     changed = [n for n in names.splitlines() if n.strip()] if ok else []
-    seen = {}
-
-    def lines_of(path):
-        """(the lines of path at `was` that was..head changes, the newest commit that changed it), read once."""
-        if path not in seen:
-            ok, out, _ = git(wt, "diff", "-U0", f"{was}..{head}", "--", path)
-            spans = []
-            for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? ", out if ok else "", re.M):
-                start, n = int(m[1]), int(m[2]) if m[2] is not None else 1
-                spans.append((start, start + 1) if n == 0 else (start, start + n - 1))   # n=0: added after start
-            by = git(wt, "log", "-1", "--format=%h", f"{was}..{head}", "--", path)[1][:7] if spans else ""
-            seen[path] = (spans, by)
-        return seen[path]
 
     def mark(m):
         name = m[1].removeprefix("./")
         paths = [c for c in changed if c == name or c.endswith("/" + name)]
-        if len(paths) != 1:
-            return m[0]
-        spans, by = lines_of(paths[0])
-        lo, hi = int(m[2]), int(m[3] or m[2])
-        hit = any(a <= hi and lo <= b for a, b in spans)
-        return f"{m[0]} [changed since, in {by}]" if hit and by else m[0]
+        by = line_changed_by(wt, was, head, paths[0], int(m[2]), int(m[3] or m[2])) if len(paths) == 1 else None
+        return f"{m[0]} [changed since, in {by}]" if by else m[0]
     marked = LINE_REF.sub(mark, text)
     note = "; a line a later commit changed is marked" if marked != text else ""
     return f"Findings (its round on {was[:7]}{note}): {marked}"
+
+
+def line_changed_by(wt, was, head, path, lo, hi):
+    """#1173's review: the first commit of was..head that changed lines lo..hi of path as they were at `was`, followed
+    through each commit before it (a line added above moves them down), as its short hash; None when none did or it
+    can't be read. Not the file's newest commit: a later edit elsewhere in the file isn't the fix."""
+    ok, revs, _ = git(wt, "rev-list", "--reverse", "--no-merges", f"{was}..{head}", "--", path)
+    for c in revs.split() if ok else []:
+        ok, out, _ = git(wt, "diff", "-U0", f"{c}^", c, "--", path)
+        if not ok:
+            return None
+        shift = 0
+        for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", out, re.M):
+            start, n, added = int(m[1]), int(m[2] if m[2] is not None else 1), int(m[3] if m[3] is not None else 1)
+            if (lo <= start + n - 1 and start <= hi) if n else lo <= start < hi:   # n=0: lines added after start
+                return c[:7]
+            if (start + n - 1 < lo) if n else start < lo:
+                shift += added - n   # wholly above: the cited lines move
+        lo, hi = lo + shift, hi + shift
+    return None
 
 
 def ask_fields(s, t, head, wid, q, choices, base_now=None):

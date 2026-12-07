@@ -755,7 +755,7 @@ def collect(s, t, row, note=None):
            # dmalis/shepherdr#730: its Ask me first line ([] for none; None: no line, which holds for the person)
            # #1116: a line it gave unasked (Ban risk off, no items of the person's) is kept too, never discarded:
            # landing.whose judges it (words off the list: its Assistant's; ban risk: said as holding nothing)
-           **({"ask_first": landing_parse(words)} if row.get("ask_first_line") else
+           **({"ask_first": landing_parse(words, bool(row.get(landing_explicit())))} if row.get("ask_first_line") else
               {"ask_first": volunteered} if (volunteered := landing_parse(words)) else {})}
     row["state"] = "recorded"
     s.dirty = True
@@ -1440,13 +1440,19 @@ def line_asked(s, t):
     there is nothing on it: Ban risk off and no items of the person's, #801), or an older task's risk line (#266)."""
     from .landing import covers, items_all
     if covers(t):
-        return {"ask_first_line": True} if items_all(s, t) else {}
+        # #1173: its prompt asks for ban risk's explicit form (landing.prompt_words), so its line is read for it
+        return {"ask_first_line": True, landing_explicit(): True} if items_all(s, t) else {}
     return {"risk_line": True}
 
 
-def landing_parse(words):
+def landing_parse(words, explicit=False):
     from .landing import parse
-    return parse(words)
+    return parse(words, explicit)
+
+
+def landing_explicit():
+    from .landing import EXPLICIT
+    return EXPLICIT
 
 
 def risk_words(rec, s=None, t=None):

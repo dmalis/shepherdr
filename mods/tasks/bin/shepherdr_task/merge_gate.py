@@ -754,6 +754,16 @@ def _chat_yes(t, args):
     return chat_yes.check(t, args.chat_yes)
 
 
+def closed_words(s, t):
+    """#1173 (item 5): what accept's refusal adds for a task whose own pull request closed without merging (its work
+    landed in another one, say): the command that marks it done, the person's call, so the refusal is no dead end."""
+    pr = t.get("pr") or {}
+    if not pr.get("closed") or t.get("done_at"):   # only on refusing a task that isn't Ready: never a Done one
+        return ""
+    return (f" Its pull request #{pr.get('number')} was closed without merging: if its work landed another way, "
+            f"`shepherdr-task done {s.ref(t)}` marks it done, on the person's word.")
+
+
 def cmd_accept(args):
     """The person's Accept on a Ready task (the one thing they do in the Tasks panel): Done at
     once when there is nothing to merge, else merged first, as the merge settings say how: a pull
@@ -763,7 +773,7 @@ def cmd_accept(args):
     with open_store(args) as s:
         t = s.find(args.id)
         if t["state"] != "ready":
-            raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
+            raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.{closed_words(s, t)}")
         from . import vision_hold  # dmalis/shepherdr#616: a vision hold is the person's own Accept, for the pair its card shows
         from . import landing  # dmalis/shepherdr#730 (#274): a merge that waits for the person is theirs alone to accept
         # #882: an Accept that names a card (the app's): a pull request its agent opened that ready never knew, recorded
