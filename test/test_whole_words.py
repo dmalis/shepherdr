@@ -71,7 +71,7 @@ class WordsReachTheWorkerWhole(unittest.TestCase):
     def test_land_follow_up_reaches_the_worker_and_the_task_whole(self):
         self.landing_wait()
         self.answer(LONG, land="follow-up")
-        self.assertIn(f"this is filed as a follow-up: {LONG}. Say ready again", self.reached())
+        self.assertIn(f"filed once the person says yes there: {LONG}. Say ready again", self.reached())
         v = self.show()
         self.assertEqual(v["landing_decision"]["words"], LONG)
         self.assertEqual(v["follow_ups"][-1]["finding"], LONG)

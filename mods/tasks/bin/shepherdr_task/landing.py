@@ -62,6 +62,10 @@ NOT_GREEN_WORDS = {
              "(said in its landing record); the holds that are the person's still hold"}
 ASK_FIRST_KEY, ASK_FIRST_LABEL = "ask_first_for", "Ask me first for"
 BUILT_IN = "anything that could get an agent or provider account banned (AGENTS.md)"
+# #1173: what the built-in item names, said in every reviewer's prompt (prompt_words), and the explicit flag it asks for
+BUILT_IN_NAMES = ("only a change to how an agent signs in, its tokens, its config files, driving its screens or its plan "
+                  "usage; plain application code that does none of these isn't one")
+BAN_FLAG = "ban risk: <what in this change does it>"
 ITEM_MAX, ITEMS_MAX = 120, 12
 # dmalis/shepherdr#730: who decides a reviewer's ban-risk flag (the built-in item): the person (ask, the default) or
 # the task's Assistant, as its landing decision (decides). The Assistant's --land hold still puts it On hold for them.
@@ -209,14 +213,18 @@ def prompt_words(s, t):
     items = items_all(s, t)
     if not items:
         return ""
-    listed = "\n".join(f"- {x}" for x in items)
+    listed = "\n".join(f"- {x}: {BUILT_IN_NAMES}; name it as `{BAN_FLAG}`" if x == BUILT_IN else f"- {x}"
+                       for x in items)
     return (f"The person wants to see these before they merge, whatever else is fine:\n{listed}\nEnd your answer with "
             f"a line `{PROMPT_LINE} <the items above this change touches, in their words, separated by ;>` or `"
-            f"{PROMPT_LINE} none`, then your verdict line. Say none only when it touches none of them.")
+            f"{PROMPT_LINE} none`, then your verdict line. Say none only when it touches none of them. Name an item only "
+            "for what this change itself does: never copy this list or a settings line.")
 
 
-def parse(words):
-    """A reviewer's answer -> its Ask me first items ([] for none), or None when it gave no such line."""
+def parse(words, explicit=False):
+    """A reviewer's answer -> its Ask me first items ([] for none), or None when it gave no such line. explicit: its
+    prompt asked for ban risk's explicit form (EXPLICIT on its launch, #1173): an item that only copies the rule or the
+    prompt is none (echo). A round asked before names ban risk in the rule's own words, which still count."""
     found = None
     for line in str(words or "").splitlines():
         x = line.strip().strip("*_`> ").strip()
@@ -226,7 +234,23 @@ def parse(words):
         return None
     if not found or found.lower().rstrip(".") in ("none", "no", "nothing", "-", "n/a"):
         return []
-    return [y for y in (" ".join(z.split()).strip(" .") for z in found.split(";")) if y][:ITEMS_MAX]
+    items = [y for y in (" ".join(z.split()).strip(" .") for z in found.split(";")) if y]
+    return [y for y in items if not (explicit and echo(y))][:ITEMS_MAX]
+
+
+# #1173: a review launch whose prompt asked for ban risk's explicit form (`ban risk: <what>`), kept on its launch row
+EXPLICIT = "ban_flag_form"
+
+
+def echo(item):
+    """#1173 (item 4), for a round asked for the explicit form: an item that is only the rule's or the prompt's own
+    words (the rule, "only" before it, a piece of what the prompt says it names) names nothing this change does, so it
+    is no flag ("Ask me first: anything that could get an agent or provider account banned" was held as a ban risk).
+    Words of its own beside them (`ban risk: it stores the token`, the rule with what the change does) are a flag."""
+    x = plain(str(item).replace("(AGENTS.md)", "").replace("(agents.md)", ""))
+    rest = x.replace(plain(BUILT_IN.replace("(AGENTS.md)", "")), " ")
+    rest = re.sub(r"^\W*(only|just|this|it)?\W*", "", re.sub(r"\W+", " ", rest)).strip()
+    return not rest or (len(x) >= 20 and x in plain(BUILT_IN_NAMES))
 
 
 # ---- the review result at a commit ------------------------------------------------------------------------------
@@ -532,7 +556,7 @@ def decision(s, t, head, carried=None):
         now_at = point(s, t, head)
         if now_at and now_at != d["point"]:
             return None   # the base's history under it changed: what was decided isn't what merges
-    if base_moved(s, t, d.get("base_at"), d.get("head")):
+    if base_moved(s, t, d.get("base_at"), d.get("head"), replays=d.get("by") != "person"):
         return None   # SD-576: the base moved under it in what the decided change touches: asked again
     # #1037: a fix asked for speaks only for its own commit: any commit after it is the fix (pending_fix), an empty one too,
     # never carried over as a review's same own changes (CARRIES: every answer but a fix)
@@ -564,9 +588,14 @@ def replayed(wt, base, was, at, head):
     own merge of that change onto at, where each conflict git left holds only what both sides made of it (kept_both)."""
     ranges = ((base, was), (at, head))
     counts = [git(wt, "rev-list", "--count", f"{a}..{b}") for a, b in ranges]
-    if not all(c[0] for c in counts) or counts[0][1] != counts[1][1] \
-            or any(git(wt, "rev-list", "--merges", f"{a}..{b}")[1] for a, b in ranges) or driven(wt, base, was):
+    if not all(c[0] for c in counts) or any(git(wt, "rev-list", "--merges", f"{a}..{b}")[1] for a, b in ranges) \
+            or driven(wt, base, was):
         return False
+    if counts[0][1] != counts[1][1]:
+        # #1173's review: git rebase drops a commit whose change main already has: fewer commits, and head's tree is
+        # each of its commits replayed onto at in turn (replay_tree), with nothing of its own changed
+        return int(counts[1][1] or 0) < int(counts[0][1] or 0) and \
+            replay_tree(wt, base, was, at) == git(wt, "rev-parse", f"{head}^{{tree}}")[1].strip()
     out = git(wt, "-c", "merge.conflictStyle=diff3", "merge-tree", "--write-tree", "--name-only", "--merge-base", base, at,
               was)[1].split("\n")   # exit 1 on a conflict: its tree is still the first line
     conflicted = set(out[1:out.index("")] if "" in out else out[1:])
@@ -579,6 +608,23 @@ def replayed(wt, base, was, at, head):
     return bool(want and got) and want.keys() == got.keys() and all(
         got[p] == want[p] or (p in conflicted and got[p][:6] == want[p][:6] and kept_both(blob(want[p]), blob(got[p])))
         for p in want)
+
+
+def replay_tree(wt, base, was, onto):
+    """The tree git rebase makes of base..was's commits replayed onto `onto` one by one, as each merges with no
+    conflict (a commit whose change `onto` already has merges as nothing: rebase drops it). None on a conflict, a
+    merge commit, or what can't be read."""
+    ok, revs, _ = git(wt, "rev-list", "--reverse", "--no-merges", f"{base}..{was}")
+    ok_tree, tree, _ = git(wt, "rev-parse", f"{onto}^{{tree}}")
+    if not (ok and ok_tree):
+        return None
+    tree = tree.strip()
+    for c in revs.split():
+        ok, out, _ = git(wt, "merge-tree", "--write-tree", "--merge-base", f"{c}^", tree, c)
+        if not ok:
+            return None   # a conflict (exit 1), or no parent to replay from
+        tree = out.split("\n")[0].strip()
+    return tree
 
 
 def driven(wt, base, was):
@@ -636,12 +682,15 @@ def base_at(s, t):
     return (out.strip() or None) if ok else None
 
 
-def base_moved(s, t, was, head, now_at=None):
+def base_moved(s, t, was, head, now_at=None, replays=True):
     """SD-576 (dmalis/shepherdr#750): the base branch moved since `was` (its commit when a decision was asked or taken)
-    in a way that changes what lands with head: it was rewritten, or a commit since touched a file this change touches.
-    A move elsewhere in the repo lands the same change, and keeps the decision. False when `was` is unknown (a decision
-    taken before this) or the base can't be read here. now_at: the base's commit as GitHub has it at the merge
-    (view_hold); else the remote-tracking ref here, which may be behind."""
+    in a way that changes what lands with head: it was rewritten, or a commit since touched a file this change touches
+    and head's own change doesn't merge onto it as it is (applies). A move elsewhere in the repo, or one git merges
+    with head's change with no conflict, lands the same change, and keeps the decision (#1173: one task was asked again
+    at each of 8 merges to main; carry_rebase's rule, before the rebase is made). replays=False: the person's own
+    answer (#923), bound to the base it was given on: any move in what it touches asks again. False when `was` is
+    unknown (a decision taken before this) or the base can't be read here. now_at: the base's commit as GitHub has it
+    at the merge (view_hold); else the remote-tracking ref here, which may be behind."""
     now_at = now_at or base_at(s, t)
     if not (was and head and now_at) or now_at == was:
         return False
@@ -652,7 +701,23 @@ def base_moved(s, t, was, head, now_at=None):
         return True   # rewritten, or the old commit isn't here: nothing says it lands the same
     ok_moved, moved, _ = git(wt, "diff", "--name-only", was, now_at)
     ok_mine, mine, _ = git(wt, "diff", "--name-only", f"{was}...{head}")
-    return not (ok_moved and ok_mine) or bool(set(moved.split("\n")) & set(mine.split("\n")) - {""})
+    if not (ok_moved and ok_mine):
+        return True
+    if not set(moved.split("\n")) & set(mine.split("\n")) - {""}:
+        return False
+    return not (replays and applies(wt, was, now_at, head))
+
+
+def applies(wt, was, now_at, head):
+    """#1173: head's own change (from where it parts from `was`) merges onto now_at with no conflict, and no file it
+    changes has a merge driver of its own (driven): git lands the very edit that was decided, as a clean rebase onto
+    now_at would (replayed). -> bool; False when it can't be read."""
+    ok, at, _ = git(wt, "merge-base", was, head)
+    if not (ok and at.strip()) or driven(wt, at.strip(), head):
+        return False
+    # exit 1 on a conflict; else its commits one by one, as a rebase replays them (one main already has merges as none)
+    return git(wt, "merge-tree", "--write-tree", "--merge-base", at.strip(), now_at, head)[0] or \
+        replay_tree(wt, at.strip(), head, now_at) is not None
 
 
 def base_ref(s, t):
@@ -688,7 +753,7 @@ def open_request(t, head, base=None, at=None, s=None):
         return None
     if at and a.get("landing_point") and a["landing_point"] != at:
         return None
-    return None if s is not None and base_moved(s, t, a.get("landing_base_at"), head) else a
+    return None if s is not None and base_moved(s, t, a.get("landing_base_at"), head, replays=not a.get("person")) else a
 
 
 def merge_decides(s, t):
@@ -1041,7 +1106,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
         # asked once: what its last answer settled isn't asked again; only what changed since, never the old findings
         findings, diff = "", since_words(s, t, prev, head)
     else:
-        findings = " ".join(str(last.get("text") or "").split())
+        findings = findings_words(t, last, head)
         if len(findings) > FINDINGS_MAX:
             findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
         diff = diff_words(s, t, head, last.get("head"))
@@ -1078,7 +1143,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
     told = review_slots.ask_words(t)
     q = (first + middle + (f"{told} " if told else "") + YOURS + " " +
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
-         f"the finding is filed through Feedback), " +
+         f"the finding goes to the Feedback page's Found list, filed and started once the person says yes there), " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, " +
           ("through a review round, since rounds are left)" if rounds_left else "no review round)") if one_fix
           else "--land hold \"<why>\" (On hold for the person: " + ("review rounds are left, so a fix goes through "
@@ -1087,13 +1152,63 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
          f": shepherdr-task answer {s.ref(t)} --wait {wid} --land <it>. Can't decide? --land hold \"<why>\". "
          f"Brief: {brief}. {diff}. Review: {REVIEW_SAID.get(state, state)}. Proof: {proof_words(s, t)}. "
          f"Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
-         + (f" Findings: {findings}" if findings else ""))
+         + (f" {findings}" if findings else ""))
     ask = {**ask_fields(s, t, head, wid, q, choices, base_now),
            "landing_checks": bool(checks_word) or checks_read(t, head),
            **({"checks_word": checks_word} if checks_word else {}),
            **({"ban_risk": line, "ban_at": ban_mark(s, t)} if ban else {}),
            **({"landing_merge": True} if merge else {}), **({"landing_rounds_left": True} if rounds_left else {})}
     return open_landing(s, t, ask)
+
+
+# a finding's `path:line` (or `path:line-line`), as reviewers cite them: a path with a file extension
+LINE_REF = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-][\w.-]*\.\w+):(\d+)(?:-(\d+))?")
+
+
+def findings_words(t, rec, head):
+    """#1173 (item 3): a request's findings, saying the commit their round read; when head is a later commit, each
+    `path:line` a finding names whose line a commit since changed is marked with that commit ("[changed since, in
+    abc1234]"), so its Assistant sees a fix made after the round without reading git log. "" for none."""
+    text = " ".join(str(rec.get("text") or "").split())
+    if not text:
+        return ""
+    was = str(rec.get("head") or "")
+    if not was:
+        return f"Findings: {text}"
+    wt = t.get("worktree")
+    if was == head or not (wt and os.path.isdir(wt)):
+        return f"Findings (its round on {was[:7]}): {text}"
+    ok, names, _ = git(wt, "diff", "--name-only", f"{was}..{head}")
+    changed = [n for n in names.splitlines() if n.strip()] if ok else []
+
+    def mark(m):
+        name = m[1].removeprefix("./")
+        paths = [c for c in changed if c == name or c.endswith("/" + name)]
+        by = line_changed_by(wt, was, head, paths[0], int(m[2]), int(m[3] or m[2])) if len(paths) == 1 else None
+        return f"{m[0]} [changed since, in {by}]" if by else m[0]
+    marked = LINE_REF.sub(mark, text)
+    note = "; a line a later commit changed is marked" if marked != text else ""
+    return f"Findings (its round on {was[:7]}{note}): {marked}"
+
+
+def line_changed_by(wt, was, head, path, lo, hi):
+    """#1173's review: the first commit of was..head that changed lines lo..hi of path as they were at `was`, followed
+    through each commit before it (a line added above moves them down), as its short hash; None when none did or it
+    can't be read. Not the file's newest commit: a later edit elsewhere in the file isn't the fix."""
+    ok, revs, _ = git(wt, "rev-list", "--reverse", "--no-merges", f"{was}..{head}", "--", path)
+    for c in revs.split() if ok else []:
+        ok, out, _ = git(wt, "diff", "-U0", f"{c}^", c, "--", path)
+        if not ok:
+            return None
+        shift = 0
+        for m in re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@", out, re.M):
+            start, n, added = int(m[1]), int(m[2] if m[2] is not None else 1), int(m[3] if m[3] is not None else 1)
+            if (lo <= start + n - 1 and start <= hi) if n else lo <= start < hi:   # n=0: lines added after start
+                return c[:7]
+            if (start + n - 1 < lo) if n else start < lo:
+                shift += added - n   # wholly above: the cited lines move
+        lo, hi = lo + shift, hi + shift
+    return None
 
 
 def ask_fields(s, t, head, wid, q, choices, base_now=None):
@@ -1563,7 +1678,7 @@ def answer(s, t, wid, how, words, by):
                    "answered.")
     base, at_point = a.get("landing_base", base_of(t)), a.get("landing_point")
     if (base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)) or
-            base_moved(s, t, a.get("landing_base_at"), head)) and not rebased_only(s, t, a, head, by):
+            base_moved(s, t, a.get("landing_base_at"), head, replays=by != "person")) and not rebased_only(s, t, a, head, by):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
     if a.get("red") and how in LANDS:
@@ -1591,8 +1706,9 @@ def answer(s, t, wid, how, words, by):
                 (", its reviewer's ban-risk flag settled" if all(is_ban(s, t, x) for x in parse(a["ban_risk"]) or [])
                  else ", its reviewer's Ask me first line settled") if green and a.get("ban_risk") else
                 "" if green else ", its last fix not reviewed again") + ". Say ready again.)",
-            "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
-                         "ready again; don't file it yourself.)",
+            "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this goes to the Feedback page as a "
+                         f"follow-up, filed once the person says yes there: {words}. Say ready again; don't file it "
+                         "yourself.)",
             "fix": f"(Shepherdr asked for one targeted fix: {words}." + (f" A check failed on its pull request: {a['red']}."
                                                                           if a.get("red") else "") +
                    " " + (FIX_ROUND if a.get("landing_rounds_left") else FIX_NEXT + " on the new commit") + ".)",
@@ -2029,7 +2145,7 @@ def view_hold(t, v, accept=False, s=None):
                 owe = t["vision_fetch"] = {"name": into or base_of(t) or "main", "oid": on, "since": now()}
             if now() - (owe.get("since") or 0) < vh.FETCH_GRACE_MS:
                 return vh.fetching(t)
-        if base_moved(s, t, d["base_at"], head, on):
+        if base_moved(s, t, d["base_at"], head, on, replays=d.get("by") != "person"):
             return hold_it(t, BASE_COMMIT_MOVED + ".")
     if s is not None and not accept and not accepted(t, head) and assistant_merges(s, t, head):
         why = checks_now_hold(t, v, d)   # dmalis/shepherdr#882: its Assistant's Merge, read again at the merge

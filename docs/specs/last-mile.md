@@ -220,7 +220,9 @@ wait. `who_decides.py` stays: it says who gets a question, landing.py says what 
   folder merge (`merge_guard.local` asks `landing.persons`, not only Triage) and the queue check
   (`landing.queued_out`, for a running task too). A decision also binds to the base commit it was taken on
   (`base_at`): when the base moved in files the change touches, or was rewritten, it no longer speaks for what lands
-  and is asked again; a move elsewhere keeps it. The queue's `queue_refused` marker is the commit and its reason, so a
+  and is asked again; a move elsewhere keeps it, and so does one git merges with the change with no conflict and no
+  merge driver (`landing.applies`, #1173: the same edit lands, as a clean rebase would carry it). The person's own
+  answer keeps the strict rule: any move in what it touches asks them again. The queue's `queue_refused` marker is the commit and its reason, so a
   newer failing check on the same commit still takes it out. A folder merge after a rebase records the rebased commit
   that landed (`landing.rebased`), or none when it can't be matched, never the old one.
 - **On hold** (`t["on_hold"]`: why, commit, next step): it leaves Ready and Needs you, its row says "On hold: <why>"

@@ -38,6 +38,9 @@ from .store import Busy, open_store
 from .kept_writes import Missed, turn_wait
 
 READY = "ready"   # a task list's Ready state (store.py), the only one whose Accept a card offers
+# #1173 (item 7): a --choice that says the person's Accept (Accept it): offered only by --accept, never as words; "Merge
+# unreviewed" and the like stay words its Assistant acts on
+ACCEPT_WORDS = re.compile(r"\s*accept\b", re.I)
 ACCEPTED = "accept"   # an answer's how (beside "words") when it was the card's one-tap Accept (layer 10d part 6)
 KEY = "person_asks"   # the space's task list's field: every ask of its Assistant's, the open ones and those just closed
 PLUGIN = "person-asks"   # Settings › Plugins (service/next.ts PLUGINS): off, nothing new is asked this way
@@ -424,6 +427,11 @@ def cmd_ask_person(args):
     if setting and choices:
         raise Fail("A setting request has its own Set and Keep buttons: leave out --choice. Nothing was asked.")
     acc = words(getattr(args, "accept_task", None) or "")
+    if (said := next((c for c in choices if ACCEPT_WORDS.match(c)), None)):
+        # #1173 (item 7): an "Accept it" the person tapped was only words to its Assistant, and nothing merged
+        raise Fail(f"“{said}” would be only words to you, and nothing would merge: offer a task's Accept as the card's own "
+                   "one-tap Accept with --accept <task>, which merges as accept does, and keep --choice for other "
+                   "answers. Nothing was asked.")
     if acc and setting:
         raise Fail("A setting request can't offer a task's Accept too: ask them apart. Nothing was asked.")
     at = now()

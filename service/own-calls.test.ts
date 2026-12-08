@@ -50,7 +50,23 @@ describe("what an ask is about", () => {
     ["Should I run the optional device check?", "optional-check"],
     ["Which name do you prefer?", undefined],
     ["Do you want the dark or the light header?", undefined],
+    // #1173 (item 9): only the person applies a preset, so an ask about one is never the Assistant's own call
+    ["The Prototype preset suggests Live product once a task merges: switch this space to it?", undefined],
+    ["Apply the Live product preset now that it lands on main?", undefined],
+    ["Should I merge it now, under the Prototype preset's rules?", "landing"],
+    ["Should I merge the prototype UI now?", "landing"],
   ] as const)("%s → %s", (words, about) => {
     expect(askAbout(words)).toBe(about);
+  });
+});
+
+describe("a preset's switch is the person's (#1173)", () => {
+  test.each([
+    ["Live product is the recommended preset. Now that it is ready to merge, should I switch to it?", undefined],
+    ["The Prototype preset says to suggest Live product once a task merges.\n\nWant me to switch this space to it?", undefined],
+    ["Should I merge the prototype UI now?", "landing"],
+    ["The Prototype preset is on here. Should I merge it now?", "landing"],
+  ] as const)("%s → %s", (text, about) => {
+    expect(plainAskOf({ who: "agent", text }, 3)?.about).toBe(about);
   });
 });

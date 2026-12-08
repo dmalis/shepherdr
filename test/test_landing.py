@@ -179,7 +179,15 @@ class ShepherdrDecides(Base):
 
     def test_merge_and_a_follow_up_saved_first_then_filed_then_started(self):
         a = self.must_fix_used()
-        self.decide("follow-up", "Say fixed on the error page too")
+        # #1173 (item 6): what the request, the answer and the Assistant's brief say is what happens: a Found row on the
+        # Feedback page, filed and started on the person's yes there, never "filed for you"
+        self.assertIn("goes to the Feedback page's Found list, filed and started once the person says yes there",
+                      self.task["ask"]["q"])
+        brief = open(os.path.join(ROOT, "templates", "assistant.md")).read()
+        self.assertIn("files and starts it once the person says yes there; never file or add it by hand", brief)
+        self.assertNotIn("filed and started for you", brief)
+        self.assertIn("goes to the Feedback page as a follow-up, filed once the person says yes there",
+                      self.decide("follow-up", "Say fixed on the error page too"))
         [f] = self.task["follow_ups"]
         self.assertEqual([f["state"], f["head"]], ["intent", a])
         self.assertIsNone(self.ready())
@@ -397,6 +405,55 @@ class BanRiskSwitch(Base):
         """A round whose reviewer flags ban risk, then ready: its words."""
         self.round(BAN)
         return self.ready()
+
+    def test_a_line_that_only_repeats_the_rule_flags_nothing(self):
+        """dmalis/shepherdr#1173 (item 4): a reviewer that echoes the settings line's rule ("Ask me first: anything
+        that could get an agent or provider account banned", with or without "(AGENTS.md)") names nothing in the change:
+        no flag, no landing decision, it hands in as a passed review."""
+        self.decides()
+        for echo in ("anything that could get an agent or provider account banned",
+                     "**Anything that could get an agent or provider account banned (AGENTS.md).**",
+                     "only anything that could get an agent or provider account banned",
+                     "only a change to how an agent signs in, its tokens, its config files"):
+            with self.subTest(echo=echo):
+                words = f"Nothing at or above major.\nAsk me first: {echo}\nVerdict: nothing to fix"
+                self.assertEqual(landing.parse(words, explicit=True), [], "an echo of the rule or the prompt is no item")
+        self.assertEqual(landing.parse("Ask me first: ban risk: it stores the agent's token; billing\n", explicit=True),
+                         ["ban risk: it stores the agent's token", "billing"], "the explicit form, and another item")
+        self.round("Nothing at or above major.\nAsk me first: anything that could get an agent or provider account "
+                   "banned\nVerdict: nothing to fix")
+        self.assertEqual(landing.ban_flags(self.store, self.task), [])
+        self.assertIsNone(self.ready(), "no decision request: it hands in")
+        self.assertNotIn("landing", self.task.get("ask") or {})
+
+    def test_a_round_asked_before_the_explicit_form_keeps_its_flag(self):
+        """#1173's review: a reviewer launched under the old prompt was told to name the item in the rule's own words,
+        so its line still flags: only a round whose launch asked for `ban risk: <what>` reads an echo as none."""
+        self.decides()
+        self.assertEqual(landing.parse(BAN), [BAN_ITEM], "as an old round's record reads it")
+        with mock.patch.object(review_records, "line_asked", lambda s, t: {"ask_first_line": True}):
+            self.round("1. major: it rewrites the agent's sign-in token file.\nAsk me first: anything that could get an "
+                       "agent or provider account banned (AGENTS.md)\nVerdict: nothing to fix")
+        self.assertEqual(landing.ban_flags(self.store, self.task),
+                         ["anything that could get an agent or provider account banned (AGENTS.md)"])
+        self.assertIn("flagged a possible ban risk", self.ready())
+
+    def test_an_explicit_ban_risk_flag_still_counts(self):
+        """#1173: the flag the reviewer's prompt asks for, `ban risk: <what in this change does it>`, is a flag."""
+        self.decides()
+        self.round("Nothing at or above major.\nAsk me first: ban risk: it rewrites how the agent's token is stored\n"
+                   "Verdict: nothing to fix")
+        self.assertEqual(landing.ban_flags(self.store, self.task), ["ban risk: it rewrites how the agent's token is stored"])
+        self.assertIn("flagged a possible ban risk", self.ready())
+
+    def test_the_reviewers_prompt_says_what_the_rule_names_and_how_to_flag_it(self):
+        """#1173: the reviewer's brief names what the ban-risk rule covers, that plain application code isn't it, and
+        the explicit form a flag takes."""
+        self.decides()
+        p = landing.prompt_words(self.store, self.task)
+        for words in ("signs in", "tokens", "config files", "screens", "plan usage", "plain application code",
+                      "ban risk: <what in this change does it>", "never copy this list"):
+            self.assertIn(words, p)
 
     def test_my_assistant_decides_is_the_default(self):
         self.task.pop("brief_landing")
@@ -3678,6 +3735,53 @@ class AtEveryMergePoint(Base):
         self.assertNotIn("landing_decision", self.task)
 
 
+class FindingsSayTheirCommit(Base):
+    """dmalis/shepherdr#1173 (item 3): a landing decision's findings say the commit their round read, and each line a
+    finding names (`path:line`) that a later commit changed is marked with that commit, so its Assistant needn't read
+    git log to see a fix after the round."""
+
+    def write_lines(self, lines):
+        with open(os.path.join(self.wt, "login.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        self.git(self.wt, "commit", "-q", "-am", "edit")
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def test_each_finding_is_dated_and_marked_when_a_later_commit_changed_its_line(self):
+        self.commit("one")
+        self.commit("two")
+        a = self.round("1. major: login.txt:1 still says one.\n2. major: `login.txt:3` still says three.\n"
+                       "Ask me first: none\nVerdict: must fix", "three")
+        b = self.write_lines(["ONE", "two", "three"])   # the fix for the first finding, after the round
+        self.assertIn("so Shepherdr decides", self.ready())
+        q = self.task["ask"]["q"]
+        self.assertIn(f"Findings (its round on {a[:7]}; a line a later commit changed is marked): ", q)
+        self.assertIn(f"login.txt:1 [changed since, in {b[:7]}] still says one", q)
+        self.assertIn("`login.txt:3` still says three", q, "a line nothing changed since: as the reviewer wrote it")
+        self.assertNotIn("login.txt:3 [changed", q)
+
+    def test_a_finding_names_the_commit_that_changed_its_line_not_the_files_newest(self):
+        """#1173's review: the cited line fixed in one commit, another line of the same file changed in a later one: the
+        mark names the fix; a line moved down by an earlier insert is followed to where it went."""
+        self.commit("one")
+        self.commit("two")
+        a = self.round("1. major: login.txt:1 still says one.\n2. major: login.txt:3 still says three.\n"
+                       "Ask me first: none\nVerdict: must fix", "three")
+        b = self.write_lines(["ONE", "two", "three"])          # the fix for line 1
+        self.write_lines(["ONE", "TWO", "three"])              # another line of the same file, later
+        d = self.write_lines(["zero", "ONE", "TWO", "THREE"])  # a line added above, then line 3 (now 4) fixed
+        self.assertIn("so Shepherdr decides", self.ready())
+        q = self.task["ask"]["q"]
+        self.assertIn(f"login.txt:1 [changed since, in {b[:7]}] still says one", q)
+        self.assertIn(f"login.txt:3 [changed since, in {d[:7]}] still says three", q)
+
+    def test_findings_on_the_commit_asked_for_say_only_their_commit(self):
+        a = self.round("1. major: login.txt:1 still says broken.\nAsk me first: none\nVerdict: must fix", "broken")
+        self.assertIn("so Shepherdr decides", self.ready())
+        q = self.task["ask"]["q"]
+        self.assertIn(f"Findings (its round on {a[:7]}): 1. major: login.txt:1 still says broken.", q)
+        self.assertNotIn("[changed since", q)
+
+
 class ToldAsRecorded(Base):
     """dmalis/shepherdr#775: a decision request on a review that never gave a verdict says it wasn't reviewed, with
     each reviewer as Shepherdr recorded it, and offers no landing on it."""
@@ -3994,6 +4098,113 @@ class ADecisionSurvivesARebase(Base):
         self.assertEqual(self.task["ask"]["id"], ask["id"])
         self.assertEqual(self.policy("decides"), "checks")
         self.assertTrue(self.merged(b))
+
+    def main_moves_far(self):
+        """Another task merges a change to the file's first line, far from the task's own: git merges both cleanly."""
+        main = self.store.loc["folder"]
+        self.write(main, ["line A"] + self.LINES[1:])
+        self.git(main, "commit", "-q", "-am", "another task's change in the same file, far from it")
+        return self.git(main, "rev-parse", "HEAD")
+
+    def test_main_moving_cleanly_in_its_file_keeps_its_decision_through_every_merge(self):
+        """dmalis/shepherdr#1173 (items 1 and 2): Merge is Your Assistant decides; its Assistant decided, and then
+        another task merged into main, in a file this change touches but with no conflict. The same commit's checks
+        and its ready ask nothing again, its merge isn't held for the moved base, and once Herdr rebases it the
+        decision carries to the rebased commit. A conflicting move still asks again (AtEveryMergePoint)."""
+        self.settings({"merge": "decides"})
+        a = self.work()
+        self.assertIsNone(self.ready_cmd())
+        ask = self.checks_passed()
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        for n in range(2):   # two merges to main, one after the other
+            on = self.main_moves_far() if n == 0 else self.main_commit_elsewhere_too()
+            self.assertIsNone(self.checks_passed(), "the same commit's checks ask nothing again")
+            self.assertIsNone(self.ready_cmd(), "ready on the same commit asks nothing again")
+            self.assertEqual(self.task["ask"]["id"], ask["id"], "never asked again")
+            v = {"baseRefName": "main", "headRefOid": a, "baseRefOid": on,
+                 "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+            self.assertIsNone(landing.view_hold(self.task, v, s=self.store), "the merge isn't held for the moved base")
+        self.assertEqual(self.policy("decides"), "checks")
+        self.git(self.wt, "rebase", "-q", "main")   # Herdr's own clean rebase (land_line.bring_up)
+        b = self.head()
+        self.task.setdefault("moved_heads", []).append({"from": a, "to": b})   # as stack.rebase_branch records it
+        self.assertNotEqual(a, b)
+        self.assertIsNone(self.checks_passed(), "the rebased commit's checks ask nothing again")
+        self.assertEqual(self.task["ask"]["id"], ask["id"])
+        self.assertTrue(self.merged(b))
+
+    def test_a_rebase_that_skips_a_commit_main_already_has_keeps_its_decision(self):
+        """#1173's review: the task changed line c to C, then C to C2; main landed the same c to C on its own. Its
+        decision stands on main's move (git lands the very edit) and through `git rebase main`, which drops the commit
+        main already has and replays the second: one commit fewer, the same change."""
+        self.write(self.wt, self.LINES[:2] + ["line C"] + self.LINES[3:])
+        self.git(self.wt, "commit", "-q", "-am", "line c to C")
+        self.write(self.wt, self.LINES[:2] + ["line C2"] + self.LINES[3:])
+        a = self.round(MUST, "line C to C2")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        wid = self.task["ask"]["id"]
+        main = self.store.loc["folder"]
+        self.write(main, self.LINES[:2] + ["line C"] + self.LINES[3:])
+        self.git(main, "commit", "-q", "-am", "the same c to C, landed on its own")
+        self.assertIsNone(self.ready_cmd(), "main's move lands the same change: nothing asked again")
+        self.git(self.wt, "rebase", "-q", "main")
+        b = self.head()
+        self.assertEqual(self.git(self.wt, "rev-list", "--count", "main..HEAD"), "1", "the rebase dropped one commit")
+        self.assertIsNone(self.ready_cmd(), "the rebased commit: nothing asked again")
+        self.assertEqual(self.task["ask"]["id"], wid)
+        d = self.task["landing_decision"]
+        self.assertEqual((d["head"], d["rebased_from"]), (b, a))
+        self.assertEqual(self.policy("checks"), "checks")
+        self.assertTrue(self.merged(b))
+
+    def test_a_rebase_that_drops_a_commit_of_its_own_change_asks_again(self):
+        """The other side of it: a commit that main doesn't have, left out while rebasing, is a change of its own."""
+        self.write(self.wt, self.LINES[:2] + ["line C"] + self.LINES[3:])
+        self.git(self.wt, "commit", "-q", "-am", "line c to C")
+        self.write(self.wt, self.LINES[:2] + ["line C"] + self.LINES[3:7] + ["line H"] + self.LINES[8:])
+        a = self.round(MUST, "line h to H")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd())
+        self.main_moves_far()
+        self.git(self.wt, "rebase", "-q", "--onto", "main", "HEAD~1")   # its first commit left out
+        self.assertNotEqual(self.head(), a)
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+
+    def main_commit_elsewhere_too(self):
+        """A second merge to main, in the same file and another: still no conflict with the task's line."""
+        main = self.store.loc["folder"]
+        self.write(main, ["line A"] + self.LINES[1:9] + ["line J"])
+        with open(os.path.join(main, "other.txt"), "w") as f:
+            f.write("elsewhere\n")
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "a third task's change")
+        return self.git(main, "rev-parse", "HEAD")
+
+    def test_main_moving_cleanly_keeps_a_not_green_decision_at_ready(self):
+        """dmalis/shepherdr#1173 (item 2): When review isn't fully green: Shepherdr decides, Merge on its own when
+        checks pass. Its Assistant answered for the commit; main then moved cleanly in its file: ready on that same
+        commit hands in on that answer, never asking again."""
+        a = self.decided()
+        wid = self.task["ask"]["id"]
+        self.main_moves_far()
+        self.assertIsNone(self.ready_cmd(), "the same commit: no second decision")
+        self.assertEqual(self.task["ask"]["id"], wid)
+        self.assertEqual(self.task["landing_decision"]["head"], a)
+
+    def test_the_persons_merge_anyway_still_asks_again_when_main_moves_in_its_file(self):
+        """dmalis/shepherdr#1173 keeps #923: the person's own answer binds its commit and the base it was given on; a
+        move in what it touches asks again, conflict or not."""
+        self.use("ask")
+        self.work()
+        self.ready_cmd()
+        ask = self.task["ask"]
+        self.main_moves_far()
+        with self.assertRaises(Fail):
+            landing.answer(self.store, self.task, ask["id"], "merge", "", "person")
 
     def test_the_persons_own_answer_is_never_carried(self):
         self.use("ask")   # When review isn't fully green: Ask me (the person's card)

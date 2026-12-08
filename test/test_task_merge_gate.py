@@ -3613,3 +3613,34 @@ class WorkersNeverStallProof(unittest.TestCase):
         from shepherdr_task import proof_hold
         self.assertIn("run ready again with --proof <its id>", proof_hold.TOLD)
         self.assertIn("proof_hold.TOLD", __import__("cmdspace").source())
+
+
+class AcceptOfAClosedPullRequest(unittest.TestCase):
+    """dmalis/shepherdr#1173 (item 5): a task whose own pull request closed without merging (its work landed in another
+    one) stayed Working, and accept refused it with no way on: its refusal names the command that marks it done on
+    the person's word."""
+
+    def setUp(self):
+        import test_task_schedules
+        S = test_task_schedules.Scheduled
+        self.run_cmd, self.add = S.run_cmd.__get__(self), S.add.__get__(self)
+        S.setUp(self)
+
+    def edit(self, ref, **fields):
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(ref).update(**fields)
+            s.dirty = True
+
+    def test_its_refusal_names_done(self):
+        ref = self.add("Dark theme", here=True)["ref"]
+        self.edit(ref, state="running", pr={"number": 7, "url": "https://example.com/pr/7", "closed": True})
+        with self.assertRaises(self.Fail) as e:
+            self.run_cmd(self.commands.cmd_accept, id=ref)
+        self.assertIn("only a Ready task can be accepted", str(e.exception))
+        self.assertIn("Its pull request #7 was closed without merging", str(e.exception))
+        self.assertIn(f"shepherdr-task done {ref}", str(e.exception))
+        self.edit(ref, pr={"number": 7, "url": "https://example.com/pr/7"})
+        with self.assertRaises(self.Fail) as e:
+            self.run_cmd(self.commands.cmd_accept, id=ref)
+        self.assertNotIn("closed without merging", str(e.exception), "an open one: as before")
+

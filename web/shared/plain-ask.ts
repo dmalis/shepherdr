@@ -43,9 +43,16 @@ const ABOUT: [CallAbout, RegExp][] = [
   ['retry', /\b(retry|retrying|re-?run|rerunning)\b|\btry (it |that |this )?again\b|\brun (it|that|this|the \w+) again\b/i],
 ]
 
-/** what an ask's words are about, when it is one of those calls: the first that names it, else undefined */
-export function askAbout(words: string): CallAbout | undefined {
-  return ABOUT.find(([, re]) => re.test(words))?.[0]
+// dmalis/shepherdr#1173 (item 9): a preset (Prototype, Live product) is applied only by the person, so an ask whose action
+// is switching to one is theirs, whatever else it says ("Live product … now that it is ready to merge, should I switch
+// to it?" was told back as the Assistant's landing). Read off the action asked: "Should I merge the prototype UI?" lands.
+const SWITCH = /\b(switch|apply|adopt|chang|mov)\w*|\buse\b|\bturn(ing)? on\b/i
+const PRESET = /\bpreset|\blive product/i
+
+/** what an ask's words are about, when it is one of those calls: the first that names it, else undefined. context: the
+ *  words around the ask (its closing paragraph), where the preset it switches to may be named */
+export function askAbout(words: string, context = words): CallAbout | undefined {
+  return SWITCH.test(words) && PRESET.test(words + context) ? undefined : ABOUT.find(([, re]) => re.test(words))?.[0]
 }
 
 /** a chat's newest message with words, the person's or its agent's (service/plain-ask.ts wordsOf) */
@@ -98,7 +105,8 @@ export function plainAskOf(m: LastWords | null | undefined, turn: number): Plain
   const at = typeof m.at === 'number' && m.at > 0 ? { at: m.at } : {}
   // what it asks about: the words the row shows (before they are cut short), else the closing words they close
   // ("The optional device check can only run on a phone. Should I skip it?")
-  const about = (s: string) => ((a) => (a ? { about: a } : {}))(askAbout(s) ?? askAbout(sentencesOf(closing).join(' ')))
+  const around = sentencesOf(closing).join(' ')
+  const about = (s: string) => ((a) => (a ? { about: a } : {}))(askAbout(s, around) ?? askAbout(around))
   const q = sentencesOf(closing).findLast(asks)
   if (q && !THROWAWAY.test(q)) return { what: cut(q), turn, ...at, ...about(q) }
   const handed = sentencesOf(paras).find((s) => HANDOVER.test(s))

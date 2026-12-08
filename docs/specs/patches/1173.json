@@ -1,0 +1,25 @@
+{
+  "issue": 1173,
+  "name": "Landing decisions keep through a rebase",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/landing.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/person_ask.py",
+    "mods/tasks/bin/shepherdr_task/merge_gate.py",
+    "web/shared/plain-ask.ts",
+    "web/plugins/chat/landing-answer.tsx",
+    "templates/assistant.md",
+    "templates/reviewer.md",
+    "mods/tasks/bin/shepherdr_task/templates.py",
+    "docs/specs/last-mile.md"
+  ],
+  "tests": [
+    "test/test_landing.py",
+    "test/test_whole_words.py",
+    "test/test_person_ask.py",
+    "test/test_task_merge_gate.py",
+    "test/test_task_review_ledger.py",
+    "service/own-calls.test.ts",
+    "web/plugins/chat/landing-answer.test.tsx"
+  ]
+}
