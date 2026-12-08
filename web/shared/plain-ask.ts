@@ -46,14 +46,13 @@ const ABOUT: [CallAbout, RegExp][] = [
 // dmalis/shepherdr#1173 (item 9): a preset (Prototype, Live product) is applied only by the person, so an ask whose action
 // is switching to one is theirs, whatever else it says ("Live product … now that it is ready to merge, should I switch
 // to it?" was told back as the Assistant's landing). Read off the action asked: "Should I merge the prototype UI?" lands.
-const PRESET = /\bpresets?\b|\blive product\b/i
-const SWITCH = /\b(switch\w*|mov(e|ing)|chang(e|ing)|apply\w*|adopt\w*|use|using|turn(ing)? on)\b/i
+const SWITCH = /\b(switch|apply|adopt|chang|mov)\w*|\buse\b|\bturn(ing)? on\b/i
+const PRESET = /\bpreset|\blive product/i
 
 /** what an ask's words are about, when it is one of those calls: the first that names it, else undefined. context: the
  *  words around the ask (its closing paragraph), where the preset it switches to may be named */
 export function askAbout(words: string, context = words): CallAbout | undefined {
-  if (SWITCH.test(words) && (PRESET.test(words) || PRESET.test(context))) return undefined
-  return ABOUT.find(([, re]) => re.test(words))?.[0]
+  return SWITCH.test(words) && PRESET.test(words + context) ? undefined : ABOUT.find(([, re]) => re.test(words))?.[0]
 }
 
 /** a chat's newest message with words, the person's or its agent's (service/plain-ask.ts wordsOf) */
