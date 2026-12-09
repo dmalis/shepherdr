@@ -552,7 +552,7 @@ class Devtools:
         finally:
             for fd in (to_r, from_w, *high):
                 os.close(fd)
-        self.wfd, self.rfd, self.code, self.buf, self.n, self.events = to_w, from_r, None, b"", 0, []
+        self.wfd, self.rfd, self.code, self.buf, self.n, self.events, self.queue = to_w, from_r, None, b"", 0, [], []
 
     def poll(self):
         """Chrome's exit code (a signal as a minus) once it has ended, else None."""
@@ -578,25 +578,26 @@ class Devtools:
             with contextlib.suppress(OSError):
                 os.close(fd)
 
-    def _read(self, until):
-        """What Chrome wrote within the time left: its messages parsed into self.buf's list; Gone at its end, Late at until."""
+    def _next(self, until):
+        """The next message from Chrome, in the order it wrote them (several can arrive in one read: none is dropped);
+        Gone at its end, Late at until."""
         import select
-        left = until - time.time()
-        if left <= 0:
-            raise Late()
-        if not select.select([self.rfd], [], [], min(left, 0.2))[0]:
-            if self.poll() is not None:
+        while not self.queue:
+            left = until - time.time()
+            if left <= 0:
+                raise Late()
+            if not select.select([self.rfd], [], [], min(left, 0.2))[0]:
+                if self.poll() is not None:
+                    raise Gone()
+                continue
+            data = os.read(self.rfd, 1 << 20)
+            if not data:
                 raise Gone()
-            return []
-        data = os.read(self.rfd, 1 << 20)
-        if not data:
-            raise Gone()
-        *done, self.buf = (self.buf + data).split(b"\0")
-        out = []
-        for raw in done:
-            with contextlib.suppress(ValueError):
-                out.append(json.loads(raw))
-        return out
+            *done, self.buf = (self.buf + data).split(b"\0")
+            for raw in done:
+                with contextlib.suppress(ValueError):
+                    self.queue.append(json.loads(raw))
+        return self.queue.pop(0)
 
     def call(self, method, params, until, sid=None):
         """A command's result (an error answer is {}); Gone when Chrome ended, Late when until came first."""
@@ -607,20 +608,22 @@ class Devtools:
         except OSError:
             raise Gone() from None
         while True:
-            for m in self._read(until):
-                if m.get("id") == self.n:
-                    return m.get("result") or {}
-                if "method" in m:
-                    self.events.append(m["method"])
+            m = self._next(until)
+            if m.get("id") == self.n:
+                return m.get("result") or {}
+            if "method" in m:
+                self.events.append(m["method"])
 
     def event(self, name, until):
-        """True once Chrome has sent the event `name` (a new one: earlier ones are forgotten), False at until."""
-        self.events = [e for e in self.events if e != name]
+        """True once Chrome has sent the event `name` since `self.events` was last cleared (one that came before a
+        command's answer counts), False at until."""
         while name not in self.events:
             try:
-                self.events += [m["method"] for m in self._read(until) if "method" in m]
+                m = self._next(until)
             except Late:
                 return False
+            if "method" in m:
+                self.events.append(m["method"])
         return True
 
 
@@ -630,27 +633,33 @@ LOAD_WAIT = 5
 SETTLE = 0.3
 # What a Chrome that hung may have said, and what it would mean: (pattern, words)
 SEEN = ((r"keychain", "it mentioned the keychain, so a keychain prompt may be holding it"),
+        (r"first[ _-]?run", "it mentioned a first run, so a first-run prompt may be holding it"),
         (r"CVDisplayLink|Cannot open display|Missing X server|no display", "it logged that it found no display to draw on"))
 
 
 def hung_why(stage, s, said, scripts, fetched, wall):
     """Why Chrome was stopped after s seconds, in plain words: what stage it reached ("start": no answer to its first
-    commands or to the page's load; "draw": the page loaded, no picture), what it said, and "cause unknown" when that
-    is all there is. The page is named as a cause only where it can be one: it has a script."""
-    seen = [words for pat, words in SEEN if re.search(pat, said, re.I)]
+    commands or to the page's load; "draw": the page loaded, no picture) and what Chrome said. What Chrome said that
+    names a cause (a keychain or first-run prompt, no display) is given as that; without one it is "cause unknown" and
+    Chrome's last words, always, even beside a possibility we can't prove (the Mac's sandbox, a script on the page)."""
+    clues = [words for pat, words in SEEN if re.search(pat, said, re.I)]
+    maybe = []
     if stage == "draw":
         w = f"Chrome had the page but drew nothing in {s} s, so it was stopped"
-        w += ("; the page runs a script, which may never end" if scripts else "; the page has no script")
+        if not scripts:
+            maybe.append("the page has no script")
+        elif not clues:
+            maybe.append("the page runs a script, which may never end (not proven)")
     elif not fetched:
         w = f"Chrome never asked for the page in {s} s, so it was stopped: it hung before the page, which isn't the cause"
     else:
         w = f"Chrome fetched {fetched} file{'s' if fetched != 1 else ''} of the page, then stopped answering for {s} s, so it was stopped"
     if wall == "sandbox-exec" and stage != "draw":
-        seen.append("inside this task's sandbox on a Mac, Chrome may not be able to start its own helpers (not proven)")
+        maybe.append("inside this task's sandbox on a Mac, Chrome may not be able to start its own helpers (not proven)")
     line = [x.strip() for x in said.splitlines() if x.strip()][-1:]
-    if not seen and not (stage == "draw" and scripts):
-        seen = ["cause unknown" + (f"; Chrome's last words: {line[0][:160]}" if line else "; Chrome said nothing")]
-    return w + (": " + "; ".join(seen) if seen else "")
+    if not clues:
+        clues = ["cause unknown" + (f"; Chrome's last words: {line[0][:160]}" if line else "; Chrome said nothing")]
+    return w + ": " + "; ".join(maybe + clues)
 
 
 def shoot(folder, say=None):
@@ -720,19 +729,21 @@ def shoot(folder, say=None):
     for n in (THUMB, THUMB_DARK):
         if ok(tmp, n):
             out[n] = os.path.join(tmp, n)
+    if THUMB in out and THUMB_DARK in out:
+        return out
     said = _said(err)
-    if THUMB not in out and wall and re.search(r"No usable sandbox|SUID sandbox helper|Failed to move to new namespace|sandbox_init|Seatbelt",
-                                           said, re.I):
-        out["why"] = NESTED
-    elif THUMB not in out and late:
+    if wall and re.search(r"No usable sandbox|SUID sandbox helper|Failed to move to new namespace|sandbox_init|Seatbelt", said, re.I):
+        why = NESTED
+    elif late:
         try:
             with open(page_file(folder, ""), "rb") as f:
                 scripts = b"<script" in f.read(MB).lower()
         except (OSError, TypeError):
             scripts = False
-        out["why"] = hung_why(stage, SHOT_WAIT, said, scripts, len(fetched), wall)
-    elif THUMB not in out:
-        out["why"] = failed or "Chrome drew nothing"
+        why = hung_why(stage, SHOT_WAIT, said, scripts, len(fetched), wall)
+    else:
+        why = failed or "Chrome drew nothing"
+    out["why" if THUMB not in out else "why_dark"] = why   # the light picture is the tile's: only without it is there "no picture"
     return out
 
 
@@ -827,7 +838,7 @@ def cmd_publish(o):
     # The picture first, with no lock held: it takes a few seconds, and the folder's lock held through it would keep
     # every other publish waiting. The lock is taken only to save, from the list as it is then.
     shots = shoot(src, None if o.json else lambda w: print(w, file=sys.stderr, flush=True))
-    no_picture = shots.get("why")
+    no_picture, no_dark = shots.get("why"), shots.get("why_dark")
     try:
         if not art:
             base = re.sub(r"[^a-z0-9]+", "-", o.title.lower()).strip("-")[:24].strip("-") or "artifact"
@@ -878,7 +889,8 @@ def cmd_publish(o):
         if shots.get("dir"):
             shutil.rmtree(shots["dir"], ignore_errors=True)
     out = dict(public(art), warnings=warnings, **({"again": True} if given and not o.id else {}),
-               **({} if thumb else {"no_picture": no_picture or "Chrome drew nothing"}))
+               **({} if thumb else {"no_picture": no_picture or "Chrome drew nothing"}),
+               **({"no_dark_picture": no_dark} if thumb and no_dark else {}))
     if o.json:
         print(json.dumps(out))
     else:
@@ -896,6 +908,8 @@ def cmd_publish(o):
             print(f"It's the proof of {task}: it shows on that task.")
         if not thumb:
             print(f"No picture of it was taken, so its tile shows its title only. Why: {no_picture or 'Chrome drew nothing'}.")
+        elif no_dark:
+            print(f"Only its light picture was taken, not its dark one. Why: {no_dark}.")
         for w in warnings:
             print(f"Fix, then update it: {w}")
         print(f"See it as the person does: shepherdr-artifact preview {art['id']}")

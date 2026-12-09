@@ -28,6 +28,7 @@ class Picture(Base):
     #   ok        answers everything, fires the load event, draws
     #   silent    never answers (Chrome up, nothing on the pipe: a hang before the page)
     #   stall     fetches the page on Page.navigate, then never answers
+    #   load-first sends the load event just before navigate's answer, in the same write (ok sends it just after)
     #   no-load   draws, but never fires the load event (a page that keeps loading)
     #   no-draw   loads the page, never answers captureScreenshot
     #   dark-late draws the light picture, never answers the dark one
@@ -44,10 +45,13 @@ def chunk(t, d):
 PNG = base64.b64encode(b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 800, 500, 8, 2, 0, 0, 0))
                        + chunk(b"IDAT", zlib.compress(b"\\0" * 10)) + chunk(b"IEND", b"")).decode()
 url, scheme, buf, shots = "", "", b"", 0
-def reply(m, result=None, **extra):
-    os.write(4, json.dumps({"id": m["id"], "result": result or {}, "sessionId": "S"}).encode() + b"\\0")
-    if extra.get("event"):
-        os.write(4, json.dumps({"method": extra["event"], "params": {}, "sessionId": "S"}).encode() + b"\\0")
+def reply(m, result=None, event=None, first=False):
+    # the answer and its event in one write, so they reach the reader in one read
+    parts = [json.dumps({"id": m["id"], "result": result or {}, "sessionId": "S"})]
+    if event:
+        ev = json.dumps({"method": event, "params": {}, "sessionId": "S"})
+        parts = [ev] + parts if first else parts + [ev]
+    os.write(4, b"".join(x.encode() + b"\\0" for x in parts))
 if MODE == "silent":
     time.sleep(60)
 while True:
@@ -70,7 +74,7 @@ while True:
         elif m["method"] == "Page.navigate":
             urllib.request.urlopen(p["url"]).read()
             if MODE != "stall":
-                reply(m, event=None if MODE == "no-load" else "Page.loadEventFired")
+                reply(m, event=None if MODE == "no-load" else "Page.loadEventFired", first=MODE == "load-first")
         elif m["method"] == "Page.captureScreenshot":
             shots += 1
             if MODE == "no-draw" or (MODE == "dark-late" and shots > 1):
@@ -106,9 +110,9 @@ while True:
         with open(self.starts) as f:
             return f.read().splitlines()
 
-    def shoot(self, chrome, folder=None, wait=1, **env):
+    def shoot(self, chrome, folder=None, wait=1, load=0.2, **env):
         with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": chrome, **env}), mock.patch.object(A, "SHOT_WAIT", wait), \
-                mock.patch.object(A, "LOAD_WAIT", 0.2):
+                mock.patch.object(A, "LOAD_WAIT", load):
             t = time.time()
             shots = A.shoot(folder or self.page())
             self.took = time.time() - t
@@ -129,17 +133,27 @@ while True:
         self.assertIn("--remote-debugging-pipe", starts[0])
         self.assertFalse(any("--no-sandbox" in x or "--screenshot" in x for x in starts))
 
+    def test_a_load_that_already_finished_costs_no_wait_in_either_message_order(self):
+        """The load event can reach us just before or just after navigate's answer, even in one read: both count, at the
+        production wait of LOAD_WAIT (5 s) a static page must never spend it."""
+        for mode in ("ok", "load-first"):
+            shots = self.shoot(self.pipe_chrome(mode), wait=20, load=A.LOAD_WAIT)
+            self.assertNotIn("why", shots)
+            self.assertIn(A.THUMB_DARK, shots)
+            self.assertLess(self.took, 3, mode)
+
     def test_a_page_that_keeps_loading_still_gets_its_picture(self):
         shots = self.shoot(self.pipe_chrome("no-load"), wait=10)
         self.assertNotIn("why", shots)
         self.assertIn(A.THUMB, shots)
         self.assertLess(self.took, 5)
 
-    def test_a_dark_picture_that_never_comes_leaves_the_light_one(self):
-        shots = self.shoot(self.pipe_chrome("dark-late"))
+    def test_a_dark_picture_that_never_comes_leaves_the_light_one_and_says_why(self):
+        shots = self.shoot(self.pipe_chrome("dark-late"), wait=2)
         self.assertIn(A.THUMB, shots)
         self.assertNotIn(A.THUMB_DARK, shots)
-        self.assertNotIn("why", shots)
+        self.assertNotIn("why", shots, "the tile has its picture: only the dark one is missing")
+        self.assertIn("Chrome had the page but drew nothing in 2 s", shots["why_dark"])
 
     def test_a_chrome_that_never_answers_says_it_hung_before_the_page(self):
         """A hang that is not the page says what was seen, and "cause unknown" when that is all: never "a script that
@@ -159,6 +173,8 @@ while True:
         self.assertNotIn("cause unknown", why)
         why = self.shoot(self.pipe_chrome("silent", "ERROR:cv_display_link_mac.mm:195] CVDisplayLinkCreateWithCGDisplay failed"))["why"]
         self.assertIn("it logged that it found no display to draw on", why)
+        why = self.shoot(self.pipe_chrome("silent", "First Run setup is waiting"))["why"]
+        self.assertIn("it mentioned a first run, so a first-run prompt may be holding it", why)
         why = self.shoot(self.pipe_chrome("silent", "ERROR: something odd happened"))["why"]
         self.assertIn("cause unknown; Chrome's last words: ERROR: something odd happened", why)
 
@@ -169,11 +185,17 @@ while True:
 
     def test_a_page_that_loaded_but_was_never_drawn_names_its_script_only_when_it_has_one(self):
         why = self.shoot(self.pipe_chrome("no-draw"))["why"]
-        self.assertEqual(why, "Chrome had the page but drew nothing in 1 s, so it was stopped; the page has no script: "
+        self.assertEqual(why, "Chrome had the page but drew nothing in 1 s, so it was stopped: the page has no script; "
                               "cause unknown; Chrome said nothing")
-        why = self.shoot(self.pipe_chrome("no-draw"), self.page("busy", body="<script>for(;;){}</script>"))["why"]
-        self.assertEqual(why, "Chrome had the page but drew nothing in 1 s, so it was stopped; the page runs a script, "
-                              "which may never end")
+        busy = self.page("busy", body="<script>for(;;){}</script>")
+        why = self.shoot(self.pipe_chrome("no-draw"), busy)["why"]
+        self.assertEqual(why, "Chrome had the page but drew nothing in 1 s, so it was stopped: the page runs a script, "
+                              "which may never end (not proven); cause unknown; Chrome said nothing")
+        # a clue Chrome gave outranks the guess at the page's script
+        why = self.shoot(self.pipe_chrome("no-draw", "Keychain Access wants a password"), busy)["why"]
+        self.assertNotIn("script", why)
+        self.assertNotIn("cause unknown", why)
+        self.assertIn("a keychain prompt may be holding it", why)
 
     def test_a_chrome_that_ends_at_once_keeps_its_sandbox_and_says_why(self):
         """Layer 4b: the page's picture is never taken with Chrome's sandbox off, a page an agent wrote being what it
@@ -203,7 +225,12 @@ while True:
         self.assertIn("Chrome never asked for the page in 1 s", shots["why"])
         self.assertIn("inside this task's sandbox on a Mac, Chrome may not be able to start its own helpers (not proven)", shots["why"])
         self.assertNotIn("most likely", shots["why"])
-        self.assertNotIn("cause unknown", shots["why"])
+        self.assertIn("cause unknown; Chrome said nothing", shots["why"], "an unproven possibility never takes the place of 'unknown'")
+        why = self.shoot(self.pipe_chrome("silent", "Keychain Access wants a password"), **{A.WALL: "sandbox-exec"})["why"]
+        self.assertIn("a keychain prompt may be holding it", why)
+        self.assertNotIn("cause unknown", why)
+        why = self.shoot(self.pipe_chrome("silent", "ERROR: odd"), **{A.WALL: "sandbox-exec"})["why"]
+        self.assertIn("cause unknown; Chrome's last words: ERROR: odd", why)
         self.assertEqual(self.shoot(self.chrome("exit 3"), **{A.WALL: "sandbox-exec"})["why"], "Chrome drew nothing (it ended with exit 3)")
 
     def test_no_browser_is_said_as_no_browser(self):
@@ -221,6 +248,19 @@ while True:
         self.assertNotIn("no browser here", out.getvalue())
         with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.pipe_chrome("silent")}), mock.patch.object(A, "SHOT_WAIT", 1):
             self.assertIn("never asked for the page", self.publish(title="Busy page 2")["no_picture"])
+
+    def test_publish_says_when_only_the_dark_picture_is_missing(self):
+        o = types.SimpleNamespace(dir=self.page(), id=None, title="Half page", folder=self.folder, task=None, note=None, json=False, proof=False)
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.pipe_chrome("dark-late")}), mock.patch.object(A, "SHOT_WAIT", 2), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(A.cmd_publish(o), 0)
+        self.assertIn("Only its light picture was taken, not its dark one. Why: Chrome had the page but drew nothing in 2 s", out.getvalue())
+        self.assertNotIn("No picture of it was taken", out.getvalue())
+        with mock.patch.dict(os.environ, {"SHEPHERDR_ARTIFACT_CHROME": self.pipe_chrome("dark-late")}), mock.patch.object(A, "SHOT_WAIT", 2):
+            made = self.publish(title="Half page 2")
+        self.assertIn("drew nothing", made["no_dark_picture"])
+        self.assertNotIn("no_picture", made)
 
 
 class Links(Base):
