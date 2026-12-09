@@ -1641,7 +1641,7 @@ export interface Snapshot {
   channel?: { name: string; label: string }
   /** dmalis/shepherdr#848 phase 2: Moving Stable up's two gates and their sources, on Stable with Insiders beside it:
    *  Settings › About's rows */
-  stableMoves?: { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string }
+  stableMoves?: { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string; card: boolean; cardFrom: string }
   /** where the human's name in chat lines comes from */
   user: string
   /** when each chat (by its key) last had something new from its agent or Shepherdr (ms): it shows bold until read */

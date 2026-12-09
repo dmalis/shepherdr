@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { appName } from '@shared/channel.ts'
-import { ChannelRow, Chip, Elsewhere, elsewhereOf, MovesRows } from './client.tsx'
+import { ChannelRow, Chip, Elsewhere, elsewhereOf } from './client.tsx'
+import { MovesRows } from './moves.tsx'
 
 const snap = (x: Partial<Snapshot>) => ({ places: [{ id: 'p1', name: 'shop', machine: 'm', elsewhere: 'Stable' }, { id: 'p2', name: 'notes', machine: 'm' }], ...x }) as unknown as Snapshot
 
@@ -46,11 +47,12 @@ test("another channel's project: its words take the message box's place; this ch
 })
 
 test("phase 2: Settings › Channels on Stable says what Stable waits for before it moves up, with each value's source", () => {
-  const html = renderToStaticMarkup(<MovesRows moves={{ hours: 48, hoursFrom: 'Default', e2e: true, e2eFrom: 'From Everywhere' }} />)
+  const html = renderToStaticMarkup(<MovesRows moves={{ hours: 48, hoursFrom: 'Default', e2e: true, e2eFrom: 'From Everywhere', card: true, cardFrom: 'Default' }} />)
   expect(html).toContain('Stable moves up after<small>Default</small>')
   expect(html).toContain('48 healthy hours on Insiders')
   expect(html).toContain('End-to-end run first<small>From Everywhere</small>')
   expect(html).toContain('<span class="val">On</span>')
-  expect(renderToStaticMarkup(<MovesRows moves={{ hours: 1, hoursFrom: 'From Everywhere', e2e: false, e2eFrom: 'Default' }} />)).toContain('1 healthy hour on Insiders')
+  expect(renderToStaticMarkup(<MovesRows moves={{ hours: 1, hoursFrom: 'From Everywhere', e2e: false, e2eFrom: 'Default', card: false, cardFrom: 'From Everywhere' }} />)).toContain('1 healthy hour on Insiders')
   expect(renderToStaticMarkup(<MovesRows moves={undefined} />)).toBe('')
+  expect(html).toContain('Approve Stable from a card')
 })

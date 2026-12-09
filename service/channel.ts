@@ -74,23 +74,21 @@ export async function elsewhereLabel(mine: string, folder: string, home: string,
 /** dmalis/shepherdr#848 phase 2: Moving Stable up's two gates as the install step reads them (tools/sync/promote.py,
  *  through the effective-settings module): Everywhere's value when it is a valid one, else the declared default, each
  *  with its source's words. Settings › About shows them; the developer changes them by asking their Assistant. */
-export type StableMoves = { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string };
+export type StableMoves = { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string; card: boolean; cardFrom: string };
 const SOURCE = (s: "everywhere" | "default") => sourceWords(s, "");
 const declared = declaredDefault;
 export function stableMoves(file: any): StableMoves {
   const own = file?.everywhere?.channels ?? {};
   const h = own.promote_hours, e = own.promote_e2e;
-  const hOk = Number.isInteger(h) && h >= 0, eOk = typeof e === "boolean";
+  const c = own.promote_card, hOk = Number.isInteger(h) && h >= 0, eOk = typeof e === "boolean", cOk = typeof c === "boolean";
   return { hours: hOk ? h : Number(declared("channels.promote_hours")), hoursFrom: SOURCE(hOk ? "everywhere" : "default"),
-           e2e: eOk ? e : declared("channels.promote_e2e") === true, e2eFrom: SOURCE(eOk ? "everywhere" : "default") };
+           e2e: eOk ? e : declared("channels.promote_e2e") === true, e2eFrom: SOURCE(eOk ? "everywhere" : "default"),
+           card: cOk ? c : declared("channels.promote_card") === true, cardFrom: SOURCE(cOk ? "everywhere" : "default") };
 }
 
-/** Approve Stable from a card (`channels.promote_card`) as the file says it: Everywhere's value when it is a boolean, else
- *  the declared default. A card is shown only while it is on (tools/sync/promote.py `card_on` refuses the tap when it is not). */
-export function stableCardOn(file: any): boolean {
-  const v = file?.everywhere?.channels?.promote_card;
-  return typeof v === "boolean" ? v : declared("channels.promote_card") === true;
-}
+/** Approve Stable from a card (`channels.promote_card`) as the file says it: a card is shown only while it is on
+ *  (tools/sync/promote.py `card_on` refuses the tap when it is not) */
+export const stableCardOn = (file: any): boolean => stableMoves(file).card;
 
 const TTL = 60_000;
 const known = new Map<string, { label: string | undefined; at: number; reading?: boolean }>();

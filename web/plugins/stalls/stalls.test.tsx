@@ -8,7 +8,7 @@ import { NO_FILTER } from '@shared/task-filter.ts'
 import { attentionOf } from '@shared/attention.ts'
 import { isEverything, needsCount, taskInSpace, taskLine, taskOf } from '@shared/view.ts'
 import { EV, STALL_WAITS, snapshot } from '../../demo/data.ts'
-import { CAUSE_UNKNOWN, FIRST_SEEN, HELD_LABEL, HeldLines, MENU_LABEL, WAITS_FIRST, WAIT_LABEL, forWords, heldHere, menusHere, overdueCommands, waitLine, waitsHere } from './client.tsx'
+import { CAUSE_UNKNOWN, FIRST_SEEN, HELD_LABEL, HeldLines, MENU_LABEL, WAITS_FIRST, WAIT_LABEL, forWords, heldHere, menusHere, overdueCommands, waitLine, waitsHere } from './held.tsx'
 
 const withStalls = () => snapshot('stalls')
 /** the same day as the plugin off: the service sends neither field */

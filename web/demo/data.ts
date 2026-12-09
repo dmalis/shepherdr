@@ -765,7 +765,7 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
   if (mode === 'whosup') return whosUpDay(snapshot('normal'))  // Tasks grouped by who's up
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   // #848 phase 2: Stable with Insiders beside it, the developer having lowered the hours: Settings › About's two rows
-  if (mode === 'stablemoves') return { ...snapshot('normal'), stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default' } }
+  if (mode === 'stablemoves') return { ...snapshot('normal'), stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default', card: true, cardFrom: 'Default' } }
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
   if (mode === 'landinggroup') return landingGroup(landingDay(snapshot('normal'), true))  // #883's follow-up
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
