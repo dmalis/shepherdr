@@ -18,6 +18,8 @@ test("an open request of the run that holds the lease is one card: the build, wh
   const c = cardOf(state())!;
   expect(c.tag).toBe("insiders-3.2.31-4");
   expect(c.rev).toBe(REV);
+  expect(c.id).toBe(`stable:${REV}`);
+  expect(c.what).toBe("Move Stable up to insiders-3.2.31-4?");
   expect(c.brings.map((b) => b.n)).toEqual([1184, null]);
   expect(c.gates).toEqual(["Insiders ran it 50.5 h (asked 48 h)", "The end-to-end run passed on it", "Going back from it is proven"]);
 });

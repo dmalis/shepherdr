@@ -120,6 +120,12 @@ export const ALERT_FRESH_MS = 15 * 60_000
 /** a memory guard's alert is over once its machine's memory is back under this (shepherdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
+/** the space the Stable card shows in: the held run's task's, else the space whose folder the run held in */
+export const stablePlace = (snap: Pick<Snapshot, 'places' | 'tasks' | 'stableCard'>) => {
+  const c = snap.stableCard, t = c?.task ? snap.tasks.find((x) => x.id === c.task) : undefined
+  return snap.places.find((p) => p.id === t?.place) ?? snap.places.find((p) => p.folder === c?.folder)
+}
+
 type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks' | 'config' | 'automations' | 'stableCard'>>
 
 /** the task a chat belongs to (a task's chats are <task id>/<agent>) */
@@ -445,13 +451,9 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
       ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
   // dmalis/shepherdr#1185: the held Stable run's one card for the developer's yes (service/stable-card.ts), in the space of
-  // the run that holds it: its card is stable.tsx's StableYesCard
-  const sc = snap.stableCard
-  if (sc) {
-    const run = sc.task ? tasks.get(sc.task) : undefined
-    const p = snap.places.find((x) => x.id === run?.place) ?? snap.places.find((x) => x.folder === sc.folder)
-    if (p) add({ id: `stable:${sc.rev}`, owner: 'you', kind: 'ask', what: sc.approved ? `Start the held run: Stable's yes for ${sc.tag} is saved` : `Move Stable up to ${sc.tag}?`, since: sc.since, place: p.id, chat: p.chat, card: `stable:${sc.rev}` })
-  }
+  // the run that holds it: its card is stalls/stable-card.tsx's
+  const sc = snap.stableCard, sp = sc && stablePlace(snap)
+  if (sc && sp) add({ id: sc.id, owner: 'you', kind: 'ask', what: sc.what, since: sc.since, place: sp.id, chat: sp.chat, card: sc.id })
   return { at: now, actions: inOrder([...out.values()], snap.tasks) }
 }
 

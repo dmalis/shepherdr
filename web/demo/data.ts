@@ -698,7 +698,7 @@ const settingAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: [SETTING_A
 
 // dmalis/shepherdr#1185, ?case=stableyes: Stable's held run asks for the developer's yes: one card in #shop under Needs
 // you, the build, what it brings and the gates it passed
-export const STABLE_CARD = { rev: '0123456789abcdef', tag: 'insiders-3.2.31-7', since: NOW - 14 * min, run: 'SYNC-12', folder: '/Users/sam/dev/shop',
+export const STABLE_CARD = { id: 'stable:0123456789abcdef', rev: '0123456789abcdef', tag: 'insiders-3.2.31-7', what: 'Move Stable up to insiders-3.2.31-7?', since: NOW - 14 * min, run: 'SYNC-12', folder: '/Users/sam/dev/shop',
   gates: ['Insiders ran it 52.4 h (asked 48 h)', 'The end-to-end run passed on it', 'Going back from it is proven'],
   brings: [{ n: 1184, title: 'Landing decisions keep through rebase' }, { n: 1181, title: 'Waits stay quiet when parked' }, { n: 1182, title: 'Messages reach the right Assistant' }, { n: null, title: 'A commit without a pull request' }] }
 const stableYesDay = (s: Snapshot): Snapshot => ({ ...s, stableCard: STABLE_CARD })

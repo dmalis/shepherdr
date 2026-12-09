@@ -38,7 +38,7 @@ export function cardOf(text: string): StableCard | null {
   const brings = Array.isArray(w.brings) ? w.brings.slice(0, 30).flatMap((b: any) =>
     b && typeof b.title === "string" ? [{ n: typeof b.n === "number" ? b.n : null, title: b.title.slice(0, 140) }] : []) : [];
   const at = Date.parse(w.at);
-  return { rev: w.rev, tag: w.tag, since: Number.isFinite(at) ? at : 0, brings, gates, run: String(run.key), folder: String(run.folder), ...(approved ? { approved: true } : {}) };
+  return { id: `stable:${w.rev}`, rev: w.rev, tag: w.tag, what: approved ? `Start Stable's held run (${w.tag})` : `Move Stable up to ${w.tag}?`, since: Number.isFinite(at) ? at : 0, brings, gates, run: String(run.key), folder: String(run.folder), ...(approved ? { approved: true } : {}) };
 }
 
 export type Door = { tailnet: boolean; tailscaled: () => boolean; /** the tap came from another device, never one on this machine */ elsewhere?: () => boolean };
