@@ -63,18 +63,33 @@ Built test first (`test_task_store`: `Archive`, `Keys`, `States`, `SizeBound`, a
 aside, over both adapters); the store's own words are in `store.py`'s section comments, which say what was turned down.
 
 **The archive** (store.py, "the archive"; #821 redone narrowly, after #826 was held):
-- **The switch:** `task-archive` in `everywhere.plugins_on` (`base.plugin_opted_in`), a plugin switch until 3c, as
-  rebuild.md says. **Not in Settings yet, and held shut** (`store.ARCHIVE_READY = False`) until the install step's
-  rollback runs the down step: the review found the switch could be turned on before a rollback could recover it.
-  The wiring task opens it and lists it in `service/next.ts` `PLUGINS` (`offByDefault`). **Off** (the default),
-  nothing moves: the old behaviour, pinned. Off again after on, nothing more moves and every reader still reads the
-  archive: the old path reads what the new one wrote (rebuild.md, "Keeps one writer per record").
+- **The switch:** `task-archive`, Settings › Plugins › Task archive (`service/next.ts` `PLUGINS`), **on by default**
+  and off in `everywhere.plugins_off` (`base.plugin_off`), a plugin switch until 3c, as rebuild.md says. Opened by #1140:
+  the install step's rollback runs the down step (the review found the switch could be turned on before a rollback
+  could recover it, and the wiring landed with 5b), `store.ARCHIVE_READY` is `True` (kept as a constant a test or a
+  stand-in for a tag with no down step holds `False`), and each item #844 left has its fix and test (below). Default
+  on, not off, because the archive is what keeps a list under its bound (one repo's list was 15.5 MB against 4 MB) and
+  what it does is undone whole: `fold_archive` on every rollback, `ArchiveOpens`'s count of every task, and the switch
+  itself. **Off**, nothing moves: the old behaviour, pinned. Off after on, nothing more moves and every reader still
+  reads the archive, and a removal is still recorded: the old path reads what the new one wrote (rebuild.md, "Keeps
+  one writer per record"). **Closed under a channel's root** (Shepherdr Insiders): its rollback runs no down step yet
+  (`tools/sync/install.py` returns before folding a channel's lists), so its store keeps every task live until that
+  path folds it (a follow-up; the review of #1140 found it).
 - **What leaves:** on a save, an archived Done task archived at least a day ago (`SET_ASIDE_AFTER`), with nothing the
   news pass still owes for it (`news.owes`: a run's told words, a failed accept command, a merge queue notice, a closed
   ask's notices: it reads them off the task in its list) and no open task in its list waiting after it. Hand-archived
   open tasks stay: their readers (the queue's stall words, the archive pass's bring-back) read them in the list.
 - **Where:** a JSON Lines file in STORE, `.archive-<12 hex>.jsonl`, named in the list (`"archive"`): a list that moves
   (a renamed folder) keeps it with no file move. One line per set-aside record, `{"task": …}`; an id's last line wins.
+  **A removed task** (`shepherdr-task rm`: the record leaves its list) leaves the archive too: the save that sees it
+  gone (`Store.settle_archive`: ids the open held in the list that are no longer there and still have a line) writes
+  the archive again without it under a new name (`Store.rewrite_archive`: synced whole, then the list names it, then
+  the old file is removed), with the switch on or off. So no reader, old or new, sees a removed task or an old record
+  of an edited one, and the file is in the one format the install tag before this reads: no line only this version
+  understands. A write that fails fails the save (`NotSaved`: nothing changed, the task still there), never a removal
+  lost behind a saved list. Turned down: a `{"gone": id}` line (the first build: the previous reader ignores it, so a
+  rollback brought the removed task back, the review's blocker) and a layout 3 with its own down step (a format change
+  for what a rewrite does in the old one).
 - **Committed with the list:** the list keeps the archive's committed end (`"archive_len"`), and only that much of the
   file is the archive. A save writes past it (`durable.append`, which first cuts whatever lies there: a write never
   committed, or a torn line), syncs the file and its folders, checks its size (a zero-byte or short write is never a
@@ -94,21 +109,29 @@ aside, over both adapters); the store's own words are in `store.py`'s section co
   `archived_count()` (`list --archived` and its count), `queues.ext_state` (a task after an unmerged archived one
   still waits), `feedback_tie.tasks_here`, and the service's read (`core/tasklists.js` `CHANGES_PY` puts each list
   back together, reading only the committed end; every archive change changes its list's `archive_len`, so the
-  list's stamp is enough). **Not yet:** the Herdr panels' read (`READ_PANEL`) and the service's read where python3 is
-  missing see only the list: fewer archived tasks shown, none lost. Both are readers to cover before the switch opens.
+  list's stamp is enough). Where python3 is missing, `READ_CHANGES` sends each archive whole as a file of its own and
+  `changedLists` puts it back with its list (`asideOf`, the same rule); an archive too big to send or shorter than its
+  list says (or is missing) makes that list "can't be read", never a smaller one: the last whole read of it stays. The Herdr panel's read (`READ_PANEL`) is gone (#1021
+  deleted it with `READ_LISTS`), so that half of the review's item does not hold. A scoped read (`tasks(folder)`) finds
+  a list by the rule the Store opens by (`store.belongs_to`: its path and id, or its own id when it moved), so a folder
+  renamed and not yet written is found, and a folder that isn't the one a list records (another repo or plain folder
+  made at the old path, or one whose id was lost) never gets its list, as the Store refuses it (`other_repo_words`).
+  A list's old folder that now holds another repo, or a plain folder with another id, counts as gone
+  (`moved_here`), so the renamed folder still finds its list. `wait-for` reads through the archive too.
 - **The down step:** `store.fold_archive(path)` puts the archive back in the list under its lock, saved and confirmed
   whole, then removes the file: what the install tag before it reads. Cut short, the list and its archive are as they
-  were, and it runs again. Wiring it into the rollback (the fence, the staged copy, the journal) is its own task, the
-  switch's precondition.
+  were, and it runs again. The rollback runs it (the fence, the staged copy, the journal: `tools/sync/down.py`, 5b).
+  `ArchiveOpens` proves the way back: a list past `LIST_BOUND` shrinks on its next save, and folding back returns every
+  record whole, none lost or doubled.
 - **The bound:** `LIST_BOUND`, 4 MiB (half herdr-core's 8 MiB cut, #820): a save past it says so on stderr, and is
   never refused. A 200-task list of over 8 MiB reads in well under 2 s (`SizeBound`).
 - **What the bound's warning says** (Auto-archive Done tasks): what fills the list and what will happen to it, never
-  a switch the person can't see. Its archived tasks: "stay in it until the task archive opens" while `archive_on()`
-  is false, else "leave the list a day after they're archived". Its Done tasks not yet archived: how many, the
+  a switch the person can't see. Its archived tasks: "stay in it while Task archive is off (Settings › Plugins)" while
+  `archive_on()` is false, else "leave the list a day after they're archived". Its Done tasks not yet archived: how many, the
   folder's **Archive after (days)** (`tasks.archive_after`, read with `settings_for`, as the archive pass reads it)
   and the day the first is due, or "never archived: Archive after is off". It names the setting by its words and key,
-  changed through the Assistant: the web app's Settings has no row for it yet. Turned down: pointing at Settings ›
-  Plugins › Task archive (hidden, and held shut by `ARCHIVE_READY`), and a second archiving rule in the store (the
+  changed through the Assistant: the web app's Settings has no row for it yet. It names Settings › Plugins › Task
+  archive only when that is what holds the archived tasks. Turned down: a second archiving rule in the store (the
   archive pass, `archive.py`, stays the one place Done tasks are archived).
 - **Archive after (days)'s default is 3** (was 7): at this repo's pace a week's Done tasks alone filled the list.
 - **What the pass keeps back** (`archive.archive_day`, the one rule the warning reads too): a Done task the person
@@ -248,11 +271,27 @@ build of this part, which saved the task Working before its launch (the review: 
 task's plan, and an adopted worker lost its review gate and space). With the owner on (`task-owner`, off), the
 claim's save moves into the owner's named start.
 
-**Left, named on #844** (the archive switch stays held shut, `ARCHIVE_READY = False`, until they land): part 2's
-review majors (c44e9539ee: a new list claiming an older list's effective key, the service showing an old archived
-record after an edit, a removed archived task still findable, a scoped read missing a renamed folder before its first
-write, the Herdr panel's and the no-python3 read's archived tasks) and the one-writer guard's write bypass (a list
-written with `durable.write` or `open()` around the Store is not caught: the guard checks `durable.replace` only).
+**Left, named on #844, closed by #1140** (the archive opened with them): part 2's review majors (c44e9539ee) and
+the guard's gap, each with a test that failed before its fix:
+- *a new list claiming an older list's effective key:* `prefixes_in_use` counts a list's key (its stored prefix, else
+  its folder's own, `Store.prefix`'s rule): `ArchiveOpens.test_a_new_list_never_takes_an_older_lists_key`;
+- *the service showing an old archived record after an edit, a removed archived task still findable:* one fix, the
+  archive rewritten without a removed task, above: `ArchiveOpens` (removed, removed after unarchive, switch off, the
+  previous reader's view of the file, a write that fails) and `core/tasklists.test.js`;
+- *a scoped read missing a renamed folder before its first write:* `store.belongs_to`, used by `task_store.tasks`:
+  `ArchiveOpens` (renamed, a fresh folder, a new repo at the old path of a renamed one);
+- *the Herdr panel's and the no-python3 read's archived tasks:* the panel's read no longer exists (#1021); the no-python3
+  read sends and merges the archives, and a missing, short or over-large one keeps the last whole read of that list and
+  names it: `core/tasklists.test.js`. A list whose archive passes the read's 7 MiB cap on a machine with no python3
+  shows as "can't be read" (never partial; chunked reads are a follow-up: shepherdr-task needs python3, so that
+  machine can't have written it);
+- *the one-writer guard's write bypass:* `test_repo.TaskStoreGuard.test_a_task_list_or_its_archive_is_written_only_by_the_store_whatever_the_call`
+  reads the code's syntax for any write, move or removal whose path names a list or an archive, or a local set from one
+  (and has its own check that it sees each form).
+Still outside this change (a follow-up, none needed to open the archive): about 25 modules read a list file directly
+(`read_list` or `store_files`: `needs`, `tick`, `queues`, `merged_sweep` and others) and see only live tasks. The
+set-aside rule is what keeps that safe (an archived Done task a day old, owed no news and waited on by no open task is
+what leaves); none of them was audited one by one here, and each is to move to `task_store` as the rebuild reaches it.
 
 ## Numbers and the ratchet
 

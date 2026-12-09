@@ -436,7 +436,7 @@ class Fence(Scratch):
 
     def test_while_fenced_no_save_sets_a_task_aside(self):
         """The fence holds the layout: the rollback's own writes (its update's record) never make a new archive."""
-        with mock.patch.object(store, "ARCHIVE_READY", True), mock.patch.object(store, "plugin_opted_in", lambda n: True):
+        with mock.patch.object(store, "ARCHIVE_READY", True), mock.patch.object(store, "plugin_off", lambda n: False):
             self.assertTrue(store.archive_on())
             owner.fence("rolling back")
             self.assertFalse(store.archive_on())

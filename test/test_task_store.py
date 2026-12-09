@@ -166,6 +166,7 @@ class Files(Table, unittest.TestCase):
         p = mock.patch.object(store, "STORE", self.tasks_dir)
         p.start()
         self.addCleanup(p.stop)
+        archive_off_unless_asked(self, self.root)
         self.shop, self.blog = seed(self.root, "shop", SHOP), seed(self.root, "blog", BLOG)
         self.storage = task_store.JsonFiles()
         self.addCleanup(lambda: os.chmod(self.tasks_dir, 0o755))
@@ -267,13 +268,24 @@ def read(p):
 
 @contextlib.contextmanager
 def archive_on(root, on=True, ready=True):
-    """The layer's switch (everywhere.plugins_on's task-archive), on or off, for what runs inside; ready: its
-    precondition met (store.ARCHIVE_READY: the rollback runs the down step), as the wiring task will set it."""
+    """The layer's switch (Settings › Plugins › Task archive: on unless everywhere.plugins_off names it), on or off, for
+    what runs inside; ready: its precondition met (store.ARCHIVE_READY: the rollback runs the down step)."""
     path = os.path.join(root, "settings-on.json" if on else "settings-off.json")
     with open(path, "w") as f:
-        json.dump({"everywhere": {"plugins_on": ["task-archive"] if on else []}}, f)
+        json.dump({"everywhere": {"plugins_off": [] if on else ["task-archive"]}}, f)
     with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}), mock.patch.object(store, "ARCHIVE_READY", ready):
         yield
+
+
+def archive_off_unless_asked(test, root):
+    """Every test here starts with the Task archive switched off, so a save sets nothing aside unless the test says so
+    (archive_on): the switch is on by default (#1140), and a seeded list holds Done tasks archived long ago."""
+    path = os.path.join(root, "settings-default.json")
+    with open(path, "w") as f:
+        json.dump({"everywhere": {"plugins_off": ["task-archive"]}}, f)
+    p = mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path})
+    p.start()
+    test.addCleanup(p.stop)
 
 
 def done(n, at=1, **more):
@@ -291,6 +303,7 @@ class Scratch(unittest.TestCase):
         p = mock.patch.object(store, "STORE", self.tasks_dir)
         p.start()
         self.addCleanup(p.stop)
+        archive_off_unless_asked(self, self.root)
 
     def path(self, folder):
         return next(p for p in store.store_files() if store.read_list(p)["folder"] == os.path.realpath(folder))
@@ -318,13 +331,12 @@ class Archive(Scratch):
         self.assertFalse([n for n in os.listdir(self.tasks_dir) if n.endswith(".jsonl")], "no archive file")
 
     def test_the_switch_does_nothing_before_the_rollback_runs_the_down_step(self):
-        """Its precondition (the Assistant, 2026-12-03): switched on in the settings file, nothing moves until the
-        install step's rollback runs fold_archive."""
+        """Its precondition (the Assistant, 2026-12-03): switched on in the settings file, nothing moves while the
+        install step's rollback can't run fold_archive (store.ARCHIVE_READY, held False before #1140)."""
         shop = seed(self.root, "shop", [done(1), done(2)])
         with archive_on(self.root, ready=False):
             self.save(shop, lambda s: s.data.update(touched=1))
         self.assertEqual(self.live_ids(shop), [1, 2])
-        self.assertFalse(store.ARCHIVE_READY, "on only once the rollback's wiring lands")
 
     def test_a_write_whose_sync_failed_is_written_again_before_the_task_leaves(self):
         """The bytes reached the file but weren't confirmed: the task stays, and the next save writes it again past the
@@ -604,6 +616,182 @@ class Keys(Scratch):
         self.assertEqual(len(store.store_files()), 2)
 
 
+class ArchiveOpens(Scratch):
+    """Layer 5's archive, opened (#1140): what the review of part 2 left, and the way back. Each failed before its fix."""
+
+    def archived_and_set_aside(self, tasks):
+        shop = seed(self.root, "shop", tasks)
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        return shop
+
+    def test_a_new_list_never_takes_an_older_lists_key(self):
+        """A list from before stored prefixes keys by its folder's own name (SHOP): a new folder's list never gets it."""
+        old = seed(self.root, "shop", SHOP)
+        path = self.path(old)
+        d = read(path)
+        d.pop("prefix")
+        with open(path, "w") as f:
+            json.dump(d, f)
+        os.unlink(os.path.join(self.tasks_dir, ".task-keys"))
+        fresh = os.path.join(self.root, "shopping")   # its own key would be SHOP too
+        os.makedirs(fresh)
+        with store.Store(store.locate(fresh)) as s:
+            got = s.ref(s.new("A new list's task"))
+        self.assertEqual(got, "SHOP2-1", "never the older list's SHOP")
+        self.assertEqual(task_store.find("SHOP-3")["folder"], old, "the older list keeps its key")
+        with store.Store(store.locate(old), write=False) as s:
+            self.assertEqual(s.ref(s.data["tasks"][0]), "SHOP-1")
+
+    def test_a_removed_task_set_aside_is_gone_for_every_reader(self):
+        """rm takes a task out of the list; a task set aside has its record in the archive too, which must not bring it
+        back (found, listed, counted)."""
+        shop = self.archived_and_set_aside([done(1), done(2)])
+        with archive_on(self.root):
+            with store.Store(store.locate(shop)) as s:
+                s.data["tasks"].remove(s.find("SHOP-1"))   # as cmd_rm does
+                s.dirty = True
+        self.assertIsNone(task_store.find("SHOP-1"))
+        self.assertEqual([t["ref"] for t in task_store.tasks(shop, archived=True)], ["SHOP-2"])
+        with store.Store(store.locate(shop), write=False) as s:
+            self.assertEqual([t["id"] for t in s.archived_tasks()], [2])
+            with self.assertRaises(Fail):
+                s.find("SHOP-1")
+            with self.assertRaises(Fail):
+                s.find("Run 1")
+        self.assertEqual(store.fold_archive(self.path(shop)), 1, "the down step brings back only what is left")
+        self.assertEqual(sorted(t["id"] for t in read(self.path(shop))["tasks"]), [2])
+
+    def test_a_removed_task_never_shows_the_old_record_it_had_in_the_archive(self):
+        """Set aside, then unarchived (its live record wins), then removed: the archive's old line is no one's now."""
+        from shepherdr_task.archive import unarchive
+        shop = self.archived_and_set_aside([done(1), done(2)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: unarchive(s, s.find("SHOP-1")))
+            self.assertEqual(self.live_ids(shop), [1])
+            self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-1")))
+        self.assertIsNone(task_store.find("SHOP-1"))
+        self.assertEqual([t["ref"] for t in task_store.tasks(archived=True)], ["SHOP-2"])
+
+    def test_a_removal_leaves_an_archive_the_previous_reader_reads_the_same(self):
+        """Rolling back to the version before this one (layout 2, whose reader knows only {"task": …} lines) must not bring
+        a removed task back: the removal is in the archive's own lines, not in a line only this version reads."""
+        shop = self.archived_and_set_aside([done(1), done(2), done(3)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-2")))
+        d = store.read_list(self.path(shop))
+        with open(os.path.join(self.tasks_dir, d["archive"]), "rb") as f:
+            body = f.read()
+        self.assertEqual(len(body), d["archive_len"])
+        lines = [json.loads(x) for x in body.splitlines()]
+        self.assertEqual(sorted(r["task"]["id"] for r in lines), [1, 3], "only {'task': …} lines, none for the removed")
+        self.assertEqual([n for n in os.listdir(self.tasks_dir) if n.endswith(".jsonl")], [d["archive"]], "no stray archive")
+
+    def test_a_removal_whose_archive_write_fails_is_refused_never_lost(self):
+        shop = self.archived_and_set_aside([done(1), done(2)])
+
+        real = durable.write
+
+        def write(path, text, **kw):
+            if path.endswith(".jsonl"):
+                raise OSError(28, "No space left on device")
+            return real(path, text, **kw)
+        with archive_on(self.root), mock.patch.object(durable, "write", write), self.assertRaises(durable.NotSaved):
+            self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-1")))
+        self.assertEqual(task_store.find("SHOP-1")["title"], "Run 1", "the list on disk is as it was: still there")
+        self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-1")))
+        self.assertIsNone(task_store.find("SHOP-1"), "removed once the archive can be written")
+
+    def test_a_channels_archive_stays_closed_until_its_rollback_folds_it(self):
+        """The Insiders channel's rollback runs no down step yet (tools/sync/install.py): its store keeps every task live."""
+        shop = seed(self.root, "shop", [done(1), done(2)])
+        from shepherdr_task import layout
+        with archive_on(self.root), mock.patch.object(layout, "is_root", lambda env=None: True):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1, 2])
+
+    def test_a_removal_is_kept_with_the_switch_off_too(self):
+        shop = self.archived_and_set_aside([done(1), done(2)])
+        with archive_on(self.root, on=False):
+            self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-2")))
+        self.assertIsNone(task_store.find("SHOP-2"))
+        self.assertEqual([t["ref"] for t in task_store.tasks(archived=True)], ["SHOP-1"])
+
+    def test_a_scoped_read_finds_a_renamed_folders_tasks_before_its_first_write(self):
+        shop = self.archived_and_set_aside([done(1), {"id": 2, "title": "Open", "state": "todo"}])
+        renamed = os.path.join(self.root, "store-front")
+        os.rename(shop, renamed)   # nothing has written the list since: it still names the old folder
+        self.assertEqual([t["ref"] for t in task_store.tasks(renamed)], ["SHOP-2"])
+        self.assertEqual([t["ref"] for t in task_store.tasks(renamed, archived=True)], ["SHOP-2", "SHOP-1"])
+
+    def test_a_scoped_read_of_a_fresh_folder_at_a_renamed_ones_old_path_stays_its_own(self):
+        shop = seed(self.root, "shop", SHOP)
+        renamed = os.path.join(self.root, "store-front")
+        os.rename(shop, renamed)
+        os.makedirs(shop)
+        with store.Store(store.locate(shop)) as s:
+            s.new("The fresh folder's own")
+        self.assertEqual([t["title"] for t in task_store.tasks(shop)], ["The fresh folder's own"])
+        self.assertEqual([t["title"] for t in task_store.tasks(renamed)], ["Fix login", "Next"])
+
+    def test_a_new_repo_at_a_renamed_repos_old_path_never_reads_its_tasks(self):
+        """Before either writes: the renamed repo's list still names the old folder and the repo's id. The new repo there
+        (its own history, no id) is another's, as the Store itself refuses it (other_repo_words)."""
+        import subprocess
+        shop = os.path.join(self.root, "shop")
+        os.makedirs(shop)
+        subprocess.run(["git", "init", "-q", shop], check=True)
+        with store.Store(store.locate(shop)) as s:
+            s.new("The repo's own")
+        pid = store.project_id(shop)
+        self.assertTrue(pid)
+        renamed = os.path.join(self.root, "store-front")
+        os.rename(shop, renamed)
+        os.makedirs(shop)
+        subprocess.run(["git", "init", "-q", shop], check=True)
+        self.assertEqual([t["title"] for t in task_store.tasks(renamed)], ["The repo's own"])
+        self.assertEqual(task_store.tasks(shop), [])
+
+    def test_a_list_past_its_bound_shrinks_and_every_task_comes_back_through_the_down_step(self):
+        """The upgrade and its way back: a list past LIST_BOUND, its Done tasks a day old set aside on the next save,
+        and the rollback's down step puts every record back, none lost or doubled."""
+        day = 24 * 3600 * 1000
+        t0 = int(time.time() * 1000)
+        big = [done(n, at=t0 - 3 * day, prompt="y" * 20000) for n in range(1, 241)]
+        lately = [done(n, at=t0 - 3600 * 1000, prompt="y" * 20000) for n in range(241, 246)]
+        open_ = [{"id": n, "title": f"Open {n}", "state": "todo"} for n in range(246, 251)]
+        shop = seed(self.root, "shop", big + lately + open_)
+        before = os.path.getsize(self.path(shop))
+        self.assertGreater(before, store.LIST_BOUND, "past its bound")
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        after = os.path.getsize(self.path(shop))
+        self.assertLess(after, store.LIST_BOUND, f"shrunk on its next save: {before} -> {after}")
+        self.assertEqual(self.live_ids(shop), list(range(241, 251)), "a day-old Done task left, the recent ones stayed")
+        self.assertEqual(len(task_store.tasks(shop, archived=True)), 250, "every reader counts every task")
+        self.assertEqual(store.fold_archive(self.path(shop)), 240)
+        d = read(self.path(shop))
+        self.assertEqual(sorted(t["id"] for t in d["tasks"]), list(range(1, 251)), "every record, once")
+        self.assertEqual(max(len(t["prompt"]) for t in d["tasks"] if "prompt" in t), 20000, "whole records")
+        self.assertNotIn("archive", d)
+
+    def test_the_switch_is_on_by_default_and_a_plugins_off_entry_turns_it_off(self):
+        for off, kept in ((False, []), (True, [1, 2])):
+            with self.subTest(off=off):
+                root = tempfile.mkdtemp()
+                with mock.patch.object(store, "STORE", os.path.join(root, "tasks")):
+                    shop = seed(root, "shop", [done(1), done(2)])
+                    path = os.path.join(root, "settings.json")
+                    with open(path, "w") as f:
+                        json.dump({"everywhere": {"plugins_off": ["task-archive"]} if off else {}}, f)
+                    with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}):
+                        self.save(shop, lambda s: s.data.update(touched=1))
+                    self.assertEqual([t["id"] for t in store.read_list(self.path(shop))["tasks"]], kept)
+
+    def test_the_archive_is_open(self):
+        self.assertTrue(store.ARCHIVE_READY)
+
+
 class States(unittest.TestCase):
     """A task's state as the store's enum (from layer 2): its values are the words on disk, so a saved list reads the
     same, and the store's own files compare through it."""
@@ -637,11 +825,11 @@ class SizeBound(Scratch):
         self.assertIn("shop", err.getvalue())
         self.assertEqual(task_store.find("SHOP-1")["prompt"], "z" * 2000, "saved all the same: never refused")
 
-    # Auto-archive Done tasks: the warning says what fills the list and what happens to it, and names only a setting
-    # the person can change (Archive after, through their Assistant), never the hidden Task archive switch.
+    # Auto-archive Done tasks: the warning says what fills the list and what happens to it, and names only settings
+    # the person can change: Archive after (through their Assistant), and Task archive (Settings › Plugins) when it is off.
     DEC_6_NOON = int(time.mktime((2026, 12, 6, 12, 0, 0, 0, 0, -1)) * 1000)
 
-    def warning(self, chosen, archive_ready=False, more=()):
+    def warning(self, chosen, archive_ready=True, more=()):
         tasks = [done(1, archived=self.DEC_6_NOON - 86400000), done(2, archived=self.DEC_6_NOON - 86400000),
                  done(3, at=self.DEC_6_NOON - 3600000, archived=None),
                  done(4, at=self.DEC_6_NOON, archived=None),
@@ -660,11 +848,15 @@ class SizeBound(Scratch):
 
     def test_past_its_bound_it_says_what_fills_it_and_when_done_tasks_are_archived(self):
         said = self.warning({})
-        self.assertIn("2 archived tasks", said)
-        self.assertIn("stay in it until the task archive opens", said)
+        self.assertNotIn("stay in it", said, "the two archived a day ago were set aside by this save")
         self.assertIn("2 Done tasks are archived 3 days after they're done, the first on 9 Dec", said)
         self.assertIn("(Archive after (days), tasks.archive_after: your Assistant changes it)", said)
-        self.assertNotIn("Plugins", said, "the Task archive switch is in no Settings page")
+        self.assertIn("archived tasks leave the list a day after they're archived", said)
+
+    def test_with_task_archive_switched_off_it_says_archived_tasks_stay_and_where_to_switch_it_on(self):
+        said = self.warning({"everywhere": {"plugins_off": ["task-archive"]}})
+        self.assertIn("Its 2 archived tasks stay in it while Task archive is off (Settings › Plugins)", said)
+        self.assertNotIn("leave the list", said)
 
     def test_the_repos_archive_after_is_the_one_it_names(self):
         said = self.warning({"everywhere": {"tasks": {"archive_after": 1}}})
@@ -686,10 +878,14 @@ class SizeBound(Scratch):
         self.assertIn("2 Done tasks are never archived: Archive after is off", said)
 
     def test_with_the_archive_open_archived_tasks_leave_a_day_after(self):
-        said = self.warning({"everywhere": {"plugins_on": ["task-archive"]}}, archive_ready=True)
+        said = self.warning({}, archive_ready=True)
         self.assertNotIn("stay in it", said, "the two archived a day ago were set aside by this save")
         self.assertIn("2 Done tasks are archived 3 days after they're done", said)
         self.assertIn("archived tasks leave the list a day after they're archived", said)
+
+    def test_before_the_rollback_can_fold_the_archive_back_it_says_they_stay(self):
+        said = self.warning({}, archive_ready=False)
+        self.assertIn("Its 2 archived tasks stay in it while Task archive is off (Settings › Plugins)", said)
 
 
 class OneLockOneWrite(unittest.TestCase):

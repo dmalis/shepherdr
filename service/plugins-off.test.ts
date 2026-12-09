@@ -33,12 +33,12 @@ test("a layer's switch switched on stays on when another plugin is toggled, and 
   process.env.SHEPHERDR_HERDR_TASK = join(import.meta.dir, "..", "mods", "tasks", "bin", "shepherdr-task");
   process.env.SHEPHERDR_TASK_STORE = mkdtempSync(join(tmpdir(), "shep-plugins-store-"));
   try {
-  writeFileSync(file, JSON.stringify({ everywhere: { plugins_on: ["settlement", "task-archive", "task-owner"] } }));
-  for (const id of ["settlement", "task-archive", "task-owner"]) expect([id, all().includes(id)]).toEqual([id, false]);
+  writeFileSync(file, JSON.stringify({ everywhere: { plugins_on: ["settlement", "task-owner"] } }));
+  for (const id of ["settlement", "task-owner"]) expect([id, all().includes(id)]).toEqual([id, false]);
   setConfig("all", "plugin.voice", false);
-  expect(JSON.parse(readFileSync(file, "utf8")).everywhere.plugins_on.sort()).toEqual(["settlement", "task-archive", "task-owner"]);
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere.plugins_on.sort()).toEqual(["settlement", "task-owner"]);
   writeFileSync(file, JSON.stringify({ everywhere: {} }));
-  for (const id of ["settlement", "task-archive", "task-owner"]) expect([id, all().includes(id)]).toEqual([id, true]);
+  for (const id of ["settlement", "task-owner"]) expect([id, all().includes(id)]).toEqual([id, true]);
   } finally {
     for (const [k, v] of [["SHEPHERDR_HERDR_TASK", was.task], ["SHEPHERDR_TASK_STORE", was.store]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
@@ -46,4 +46,15 @@ test("a layer's switch switched on stays on when another plugin is toggled, and 
 
 test("a hidden layer switch is not listed in Settings › Plugins and isn't switched from there", () => {
   expect(() => setConfig("all", "plugin.task-owner", true)).toThrow("switch-on step");
+});
+
+// #1140: the task archive is opened: on by default, listed in Settings › Plugins, and off only when switched off there
+test("the task archive is on by default, listed in Settings › Plugins, and switched off there", () => {
+  writeFileSync(file, JSON.stringify({ everywhere: {} }));
+  expect(all().includes("task-archive")).toBe(false);
+  setConfig("all", "plugin.task-archive", false);
+  expect(JSON.parse(readFileSync(file, "utf8")).everywhere.plugins_off).toEqual(["task-archive"]);
+  expect(all().includes("task-archive")).toBe(true);
+  setConfig("all", "plugin.task-archive", true);
+  expect(all().includes("task-archive")).toBe(false);
 });

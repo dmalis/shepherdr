@@ -48,6 +48,19 @@ class WaitForATask(unittest.TestCase):
         self.assertEqual((code, got["why"], got["state"]), (0, "done", "landed"))
         self.assertIn('wait-for: "Landing rules" landed: rebase on its base now.', err)
 
+    def test_an_archived_task_set_aside_in_its_archive_is_closed_as_before_never_unknown(self):
+        """A day-old archived Done task leaves the list for its archive (layer 5): wait-for finds it there, closed as an
+        archived task always was, never "unknown"."""
+        old = int(__import__("time").time() * 1000) - 3 * 24 * 3600 * 1000
+        self.edit(state="done", merged=True, archived=old)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["tasks"].append({"id": 999, "title": "Other", "state": "todo"})
+            s.dirty = True
+        d = self.store_mod.read_list(self.store_mod.store_path(self.folder)[1])
+        self.assertTrue(d.get("archive") and all(t["id"] != int(self.ref.split("-")[-1]) for t in d["tasks"]), "set aside")
+        code, got, _ = self.wait()
+        self.assertEqual((code, got["why"], got["state"], got["title"]), (4, "gone", "closed", "Landing rules"))
+
     def test_it_lands_while_waiting(self):
         import shepherdr_task.task_wait as tw
         looks = []
