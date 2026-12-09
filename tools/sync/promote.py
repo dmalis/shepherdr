@@ -158,6 +158,19 @@ def want_yes(p, run, folder, repo, tag, sha, base, found, settings_path=None):
         return dict(st[WANTED])
 
 
+def waiting(st, req):
+    """Whether the request's run still waits for the yes: it holds Stable's install lease (between promote's refusal
+    and its hold), or it was the last run and ended held (finish lets the lease go, but the hold stays: that is the
+    durable wait the card answers). Another run's lease, or a later run, ends the request. service/stable-card.ts
+    cardOf reads the same two lines to show the card."""
+    run = req.get("run") or {}
+    lease = st.get("lease") or {}
+    if lease:
+        return (lease.get("run"), lease.get("folder")) == (run.get("key"), run.get("folder"))
+    last = st.get("run") or {}
+    return last.get("key") == run.get("key") and bool(last.get("held"))
+
+
 def approve_card(p, repo, rev, answer="approve", env=None, procs=None, live=None, service_pid=None,
                  settings_path=None):
     """The card's answer: `approve` writes the developer's yes for that request's tag and run, `later` declines the
@@ -177,8 +190,8 @@ def approve_card(p, repo, rev, answer="approve", env=None, procs=None, live=None
                        "Nothing was changed.", outcome="stop", kind="permission")
     if not card_on(settings_path):
         raise no("Approve from a card is off (channels.promote_card), or the settings can't be read")
-    if answer not in ("approve", "later"):
-        raise Refused("an answer is approve or later", outcome="stop")
+    if answer not in ("approve", "later", "started"):
+        raise Refused("an answer is approve, later or started", outcome="stop")
     caller = tasks_module("caller")
     if live is None:
         live = os.path.realpath(p.home) == os.path.realpath(real_home())
@@ -189,14 +202,26 @@ def approve_card(p, repo, rev, answer="approve", env=None, procs=None, live=None
         cur = st.get(WANTED)
         if not isinstance(cur, dict) or cur.get("rev") != rev:
             raise no("no such request: it is another, or gone")
-        if cur.get("status") != "open":
+        run = cur.get("run") or {}
+        # the service's start of the held run failed after the yes was saved: the same approve again starts it, with
+        # the same yes (nothing new is written), until the start is told done
+        again = cur.get("status") == "approved" and not cur.get("started") and answer in ("approve", "started")
+        if cur.get("status") != "open" and not again:
             raise Refused(f"that request was already answered ({cur.get('status')}). Nothing was changed.", outcome="stop",
                           kind="permission")
-        run = cur.get("run") or {}
-        lease = st.get("lease") or {}
-        if (lease.get("run"), lease.get("folder")) != (run.get("key"), run.get("folder")):
-            raise Refused(f"run {run.get('key')} no longer holds Stable's install, so its request is no longer open. "
+        if not waiting(st, cur):
+            raise Refused(f"run {run.get('key')} no longer waits for Stable's yes, so its request is no longer open. "
                           f"The terminal yes still works: `{cmd}`. Nothing was changed.", outcome="stop", kind="permission")
+        if again:
+            y = st.get(YES) if isinstance(st.get(YES), dict) else {}
+            if (y.get("tag"), y.get("sha"), y.get("run"), y.get("used")) != (cur.get("tag"), cur.get("sha"), run.get("key"), None):
+                raise Refused("that yes was already used or replaced. Nothing was changed.", outcome="stop", kind="permission")
+            if answer == "started":
+                cur["started"] = state.stamp()
+                return {"answer": "started", "says": "The held run was started."}
+            return {"yes": dict(y), "says": f"Stable may move up to {cur['tag']}: run {run.get('key')} only."}
+        if answer == "started":
+            raise Refused("nothing was approved yet. Nothing was changed.", outcome="stop", kind="permission")
         if answer == "later":
             cur["status"] = "declined"
             return {"answer": "later", "says": "Stable stays where it is; the run stays held."}
@@ -209,11 +234,13 @@ def approve_card(p, repo, rev, answer="approve", env=None, procs=None, live=None
         return {"yes": dict(st[YES]), "says": f"Stable may move up to {cur['tag']}: run {run.get('key')} only."}
 
 
-def take_yes(st, what, sha, run):
+def take_yes(st, what, sha, run, tag=None):
     """The developer's yes for this run, marked used by it, or None. One use: a yes another run used is gone; the same
-    run takes its own again (a resume)."""
+    run takes its own again (a resume). A promote's yes names its tag: two tags on one commit never share it."""
     y = st.get(YES)
     if not isinstance(y, dict) or y.get("what") != what or (sha and y.get("sha") != sha):
+        return None
+    if tag and y.get("tag") and y["tag"] != tag:
         return None
     if y.get("run") and y["run"] != run:           # a yes that names its run is that run's only
         return None
@@ -225,9 +252,9 @@ def take_yes(st, what, sha, run):
     return dict(y)
 
 
-def has_yes(st, what, sha, run):
+def has_yes(st, what, sha, run, tag=None):
     """Whether take_yes would give this run its yes, without marking it used."""
-    return take_yes(json.loads(json.dumps(st)), what, sha, run) is not None
+    return take_yes(json.loads(json.dumps(st)), what, sha, run, tag) is not None
 
 
 def no_yes(what, words, run=None, sha=None):
@@ -255,7 +282,7 @@ def install_yes(p, st, run, sha):
         what, name, words = "main", "main", f"Installing main ({sha[:12]}) on Stable"
     else:
         return
-    if not take_yes(st, what, sha, run):
+    if not take_yes(st, what, sha, run, r.get("tag") if what == "promote" else None):
         raise no_yes(name, words, run, sha)
 
 
@@ -425,14 +452,14 @@ def promote(p, run, folder, repo, tag, e2e=None, settings_path=None, now=None):
         raise Refused("no upstream release is an ancestor of the tag's commit", outcome="held", kind="pipeline")
     start = rev(repo, "HEAD")
     with state.locked(p) as st:
-        waiting = not has_yes(st, "promote", sha, run)
+        waiting = not has_yes(st, "promote", sha, run, tag)
     if waiting:         # every gate passed and only the yes is missing: its request, written before the refusal
         want_yes(p, run, folder, repo, tag, sha, base["sha"], found, settings_path)
     with state.locked(p) as st:
         state.owns_lease(st, run, folder)
         if st.get("phase") != phase or (st.get("baseline") or {}).get("sha") != base["sha"]:
             raise Refused("the state moved meanwhile: promote again", outcome="stop")
-        yes = take_yes(st, "promote", sha, run)
+        yes = take_yes(st, "promote", sha, run, tag)
         if not yes:
             raise no_yes(tag, f"Moving Stable up to {tag}")
         r = st.get("run") if (st.get("run") or {}).get("key") == run else {}

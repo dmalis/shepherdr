@@ -450,7 +450,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
   if (sc) {
     const run = sc.task ? tasks.get(sc.task) : undefined
     const p = snap.places.find((x) => x.id === run?.place) ?? snap.places.find((x) => x.folder === sc.folder)
-    if (p) add({ id: `stable:${sc.rev}`, owner: 'you', kind: 'ask', what: `Move Stable up to ${sc.tag}?`, since: sc.since, place: p.id, chat: p.chat, card: `stable:${sc.rev}` })
+    if (p) add({ id: `stable:${sc.rev}`, owner: 'you', kind: 'ask', what: sc.approved ? `Start the held run: Stable's yes for ${sc.tag} is saved` : `Move Stable up to ${sc.tag}?`, since: sc.since, place: p.id, chat: p.chat, card: `stable:${sc.rev}` })
   }
   return { at: now, actions: inOrder([...out.values()], snap.tasks) }
 }

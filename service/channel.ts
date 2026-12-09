@@ -85,6 +85,13 @@ export function stableMoves(file: any): StableMoves {
            e2e: eOk ? e : declared("channels.promote_e2e") === true, e2eFrom: SOURCE(eOk ? "everywhere" : "default") };
 }
 
+/** Approve Stable from a card (`channels.promote_card`) as the file says it: Everywhere's value when it is a boolean, else
+ *  the declared default. A card is shown only while it is on (tools/sync/promote.py `card_on` refuses the tap when it is not). */
+export function stableCardOn(file: any): boolean {
+  const v = file?.everywhere?.channels?.promote_card;
+  return typeof v === "boolean" ? v : declared("channels.promote_card") === true;
+}
+
 const TTL = 60_000;
 const known = new Map<string, { label: string | undefined; at: number; reading?: boolean }>();
 

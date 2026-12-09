@@ -227,11 +227,50 @@ class Promote(syncworld.World):
         rev = self.held_for_card()["rev"]
         self.approve(rev)
         before = self.st()["stable_yes"]
-        e = self.held(self.approve, rev)                  # replayed
-        self.assertIn("already", e.why)
-        self.assertEqual(self.st()["stable_yes"], before)
         e = self.held(self.approve, "0000000000000000")   # not a request there is
         self.assertIn("no such request", e.why)
+        self.promote(e2e=self.e2e())                      # the held run used its yes
+        used = self.st()["stable_yes"]
+        e = self.held(self.approve, rev)                  # replayed after: refused, nothing written
+        self.assertIn("already used", e.why)
+        self.assertEqual(self.st()["stable_yes"], used)
+        self.assertEqual({k: v for k, v in used.items() if k != "used"}, {k: v for k, v in before.items() if k != "used"})
+
+    def test_an_approve_again_before_the_run_started_gives_the_same_yes_and_writes_none_new(self):
+        rev = self.held_for_card()["rev"]
+        first = self.approve(rev)["yes"]
+        again = self.approve(rev)["yes"]                  # the service's start failed: the tap is tried again
+        self.assertEqual(again, first)
+        self.assertEqual(self.st()["stable_yes"], first, "the same yes, never a second one")
+        self.approve(rev, answer="started")               # the service tells the run started
+        e = self.held(self.approve, rev)
+        self.assertIn("already", e.why)
+
+    def test_the_card_is_answerable_after_the_run_ended_held_and_let_go_of_the_lease(self):
+        rev = self.held_for_card()["rev"]
+        with state.locked(self.p) as st:                  # finish: held is final, so the lease is let go
+            st["phase"], st["lease"] = "held", None
+            st["run"] = {"key": self.RUN, "folder": self.space, "held": {"blocker": "main-permission", "new": True}}
+        self.approve(rev)
+        self.assertEqual(self.st()["stable_yes"]["run"], self.RUN)
+
+    def test_a_later_run_ends_the_request_so_an_old_card_cannot_answer(self):
+        rev = self.held_for_card()["rev"]
+        with state.locked(self.p) as st:
+            st["phase"], st["lease"] = "held", None
+            st["run"] = {"key": "SYNC-2", "folder": self.space, "held": {"blocker": "main-permission", "new": True}}
+        e = self.held(self.approve, rev)
+        self.assertIn("no longer", e.why)
+        self.assertIsNone(self.st().get("stable_yes"))
+
+    def test_a_yes_for_one_tag_does_not_serve_another_tag_on_the_same_commit(self):
+        other = "insiders-3.2.31-3"
+        git(self.ours, "tag", other, self.main0)
+        git(self.ours, "push", "-q", "origin", other)
+        self.allow(other)
+        e = self.held(self.promote, e2e=self.e2e())
+        self.assertEqual(e.fields["gate"], "developer-yes")
+        self.assertIsNone(self.st()["stable_yes"].get("used"))
 
     def test_a_request_for_another_commit_is_not_reached_by_an_older_answer(self):
         old = self.held_for_card()["rev"]

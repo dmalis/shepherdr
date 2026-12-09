@@ -249,6 +249,8 @@ export class Stalls {
   deadlineMs = (THERE_S + 2) * 1000;
   /** told when what it shows changed */
   changed: () => void = () => {};
+  /** Approve Stable from a card is on (Settings › Channels): a card shows only while it is */
+  cardOn: () => boolean = () => true;
 
   constructor(
     private on: () => boolean,
@@ -432,7 +434,7 @@ export class Stalls {
         return { id: h.id, what: h.what, since: h.since, ...(r && shown.has(r.ref) ? { task: r.ref } : {}) };
       });
       const waits = this.waitRows(snap, rows, now, fresh);
-      const open = fresh(this.card)?.card;
+      const open = this.cardOn() ? fresh(this.card)?.card : undefined;
       const run = open && rows.find((x) => !x.machine && x.ref === open.run && x.folder === open.folder);
       const stableCard = open ? { ...open, ...(run && shown.has(run.ref) ? { task: run.ref } : {}) } : null;
       return { ...snap, ...(stableCard ? { stableCard } : {}), ...(any ? { tasks } : {}), ...(held.length || waits.length ? { stalls: { held, ...(waits.length ? { waits } : {}) } } : {}) };

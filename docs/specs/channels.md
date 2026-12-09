@@ -529,14 +529,19 @@ adds no second writer of the yes, no second one-use rule and no second place tha
   started again keeps the same request and revision. The service reads it from the state file as it reads the held
   records (`service/stalls.ts`, no second record) and shows one decision card under Needs you: the build (the tag),
   what it brings (the merged PRs between Stable's commit and the tag's, by title), the gates passed (hours,
-  end-to-end run, proven rollback). Approve and Not now. A request the run no longer holds (another tag, another run,
-  Stable already there) shows no card.
+  end-to-end run, proven rollback). Approve and Not now. **The card lives as long as the run waits:** while the run
+  holds Stable's install lease, and after it ended held, when `finish` lets the lease go but the run is still the
+  last one and its hold stays (`promote.waiting`, read by the same two lines in `service/stable-card.ts`). Another run
+  holding the lease, or a later run, ends it. With the switch below off the card is not shown.
 - **What proves the answer is the developer's.** Two links, both kernel facts and neither a word an agent can type:
   1. *The service takes the tap only through the tailnet door, on a connection tailscaled itself opened*
      (`peerUid` 0, `service/peer.ts`). An agent has the data folder's bearer token and can write any header, so
      neither the token (local door) nor the Tailscale login header is evidence; both can come from a process of the
      same user, whose connection shows the owner's uid, not root's. Anything else is refused with the terminal
      command. On macOS without a socket table only lsof's "system" answer counts.
+     And the tap must come **from another device**: the last address of the `X-Forwarded-For` that Serve adds is not
+     one of this machine's own (its interfaces', Tailscale's). An agent on this machine that reaches the page through
+     its own Tailscale name arrives from its own address, and a missing or odd header can't be told: both refused.
   2. *The writer takes the answer only from the running service:* its own process chain (`caller.served_by`,
      shepherdr_task/caller.py) must contain the pid in the service's own run file, with no agent or herdr-core below
      it, and no agent variable set. The service runs it as `tools/pipeline allow-stable-card`, with the request's
@@ -545,13 +550,16 @@ adds no second writer of the yes, no second one-use rule and no second place tha
   An agent's `shepherdr-task answer`, a curl with the service's token, an answer replayed from earlier and the new
   command run from a worker's, a reviewer's, an Assistant's or a helper's terminal all fail one of the two links.
 - **One tag, one run, once.** The card's answer names the request's revision. The writer checks it is still the open
-  request, that the tag still points at the commit the card showed, and that the run still holds the state's lease or
-  run record. It then writes the same record as the terminal yes, `stable_yes`, but with the run's key in it (the
-  terminal's names none: "the next that asks"), and marks the request approved. `take_yes` takes it for that run
-  only, once; a replayed answer finds the request approved and writes nothing. A newer request (another commit) has
-  another revision, so an old tap can't reach it.
+  request, that the tag still points at the commit the card showed, and that the run still waits (`promote.waiting`).
+  It then writes the same record as the terminal yes, `stable_yes`, but with the run's key in it (the terminal's names
+  none: "the next that asks"), and marks the request approved. `take_yes` takes it for that run and that tag only,
+  once: a yes for one tag does not serve another tag on the same commit, and one run's use ends it for the others. A
+  newer request (another commit) has another revision, so an old tap can't reach it.
 - **Then the run starts again by its own path:** after the yes the service starts the held run's task with the
-  existing `task-resume`. Nothing new decides whether it goes on: `promote` takes the yes as before.
+  existing `task-resume`. Nothing new decides whether it goes on: `promote` takes the yes as before. If the task is
+  gone or the resume fails, the answer says so in words, the yes stays saved, and the card stays as "Start the run":
+  the same tap again returns the same yes (nothing new is written) and tries the start again, until the service tells
+  promote.py the run started (`allow-stable-card --answer started`). A used or replaced yes can't be asked for again.
 - **Fails closed, in words.** A caller that can't be told (no `/proc`, the service's pid unreadable, the chain not
   holding it, the tailnet door not by tailscaled, the settings file unreadable) is refused, and the refusal says what
   the developer does instead: `tools/pipeline allow-stable <tag>` from a terminal of their own outside Herdr. Nothing
@@ -573,7 +581,10 @@ adds no second writer of the yes, no second one-use rule and no second place tha
   - *A code typed on the card:* the developer would copy it from the terminal anyway; no gain.
 - **Honest limits.** Same-user agents stop mistakes, not a determined agent (caller.py's own words): an agent that
   edits the state file or the service's run file directly is outside what either link can see, as for the terminal
-  yes today. That tailscaled's connection shows root's uid is checked on Linux by the socket's owner; on the real
+  yes today. Tailscale proves the device and the account, not that a person tapped: an agent on **another device
+  signed into the developer's own tailnet account** looks like the developer's own phone, exactly as it does for
+  every other tap in the app. Proof of presence (a passkey the tap must carry, bound to the revision) would close
+  that, and is not built here. That tailscaled's connection shows root's uid is checked on Linux by the socket's owner; on the real
   tailnet pair it is checked by hand.
 - **Industry practice compared:** GitHub Environments' required reviewers: a deployment waits on a named reviewer's
   approval in the web UI, the workflow that started it can't approve its own run, and the approval is per deployment.

@@ -6,6 +6,8 @@
 // headers (Tailscale-User-Login, X-Forwarded-For) are plain text anyone here can send, and `tailscale whois` doesn't know
 // serve's own 127.0.0.1 port ("peer not found", checked on 1.104).
 import { existsSync, readFileSync } from "node:fs";
+import { isIP } from "node:net";
+import { networkInterfaces } from "node:os";
 import { spawnSync } from "./spawn.ts";
 
 const ME = process.getuid?.() ?? -1;
@@ -111,6 +113,25 @@ export const tailscaledPeer = (port: number | undefined, service: number, ignore
   return process.platform === "darwin" && peerProblem !== null &&
     lsofPeer(port, service, run, ME, process.pid, ignoreAccounts?.()) === "system";
 };
+
+/** every address this machine answers to: its interfaces' and Tailscale's own (a userspace-networking node lists none on an
+ *  interface) */
+export function ownAddresses(): string[] {
+  const own = new Set<string>(["127.0.0.1", "::1"]);
+  for (const list of Object.values(networkInterfaces())) for (const a of list ?? []) own.add(a.address.toLowerCase());
+  for (const v of ["-4", "-6"]) for (const l of run(["tailscale", "ip", v]).split("\n")) if (l.trim()) own.add(l.trim().toLowerCase());
+  return [...own];
+}
+
+/** Whether a request Tailscale's Serve forwarded came from another device: the last address of its X-Forwarded-For (the
+ *  one Serve itself added) is a real address that is none of this machine's. An agent on this machine reaching the page
+ *  through its own Tailscale name arrives from one of its own addresses, and a missing or odd header can't be told:
+ *  both are refused. */
+export function fromElsewhere(forwarded: string | null | undefined, own: string[] = ownAddresses()): boolean {
+  const last = (forwarded ?? "").split(",").pop()?.trim().toLowerCase().replace(/^\[|\]$/g, "") ?? "";
+  if (!last || isIP(last) === 0) return false;
+  return !own.includes(last);
+}
 
 const run = (argv: string[]) => {
   try { return spawnSync(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore" }).stdout.toString(); } catch { return ""; }

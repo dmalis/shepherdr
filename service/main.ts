@@ -18,10 +18,10 @@ import { join } from "node:path";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
 import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, WORK_HOME, ensureData, settingsFile, where, CHANNEL, command, ownCommand, channelHere } from "./paths.ts";
-import { elsewhereNow, stableMoves } from "./channel.ts";
+import { elsewhereNow, stableCardOn, stableMoves } from "./channel.ts";
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
-import { refusedWhy, tailscaledPeer, trustedPeer } from "./peer.ts";
+import { fromElsewhere, refusedWhy, tailscaledPeer, trustedPeer } from "./peer.ts";
 import { stableYes } from "./stable-card.ts";
 import { whoami, share, served, unshare, restoreShare, httpsPort, webLink, webOrigin, deviceOf, forwardedFrom, HTTPS_PORT_FILE, type Me } from "./tailscale.ts";
 import { qrFile } from "./qr.ts";
@@ -678,6 +678,7 @@ const triageOn = (folder: string) => triageWhy(folder, JSON.parse(triageFolders)
 const stalls = new Stalls(() => pluginOn("stalls"), () => live.anyone(), (m, argv, timeout) => exec(hub, argv, m, timeout),
   async () => (await hub.call<{ machines: any[] }>("machine.list", {}, 8000)).machines ?? []);
 stalls.changed = () => model.rebuild();
+stalls.cardOn = () => { try { return stableCardOn(readSettings()); } catch { return false; } };
 stalls.start();
 live.onFirstPage(() => void stalls.read());
 // layer 12b (docs/specs/layers/12-the-page.md): each machine's conversation store, read from its cursor every few
@@ -992,14 +993,18 @@ async function configWrite(body: any, expect: Expect | null = null): Promise<{ o
   } catch (err) { return { ok: false, error: (err as Error).message }; }
 }
 
-async function doAction(body: any, door: { tailnet: boolean; tailscaled: () => boolean } = { tailnet: false, tailscaled: () => false }): Promise<Response> {
+async function doAction(body: any, door: { tailnet: boolean; tailscaled: () => boolean; elsewhere?: () => boolean } = { tailnet: false, tailscaled: () => false }): Promise<Response> {
   // dmalis/shepherdr#1185: the developer's tap on the held Stable run's card (service/stable-card.ts): taken only through
   // the tailnet door on a connection tailscaled opened, then written by promote.py through `tools/pipeline`
   if (body?.type === "stable-yes") {
     const r = await stableYes(body, door, {
       source: () => { try { return installedOf(readFileSync(join(process.env.SHEPHERDR_SHARE || join(import.meta.dir, ".."), "installed.json"), "utf8"))?.source ?? null; } catch { return null; } },
       run: async (argv) => { const r = await capture(argv); return { code: r.code, out: r.out, err: r.err }; },
-      resume: async (run) => { if (compat.taskOf(run)) await act(hub, { type: "task-resume", chat: `${run}/worker` }, compat); },
+      resume: async (run) => {
+        if (!compat.taskOf(run)) throw new Error(`its task ${run} isn't here`);
+        const r: any = await act(hub, { type: "task-resume", chat: `${run}/worker` }, compat);
+        if (r && r.ok === false) throw new Error(String(r.error ?? "the task wouldn't resume"));
+      },
     }).catch((err) => ({ ok: false as const, error: (err as Error).message }));
     void stalls.read();
     return json(r);
@@ -1576,7 +1581,7 @@ const server = Bun.serve<{ who: string }>({
       }
       return json(await activity(r, id));
     }
-    if (path === "/api/action" && req.method === "POST") return doAction(await req.json().catch(() => null), { tailnet: viaTailnet, tailscaled: () => viaTailnet && tailscaledPeer(srv.requestIP(req)?.port, PORT, () => settings.webIgnoreAccounts()) });
+    if (path === "/api/action" && req.method === "POST") return doAction(await req.json().catch(() => null), { tailnet: viaTailnet, tailscaled: () => viaTailnet && tailscaledPeer(srv.requestIP(req)?.port, PORT, () => settings.webIgnoreAccounts()), elsewhere: () => fromElsewhere(req.headers.get("x-forwarded-for")) });
     if (path === "/api/glance" && req.method === "GET") {
       // the phone's and watch's small live feed (SHEP-246, docs/glance.md): the doc, or its stream (one frame per change)
       if (url.searchParams.get("stream") !== "1") {

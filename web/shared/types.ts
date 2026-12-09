@@ -426,6 +426,8 @@ export interface StallHeld {
  *  (docs/specs/channels.md, "The yes from a card"): the build, what it brings, the gates it passed. `rev` is the
  *  request's revision, which Approve and Not now send back */
 export interface StableCard {
+  /** the yes is saved and the held run didn't start yet: the card says so and offers Start the run */
+  approved?: boolean
   rev: string
   tag: string
   since: number

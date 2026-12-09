@@ -15,7 +15,12 @@ export const stableYesOf = (c: Pick<StableCard, 'rev'>, answer: 'approve' | 'lat
 
 export function StableYesCard({ c }: { c: StableCard }) {
   const acts = useCardActs(stableKey(c), c.rev)
-  const options: DecisionOption[] = [
+  // approved but the held run didn't start (the service said why): the same tap again starts it with the same yes
+  const options: DecisionOption[] = c.approved ? [
+    { id: 'approve', label: 'Start the run', recommended: true, busy: 'Starting…',
+      changes: `Your yes for ${c.tag} is saved. This starts the held run again; nothing new is approved.`,
+      run: () => attempt(stableYesOf(c, 'approve')) },
+  ] : [
     { id: 'approve', label: `Approve ${c.tag}`, recommended: true, busy: 'Approving…',
       changes: 'Stable moves up to this build, once, for this run. Its install and health check follow as for any install.',
       run: () => attempt(stableYesOf(c, 'approve')) },
@@ -23,8 +28,8 @@ export function StableYesCard({ c }: { c: StableCard }) {
       run: () => attempt(stableYesOf(c, 'later')) },
   ]
   return (
-    <DecisionCard id={stableKey(c)} kind="proposal" who="Stable" since={c.since} title={`Move Stable up to ${c.tag}?`} acts={acts}
-      data={{ 'data-stable-yes': '' }} why="Only you can say yes to this: Stable moves up when you approve." options={options} own={null}>
+    <DecisionCard id={stableKey(c)} kind="proposal" who="Stable" since={c.since} title={c.approved ? `Stable's yes for ${c.tag} is saved` : `Move Stable up to ${c.tag}?`} acts={acts}
+      data={{ 'data-stable-yes': '' }} why={c.approved ? "The held run didn't start yet." : "Only you can say yes to this: Stable moves up when you approve."} options={options} own={null}>
       <div className="sy">
         {c.gates.length > 0 && <ul className="sy-gates">{c.gates.map((g) => <li key={g}>{g}</li>)}</ul>}
         <p className="sy-head">{c.brings.length ? `Brings ${c.brings.length} ${c.brings.length === 1 ? 'change' : 'changes'}:` : 'Brings no merged change.'}</p>

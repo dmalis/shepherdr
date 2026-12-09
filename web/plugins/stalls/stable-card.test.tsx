@@ -25,3 +25,10 @@ test('the run\'s own task places it when the task is listed; no card, no action'
   expect(snapPlace({ places, tasks, stableCard: { ...card, task: 'SD-5' } } as any)).toBe('sp2')
   expect(projectAttention({ places, tasks: [], needs: [] } as any, 100).actions.filter((a) => a.card?.startsWith('stable:'))).toEqual([])
 })
+
+test("an approved request whose run didn't start stays one action, worded as starting it, with the same revision", () => {
+  const snap: any = { places, tasks: [], needs: [], stableCard: { ...card, approved: true } }
+  const acts = projectAttention(snap, 100).actions.filter((a) => a.card === stableKey(card))
+  expect(acts.length).toBe(1)
+  expect(acts[0].what).toBe("Start the held run: Stable's yes for insiders-3.2.31-4 is saved")
+})

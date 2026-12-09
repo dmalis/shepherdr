@@ -5,7 +5,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stableMoves } from "./channel.ts";
+import { stableCardOn, stableMoves } from "./channel.ts";
 import { channelHere } from "./paths.ts";
 
 const home = mkdtempSync(join(tmpdir(), "shep-moves-"));
@@ -33,4 +33,10 @@ test("the rows show only where Insiders is installed beside Stable: its root's m
   writeFileSync(join(root, "channel.json"), "{not json");
   expect(channelHere("insiders", home)).toBe(false);
   expect(channelHere("nightly", home)).toBe(false);
+});
+
+test("Approve Stable from a card is on unless Everywhere says off; anything else is the declared default (on)", () => {
+  expect(stableCardOn(null)).toBe(true);
+  expect(stableCardOn({ everywhere: { channels: { promote_card: false } } })).toBe(false);
+  expect(stableCardOn({ everywhere: { channels: { promote_card: "no" } } })).toBe(true);
 });
