@@ -673,6 +673,43 @@ class ArchiveOpens(Scratch):
         self.assertIsNone(task_store.find("SHOP-1"))
         self.assertEqual([t["ref"] for t in task_store.tasks(archived=True)], ["SHOP-2"])
 
+    def test_a_removal_leaves_an_archive_the_previous_reader_reads_the_same(self):
+        """Rolling back to the version before this one (layout 2, whose reader knows only {"task": …} lines) must not bring
+        a removed task back: the removal is in the archive's own lines, not in a line only this version reads."""
+        shop = self.archived_and_set_aside([done(1), done(2), done(3)])
+        with archive_on(self.root):
+            self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-2")))
+        d = store.read_list(self.path(shop))
+        with open(os.path.join(self.tasks_dir, d["archive"]), "rb") as f:
+            body = f.read()
+        self.assertEqual(len(body), d["archive_len"])
+        lines = [json.loads(x) for x in body.splitlines()]
+        self.assertEqual(sorted(r["task"]["id"] for r in lines), [1, 3], "only {'task': …} lines, none for the removed")
+        self.assertEqual([n for n in os.listdir(self.tasks_dir) if n.endswith(".jsonl")], [d["archive"]], "no stray archive")
+
+    def test_a_removal_whose_archive_write_fails_is_refused_never_lost(self):
+        shop = self.archived_and_set_aside([done(1), done(2)])
+
+        real = durable.write
+
+        def write(path, text, **kw):
+            if path.endswith(".jsonl"):
+                raise OSError(28, "No space left on device")
+            return real(path, text, **kw)
+        with archive_on(self.root), mock.patch.object(durable, "write", write), self.assertRaises(durable.NotSaved):
+            self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-1")))
+        self.assertEqual(task_store.find("SHOP-1")["title"], "Run 1", "the list on disk is as it was: still there")
+        self.save(shop, lambda s: s.data["tasks"].remove(s.find("SHOP-1")))
+        self.assertIsNone(task_store.find("SHOP-1"), "removed once the archive can be written")
+
+    def test_a_channels_archive_stays_closed_until_its_rollback_folds_it(self):
+        """The Insiders channel's rollback runs no down step yet (tools/sync/install.py): its store keeps every task live."""
+        shop = seed(self.root, "shop", [done(1), done(2)])
+        from shepherdr_task import layout
+        with archive_on(self.root), mock.patch.object(layout, "is_root", lambda env=None: True):
+            self.save(shop, lambda s: s.data.update(touched=1))
+        self.assertEqual(self.live_ids(shop), [1, 2])
+
     def test_a_removal_is_kept_with_the_switch_off_too(self):
         shop = self.archived_and_set_aside([done(1), done(2)])
         with archive_on(self.root, on=False):
@@ -696,6 +733,24 @@ class ArchiveOpens(Scratch):
             s.new("The fresh folder's own")
         self.assertEqual([t["title"] for t in task_store.tasks(shop)], ["The fresh folder's own"])
         self.assertEqual([t["title"] for t in task_store.tasks(renamed)], ["Fix login", "Next"])
+
+    def test_a_new_repo_at_a_renamed_repos_old_path_never_reads_its_tasks(self):
+        """Before either writes: the renamed repo's list still names the old folder and the repo's id. The new repo there
+        (its own history, no id) is another's, as the Store itself refuses it (other_repo_words)."""
+        import subprocess
+        shop = os.path.join(self.root, "shop")
+        os.makedirs(shop)
+        subprocess.run(["git", "init", "-q", shop], check=True)
+        with store.Store(store.locate(shop)) as s:
+            s.new("The repo's own")
+        pid = store.project_id(shop)
+        self.assertTrue(pid)
+        renamed = os.path.join(self.root, "store-front")
+        os.rename(shop, renamed)
+        os.makedirs(shop)
+        subprocess.run(["git", "init", "-q", shop], check=True)
+        self.assertEqual([t["title"] for t in task_store.tasks(renamed)], ["The repo's own"])
+        self.assertEqual(task_store.tasks(shop), [])
 
     def test_a_list_past_its_bound_shrinks_and_every_task_comes_back_through_the_down_step(self):
         """The upgrade and its way back: a list past LIST_BOUND, its Done tasks a day old set aside on the next save,

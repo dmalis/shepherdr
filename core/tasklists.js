@@ -86,8 +86,8 @@ def rows(d):
 def aside(a, n, live):
     # a list's tasks set aside in its archive (shepherdr-task's store.py, "the archive"): its committed first n bytes
     # (the list's archive_len: what lies past them was never committed), each id's last line, but those the live list
-    # holds again; a {"gone": id} line (a task removed) takes that id out. Every change to an archive changes its list too
-    # (its archive_len), so the list's own stamp says when to read both again.
+    # holds again. Every change to an archive changes its list too (its archive_len), so the list's own stamp says when
+    # to read both again.
     got = {}
     with open(a, "rb") as f:
         head = f.read(n)
@@ -99,9 +99,7 @@ def aside(a, n, live):
             t = r.get("task")
         except (ValueError, AttributeError):
             continue
-        if type(r.get("gone")) is int:
-            got.pop(r["gone"], None)
-        elif isinstance(t, dict) and type(t.get("id")) is int:
+        if isinstance(t, dict) and type(t.get("id")) is int:
             got[t["id"]] = t
     return [t for i, t in got.items() if i not in live]
 for n in sorted(os.listdir(".")):
@@ -130,6 +128,8 @@ for n in sorted(os.listdir(".")):
             a, alen = d.get("archive"), d.get("archive_len")
             if isinstance(a, str) and a.startswith(".archive-") and a.endswith(".jsonl") and "/" not in a and type(alen) is int and alen > 0:
                 d["tasks"] = d["tasks"] + aside(a, alen, {t.get("id") for t in d["tasks"] if isinstance(t, dict)})
+                d.pop("archive")   # put back: changedLists() puts back only what came as a file of its own
+                d.pop("archive_len", None)
             have = was[1] if was else set()
             tasks = []
             for t in d["tasks"]:
@@ -172,8 +172,7 @@ export const changesInput = (files) => [...(files ?? new Map())].filter(([, f]) 
 const ARCHIVE_FILE = /^\.archive-[0-9a-f]{12}\.jsonl$/;
 
 // The tasks a list has set aside in its archive (store.py, "the archive"), from the archive file's text: its committed
-// first `n` bytes only, each id's last line, a {"gone": id} line taking that id out, but those the live list holds
-// again (`live`, ids). null: the file is shorter than its list says. The same rule as CHANGES_PY's aside().
+// first `n` bytes only, each id's last line, but those the live list holds again (`live`, ids). null: the file is shorter than its list says. The same rule as CHANGES_PY's aside().
 export function asideOf(text, n, live) {
   const bytes = Buffer.from(text, "utf8");
   if (bytes.length < n) return null;
@@ -182,8 +181,7 @@ export function asideOf(text, n, live) {
     let r;
     try { r = JSON.parse(line); } catch { continue; }
     if (!r || typeof r !== "object") continue;
-    if (Number.isInteger(r.gone)) got.delete(r.gone);
-    else if (r.task && typeof r.task === "object" && Number.isInteger(r.task.id)) got.set(r.task.id, r.task);
+    if (r.task && typeof r.task === "object" && Number.isInteger(r.task.id)) got.set(r.task.id, r.task);
   }
   return [...got].filter(([id]) => !live.has(id)).map(([, t]) => t);
 }
@@ -261,13 +259,17 @@ export function changedLists(stdout, files = new Map(), { truncated = false } = 
     if (part) more = true;
     next.set(name, { stamp: stamp ?? "", data: { ...d, tasks }, hashes, byHash, ...(part ? { part } : {}), ...(big.size ? { big } : {}) });
   });
-  // without python3 a list's archive came as a file of its own: its tasks put back, as CHANGES_PY does
-  for (const [name, f] of next) {
+  // without python3 a list's archive came as a file of its own: its tasks put back, as CHANGES_PY does. A list whose
+  // archive didn't come whole (missing, shorter than its list says, too big for the read) is a list that can't be read:
+  // named in `cut`, and the last complete read of it kept, never the list without its archived tasks.
+  for (const [name, f] of [...next]) {
     const a = f.data?.archive, n = f.data?.archive_len;
-    if (!archives.has(a) || !isTaskList(f.data) || !(Number.isInteger(n) && n > 0)) continue;
-    const aside = archives.get(a) === null ? null : asideOf(archives.get(a), n, new Set(f.data.tasks.map((t) => t?.id)));
+    if (!isTaskList(f.data) || typeof a !== "string" || !ARCHIVE_FILE.test(a) || !(Number.isInteger(n) && n > 0)) continue;
+    const text = archives.get(a);
+    const aside = typeof text === "string" ? asideOf(text, n, new Set(f.data.tasks.map((t) => t?.id))) : null;
     if (aside === null) {
-      cut.push({ name, folder: f.data.folder, why: archives.get(a) === null ? "cut" : "open" });
+      cut.push({ name, folder: f.data.folder, why: text === null ? "cut" : "open" });
+      if (files.has(name)) next.set(name, files.get(name)); else next.delete(name);
       continue;
     }
     next.set(name, { ...f, data: { ...f.data, tasks: [...f.data.tasks, ...aside] } });

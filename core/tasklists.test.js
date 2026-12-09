@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, symlinkSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHANGES_BUDGET, READS_MAX, READ_CHANGES, asideOf, changedLists, changesArgs, changesInput, listCut, readTaskLists } from "./tasklists.js";
+import { CHANGES_BUDGET, CHANGES_MAX, READS_MAX, READ_CHANGES, asideOf, changedLists, changesArgs, changesInput, listCut, readTaskLists } from "./tasklists.js";
 
 function home() {
   const h = mkdtempSync(join(tmpdir(), "shep-lists-"));
@@ -81,21 +81,19 @@ test("the service's read puts a list's archive back with it: the live list wins,
   expect(changedLists(same, got.files).lists).toEqual(got.lists);
 });
 
-// #1140: a task removed leaves a {"gone": id} line, so its old record in the archive comes back for no reader
+// #1140: a list's archive comes back with it: its committed part only, the live list winning
 const archiveFixture = () => {
   const name = ".archive-0123456789ab.jsonl";
   const committed = [{ task: { id: 1, title: "Old", state: "done", archived: 1 } },
-    { task: { id: 2, title: "Removed later", state: "done", archived: 1 } },
-    { task: { id: 4, title: "Kept", state: "done", archived: 1 } },
-    { gone: 2 }].map((r) => JSON.stringify(r) + "\n").join("");
+    { task: { id: 4, title: "Kept", state: "done", archived: 1 } }].map((r) => JSON.stringify(r) + "\n").join("");
   const live = { folder: "/x/shop", prefix: "SHOP", archive: name, archive_len: Buffer.byteLength(committed),
     tasks: [{ id: 3, title: "Open", state: "todo" }, { id: 1, title: "Brought back", state: "done", archived: 5 }] };
-  // past the committed end: a save never committed, a removal never committed, and a torn line
-  const file = committed + JSON.stringify({ task: { id: 2, title: "Refused", state: "done" } }) + "\n" + '{"gone":4}\n{"task":{"id":9,"tit';
+  // past the committed end: a save never committed, and a torn line
+  const file = committed + JSON.stringify({ task: { id: 2, title: "Refused", state: "done" } }) + "\n" + '{"task":{"id":9,"tit';
   return { name, live, file, want: [[3, "Open"], [1, "Brought back"], [4, "Kept"]] };
 };
 
-test("the service's read leaves out a task removed after it was set aside", async () => {
+test("the service's read puts a list's archive back, its committed part only", async () => {
   const { h, dir } = home();
   const { name, live, file, want } = archiveFixture();
   writeFileSync(join(dir, "shop.json"), JSON.stringify(live));
@@ -111,14 +109,20 @@ test("without python3 the service's read puts a list's archive back with it, the
   writeFileSync(join(dir, "shop.json"), JSON.stringify(live));
   writeFileSync(join(dir, name), file);
   const bin = mkdtempSync(join(tmpdir(), "shep-bin-"));
-  for (const t of ["sh", "cat"]) symlinkSync(Bun.which(t), join(bin, t));
+  for (const t of ["sh", "cat", "wc"]) symlinkSync(Bun.which(t), join(bin, t));
   const got = await readTaskLists(run(h, bin));
   expect(got.cut).toEqual([]);
   expect(got.lists.map((l) => l.tasks.map((t) => [t.id, t.title]))).toEqual([want]);
-  // an archive shorter than its list says is a list that can't be read, never read as smaller
-  writeFileSync(join(dir, name), file.slice(0, 20));
-  const short = await readTaskLists(run(h, bin));
-  expect(short.cut.map((c) => [c.name, c.why])).toEqual([["shop.json", "open"]]);
+  // an archive shorter than its list says, missing, or too big for the read is a list that can't be read: named, and the
+  // last whole read of it kept, never the list read as smaller
+  for (const [why, change] of [["open", () => writeFileSync(join(dir, name), file.slice(0, 20))],
+    ["open", () => rmSync(join(dir, name))], ["cut", () => writeFileSync(join(dir, name), "x".repeat(CHANGES_MAX + 1))]]) {
+    change();
+    const bad = await readTaskLists(run(h, bin), got.files);
+    expect(bad.cut.map((c) => [c.name, c.why])).toEqual([["shop.json", why]]);
+    expect(bad.lists.map((l) => l.tasks.map((t) => [t.id, t.title]))).toEqual([want]);
+    expect((await readTaskLists(run(h, bin))).lists).toEqual([]);   // nothing read before: none shown, still named
+  }
   expect(asideOf("", 5, new Set())).toBeNull();
 });
 
@@ -131,7 +135,7 @@ test("the service's read: a hash it doesn't have says read again; without python
   const lost = new Map([...first.files].map(([n, f]) => [n, { ...f, byHash: new Map() }]));
   expect(changedLists(readChanges(h, first.files), lost).stale).toBe(true);
   const bin = mkdtempSync(join(tmpdir(), "shep-bin-"));
-  for (const t of ["sh", "cat"]) symlinkSync(Bun.which(t), join(bin, t));
+  for (const t of ["sh", "cat", "wc"]) symlinkSync(Bun.which(t), join(bin, t));
   const plain = changedLists(readChanges(h, first.files, bin), first.files);
   expect(plain.stale).toBe(false);
   expect(plain.lists.map((l) => l.tasks.map((t) => t.title))).toEqual([["one", "2"]]);
@@ -200,7 +204,7 @@ test("a list that can't be read whole is named with why; one read before keeps i
 test("without python3 there, a read herdr-core cuts names the list it cut, and keeps the lists after it as they were", async () => {
   const { h, dir } = home();
   const bin = mkdtempSync(join(tmpdir(), "shep-bin-"));
-  for (const t of ["sh", "cat"]) symlinkSync(Bun.which(t), join(bin, t));
+  for (const t of ["sh", "cat", "wc"]) symlinkSync(Bun.which(t), join(bin, t));
   writeFileSync(join(dir, "a-busy.json"), JSON.stringify({ folder: "/x/busy-repo", tasks: Array.from({ length: 700 }, (_, i) => ({ id: i + 1, prompt: "p".repeat(14000) })) }));
   writeFileSync(join(dir, "b-small.json"), JSON.stringify({ folder: "/x/small", tasks: [{ id: 1, title: "small" }] }));
   const known = (await readTaskLists(run(h))).files;   // with python3: both whole

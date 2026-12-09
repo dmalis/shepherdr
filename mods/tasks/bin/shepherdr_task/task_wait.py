@@ -40,7 +40,7 @@ def say(text):
 def find(key, folder=None):
     """(its list's folder, the task) for key on this machine -> or None. A key two lists both hold (two folders with
     the same prefix) is refused: name its folder."""
-    from .store import auto_prefix, parse_ref, read_list, store_files
+    from .store import auto_prefix, parse_ref, read_list, set_aside_tasks, store_files
     pre, n = parse_ref(key)
     hits = []
     for p in store_files(folder):
@@ -50,7 +50,10 @@ def find(key, folder=None):
         mine = d.get("prefix") or auto_prefix(os.path.basename(d.get("folder") or ""))
         if pre and pre != mine:
             continue
-        hits += [(d.get("folder"), t) for t in d["tasks"] if isinstance(t, dict) and t.get("id") == n]
+        # a task set aside in the list's archive (a day-old archived Done one) is still the list's task: read through
+        # the store's own reader, never as "gone"
+        every = d["tasks"] + (set_aside_tasks(p, d) if d.get("archive") else [])
+        hits += [(d.get("folder"), t) for t in every if isinstance(t, dict) and t.get("id") == n]
     if len(hits) > 1:
         raise Fail(f"Two task lists here have {key} ({', '.join(sorted(str(f) for f, _ in hits))}): wait-for it with "
                    "--folder <its folder>.")

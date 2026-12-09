@@ -3124,15 +3124,42 @@ class TaskStoreGuard(unittest.TestCase):
             return any(cls.LIST_PATHS.search(ast.unparse(x)) or {y.id for y in ast.walk(x) if isinstance(y, ast.Name)} & loop
                        for x in paths)
 
+        def names(x):
+            return {y.id for y in ast.walk(x) if isinstance(y, ast.Name)}
+
+        def assigned(scope, loop):
+            """Names a scope (a function or the module, not the functions in it) sets from a path that names a list or
+            its archive, or from such a name: `_, path = store_path(folder)`, then `tmp = path + ".x"`."""
+            found, pairs, todo = set(), [], list(ast.iter_child_nodes(scope))
+            while todo:
+                n = todo.pop()
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                    continue
+                todo.extend(ast.iter_child_nodes(n))
+                if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+                    pairs.append((n.value, n.targets if isinstance(n, ast.Assign) else [n.target]))
+            grew = True
+            while grew:
+                grew = False
+                for value, targets in pairs:
+                    if cls.LIST_PATHS.search(ast.unparse(value)) or names(value) & (loop | found):
+                        new = set().union(*(names(t) for t in targets)) - found
+                        if new:
+                            found |= new
+                            grew = True
+            return found
+
         def scan(node, loop):
             for n in ast.iter_child_nodes(node):
                 inner = loop
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    inner = loop | assigned(n, loop)
                 if isinstance(n, ast.For) and cls.LIST_PATHS.search(ast.unparse(n.iter)):
                     inner = loop | {y.id for y in ast.walk(n.target) if isinstance(y, ast.Name)}
                 if isinstance(n, ast.Call) and writes_to(n, loop):
                     bad.append((n.lineno, ast.unparse(n)))
                 scan(n, inner)
-        scan(tree, set())
+        scan(tree, assigned(tree, set()))
         return bad
 
     def test_the_bypass_check_sees_the_writes_it_is_for(self):
@@ -3140,10 +3167,14 @@ class TaskStoreGuard(unittest.TestCase):
                      'for p in store_files():\n    durable.write_json(p, {})',
                      'open(os.path.join(STORE, ".archive-0123456789ab.jsonl"), "a")',
                      'os.rename(archive_file(path, d), elsewhere)',
-                     'shutil.copy(x, list_paths()[0])'):
+                     'shutil.copy(x, list_paths()[0])',
+                     'def f(folder):\n    _, path = store_path(folder)\n    durable.write(path, text)',
+                     'def f(folder):\n    _, path = store_path(folder)\n    with open(path, "w") as fh:\n        fh.write(x)',
+                     'def f(folder):\n    p = archive_file(a, d)\n    tmp = p + ".x"\n    os.remove(tmp)'):
             self.assertTrue(self.list_write_bypasses(code), code)
         for code in ('durable.write_json(NEWS, state)', 'open(path)', 'for p in store_files():\n    read(p)',
-                     'out.append(store_path(folder))'):
+                     'out.append(store_path(folder))',
+                     'def f(folder):\n    _, path = store_path(folder)\n    return read(path)\ndef g(path):\n    durable.write(path, x)'):
             self.assertEqual(self.list_write_bypasses(code), [], code)
 
     def test_a_task_list_or_its_archive_is_written_only_by_the_store_whatever_the_call(self):
