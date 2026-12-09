@@ -73,21 +73,30 @@ def chosen(runs, names=None):
     return [r for r in runs if r[0] in names]
 
 
-def once_more_on_timeout(attempt, say):
+def once_more_on_timeout(attempt, say, finished=list):
     """attempt() once; if it raises subprocess.TimeoutExpired (a step's command ran past its limit), say(error) and
-    attempt() once more, whose outcome stands. Any other failure, and a second timeout, raise at once. Each flow run is
-    its own throwaway Shepherdr (its own folders, service and core), so a second attempt starts clean.
+    attempt() once more, whose outcome stands. Any other failure, and a second timeout, raise at once; so does a say()
+    that raises (the first attempt's clean-up failed: nothing more is started). finished() is the latest attempt's
+    steps as (name, exit code): the retry must end the steps the first attempt had finished as it did, else the
+    timeout hid a failure (the retry's results are the ones the tests read) and the run fails, naming both.
+    Each flow run is its own throwaway Shepherdr (its own folders, service and core), so a second attempt starts clean.
 
     Why a retry and not a longer limit (#1185): a tick takes ~9 s (at most ~14 s) with sixteen runs at once on four
-    cores, on the commit before the one that failed and on it alike; the ones that failed ran past 120 s, ten times
-    longer, in the opening burst while the runner's other jobs were starting, and the same commit passed when its
-    check was run again, as pull requests on 7 December did before it. A limit that covers that is no limit. Only a
-    timeout is run again: a run that fails any other way is a real failure and says so the first time."""
+    cores, on the commit before the one that failed and on it alike; the ones that failed ran past 120 s, about 8.5 times
+    the slowest tick measured, and the same commit passed when its check was run again, as pull requests on 7 December
+    did before it. A limit that covers that is no limit, and why a tick stalls there is not known. Only a timeout is
+    run again: a run that fails any other way is a real failure and says so the first time."""
     try:
         return attempt()
     except subprocess.TimeoutExpired as e:
+        first = list(finished())
         say(e)
-        return attempt()
+        result = attempt()
+        for was, now in zip(first, finished()):
+            if was != now:
+                raise AssertionError(f"the first attempt timed out after its {was[0]} step ended with exit code {was[1]} and "
+                                     f"the retry's with {now[1]}: a retry may not hide a failure") from e
+        return result
 
 
 class NotRun(dict):
@@ -485,7 +494,7 @@ class Flow(harness.Throwaway):
     def run(self):
         self.setup()
         self.start_service()
-        out = []
+        out = self.out = []  # the steps finished so far: a run that times out has them too (once_more_on_timeout)
         worktree = lambda: self.task().get("worktree") or self.repo  # noqa: E731
         for step in self.steps:
             self.at = step
@@ -1674,10 +1683,12 @@ class FlowCheck(unittest.TestCase):
                             cleanup.append(e)
 
             def say(e):  # a timeout is run again once, and said, so the log shows how often it happens (#1185)
+                if cleanup:  # not after a clean-up that failed: that run's folders and processes may be left
+                    raise AssertionError(f"the {name} run timed out ({e}) and its clean-up failed: {cleanup[-1]}") from cleanup[-1]
                 print(f"flow check: the {name} run timed out at its {flows[-1].at if flows else 'first'} step ({e}); running it once more\n"
                       f"  its output so far: {(e.stdout or b'')[-400:]!r} {(e.stderr or b'')[-400:]!r}", file=sys.stderr, flush=True)
             try:
-                once_more_on_timeout(attempt, say)
+                once_more_on_timeout(attempt, say, lambda: [(x["step"], x["code"]) for x in flows[-1].out] if flows else [])
             except BaseException as e:  # noqa: BLE001: said below, with the service's log
                 errors[name] = (flows[-1].at if flows else None, e)
             if cleanup:
@@ -3334,9 +3345,10 @@ class OneCase(unittest.TestCase):
 class OneRetryOnATimeout(unittest.TestCase):
     """#1185: a run whose step's command timed out is run once more; nothing else is."""
 
-    def attempts(self, *outcomes):
-        """once_more_on_timeout over attempts that end as outcomes say (an exception to raise, or a value to return):
-        (the value or error it ends in, how many attempts ran, what was said)"""
+    def attempts(self, *outcomes, steps=(), say=None):
+        """once_more_on_timeout over attempts that end as outcomes say (an exception to raise, or a value to return), the
+        steps each had finished (steps: one list per attempt): (the value or error it ends in, how many attempts ran,
+        what was said)"""
         said, ran = [], []
 
         def attempt():
@@ -3345,8 +3357,13 @@ class OneRetryOnATimeout(unittest.TestCase):
             if isinstance(o, BaseException):
                 raise o
             return o
+
+        def tell(e):
+            said.append(e)
+            if say:
+                say(e)
         try:
-            end = once_more_on_timeout(attempt, said.append)
+            end = once_more_on_timeout(attempt, tell, lambda: steps[len(ran) - 1] if steps else [])
         except BaseException as e:  # noqa: BLE001
             end = e
         return end, len(ran), said
@@ -3368,6 +3385,27 @@ class OneRetryOnATimeout(unittest.TestCase):
     def test_any_other_failure_fails_at_once(self):
         wrong = AssertionError("the delete run found the card missing")
         self.assertEqual(self.attempts(wrong, "ok"), (wrong, 1, []))
+
+    def test_a_retry_may_not_hide_a_step_that_had_failed(self):
+        """#1185's review: the first attempt's round ended exit 1 and its next step timed out; the retry's round passed
+        and the tests read only the retry's results"""
+        first = self.timeout()
+        end, ran, said = self.attempts(first, "ok", steps=[[("add", 0), ("round", 1)], [("add", 0), ("round", 0), ("checks", 0)]])
+        self.assertIsInstance(end, AssertionError)
+        self.assertRegex(str(end), r"round step ended with exit code 1 and the retry's with 0")
+        self.assertEqual((ran, said), (2, [first]))
+
+    def test_a_retry_that_ends_its_steps_as_the_first_did_stands(self):
+        first = self.timeout()
+        self.assertEqual(self.attempts(first, "ok", steps=[[("add", 0), ("round", 1)], [("add", 0), ("round", 1), ("checks", 0)]]),
+                         ("ok", 2, [first]))
+
+    def test_a_clean_up_that_failed_stops_the_retry(self):
+        def failed(e):
+            raise AssertionError("clean-up failed")
+        first = self.timeout()
+        end, ran, said = self.attempts(first, "ok", say=failed)
+        self.assertEqual((str(end), ran), ("clean-up failed", 1))
 
     def test_a_failure_after_a_timeout_is_the_second_ones(self):
         first, wrong = self.timeout(), AssertionError("it never answered")
