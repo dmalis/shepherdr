@@ -102,6 +102,16 @@ export const trustedPeer = (port: number | undefined, service: number, ignoreAcc
     lsofPeer(port, service, run, ME, process.pid, ignoreAccounts?.()) !== null;
 };
 
+/** Tailscale's own connection (root's, tailscaled's), and no process of the owner's: a request that carries the Tailscale
+ *  login header from the owner's process is as forgeable as the bearer token, so only this vouches for the developer's
+ *  tap on a card (service/stable-card.ts). On a Mac without a socket table only lsof's "system" answer counts. */
+export const tailscaledPeer = (port: number | undefined, service: number, ignoreAccounts?: () => readonly string[]) => {
+  if (!port) return false;
+  if (peerUid(port, service) === 0) return true;
+  return process.platform === "darwin" && peerProblem !== null &&
+    lsofPeer(port, service, run, ME, process.pid, ignoreAccounts?.()) === "system";
+};
+
 const run = (argv: string[]) => {
   try { return spawnSync(argv, { stdin: "ignore", stdout: "pipe", stderr: "ignore" }).stdout.toString(); } catch { return ""; }
 };

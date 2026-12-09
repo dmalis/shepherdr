@@ -128,5 +128,29 @@ class Caller(unittest.TestCase):
         self.assertIn(got.split(":")[0], ("developer", "unplaced"))
 
 
+
+class ServedBy(unittest.TestCase):
+    """caller.served_by: the writer's chain holds the running service and no agent below it (the yes from a card)."""
+    SERVICE = [(50, "python3", {}), (40, "bun", {}), (7, "herdr-core", None), (1, "systemd", {})]   # started under herdr-core
+
+    def test_a_chain_through_the_service_passes_whatever_started_the_service(self):
+        self.assertIsNone(caller.served_by(40, {}, self.SERVICE, live=False))
+
+    def test_an_agent_below_the_service_or_no_service_in_the_chain_is_refused(self):
+        below = [(50, "python3", {}), (45, "codex", {})] + self.SERVICE[1:]
+        self.assertIn("codex", caller.served_by(40, {}, below, live=False))
+        self.assertIn("service", caller.served_by(41, {}, self.SERVICE, live=False))
+        self.assertIn("service", caller.served_by(None, {}, self.SERVICE, live=False))
+
+    def test_an_agent_variable_or_an_unreadable_chain_fails_closed(self):
+        self.assertIn("HC_TERMINAL_ID", caller.served_by(40, {"HC_TERMINAL_ID": "t1"}, self.SERVICE, live=False))
+        orig = caller.chain
+        caller.chain = lambda *a, **k: None
+        try:
+            self.assertIn("can't be told", caller.served_by(40, {}, None, live=True))
+        finally:
+            caller.chain = orig
+
+
 if __name__ == "__main__":
     unittest.main()

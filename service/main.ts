@@ -21,7 +21,8 @@ import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, WORK_HOME, ensureData, sett
 import { elsewhereNow, stableMoves } from "./channel.ts";
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
-import { refusedWhy, trustedPeer } from "./peer.ts";
+import { refusedWhy, tailscaledPeer, trustedPeer } from "./peer.ts";
+import { stableYes } from "./stable-card.ts";
 import { whoami, share, served, unshare, restoreShare, httpsPort, webLink, webOrigin, deviceOf, forwardedFrom, HTTPS_PORT_FILE, type Me } from "./tailscale.ts";
 import { qrFile } from "./qr.ts";
 import { webFile } from "./static.ts";
@@ -50,7 +51,7 @@ import { act, bindBox, findMachines, firstWhenIdle, hc as hcRun, restoreFirsts, 
 import * as handUpAnswer from "./hand-up-answer.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
-import { Stalls } from "./stalls.ts";
+import { Stalls, installedOf } from "./stalls.ts";
 import { askWhere, setAsk } from "./person-asks.ts"; // dmalis/shepherdr#756, #928
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
@@ -991,7 +992,18 @@ async function configWrite(body: any, expect: Expect | null = null): Promise<{ o
   } catch (err) { return { ok: false, error: (err as Error).message }; }
 }
 
-async function doAction(body: any): Promise<Response> {
+async function doAction(body: any, door: { tailnet: boolean; tailscaled: () => boolean } = { tailnet: false, tailscaled: () => false }): Promise<Response> {
+  // dmalis/shepherdr#1185: the developer's tap on the held Stable run's card (service/stable-card.ts): taken only through
+  // the tailnet door on a connection tailscaled opened, then written by promote.py through `tools/pipeline`
+  if (body?.type === "stable-yes") {
+    const r = await stableYes(body, door, {
+      source: () => { try { return installedOf(readFileSync(join(process.env.SHEPHERDR_SHARE || join(import.meta.dir, ".."), "installed.json"), "utf8"))?.source ?? null; } catch { return null; } },
+      run: async (argv) => { const r = await capture(argv); return { code: r.code, out: r.out, err: r.err }; },
+      resume: async (run) => { if (compat.taskOf(run)) await act(hub, { type: "task-resume", chat: `${run}/worker` }, compat); },
+    }).catch((err) => ({ ok: false as const, error: (err as Error).message }));
+    void stalls.read();
+    return json(r);
+  }
   // an artifact's own actions: delete, rename, pin, restore a version, keep a proof, a note with its spot, an answer
   if (typeof body?.type === "string" && body.type.startsWith("artifact-")) {
     const done = await artifactAction(body).catch((e) => ({ ok: false, error: (e as Error).message }));
@@ -1564,7 +1576,7 @@ const server = Bun.serve<{ who: string }>({
       }
       return json(await activity(r, id));
     }
-    if (path === "/api/action" && req.method === "POST") return doAction(await req.json().catch(() => null));
+    if (path === "/api/action" && req.method === "POST") return doAction(await req.json().catch(() => null), { tailnet: viaTailnet, tailscaled: () => viaTailnet && tailscaledPeer(srv.requestIP(req)?.port, PORT, () => settings.webIgnoreAccounts()) });
     if (path === "/api/glance" && req.method === "GET") {
       // the phone's and watch's small live feed (SHEP-246, docs/glance.md): the doc, or its stream (one frame per change)
       if (url.searchParams.get("stream") !== "1") {

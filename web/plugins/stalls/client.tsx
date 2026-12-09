@@ -13,6 +13,7 @@ import { tierLabel } from '@shared/needs-words.ts'
 import { attentionOf } from '@shared/attention.ts'
 import { agoShort, taskOf } from '@shared/view.ts'
 import type { Need, Snapshot, StallHeld, StallWait, WaitKind } from '@shared/types.ts'
+import { stableCards } from './stable-card.tsx'
 import './stalls.css'
 
 /** a view (Needs you, or one from More), or a red count's "Needs you in …" (f.needs), lists only its own rows: these
@@ -218,5 +219,6 @@ export default definePlugin({
   name: 'stalls',
   setup(reg) {
     reg.tasksTop.push({ order: 10, View: HeldLines })
+    reg.chatCards.push({ order: 46, cards: stableCards })
   },
 })

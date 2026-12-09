@@ -236,8 +236,12 @@ switches say what that run waits for first, Everywhere only, and Settings › Ch
 - **End-to-end run first** (`channels.promote_e2e`, default on): the end-to-end runner's whole run on that commit,
   every setup passed.
 
+- **Approve Stable from a card** (`channels.promote_card`, default on): the held run's one Approve on a card under Needs
+  you, from the phone or desktop. Off, Stable moves up only by the terminal command. The card is answered only by you:
+  an agent can't (docs/specs/channels.md, "The yes from a card").
+
 Ask your Assistant to lower or turn them off; the settings file holds them as `"everywhere": {"channels":
-{"promote_hours": 24, "promote_e2e": false}}`. A settings file that can't be read holds the move: it never passes on
+{"promote_hours": 24, "promote_e2e": false, "promote_card": true}}`. A settings file that can't be read holds the move: it never passes on
 the defaults.
 
 ## A schedule's check, and one run at a time

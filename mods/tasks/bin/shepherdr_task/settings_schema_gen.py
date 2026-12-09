@@ -1157,6 +1157,16 @@ DATA = json.loads(r'''{
    ]
   },
   {
+   "key": "channels.promote_card",
+   "label": "Approve Stable from a card",
+   "group": "channels",
+   "type": "bool",
+   "default": true,
+   "scopes": [
+    "everywhere"
+   ]
+  },
+  {
    "key": "automations.enabled",
    "label": "Schedules",
    "group": "advanced",

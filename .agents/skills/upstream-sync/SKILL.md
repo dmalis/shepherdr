@@ -295,6 +295,11 @@ such run needs the developer's yes for that one run. The run is Stable's install
   refuses an agent's terminal: never run it, and never ask the person to paste its output. Hold the run
   (`--blocker main-permission`), tell the Assistant the exact command, and end; the run is started again once they
   have given it.
+- **The yes from a card:** for a promote, a held run at `developer-yes` with every other gate passed has recorded
+  its request (`yes_wanted`), and the developer sees one card under Needs you with Approve and Not now
+  (docs/specs/channels.md, "The yes from a card"). Approving it starts the held run again by its own resume; you
+  do nothing different, and never answer the card or call `allow-stable-card` yourself: it refuses an agent. A
+  run started again with no card or yes still ends held with the terminal command.
 
 ## Schedules
 

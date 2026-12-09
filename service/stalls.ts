@@ -18,7 +18,8 @@ import { join } from "node:path";
 import { SH } from "../core/paths.js";
 import { capture } from "./spawn.ts";
 import { HOME, where } from "./paths.ts";
-import type { Snapshot, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
+import { cardOf } from "./stable-card.ts";
+import type { Snapshot, StableCard, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
 import { lateWait, stallCauseOf, statementStalled, withShepherdr } from "../web/shared/view.ts";
 
 /** shepherdr-task's stalls file in its task store, in a folder of its own (shepherdr_task/stalls.py STALLS) */
@@ -238,6 +239,8 @@ export class Stalls {
   /** this machine's stalls and the sync's held records, as last read: apply() only ever uses these, never a file */
   private here: Read | null = null;
   private held: { list: Held; at: number } | null = null;
+  /** the held Stable run's open request for the developer's yes, as the sync state last said (dmalis/shepherdr#1185) */
+  private card: { card: StableCard; at: number } | null = null;
   /** linked machines whose last read hasn't come back yet (past its deadline too): none is asked again until it has */
   private pending = new Set<string>();
   private reading: Promise<boolean> | null = null;
@@ -305,6 +308,8 @@ export class Stalls {
       h = h.filter((x) => !(x.commit && over.has(x.commit)));
     }
     this.held = h.length ? { list: h, at: now } : null;
+    const card = cardOf(sync);
+    this.card = card ? { card, at: now } : null;
   }
 
   private async readThere(now: number) {
@@ -338,7 +343,7 @@ export class Stalls {
     // each wait as it reads, and whether its kind's limit has passed (LIMITS): crossing one is a change too
     // and whether each machine's read is still fresh (from its file's own time): one going stale is a change too
     const waits = (v: Read | null) => v && now - v.at <= STALE_MS && v.waits.map((w) => [w.id, w.since, w.cause, w.what, w.more, now >= w.since + LIMITS[w.kind]]);
-    return JSON.stringify([[...this.there].map(([m, v]) => [m, [...v.stalls], waits(v)]), this.here && [...this.here.stalls], waits(this.here), this.held?.list]);
+    return JSON.stringify([[...this.there].map(([m, v]) => [m, [...v.stalls], waits(v)]), this.here && [...this.here.stalls], waits(this.here), this.held?.list, this.card?.card.rev]);
   }
 
   /** dmalis/shepherdr#597: the overdue list, oldest first: each wait read (this machine's and each linked one's, while
@@ -427,7 +432,10 @@ export class Stalls {
         return { id: h.id, what: h.what, since: h.since, ...(r && shown.has(r.ref) ? { task: r.ref } : {}) };
       });
       const waits = this.waitRows(snap, rows, now, fresh);
-      return { ...snap, ...(any ? { tasks } : {}), ...(held.length || waits.length ? { stalls: { held, ...(waits.length ? { waits } : {}) } } : {}) };
+      const open = fresh(this.card)?.card;
+      const run = open && rows.find((x) => !x.machine && x.ref === open.run && x.folder === open.folder);
+      const stableCard = open ? { ...open, ...(run && shown.has(run.ref) ? { task: run.ref } : {}) } : null;
+      return { ...snap, ...(stableCard ? { stableCard } : {}), ...(any ? { tasks } : {}), ...(held.length || waits.length ? { stalls: { held, ...(waits.length ? { waits } : {}) } } : {}) };
     } catch {
       return snap;
     }

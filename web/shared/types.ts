@@ -422,6 +422,20 @@ export interface StallHeld {
   task?: string
 }
 
+/** dmalis/shepherdr#1185: a held Stable run waiting for the developer's yes, as one card under Needs you
+ *  (docs/specs/channels.md, "The yes from a card"): the build, what it brings, the gates it passed. `rev` is the
+ *  request's revision, which Approve and Not now send back */
+export interface StableCard {
+  rev: string
+  tag: string
+  since: number
+  brings: { n: number | null; title: string }[]
+  gates: string[]
+  /** the held run's task key and folder */
+  run: string
+  folder: string
+}
+
 /** dmalis/shepherdr#597 (plugin stalls): what waits. A task stopped, on an inferred wait, waiting on a task in another
  *  project (after), gone quiet or far past its time (quiet, late); a reviewer on its start screen; a message held for
  *  an agent, or a request from another space held for delivery (ask); a schedule's due run held at its gate */
@@ -1647,6 +1661,8 @@ export interface Snapshot {
   triage?: TriageView
   /** the quiet stall view (plugin stalls, dmalis/shepherdr#488): installs recorded as held. None while it is off */
   stalls?: { held: StallHeld[]; waits?: StallWait[] }
+  /** dmalis/shepherdr#1185: the held Stable run's one card for the developer's yes (service/stable-card.ts) */
+  stableCard?: StableCard & { task?: string }
   /** dmalis/shepherdr#756: the Assistants' own open questions to the person (shepherdr-task alert --ask), each a card
    *  under Needs you that never holds its Assistant's turn (web/shared/person-asks.ts) */
   personAsks?: PersonAsk[]

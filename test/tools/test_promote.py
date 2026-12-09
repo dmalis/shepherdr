@@ -27,6 +27,10 @@ git = syncworld.git
 TAG = "insiders-3.2.31-1"
 PERSON = [(4242, "bash", {}), (1, "systemd", {})]     # a terminal of the developer's own: no agent above it
 AGENT = [(4242, "bash", {}), (4000, "claude", {}), (1, "systemd", {})]
+SERVICE_PID = 4900
+FROM_SERVICE = [(5000, "python3", {}), (SERVICE_PID, "bun", {}), (1, "systemd", {})]     # the writer, run by the service
+AGENT_UNDER_SERVICE = [(5000, "python3", {}), (4950, "claude", {}), (SERVICE_PID, "bun", {}), (1, "systemd", {})]
+NOT_THE_SERVICE = [(5000, "python3", {}), (4800, "bash", {}), (1, "systemd", {})]       # a terminal of anyone's own
 SETUPS = ["hands-off", "careful", "mvp", "ask-first", "main-breaks", "questions", "settings-by-talk"]
 
 
@@ -148,6 +152,137 @@ class Promote(syncworld.World):
         self.assertIn("isn't on the fork", e.why)
         e = self.held(self.allow, "ours-3.2.31-4")
         self.assertIn("isn't an Insiders install tag", e.why)
+
+    # --- the yes from a card (docs/specs/channels.md, "The yes from a card") ---
+    def held_for_card(self):
+        """promote stops at the developer's yes with every gate passed: it records yes wanted, once."""
+        e = self.held(self.promote, e2e=self.e2e())
+        self.assertEqual(e.fields["gate"], "developer-yes")
+        return self.st().get("yes_wanted")
+
+    def approve(self, rev, answer="approve", procs=FROM_SERVICE, env=None, pid=SERVICE_PID, settings=None):
+        return promote.approve_card(self.p, self.wt, rev, answer=answer, env={} if env is None else env, procs=procs,
+                                    live=False, service_pid=pid, settings_path=settings or self.settings)
+
+    def test_a_held_promote_records_one_request_naming_its_tag_commit_run_and_what_it_brings(self):
+        w = self.held_for_card()
+        self.assertEqual((w["tag"], w["sha"], w["status"]), (TAG, self.main0, "open"))
+        self.assertEqual((w["run"]["key"], w["run"]["folder"]), (self.RUN, self.space))
+        self.assertTrue(w["rev"])
+        self.assertIn("hours", w["gates"])
+        self.assertIn("rollback", w["gates"])
+        self.assertIsInstance(w["brings"], list)
+        again = self.held_for_card()                      # the held run started again: the same request, never a second
+        self.assertEqual(again["rev"], w["rev"])
+
+    def test_a_promote_held_by_another_gate_asks_for_no_yes(self):
+        self.held(self.promote, e2e=None)                 # the end-to-end run isn't named: held at its gate first
+        self.assertIsNone(self.st().get("yes_wanted"))
+
+    def test_approve_from_the_service_writes_the_yes_for_that_tag_and_run_and_promote_takes_it_once(self):
+        rev = self.held_for_card()["rev"]
+        out = self.approve(rev)
+        yes = self.st()["stable_yes"]
+        self.assertEqual((yes["what"], yes["tag"], yes["sha"], yes["run"]), ("promote", TAG, self.main0, self.RUN))
+        self.assertEqual(self.st()["yes_wanted"]["status"], "approved")
+        self.assertIn(TAG, out["says"])
+        self.promote(e2e=self.e2e())                      # the held run's own path takes it
+        self.assertEqual(self.st()["stable_yes"]["used"]["run"], self.RUN)
+        with state.locked(self.p) as st:
+            st["phase"], st["lease"] = "healthy", None
+            state.take_lease(st, "SYNC-2", self.space, owner=lambda *a: "done")
+        e = self.held(self.promote, run="SYNC-2", e2e=self.e2e())     # the next run needs a yes of its own
+        self.assertEqual(e.fields["gate"], "developer-yes")
+
+    def test_a_card_answer_from_anywhere_but_the_service_writes_nothing_and_names_the_terminal_command(self):
+        rev = self.held_for_card()["rev"]
+        cases = {"an agent between it and the service": dict(procs=AGENT_UNDER_SERVICE),
+                 "a terminal of anyone's own": dict(procs=NOT_THE_SERVICE),
+                 "an agent's variables": dict(env={"HC_TERMINAL_ID": "t1"}),
+                 "the service's pid unknown": dict(pid=None)}
+        for name, kw in cases.items():
+            e = self.held(self.approve, rev, **kw)
+            self.assertIn(f"tools/pipeline allow-stable {TAG}", e.why, name)
+            self.assertEqual(e.fields["kind"], "permission", name)
+            self.assertIsNone(self.st().get("stable_yes"), name)
+            self.assertEqual(self.st()["yes_wanted"]["status"], "open", name)
+        with mock.patch.object(promote.tasks_module("caller"), "chain", return_value=None):   # ancestry unreadable
+            e = self.held(promote.approve_card, self.p, self.wt, rev, env={}, procs=None, live=True,
+                          service_pid=SERVICE_PID, settings_path=self.settings)
+        self.assertIn("can't be told", e.why, "fails closed")
+        self.assertIn(f"tools/pipeline allow-stable {TAG}", e.why)
+        self.assertIsNone(self.st().get("stable_yes"))
+
+    def test_the_card_command_from_an_agents_terminal_is_refused(self):
+        rev = self.held_for_card()["rev"]
+        code, out = self.sync("allow-stable-card", "--rev", rev, env={"HC_TERMINAL_ID": "t-agent"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"tools/pipeline allow-stable {TAG}", out["why"])
+        self.assertIsNone(self.st().get("stable_yes"))
+        code, out = self.sync("allow-stable-card", "--rev", rev)           # a plain terminal: no service above it either
+        self.assertEqual(code, 1)
+        self.assertIsNone(self.st().get("stable_yes"))
+
+    def test_an_answer_replayed_or_for_another_request_writes_nothing(self):
+        rev = self.held_for_card()["rev"]
+        self.approve(rev)
+        before = self.st()["stable_yes"]
+        e = self.held(self.approve, rev)                  # replayed
+        self.assertIn("already", e.why)
+        self.assertEqual(self.st()["stable_yes"], before)
+        e = self.held(self.approve, "0000000000000000")   # not a request there is
+        self.assertIn("no such request", e.why)
+
+    def test_a_request_for_another_commit_is_not_reached_by_an_older_answer(self):
+        old = self.held_for_card()["rev"]
+        newer = self.our_merge("a.txt", "one, ours, newer\n")
+        git(self.ours, "tag", "insiders-3.2.31-2", newer)
+        git(self.ours, "push", "-q", "origin", "insiders-3.2.31-2")
+        self.insiders(installs=[{"sha": newer, "at": ago(50), "tag": "insiders-3.2.31-2", "path": "install-merged"}])
+        self.held(promote.promote, self.p, self.RUN, self.space, self.wt, "insiders-3.2.31-2", e2e=self.e2e(newer),
+                  settings_path=self.settings)
+        fresh = self.st()["yes_wanted"]
+        self.assertNotEqual(fresh["rev"], old)
+        e = self.held(self.approve, old)
+        self.assertIn("no such request", e.why)
+        self.assertIsNone(self.st().get("stable_yes"))
+
+    def test_the_run_must_still_hold_the_lease_and_the_tag_the_same_commit(self):
+        rev = self.held_for_card()["rev"]
+        with state.locked(self.p) as st:
+            st["lease"] = {"run": "SYNC-9", "folder": self.space}
+        e = self.held(self.approve, rev)
+        self.assertIn("no longer", e.why)
+        self.assertIsNone(self.st().get("stable_yes"))
+
+    def test_not_now_declines_the_request_keeps_the_run_held_and_the_card_does_not_return(self):
+        rev = self.held_for_card()["rev"]
+        self.approve(rev, answer="later")
+        self.assertIsNone(self.st().get("stable_yes"))
+        self.assertEqual(self.st()["yes_wanted"]["status"], "declined")
+        e = self.held(self.promote, e2e=self.e2e())
+        self.assertEqual(e.fields["gate"], "developer-yes")
+        self.assertEqual(self.st()["yes_wanted"]["status"], "declined", "the same run asking again brings no card back")
+        self.assertIn(f"tools/pipeline allow-stable {TAG}", e.why)
+        e = self.held(self.approve, rev)
+        self.assertIn("already", e.why)
+
+    def test_with_the_cards_switch_off_no_request_is_recorded_and_an_answer_is_refused(self):
+        rev = self.held_for_card()["rev"]
+        self.set_settings({"promote_card": False})
+        e = self.held(self.approve, rev)
+        self.assertIn(f"tools/pipeline allow-stable {TAG}", e.why)
+        self.assertIsNone(self.st().get("stable_yes"))
+        with open(self.settings, "w") as f:
+            f.write("{not json")
+        e = self.held(self.approve, rev)
+        self.assertIsNone(self.st().get("stable_yes"), "an unreadable settings file is off")
+
+    def test_the_terminal_yes_still_works_beside_the_card(self):
+        self.held_for_card()
+        out = self.allow()
+        self.assertEqual(out["yes"]["tag"], TAG)
+        self.promote(e2e=self.e2e())
 
     # --- promote's gates ---
     def test_promote_without_the_developers_yes_is_held_with_their_command(self):

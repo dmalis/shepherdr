@@ -441,6 +441,18 @@ def allow_stable_args(c):
     c.add_argument("--repo", default=".", help="a checkout of the fork (default: here)")
 
 
+def allow_stable_card(a, p):
+    """The service's own call on a card's Approve or Not now (docs/specs/channels.md, "The yes from a card"):
+    promote.approve_card takes it only from the running service's own process."""
+    return promote.approve_card(p, os.path.abspath(a.repo), a.rev, answer=a.answer, service_pid=promote.service_pid(p))
+
+
+def allow_stable_card_args(c):
+    c.add_argument("--rev", required=True, help="the request's revision, as its card showed it")
+    c.add_argument("--answer", default="approve", choices=("approve", "later"), help="Approve, or Not now")
+    c.add_argument("--repo", default=".", help="a checkout of the fork (default: here)")
+
+
 def ci(a, p):
     return merged.ci_step(p, a.run, a.folder, os.path.abspath(a.repo), cfg_hostname=hostname(p))
 
@@ -586,6 +598,8 @@ COMMANDS = [
      promote_args, promote_step),
     ("back", "Stable back to the install before its last promote, its records kept", run_args, back_step),
     ("allow-stable", "the developer's only: their yes for one Stable run", allow_stable_args, allow_stable),
+    ("allow-stable-card", "the service's only: the developer's tap on a held run's card", allow_stable_card_args,
+     allow_stable_card),
     ("public-check", "refuses text with paths, hosts, emails or raw output", public_check_args, public_check),
     ("finish", "the exact completion command for the run's outcome", finish_args, finish),
     ("ci", "CI's verdict on this run's installs of our merges, then the completion command", run_args, ci),

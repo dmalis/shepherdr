@@ -120,7 +120,7 @@ export const ALERT_FRESH_MS = 15 * 60_000
 /** a memory guard's alert is over once its machine's memory is back under this (shepherdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
-type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks' | 'config' | 'automations'>>
+type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks' | 'config' | 'automations' | 'stableCard'>>
 
 /** the task a chat belongs to (a task's chats are <task id>/<agent>) */
 const taskOfChat = (snap: Pick<Snapshot, 'tasks'>, chat?: string) =>
@@ -443,6 +443,14 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const p = snap.places.find((x) => x.id === a.place)!
     add({ id: askKey(a), owner: 'you', kind: 'ask', what: a.q, since: a.at, place: p.id, chat: p.chat, card: askKey(a), personAsk: a,
       ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
+  }
+  // dmalis/shepherdr#1185: the held Stable run's one card for the developer's yes (service/stable-card.ts), in the space of
+  // the run that holds it: its card is stable.tsx's StableYesCard
+  const sc = snap.stableCard
+  if (sc) {
+    const run = sc.task ? tasks.get(sc.task) : undefined
+    const p = snap.places.find((x) => x.id === run?.place) ?? snap.places.find((x) => x.folder === sc.folder)
+    if (p) add({ id: `stable:${sc.rev}`, owner: 'you', kind: 'ask', what: `Move Stable up to ${sc.tag}?`, since: sc.since, place: p.id, chat: p.chat, card: `stable:${sc.rev}` })
   }
   return { at: now, actions: inOrder([...out.values()], snap.tasks) }
 }

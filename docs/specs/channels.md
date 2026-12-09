@@ -419,6 +419,8 @@ It builds on phase 1's one root and changes none of it. Two parts:
 - **Promote:** Stable installs an exact Insiders install tag (`insiders-<version>-<n>`), never main's tip.
 - **Back:** Stable returns to the install it ran before its last promote.
 - **The developer's yes for Stable:** one use, for one run, given only from a terminal of the developer's own.
+- **The yes from a card:** the same yes, given by Approve on one card under Needs you (#1185), for one tag and one
+  run. **Yes wanted** is the held run's request for it (`yes_wanted` in Stable's sync state).
 - **Moving Stable up** (Settings › Channels, on Stable with Insiders beside it): the two gates' values and their sources.
 
 ### Part 1: promote
@@ -513,6 +515,70 @@ It builds on phase 1's one root and changes none of it. Two parts:
   the lease guards two installs changed.
 - The schedule's `may_update` stays: Stable's installed code (its updater) still asks for it. The yes is the
   install step's gate in front of it, given per run.
+
+### Part 1: the yes from a card
+
+The terminal yes (`tools/pipeline allow-stable <insiders-tag>`) stays exactly as it is. This adds a second way to the
+same yes: one Approve on a card, from the phone or the desktop (#1185). The writer is still `promote.py`: the card
+adds no second writer of the yes, no second one-use rule and no second place that reads it.
+
+- **Who presents the card.** The held run does, by recording its request. When `promote` stops at gate `developer-yes`
+  with every other gate passed, it writes **yes wanted** in Stable's sync state (`yes_wanted`: the tag, its exact
+  commit, the run's key and folder, a revision, the PRs since Stable's commit, the gates' findings), in a lock block of
+  its own before it raises: the refusal itself writes nothing. One request per run, tag and commit: the held run
+  started again keeps the same request and revision. The service reads it from the state file as it reads the held
+  records (`service/stalls.ts`, no second record) and shows one decision card under Needs you: the build (the tag),
+  what it brings (the merged PRs between Stable's commit and the tag's, by title), the gates passed (hours,
+  end-to-end run, proven rollback). Approve and Not now. A request the run no longer holds (another tag, another run,
+  Stable already there) shows no card.
+- **What proves the answer is the developer's.** Two links, both kernel facts and neither a word an agent can type:
+  1. *The service takes the tap only through the tailnet door, on a connection tailscaled itself opened*
+     (`peerUid` 0, `service/peer.ts`). An agent has the data folder's bearer token and can write any header, so
+     neither the token (local door) nor the Tailscale login header is evidence; both can come from a process of the
+     same user, whose connection shows the owner's uid, not root's. Anything else is refused with the terminal
+     command. On macOS without a socket table only lsof's "system" answer counts.
+  2. *The writer takes the answer only from the running service:* its own process chain (`caller.served_by`,
+     shepherdr_task/caller.py) must contain the pid in the service's own run file, with no agent or herdr-core below
+     it, and no agent variable set. The service runs it as `tools/pipeline allow-stable-card`, with the request's
+     revision. An agent that runs that command in its own terminal has itself in the chain: refused, as the terminal
+     yes is.
+  An agent's `shepherdr-task answer`, a curl with the service's token, an answer replayed from earlier and the new
+  command run from a worker's, a reviewer's, an Assistant's or a helper's terminal all fail one of the two links.
+- **One tag, one run, once.** The card's answer names the request's revision. The writer checks it is still the open
+  request, that the tag still points at the commit the card showed, and that the run still holds the state's lease or
+  run record. It then writes the same record as the terminal yes, `stable_yes`, but with the run's key in it (the
+  terminal's names none: "the next that asks"), and marks the request approved. `take_yes` takes it for that run
+  only, once; a replayed answer finds the request approved and writes nothing. A newer request (another commit) has
+  another revision, so an old tap can't reach it.
+- **Then the run starts again by its own path:** after the yes the service starts the held run's task with the
+  existing `task-resume`. Nothing new decides whether it goes on: `promote` takes the yes as before.
+- **Fails closed, in words.** A caller that can't be told (no `/proc`, the service's pid unreadable, the chain not
+  holding it, the tailnet door not by tailscaled, the settings file unreadable) is refused, and the refusal says what
+  the developer does instead: `tools/pipeline allow-stable <tag>` from a terminal of their own outside Herdr. Nothing
+  is written.
+- **Not now** marks the request declined: the card goes, the run stays held, and the held row keeps naming the
+  terminal command. The same run asking again does not bring the card back; a new tag or run is a new request.
+- **Settings.** Approve Stable from a card (`channels.promote_card`, Everywhere only, Settings › Channels; default
+  **on**): off, no card is shown and the writer refuses a card's answer, so Stable moves up only by the terminal
+  command. Default on because the two links above keep an agent out, not this switch, and the developer asked for the
+  card; the switch is how to go back to terminal only. Read through the effective-settings module like the two gates
+  (`promote.gate_settings`); a settings file that can't be read is off.
+- **Still terminal only:** `allow-stable main` (the early exception, it names a run and a commit by hand) and
+  `allow-stable back` (Stable going back): neither has a card. Both are rare and ask for more than one tap.
+- **Turned down:**
+  - *A person ask* (`person_asks`, the Assistant's question card): an agent creates it and it carries an `accepts`
+    binding, so it would be a second writer of the yes with an agent in the loop.
+  - *Trusting the service token or the Tailscale header:* both can be sent by any agent of the same user.
+  - *An Approve that writes `stable_yes` from the service itself:* the service is not `promote.py`; a second writer.
+  - *A code typed on the card:* the developer would copy it from the terminal anyway; no gain.
+- **Honest limits.** Same-user agents stop mistakes, not a determined agent (caller.py's own words): an agent that
+  edits the state file or the service's run file directly is outside what either link can see, as for the terminal
+  yes today. That tailscaled's connection shows root's uid is checked on Linux by the socket's owner; on the real
+  tailnet pair it is checked by hand.
+- **Industry practice compared:** GitHub Environments' required reviewers: a deployment waits on a named reviewer's
+  approval in the web UI, the workflow that started it can't approve its own run, and the approval is per deployment.
+  Same here: per tag and run. GitHub lets a reviewer's token approve through its API; here no token can, which is the
+  stricter reading of the same rule.
 
 ### Part 1: what was given up
 
