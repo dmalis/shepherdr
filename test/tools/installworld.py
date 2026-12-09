@@ -290,7 +290,13 @@ class World(unittest.TestCase):
         os.makedirs(os.path.dirname(self.p.config), exist_ok=True)
         with open(self.p.config, "w") as f:
             json.dump({"hostname": socket.gethostname(), "install_folder": self.folder, "time_zone": "UTC"}, f)
+        # the archive is on by default (#1140), so a rollback to these toy tags would fold the store first: the tests of
+        # the rollback's own paths keep it off here, the two of the fold itself (test_install) turn it on
+        self.settings = os.path.join(self.tmp, "settings.json")
+        with open(self.settings, "w") as f:
+            json.dump({"everywhere": {"plugins_off": ["task-archive"]}}, f)
         self.env = mock.patch.dict(os.environ, {
+            "SHEPHERDR_TASK_SETTINGS": self.settings,
             "PATH": os.pathsep.join([self.guard, self.bin, os.path.join(self.root, ".local", "bin"),
                                      os.environ["PATH"]]),
             "FAKE_IW": self.iw, "FAKE_IW_LIB": os.path.dirname(os.path.abspath(__file__)),

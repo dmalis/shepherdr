@@ -557,7 +557,7 @@ class Outcomes(World):
         store, owner = install.tasks_module("store"), install.tasks_module("owner")
         settings = os.path.join(self.tmp, "settings.json")
         with open(settings, "w") as f:
-            json.dump({"everywhere": {"plugins_on": ["task-archive"]}}, f)
+            json.dump({"everywhere": {}}, f)   # the archive is on by default
         for p in (mock.patch.object(store, "STORE", self.store), mock.patch.object(store, "ARCHIVE_READY", True),
                   mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings, "SHEPHERDR_TASK_SYNC_TOP": self.tmp})):
             p.start()
@@ -603,7 +603,7 @@ class Outcomes(World):
         store, owner = install.tasks_module("store"), install.tasks_module("owner")
         settings = os.path.join(self.tmp, "settings.json")
         with open(settings, "w") as f:
-            json.dump({"everywhere": {"plugins_on": ["task-archive"]}}, f)
+            json.dump({"everywhere": {}}, f)   # the archive is on by default
         for p in (mock.patch.object(store, "STORE", self.store), mock.patch.object(store, "ARCHIVE_READY", True),
                   mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings, "SHEPHERDR_TASK_SYNC_TOP": self.tmp})):
             p.start()
