@@ -73,6 +73,23 @@ def chosen(runs, names=None):
     return [r for r in runs if r[0] in names]
 
 
+def once_more_on_timeout(attempt, say):
+    """attempt() once; if it raises subprocess.TimeoutExpired (a step's command ran past its limit), say(error) and
+    attempt() once more, whose outcome stands. Any other failure, and a second timeout, raise at once. Each flow run is
+    its own throwaway Shepherdr (its own folders, service and core), so a second attempt starts clean.
+
+    Why a retry and not a longer limit (#1185): a tick takes ~9 s (at most ~14 s) with sixteen runs at once on four
+    cores, on the commit before the one that failed and on it alike; the ones that failed ran past 120 s, ten times
+    longer, in the opening burst while the runner's other jobs were starting, and the same commit passed when its
+    check was run again, as pull requests on 7 December did before it. A limit that covers that is no limit. Only a
+    timeout is run again: a run that fails any other way is a real failure and says so the first time."""
+    try:
+        return attempt()
+    except subprocess.TimeoutExpired as e:
+        say(e)
+        return attempt()
+
+
 class NotRun(dict):
     """A run's results when FLOW_CASE chose some: one not chosen skips the test that reads it."""
     def __missing__(self, name):
@@ -1638,21 +1655,33 @@ class FlowCheck(unittest.TestCase):
             f.write(TORN)
 
         def one(name, tree):
-            f = None
+            flows, cleanup = [], []
+
+            def attempt():
+                f = None
+                try:
+                    steps, tasks, *world = CASES.get(name, (("add", "start") if name == "break" else None, None))
+                    f = Flow(tree, name, steps, tasks, *world)
+                    flows.append(f)
+                    cls.runs[name] = normal(f.run(), f)
+                    cls.raw[name], cls.records[name] = f.raw, f.records
+                finally:
+                    if f:
+                        cls.logs[name] = f.service_log()
+                        try:
+                            f.close()
+                        except BaseException as e:  # noqa: BLE001: a clean-up that failed fails the check too (#530)
+                            cleanup.append(e)
+
+            def say(e):  # a timeout is run again once, and said, so the log shows how often it happens (#1185)
+                print(f"flow check: the {name} run timed out at its {flows[-1].at if flows else 'first'} step ({e}); running it once more\n"
+                      f"  its output so far: {(e.stdout or b'')[-400:]!r} {(e.stderr or b'')[-400:]!r}", file=sys.stderr, flush=True)
             try:
-                steps, tasks, *world = CASES.get(name, (("add", "start") if name == "break" else None, None))
-                f = Flow(tree, name, steps, tasks, *world)
-                cls.runs[name] = normal(f.run(), f)
-                cls.raw[name], cls.records[name] = f.raw, f.records
+                once_more_on_timeout(attempt, say)
             except BaseException as e:  # noqa: BLE001: said below, with the service's log
-                errors[name] = (f.at if f else None, e)
-            finally:
-                if f:
-                    cls.logs[name] = f.service_log()
-                    try:
-                        f.close()
-                    except BaseException as e:  # noqa: BLE001: a clean-up that failed fails the check too (#530)
-                        errors.setdefault(name, ("clean-up", e))
+                errors[name] = (flows[-1].at if flows else None, e)
+            if cleanup:
+                errors.setdefault(name, ("clean-up", cleanup[-1]))
         runs = [("branch", ROOT), ("main", main)]
         if not REAL_CORE:
             # the failure it protects: this tree with a worker that no longer reports to its Assistant
@@ -3300,6 +3329,49 @@ class OneCase(unittest.TestCase):
         self.assertIsNone(ran.get("main"))
         with self.assertRaisesRegex(unittest.SkipTest, r"the main run wasn't chosen \(FLOW_CASE\)"):
             ran["main"]
+
+
+class OneRetryOnATimeout(unittest.TestCase):
+    """#1185: a run whose step's command timed out is run once more; nothing else is."""
+
+    def attempts(self, *outcomes):
+        """once_more_on_timeout over attempts that end as outcomes say (an exception to raise, or a value to return):
+        (the value or error it ends in, how many attempts ran, what was said)"""
+        said, ran = [], []
+
+        def attempt():
+            o = outcomes[len(ran)]
+            ran.append(o)
+            if isinstance(o, BaseException):
+                raise o
+            return o
+        try:
+            end = once_more_on_timeout(attempt, said.append)
+        except BaseException as e:  # noqa: BLE001
+            end = e
+        return end, len(ran), said
+
+    def timeout(self):
+        return subprocess.TimeoutExpired(["shepherdr-task", "tick"], 120)
+
+    def test_a_run_that_passes_runs_once_and_says_nothing(self):
+        self.assertEqual(self.attempts("ok"), ("ok", 1, []))
+
+    def test_a_timeout_runs_it_once_more_and_says_so(self):
+        first = self.timeout()
+        self.assertEqual(self.attempts(first, "ok"), ("ok", 2, [first]))
+
+    def test_a_second_timeout_fails_the_run(self):
+        first, second = self.timeout(), self.timeout()
+        self.assertEqual(self.attempts(first, second), (second, 2, [first]))
+
+    def test_any_other_failure_fails_at_once(self):
+        wrong = AssertionError("the delete run found the card missing")
+        self.assertEqual(self.attempts(wrong, "ok"), (wrong, 1, []))
+
+    def test_a_failure_after_a_timeout_is_the_second_ones(self):
+        first, wrong = self.timeout(), AssertionError("it never answered")
+        self.assertEqual(self.attempts(first, wrong), (wrong, 2, [first]))
 
 
 class AfterTheMerge(unittest.TestCase):
