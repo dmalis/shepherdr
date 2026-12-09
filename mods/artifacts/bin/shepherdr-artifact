@@ -13,6 +13,7 @@ Every write takes the folder list's lock and replaces it atomically. `convert` t
 """
 
 import argparse
+import base64
 import contextlib
 import errno
 import fcntl
@@ -79,15 +80,13 @@ SHOT_WAIT = 20
 # #1175, dmalis/shepherdr#1167: inside a task's sandbox (the execution boundary, SHEPHERDR_BOUNDARY: "bwrap" or
 # "sandbox-exec"), Chrome's own sandbox may not start. Linux's bwrap, where the machine keeps user namespaces from
 # nesting (Ubuntu's AppArmor), ends it at once and Chrome says so ("No usable sandbox"): NESTED, from its own words. A
-# Mac's Seatbelt can't nest either, so there Chrome's helpers likely never start and headless Chrome waits until it is
-# stopped: unproven on a device, so a Mac's wait inside the wall names it as the likely cause (NESTED_MAC), never as
-# certain, and the picture is still tried. Never taken without Chrome's sandbox (it draws a page an agent wrote).
+# Mac's Seatbelt can't nest either, but there that is unproven on a device (the hang #1167 reports happens on that Mac
+# outside our sandbox too, in Chrome's one-shot `--screenshot`: see shoot()), so a Mac's wait names it only as a
+# possibility next to what was seen (hung_why), and the picture is still tried. Never taken without Chrome's sandbox
+# (it draws a page an agent wrote).
 WALL = "SHEPHERDR_BOUNDARY"
 NESTED = ("Chrome can't start its own sandbox inside this task's sandbox (the execution boundary, docs/boundary.md), "
           "and the picture is never taken without it; the page itself is fine")
-NESTED_MAC = ("Chrome was still busy after {s} s, so it was stopped. Inside this task's sandbox on a Mac (the execution "
-              "boundary, docs/boundary.md) that is most likely Chrome's own sandbox failing to start inside it, not the "
-              "page: a page that draws in `shepherdr-artifact preview` is fine")
 # What a version was before `convert` made it a page (its recipe.json, its panel's code): kept, never served.
 OLD = ".old"
 # A custom panel's picture, as the old window last showed it (convert shows it on the page).
@@ -523,12 +522,156 @@ def chrome_bin():
     return mac if os.access(mac, os.X_OK) else None
 
 
+class Gone(Exception):
+    """Chrome ended (its debugging pipe closed) before it answered."""
+
+
+class Late(Exception):
+    """The picture's deadline came before Chrome answered."""
+
+
+class Devtools:
+    """Chrome on its debugging pipe (--remote-debugging-pipe: NUL-ended JSON on its fds 3 and 4, nothing but the standard
+    library). Started with posix_spawn, never preexec_fn: the page's server thread is running, and a fork with a
+    callback in it can deadlock."""
+
+    def __init__(self, args, err_path):
+        to_r, to_w = os.pipe()
+        from_r, from_w = os.pipe()
+        # the two ends Chrome keeps, moved out of 3 and 4's way so dup2 never copies a descriptor onto itself
+        high = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 10) for fd in (to_r, from_w)]
+        spawn = (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0), \
+                (os.POSIX_SPAWN_OPEN, 2, err_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), \
+                (os.POSIX_SPAWN_DUP2, high[0], 3), (os.POSIX_SPAWN_DUP2, high[1], 4)
+        try:
+            self.pid = os.posix_spawn(args[0], args, os.environ, file_actions=spawn)
+        except OSError:
+            os.close(to_w)
+            os.close(from_r)
+            raise
+        finally:
+            for fd in (to_r, from_w, *high):
+                os.close(fd)
+        self.wfd, self.rfd, self.code, self.buf, self.n, self.events, self.queue = to_w, from_r, None, b"", 0, [], []
+
+    def poll(self):
+        """Chrome's exit code (a signal as a minus) once it has ended, else None."""
+        if self.code is None:
+            with contextlib.suppress(ChildProcessError):
+                pid, status = os.waitpid(self.pid, os.WNOHANG)
+                if pid:
+                    self.code = -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+        return self.code
+
+    def reap(self, wait=2):
+        end = time.time() + wait
+        while self.poll() is None and time.time() < end:
+            time.sleep(0.02)
+        return self.code
+
+    def stop(self):
+        if self.poll() is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(self.pid, 9)
+            self.reap()
+        for fd in (self.wfd, self.rfd):
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+    def _next(self, until):
+        """The next message from Chrome, in the order it wrote them (several can arrive in one read: none is dropped);
+        Gone at its end, Late at until."""
+        import select
+        while not self.queue:
+            left = until - time.time()
+            if left <= 0:
+                raise Late()
+            if not select.select([self.rfd], [], [], min(left, 0.2))[0]:
+                if self.poll() is not None:
+                    raise Gone()
+                continue
+            data = os.read(self.rfd, 1 << 20)
+            if not data:
+                raise Gone()
+            *done, self.buf = (self.buf + data).split(b"\0")
+            for raw in done:
+                with contextlib.suppress(ValueError):
+                    self.queue.append(json.loads(raw))
+        return self.queue.pop(0)
+
+    def call(self, method, params, until, sid=None):
+        """A command's result (an error answer is {}); Gone when Chrome ended, Late when until came first."""
+        self.n += 1
+        msg = {"id": self.n, "method": method, "params": params, **({"sessionId": sid} if sid else {})}
+        try:
+            os.write(self.wfd, json.dumps(msg).encode() + b"\0")
+        except OSError:
+            raise Gone() from None
+        while True:
+            m = self._next(until)
+            if m.get("id") == self.n:
+                return m.get("result") or {}
+            if "method" in m:
+                self.events.append(m["method"])
+
+    def event(self, name, until):
+        """True once Chrome has sent the event `name` since `self.events` was last cleared (one that came before a
+        command's answer counts), False at until."""
+        while name not in self.events:
+            try:
+                m = self._next(until)
+            except Late:
+                return False
+            if "method" in m:
+                self.events.append(m["method"])
+        return True
+
+
+# The wait for a page's load event, before its picture is taken anyway (a page that keeps loading still has a picture)
+LOAD_WAIT = 5
+# A moment after load for images and fonts to paint
+SETTLE = 0.3
+# What a Chrome that hung may have said, and what it would mean: (pattern, words)
+SEEN = ((r"keychain", "it mentioned the keychain, so a keychain prompt may be holding it"),
+        (r"first[ _-]?run", "it mentioned a first run, so a first-run prompt may be holding it"),
+        (r"CVDisplayLink|Cannot open display|Missing X server|no display", "it logged that it found no display to draw on"))
+
+
+def hung_why(stage, s, said, scripts, fetched, wall):
+    """Why Chrome was stopped after s seconds, in plain words: what stage it reached ("start": no answer to its first
+    commands or to the page's load; "draw": the page loaded, no picture) and what Chrome said. What Chrome said that
+    names a cause (a keychain or first-run prompt, no display) is given as that; without one it is "cause unknown" and
+    Chrome's last words, always, even beside a possibility we can't prove (the Mac's sandbox, a script on the page)."""
+    clues = [words for pat, words in SEEN if re.search(pat, said, re.I)]
+    maybe = []
+    if stage == "draw":
+        w = f"Chrome had the page but drew nothing in {s} s, so it was stopped"
+        if not scripts:
+            maybe.append("the page has no script")
+        elif not clues:
+            maybe.append("the page runs a script, which may never end (not proven)")
+    elif not fetched:
+        w = f"Chrome never asked for the page in {s} s, so it was stopped: it hung before the page, which isn't the cause"
+    else:
+        w = f"Chrome fetched {fetched} file{'s' if fetched != 1 else ''} of the page, then stopped answering for {s} s, so it was stopped"
+    if wall == "sandbox-exec" and stage != "draw":
+        maybe.append("inside this task's sandbox on a Mac, Chrome may not be able to start its own helpers (not proven)")
+    line = [x.strip() for x in said.splitlines() if x.strip()][-1:]
+    if not clues:
+        clues = ["cause unknown" + (f"; Chrome's last words: {line[0][:160]}" if line else "; Chrome said nothing")]
+    return w + ": " + "; ".join(maybe + clues)
+
+
 def shoot(folder, say=None):
     """Pictures of the page in `folder`, light and dark, at SHOT's size: {THUMB: path, THUMB_DARK: path} of the ones
     taken, in a temp folder the caller removes ("dir"), and "why" when there is no (light) picture, in plain words. A
     publish never fails for its picture, and never waits on it longer than SHOT_WAIT seconds in all (#393: a page whose
     script never ends kept Chrome's virtual time from running out, and publish sat silent for 90 s (45 s a try, twice),
-    then blamed a missing browser). say(words): told once the picture is under way."""
+    then blamed a missing browser). say(words): told once the picture is under way.
+    The pictures come over Chrome's debugging pipe, one Chrome for both (dmalis/shepherdr#1167): its one-shot
+    `--screenshot` never finished on a Mac (seen with Chrome 153 on a plain shell, no sandbox of ours around it: the
+    page was fetched, then nothing, with `--virtual-time-budget` or without), while the same Chrome answered the pipe's
+    Page.captureScreenshot for both pictures in about 3 s."""
     chrome = chrome_bin()
     if not chrome:
         return {"why": "no browser here"}
@@ -536,60 +679,80 @@ def shoot(folder, say=None):
     if say:
         say(f"Taking the page's picture for its tile (at most {SHOT_WAIT} s)…")
     import threading
-    srv, token = page_server(lambda rel: page_file(folder, rel))
+    fetched = []
+    srv, token = page_server(lambda rel: page_file(folder, rel), on_request=lambda: fetched.append(1))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     tmp = tempfile.mkdtemp(prefix="shepherdr-artifact-shot-")
     url = f"http://127.0.0.1:{srv.server_address[1]}/{token}/"
     out = {"dir": tmp}
-
-    def start(name, dark):
-        args = [chrome, "--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--no-default-browser-check",
-                "--disable-extensions", "--mute-audio", f"--user-data-dir={os.path.join(tmp, 'profile-' + name)}",
-                f"--window-size={SHOT[0]},{SHOT[1]}", "--virtual-time-budget=4000", f"--screenshot={os.path.join(tmp, name)}"]
-        if dark:
-            args += ["--force-dark-mode", "--blink-settings=preferredColorScheme=0"]
-        with open(os.path.join(tmp, name + ".err"), "wb") as err:   # what it says when it can't start its sandbox
-            return subprocess.Popen(args + [url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err)
-
-    def ok(name):
-        try:
-            return png_size(os.path.join(tmp, name))[0] > 0
-        except (OSError, ValueError, struct.error):
-            return False
-    end, late, failed = time.time() + SHOT_WAIT, False, None
+    err = os.path.join(tmp, "chrome.err")   # what it says when it can't start its sandbox
+    stage, late, failed, dev = "start", False, None, None
+    end = time.time() + SHOT_WAIT
     try:
-        ps = []
         try:
-            for n, d in ((THUMB, False), (THUMB_DARK, True)):
-                ps.append(start(n, d))  # kept as each starts: one that did is stopped below either way
+            dev = Devtools([chrome, "--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--hide-scrollbars",
+                            "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--mute-audio",
+                            f"--user-data-dir={os.path.join(tmp, 'profile')}", f"--window-size={SHOT[0]},{SHOT[1]}",
+                            "--remote-debugging-pipe", "about:blank"], err)
         except OSError as e:
             failed = f"Chrome didn't start ({e.strerror or e})"
-        while any(p.poll() is None for p in ps) and time.time() < end:
-            time.sleep(0.05)
-        for p in ps:
-            if p.poll() is None:
-                p.kill()
+        if dev:
+            try:
+                tab = dev.call("Target.createTarget", {"url": "about:blank"}, end)["targetId"]
+                sid = dev.call("Target.attachToTarget", {"targetId": tab, "flatten": True}, end)["sessionId"]
+                dev.call("Page.enable", {}, end, sid)
+                dev.call("Emulation.setDeviceMetricsOverride", {"width": SHOT[0], "height": SHOT[1], "deviceScaleFactor": 1, "mobile": False}, end, sid)
+                for name, scheme in ((THUMB, "light"), (THUMB_DARK, "dark")):
+                    stage = "start"
+                    dev.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": scheme}]}, end, sid)
+                    dev.events.clear()
+                    dev.call("Page.navigate", {"url": url}, end, sid)
+                    dev.event("Page.loadEventFired", min(end, time.time() + LOAD_WAIT))
+                    time.sleep(SETTLE)
+                    stage = "draw"
+                    data = dev.call("Page.captureScreenshot", {"format": "png"}, end, sid).get("data")
+                    if data:
+                        with open(os.path.join(tmp, name), "wb") as f:
+                            f.write(base64.b64decode(data))
+            except Late:
                 late = True
-        for p in ps:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                p.wait(timeout=2)
-        if not late and not ok(THUMB):
-            failed = f"Chrome drew nothing (it ended with exit {ps[0].returncode})" if ps else failed
-        for n in (THUMB, THUMB_DARK):
-            if ok(n):
-                out[n] = os.path.join(tmp, n)
+            except Gone:
+                dev.reap()
+                failed = f"Chrome drew nothing (it ended with exit {dev.code})"
+            except KeyError:   # a command it answered with an error
+                failed = "Chrome drew nothing (it refused a command)"
     finally:
+        if dev:
+            dev.stop()
         srv.shutdown()
         srv.server_close()
-    if THUMB not in out and wall and re.search(r"No usable sandbox|SUID sandbox helper|Failed to move to new namespace|sandbox_init|Seatbelt",
-                                           _said(os.path.join(tmp, THUMB + ".err")), re.I):
-        out["why"] = NESTED
-    elif THUMB not in out and late and wall == "sandbox-exec":
-        out["why"] = NESTED_MAC.format(s=SHOT_WAIT)
-    elif THUMB not in out:
-        out["why"] = (f"the page was still busy after {SHOT_WAIT} s, so Chrome was stopped: a script that never ends, or "
-                      "something that keeps loading") if late else (failed or "Chrome drew nothing")
+    for n in (THUMB, THUMB_DARK):
+        if ok(tmp, n):
+            out[n] = os.path.join(tmp, n)
+    if THUMB in out and THUMB_DARK in out:
+        return out
+    said = _said(err)
+    if wall and re.search(r"No usable sandbox|SUID sandbox helper|Failed to move to new namespace|sandbox_init|Seatbelt", said, re.I):
+        why = NESTED
+    elif late:
+        try:
+            with open(page_file(folder, ""), "rb") as f:
+                scripts = b"<script" in f.read(MB).lower()
+        except (OSError, TypeError):
+            scripts = False
+        why = hung_why(stage, SHOT_WAIT, said, scripts, len(fetched), wall)
+    else:
+        why = failed or "Chrome drew nothing"
+    out["why" if THUMB not in out else "why_dark"] = why   # the light picture is the tile's: only without it is there "no picture"
     return out
+
+
+def ok(folder, name):
+    """True when `name` in folder is a picture with some width."""
+    try:
+        return png_size(os.path.join(folder, name))[0] > 0
+    except (OSError, ValueError, struct.error):
+        return False
 
 
 def _said(path):
@@ -675,7 +838,7 @@ def cmd_publish(o):
     # The picture first, with no lock held: it takes a few seconds, and the folder's lock held through it would keep
     # every other publish waiting. The lock is taken only to save, from the list as it is then.
     shots = shoot(src, None if o.json else lambda w: print(w, file=sys.stderr, flush=True))
-    no_picture = shots.get("why")
+    no_picture, no_dark = shots.get("why"), shots.get("why_dark")
     try:
         if not art:
             base = re.sub(r"[^a-z0-9]+", "-", o.title.lower()).strip("-")[:24].strip("-") or "artifact"
@@ -726,7 +889,8 @@ def cmd_publish(o):
         if shots.get("dir"):
             shutil.rmtree(shots["dir"], ignore_errors=True)
     out = dict(public(art), warnings=warnings, **({"again": True} if given and not o.id else {}),
-               **({} if thumb else {"no_picture": no_picture or "Chrome drew nothing"}))
+               **({} if thumb else {"no_picture": no_picture or "Chrome drew nothing"}),
+               **({"no_dark_picture": no_dark} if thumb and no_dark else {}))
     if o.json:
         print(json.dumps(out))
     else:
@@ -744,6 +908,8 @@ def cmd_publish(o):
             print(f"It's the proof of {task}: it shows on that task.")
         if not thumb:
             print(f"No picture of it was taken, so its tile shows its title only. Why: {no_picture or 'Chrome drew nothing'}.")
+        elif no_dark:
+            print(f"Only its light picture was taken, not its dark one. Why: {no_dark}.")
         for w in warnings:
             print(f"Fix, then update it: {w}")
         print(f"See it as the person does: shepherdr-artifact preview {art['id']}")
