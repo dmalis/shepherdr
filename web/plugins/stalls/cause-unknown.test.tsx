@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Stalls } from '../../../service/stalls.ts'
 import { snapshot } from '../../demo/data.ts'
-import { HeldLines } from './client.tsx'
+import { HeldLines } from './held.tsx'
 
 test('a held message with no recorded cause shows as "cause unknown"', async () => {
   const d = mkdtempSync(join(tmpdir(), 'cause-unknown-'))

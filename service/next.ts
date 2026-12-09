@@ -776,7 +776,7 @@ export interface Facts {
   /** dmalis/shepherdr#848: this Shepherdr's channel, when it isn't Stable */
   channel?: { name: string; label: string };
   /** dmalis/shepherdr#848 phase 2: Moving Stable up's gates, on Stable with Insiders beside it (service/channel.ts) */
-  stableMoves?: { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string };
+  stableMoves?: { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string; card: boolean; cardFrom: string };
 }
 
 function taskPick(task: any, defaults: AgentPick): AgentPick {

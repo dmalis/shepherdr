@@ -105,6 +105,7 @@
     {"key": "tasks.takes_asks", "label": "Takes asks from", "group": "advanced", "type": "list", "default": [], "scopes": ["everywhere", "repo"], "reader": 16},
     {"key": "channels.promote_hours", "label": "Healthy hours on Insiders first", "group": "channels", "type": "int", "default": 48, "scopes": ["everywhere"]},
     {"key": "channels.promote_e2e", "label": "End-to-end run first", "group": "channels", "type": "bool", "default": true, "scopes": ["everywhere"]},
+    {"key": "channels.promote_card", "label": "Approve Stable from a card", "group": "channels", "type": "bool", "default": true, "scopes": ["everywhere"]},
     {"key": "automations.enabled", "label": "Schedules", "group": "advanced", "type": "bool", "default": true, "scopes": ["everywhere", "space"]},
     {"key": "rebuild.effective_settings", "label": "Settings read by the new engine", "group": "advanced", "type": "bool", "default": false, "scopes": ["everywhere"], "change": "never"},
     {"key": "tasks.final_check", "label": "Final check", "group": "review", "type": "bool", "default": false, "scopes": ["everywhere", "repo", "task"], "retired": true},

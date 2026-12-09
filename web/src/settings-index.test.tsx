@@ -103,7 +103,7 @@ const NOT_INDEXED: Record<string, string> = {
   // a plugin's own settings page, named for search by that page (the plugin-page test below)
   'alerts': 'Space alerts: the space page', 'agents.reactions': 'Reactions plugin page', 'agents.suggestions': 'Suggested replies plugin page',
   'agents.feedback': 'Feedback plugin page', 'agents.feedback_repo': 'Feedback plugin page',
-  'channels.promote_hours': 'Channels page', 'channels.promote_e2e': 'Channels page',
+  'channels.promote_hours': 'Channels page', 'channels.promote_e2e': 'Channels page', 'channels.promote_card': 'Channels page',
   // the Machines page's cards, found by its Start limits row
   'machine.start_load': 'Start limits row', 'machine.start_disk': 'Start limits row', 'machine.low_priority': 'Machines card',
   'machine.worker_memory': 'Machines card', 'machine.home': 'Machines card',
@@ -134,7 +134,7 @@ test('every row a plugin page names for search is on that page, at the scope sea
   // Triage's page comes later (laterView): here before it is drawn
   warmLater([], 0)
   await new Promise((r) => setTimeout(r, 1500))
-  const snap = { ...snapshot('triage'), stableMoves: { hours: 24, hoursFrom: 'Default', e2e: true, e2eFrom: 'Default' } } as Snapshot
+  const snap = { ...snapshot('triage'), stableMoves: { hours: 24, hoursFrom: 'Default', e2e: true, e2eFrom: 'Default', card: true, cardFrom: 'Default' } } as Snapshot
   Object.assign(getState(), { snap })
   const shop = snap.config!.repos!.find((r) => r.name === 'shop')!.key
   expect(pages.map((p) => p.name)).toEqual(['Channels', 'Triage', 'Shortcuts', 'Voice', 'Personal analytics'])

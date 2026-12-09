@@ -82,6 +82,27 @@ def agent_caller(env=None, procs=None, live=True):
     return None
 
 
+def served_by(service_pid, env=None, procs=None, live=True):
+    """Why this process isn't run by Shepherdr's own running service, with no agent between them; None when it is
+    (the yes from a card, docs/specs/channels.md). service_pid is the pid the service's own run file names. What runs
+    above the service (systemd, or herdr-core where it was started from) is not judged: it is the install's, not the
+    caller's. Fails closed like agent_caller: an unreadable chain, or a service not found in it, is a refusal."""
+    env = os.environ if env is None else env
+    if procs is None:
+        fake = env.get(PROC_VAR)
+        procs = chain(fake if fake and not live else "/proc")
+    if procs is None:
+        return "who is calling can't be told (its processes can't be read)"
+    if not service_pid:
+        return "the running service can't be found, so the answer can't be told from an agent's"
+    below = []
+    for item in procs:
+        if item[0] == service_pid:
+            return agent_caller(env, below, live)
+        below.append(item)
+    return "it isn't run by Shepherdr's own service"
+
+
 # ---- caller() (layer 5b part 3, docs/specs/layers/5b-the-owner.md, "caller()") ----------------------------------
 
 DEVELOPER, UNPLACED = "developer", "unplaced"

@@ -22,7 +22,7 @@ export function settingsDay(s: Snapshot): Snapshot {
   const repos = (c.repos ?? []).map((r) => ({ ...r, decides: r.own.includes('decides') ? r.decides : all.decides, merge: r.own.includes('merge') ? r.merge : all.merge, dailyNote: all.dailyNote, from: fromOf(r.own, 'project') }))
   return {
     ...s,
-    stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default' },
+    stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default', card: true, cardFrom: 'Default' },
     config: { ...c, all, spaces, repos },
   }
 }

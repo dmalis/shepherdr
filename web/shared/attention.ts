@@ -120,7 +120,13 @@ export const ALERT_FRESH_MS = 15 * 60_000
 /** a memory guard's alert is over once its machine's memory is back under this (shepherdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
-type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks' | 'config' | 'automations'>>
+/** the space the Stable card shows in: the held run's task's, else the space whose folder the run held in */
+export const stablePlace = (snap: Pick<Snapshot, 'places' | 'tasks' | 'stableCard'>) => {
+  const c = snap.stableCard, t = c?.task ? snap.tasks.find((x) => x.id === c.task) : undefined
+  return snap.places.find((p) => p.id === t?.place) ?? snap.places.find((p) => p.folder === c?.folder)
+}
+
+type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks' | 'config' | 'automations' | 'stableCard'>>
 
 /** the task a chat belongs to (a task's chats are <task id>/<agent>) */
 const taskOfChat = (snap: Pick<Snapshot, 'tasks'>, chat?: string) =>
@@ -444,6 +450,10 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     add({ id: askKey(a), owner: 'you', kind: 'ask', what: a.q, since: a.at, place: p.id, chat: p.chat, card: askKey(a), personAsk: a,
       ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
+  // dmalis/shepherdr#1185: the held Stable run's one card for the developer's yes (service/stable-card.ts), in the space of
+  // the run that holds it: its card is stalls/stable-card.tsx's
+  const sc = snap.stableCard, sp = sc && stablePlace(snap)
+  if (sc && sp) add({ id: sc.id, owner: 'you', kind: 'ask', what: sc.what, since: sc.since, place: sp.id, chat: sp.chat, card: sc.id })
   return { at: now, actions: inOrder([...out.values()], snap.tasks) }
 }
 

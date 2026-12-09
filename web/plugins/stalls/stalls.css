@@ -18,3 +18,11 @@
 /* dmalis/shepherdr#597: newer waits past a space's bound, counted in one quiet line (no action: the oldest are listed) */
 .stall-over{margin:0;padding:4px 8px 6px;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
 .stall-over code{font-family:var(--mono);white-space:nowrap;color:var(--sub)}
+
+/* dmalis/shepherdr#1185: the held Stable run's card for the developer's yes: the gates it passed, then what it brings,
+   one line each (a long title wraps; its PR number stays whole) */
+.sy{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:var(--sec);line-height:var(--secl);color:var(--sub)}
+.sy ul{margin:0;padding-left:18px}
+.sy-head{margin:0;color:var(--text)}
+.sy li{overflow-wrap:anywhere}
+.sy-n{color:var(--muted);white-space:nowrap}

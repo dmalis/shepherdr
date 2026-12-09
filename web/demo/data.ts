@@ -696,6 +696,13 @@ export const SETTING_ASK: PersonAsk = { id: 'pa-rounds', q: 'Three review rounds
   setting: { key: 'tasks.review_rounds', label: 'Review rounds', value: 3, was: 2, valueWords: '3', wasWords: '2', project: 'shop', repo: '/Users/sam/dev/shop' } }
 const settingAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: [SETTING_ASK] })
 
+// dmalis/shepherdr#1185, ?case=stableyes: Stable's held run asks for the developer's yes: one card in #shop under Needs
+// you, the build, what it brings and the gates it passed
+export const STABLE_CARD = { id: 'stable:0123456789abcdef', rev: '0123456789abcdef', tag: 'insiders-3.2.31-7', what: 'Move Stable up to insiders-3.2.31-7?', since: NOW - 14 * min, run: 'SYNC-12', folder: '/Users/sam/dev/shop',
+  gates: ['Insiders ran it 52.4 h (asked 48 h)', 'The end-to-end run passed on it', 'Going back from it is proven'],
+  brings: [{ n: 1184, title: 'Landing decisions keep through rebase' }, { n: 1181, title: 'Waits stay quiet when parked' }, { n: 1182, title: 'Messages reach the right Assistant' }, { n: null, title: 'A commit without a pull request' }] }
+const stableYesDay = (s: Snapshot): Snapshot => ({ ...s, stableCard: STABLE_CARD })
+
 // layer 11c, ?case=held: two commands the guard held for the developer, pinned in the tray (never chat rows): SHOP-15's
 // worker's, which Copy command runs in its own folder and session, and #shop's Assistant's, kept cut, so no copy
 const HELD_BODY = 'Only you may stop, restart, update or reconfigure the live Shepherdr. Recommended: run it only if you asked for exactly this; otherwise leave it.'
@@ -750,7 +757,7 @@ const whosUpDay = (s: Snapshot): Snapshot => {
     needs: [...s.needs, ...rows.filter((t) => t.status === 'need').map((t) => ({ id: 'attention', chat: `${t.id}/worker`, place: t.place, task: t.id, at: t.needsAt!, text: t.report!.msg, assistantFirst: true as const }))] }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'whosup' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' | 'settings' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'whosup' | 'unsent' | 'marks' | 'settingask' | 'stableyes' | 'held' | 'stablemoves' | 'settings' = 'normal'): Snapshot {
   if (mode === 'settings') return settingsDay(snapshot('normal'))  // dmalis/shepherdr#995
   if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
@@ -758,11 +765,12 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
   if (mode === 'whosup') return whosUpDay(snapshot('normal'))  // Tasks grouped by who's up
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   // #848 phase 2: Stable with Insiders beside it, the developer having lowered the hours: Settings › About's two rows
-  if (mode === 'stablemoves') return { ...snapshot('normal'), stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default' } }
+  if (mode === 'stablemoves') return { ...snapshot('normal'), stableMoves: { hours: 24, hoursFrom: 'From Everywhere', e2e: true, e2eFrom: 'Default', card: true, cardFrom: 'Default' } }
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
   if (mode === 'landinggroup') return landingGroup(landingDay(snapshot('normal'), true))  // #883's follow-up
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
   if (mode === 'settingask') return settingAskDay(snapshot('normal'))  // #928
+  if (mode === 'stableyes') return stableYesDay(snapshot('normal'))  // dmalis/shepherdr#1185
   if (mode === 'held') return heldDay(snapshot('normal'))  // layer 11c
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))

@@ -1,0 +1,29 @@
+{
+  "issue": 1185,
+  "name": "Move Stable up with one Approve on a card",
+  "files": [
+    "docs/specs/channels.md",
+    "docs/settings.md",
+    ".agents/skills/upstream-sync/SKILL.md",
+    "tools/sync/promote.py",
+    "tools/pipeline",
+    "mods/tasks/bin/shepherdr_task/caller.py",
+    "service/stable-card.ts",
+    "service/peer.ts",
+    "service/stalls.ts",
+    "service/main.ts",
+    "web/plugins/stalls/stable-card.tsx",
+    "web/plugins/stalls/client.tsx",
+    "web/plugins/stalls/stalls.css",
+    "web/shared/attention.ts",
+    "web/shared/types.ts",
+    "web/shared/settings-schema.json",
+    "web/demo/data.ts"
+  ],
+  "tests": [
+    "test/tools/test_promote.py",
+    "test/test_caller.py",
+    "service/stable-card.test.ts",
+    "web/plugins/stalls/stable-card.test.tsx"
+  ]
+}
