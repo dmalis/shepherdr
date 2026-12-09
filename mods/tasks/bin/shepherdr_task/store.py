@@ -13,7 +13,7 @@ from contextlib import ExitStack, contextmanager
 from enum import Enum
 
 from . import analytics, durable
-from .base import beside_store, Fail, git, hc_json, HOME, LEGACY, now, plugin_opted_in, run, STORE
+from .base import beside_store, Fail, git, hc_json, HOME, LEGACY, now, plugin_off, run, STORE
 from .agents import agent_running, live_agents, live_helpers
 from .sessions import session_of
 from .launch import retag_tabs
@@ -153,6 +153,17 @@ def at_its_path(d, folder, ident):
         return False
     theirs = d.get("folder_id")
     return not theirs or os.path.exists(os.path.join(folder, ".git")) or ident == ("folder_id", theirs)
+
+
+def belongs_to(d, folder, ident=None):
+    """List d (as read, any time) is this folder's: it is kept for this path and names no other folder's id
+    (at_its_path), or it is this folder's own, moved with it and not written since (moved_here). The reads' one rule
+    for a folder's list: the same the Store opens by, so a renamed folder is found before its first write and a fresh
+    folder at its old path never takes its list. A folder that can't be told by an id (gone, or none given) is its path."""
+    ident = identity(folder) if ident is None else ident
+    if not ident[1]:
+        return d.get("folder") == folder
+    return at_its_path(d, folder, ident) or d.get(ident[0]) == ident[1] and moved_here(d, ident)
 
 
 def folder_store_path(folder, root, ident=(None, None)):
@@ -318,12 +329,13 @@ def auto_prefix(name):
 
 
 def prefixes_in_use(skip=None):
-    """{prefix: folder} for every folder's tasks on this machine, but `skip` (a list's path)."""
+    """{prefix: folder} for every folder's tasks on this machine, but `skip` (a list's path). A list from before stored
+    prefixes is read by the key its folder's name gives it (Store.prefix): taken like any other, never given to a new list."""
     out = {}
     for path in store_files():
         d = read_list(path) if path != skip else None
-        if is_task_list(d) and d.get("prefix"):
-            out[d["prefix"]] = d.get("folder")
+        if is_task_list(d):
+            out[d.get("prefix") or auto_prefix(os.path.basename(d["folder"]))] = d["folder"]
     return out
 
 
@@ -416,7 +428,7 @@ OUTSIDE = ("Anything this command already did outside the list (git, GitHub, an 
 
 
 # ---- the archive: archived Done tasks out of the live list (layer 5; #821, redone narrowly) ------------------------
-# Behind the layer's switch (Settings › Plugins › Task archive, off until switched on: everywhere.plugins_on), a save
+# Behind the layer's switch (Settings › Plugins › Task archive, on unless switched off: everywhere.plugins_off), a save
 # sets aside each archived Done task nothing here reads in the list any more: archived at least SET_ASIDE_AFTER ago (the
 # news pass, which reads an archived task's closed ask or untold notice in its list, has long told it), and no open
 # task in the list waits after it. Its whole record goes to the list's archive, a JSON Lines file beside it named in the
@@ -442,10 +454,11 @@ _ARCHIVE_NAME = re.compile(r"\.archive-[0-9a-f]{12}\.jsonl")
 
 # The switch's precondition (the Assistant, 2026-12-03): the install step's rollback by tag runs fold_archive (the fence,
 # the staged copy, the journal) before the install tag before this one is put back, since that tag's reader knows no
-# archive. Until it is opened, the switch is in no Settings page and this stays False: nothing is set aside, whatever
-# the settings file says. The wiring (tools/sync/down.py) has landed with 5b's wiring task; the switch's own change sets
-# this True and lists the switch in service/next.ts PLUGINS.
-ARCHIVE_READY = False
+# archive (tools/sync/down.py). Opened by #1140, with the switch on by default: what it left is fixed and each fix has a
+# test (the effective key, a removal's tombstone, a scoped read of a renamed folder, the no-python3 read, the one-writer
+# guard), and a list past its bound shrinks on its next save. Kept as a constant, not removed: a test or a stand-in
+# for a tag with no down step holds it False.
+ARCHIVE_READY = True
 
 
 def waited_on(tasks):
@@ -455,7 +468,7 @@ def waited_on(tasks):
 
 def archive_on():
     from .owner import fenced      # the rollback's fence holds the layout: nothing is set aside while it is up
-    return ARCHIVE_READY and plugin_opted_in(ARCHIVE_SWITCH) and not fenced()
+    return ARCHIVE_READY and not plugin_off(ARCHIVE_SWITCH) and not fenced()
 
 
 def archive_file(path, d):
@@ -473,8 +486,9 @@ def archive_len(d):
 
 
 def read_archive(path, d):
-    """{id: task} kept in list d's archive (its committed part), each id's last line; a line that can't be read is left
-    out. {} when it has none; Fail when it names one that can't be read (never read as empty)."""
+    """{id: task} kept in list d's archive (its committed part), each id's last line, unless a later {"gone": id} line
+    took it out; a line that can't be read is left out. {} when it has none; Fail when it names one that can't be read
+    (never read as empty)."""
     f, out = archive_file(path, d), {}
     if not f or not archive_len(d):   # nothing committed to it yet
         return out
@@ -490,6 +504,9 @@ def read_archive(path, d):
         try:
             r = json.loads(line)
         except ValueError:
+            continue
+        if isinstance(r, dict) and type(r.get("gone")) is int:   # a task removed (Store.settle_archive): no one's now
+            out.pop(r["gone"], None)
             continue
         t = r.get("task") if isinstance(r, dict) else None
         if isinstance(t, dict) and type(t.get("id")) is int:
@@ -720,6 +737,7 @@ class Store:
         d.setdefault("next", 1)
         d.setdefault("tasks", [])
         self.before = analytics.snapshot(d["tasks"]) if self.write else None
+        self.live_seen = {t.get("id") for t in d["tasks"] if isinstance(t, dict)}   # settle_archive(): what leaves it
         self.new_prefix = self.unclaimed = False
         if self.write and self.loc["kind"] == "repo" and not d.get("project_id"):
             pid = project_id(self.loc["folder"], make=True)
@@ -918,8 +936,8 @@ class Store:
             self.dirty = True
         from .landing import keep_cards   # dmalis/shepherdr#882: each Ready card's approval record, as the app reads it
         keep_cards(self.data.get("tasks"))
-        if self.lock and archive_on():
-            self.set_aside()
+        if self.lock:
+            self.settle_archive()
         text = self.text()
         wrote = self.dirty or text != self.read_as
         receipt = None
@@ -1000,18 +1018,24 @@ class Store:
 
     # ---- the archive (above): set aside, found and listed --------------------------------------------------------
 
-    def set_aside(self):
-        """Each archived Done task nothing here still reads in the list, out to its archive (the archive's rule above);
-        one whose write to the archive fails stays, said on stderr."""
+    def settle_archive(self):
+        """What a save owes the list's archive, in one write: each archived Done task nothing here still reads in the
+        list, out to its archive (the archive's rule above; only with the switch on), and a {"gone": id} line for each
+        task this open held in the list that is no longer in it and still has a line there (a task removed: its old
+        record must not come back; always, the switch on or off). A write that fails keeps what was to leave in the
+        list, said on stderr, and a removal is written again by the next save that sees the task gone."""
         from .news import owes   # what the news pass still has to tell reads the task in its list
         tasks, t0 = self.data["tasks"], now()
+        live = {t.get("id") for t in tasks if isinstance(t, dict)}
+        removed = sorted(n for n in self.live_seen - live if type(n) is int)
         waited = waited_on(tasks)
         out = [t for t in tasks if isinstance(t, dict) and type(t.get("id")) is int and t.get("state") == TaskState.DONE
                and type(t.get("archived")) in (int, float) and t0 - t["archived"] >= SET_ASIDE_AFTER and t["id"] not in waited
-               and not owes(t)]
-        if not out:
-            return
+               and not owes(t)] if archive_on() else []
         named = "archive" in self.data
+        if not out and not (named and removed):
+            self.live_seen = live
+            return
         self.data.setdefault("archive", f".archive-{uuid.uuid4().hex[:12]}.jsonl")
         f = archive_file(self.path, self.data)
         try:
@@ -1023,17 +1047,20 @@ class Store:
         # a record the committed part holds as it is (confirmed on disk before it was committed) isn't written again;
         # the rest goes past the committed end, where anything left (never committed, nor maybe synced) is cut first
         lines = "".join(json.dumps({"task": t}, separators=(",", ":")) + "\n" for t in out if kept.get(t["id"]) != t)
+        lines += "".join(json.dumps({"gone": n}, separators=(",", ":")) + "\n" for n in removed if n in kept)
         try:
             end = durable.append(f, lines, archive_len(self.data), self.top())
         except OSError as e:
             if not named:
                 self.data.pop("archive")
-            print(f"Kept in the task list for {self.loc['name']}: {len(out)} archived task(s) couldn't be written to its "
-                  f"archive ({e.strerror or e}).", file=sys.stderr)
+            if out:
+                print(f"Kept in the task list for {self.loc['name']}: {len(out)} archived task(s) couldn't be written to "
+                      f"its archive ({e.strerror or e}).", file=sys.stderr)
             return
         self.data["archive_len"] = end   # committed with the list's save, in the same replace
         gone = {id(t) for t in out}
         tasks[:] = [t for t in tasks if id(t) not in gone]
+        self.live_seen = {t.get("id") for t in tasks if isinstance(t, dict)}
 
     def bring_back(self, n):
         """Task n, set aside in the archive, back in this list (where a change to it is saved) -> it; None when it
@@ -1041,6 +1068,7 @@ class Store:
         t = {x["id"]: x for x in set_aside_tasks(self.path, self.data)}.get(n) if self.data.get("archive") else None
         if t is not None:
             self.data["tasks"].append(t)
+            self.live_seen.add(n)
         return t
 
     def archived_tasks(self):
@@ -1053,11 +1081,11 @@ class Store:
 
     def bound(self, text):
         """The size bound: a list past LIST_BOUND says so (saved all the same: never refused), with what fills it and
-        what happens to it: its archived tasks (held in the list until the archive opens, else set aside a day after),
-        and its Done tasks, archived by the archive pass (archive.py) after the folder's Archive after (days),
-        tasks.archive_after, the same settings_for read. It names that setting by its words and key, changed through
-        the Assistant: the web app's Settings has no row for it yet, and the Task archive switch is in no Settings page
-        (Auto-archive Done tasks; turned down: pointing at either)."""
+        what happens to it: its archived tasks (held in the list while the Task archive switch is off or the rollback
+        can't fold the archive back, else set aside a day after), and its Done tasks, archived by the archive pass
+        (archive.py) after the folder's Archive after (days), tasks.archive_after, the same settings_for read. It names
+        that setting by its words and key, changed through the Assistant (the web app's Settings has no row for it yet),
+        and the switch by its page, Settings › Plugins, only when it is what holds them."""
         if len(text) <= LIST_BOUND:
             return
         from .archive import archive_after_ms, archive_day
@@ -1075,8 +1103,8 @@ class Store:
         said = [f"The task list for {self.loc['name']} is {len(text) / 1048576:.1f} MB, past its "
                 f"{LIST_BOUND / 1048576:g} MB bound."]
         if archived and not opened:
-            said.append(f"Its {archived} archived task{'s stay' if archived != 1 else ' stays'} in it until the task "
-                        "archive opens.")
+            said.append(f"Its {archived} archived task{'s stay' if archived != 1 else ' stays'} in it while Task archive "
+                        "is off (Settings › Plugins).")
         if waiting:
             n = f"{len(waiting)} Done task{'s are' if len(waiting) != 1 else ' is'}"
             if days:
@@ -1165,6 +1193,7 @@ class Store:
                 fresh["tasks"] = tasks
                 self.data.clear()
                 self.data.update(fresh)
+                self.live_seen = {t.get("id") for t in tasks if isinstance(t, dict)}
                 # what others changed meanwhile, they recorded themselves
                 self.before = analytics.snapshot(tasks)
                 # what is on disk now: anything the caller changes after this is saved on the way out (save())

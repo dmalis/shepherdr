@@ -3090,6 +3090,72 @@ class TaskStoreGuard(unittest.TestCase):
                         bad.append(f)
         self.assertEqual(bad, [], "a task list is saved by store.Store (task_store.change), never written around it")
 
+    # A write that goes around the Store to a task list or its archive (#1140's list: the check above sees only
+    # durable.replace). Read from the code's syntax, not its text: a call that writes, moves or removes a file
+    # (durable.write/write_json/move/append/replace, os.rename/replace/remove/unlink, shutil.*, open for writing,
+    # Path.write_text) whose path is built from a function that names a task list or an archive (store_files,
+    # list_paths, store_path, resolve_store, folder_store_path, archive_file, an ".archive-" name), or a variable from a
+    # loop over them. The files that write lists are the store's, the migration's before a Store can open (rename.py)
+    # and durable.py itself.
+    LIST_PATHS = re.compile(r"store_files|list_paths|store_path|resolve_store|folder_store_path|archive_file|\.archive-")
+    WRITERS = {"write", "write_json", "replace", "move", "append", "rename", "copy", "copyfile", "copy2", "remove",
+               "unlink", "rmtree", "write_text", "write_bytes"}
+    WRITES_TO = {"durable", "os", "shutil"}
+
+    @classmethod
+    def list_write_bypasses(cls, source):
+        """[(line, call)] in this Python source: each write to a path that names a task list or its archive, or to a
+        variable of a loop over them (inside that loop only)."""
+        import ast
+        tree, bad = ast.parse(source), []
+
+        def writes_to(call, loop):
+            f = call.func
+            if isinstance(f, ast.Name) and f.id == "open":
+                mode = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "mode"), None)
+                if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) & set("wax+")):
+                    return False
+                paths = call.args[:1]
+            elif isinstance(f, ast.Attribute) and f.attr in cls.WRITERS and (
+                    isinstance(f.value, ast.Name) and f.value.id in cls.WRITES_TO or f.attr in ("write_text", "write_bytes")):
+                paths = call.args if f.attr in ("copy", "copyfile", "copy2", "move", "rename", "replace") else call.args[:1]
+            else:
+                return False
+            return any(cls.LIST_PATHS.search(ast.unparse(x)) or {y.id for y in ast.walk(x) if isinstance(y, ast.Name)} & loop
+                       for x in paths)
+
+        def scan(node, loop):
+            for n in ast.iter_child_nodes(node):
+                inner = loop
+                if isinstance(n, ast.For) and cls.LIST_PATHS.search(ast.unparse(n.iter)):
+                    inner = loop | {y.id for y in ast.walk(n.target) if isinstance(y, ast.Name)}
+                if isinstance(n, ast.Call) and writes_to(n, loop):
+                    bad.append((n.lineno, ast.unparse(n)))
+                scan(n, inner)
+        scan(tree, set())
+        return bad
+
+    def test_the_bypass_check_sees_the_writes_it_is_for(self):
+        for code in ('durable.write(store_path(folder)[1], text)',
+                     'for p in store_files():\n    durable.write_json(p, {})',
+                     'open(os.path.join(STORE, ".archive-0123456789ab.jsonl"), "a")',
+                     'os.rename(archive_file(path, d), elsewhere)',
+                     'shutil.copy(x, list_paths()[0])'):
+            self.assertTrue(self.list_write_bypasses(code), code)
+        for code in ('durable.write_json(NEWS, state)', 'open(path)', 'for p in store_files():\n    read(p)',
+                     'out.append(store_path(folder))'):
+            self.assertEqual(self.list_write_bypasses(code), [], code)
+
+    def test_a_task_list_or_its_archive_is_written_only_by_the_store_whatever_the_call(self):
+        bad = {}
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f not in ("durable.py", "store.py", "rename.py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    found = self.list_write_bypasses(fh.read())
+                if found:
+                    bad[f] = found
+        self.assertEqual(bad, {}, "a task list and its archive are written by store.Store, never around it")
+
     STORE_FILES = ("store.py", "task_store.py", "archive.py", "task_records.py")
 
     def test_the_stores_own_files_compare_a_tasks_state_through_its_enum(self):

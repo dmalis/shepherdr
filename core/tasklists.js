@@ -86,8 +86,8 @@ def rows(d):
 def aside(a, n, live):
     # a list's tasks set aside in its archive (shepherdr-task's store.py, "the archive"): its committed first n bytes
     # (the list's archive_len: what lies past them was never committed), each id's last line, but those the live list
-    # holds again. Every change to an archive changes its list too (its archive_len), so the list's own stamp says when
-    # to read both again.
+    # holds again; a {"gone": id} line (a task removed) takes that id out. Every change to an archive changes its list too
+    # (its archive_len), so the list's own stamp says when to read both again.
     got = {}
     with open(a, "rb") as f:
         head = f.read(n)
@@ -95,10 +95,13 @@ def aside(a, n, live):
         raise OSError("shorter than its list says")
     for line in head.splitlines():
         try:
-            t = json.loads(line).get("task")
+            r = json.loads(line)
+            t = r.get("task")
         except (ValueError, AttributeError):
             continue
-        if isinstance(t, dict) and type(t.get("id")) is int:
+        if type(r.get("gone")) is int:
+            got.pop(r["gone"], None)
+        elif isinstance(t, dict) and type(t.get("id")) is int:
             got[t["id"]] = t
     return [t for i, t in got.items() if i not in live]
 for n in sorted(os.listdir(".")):
@@ -155,8 +158,9 @@ for n in sorted(os.listdir(".")):
     written += len(rec)
 `;
 // Without python3 there (shepherdr-task needs it, so rarely): each file whole, as READ_LISTS, but never past
-// CHANGES_MAX in all: a file that doesn't fit comes as cut, named.
-export const READ_CHANGES = SH + `cd "\${SHEPHERDR_TASK_STORE:-$SHEP_TASKS}" 2>/dev/null || exit 0; p=$1; shift; if command -v python3 >/dev/null 2>&1; then exec python3 -c "$p" "$@"; fi; n=0; for f in *.json .*.json; do [ -f "$f" ] || continue; s=$(wc -c < "$f"); if [ $((n + s)) -gt ${CHANGES_MAX} ]; then printf '%s\\n{"!":"cut"}\\n@@shepherdr-task-list@@\\n' "$f"; continue; fi; n=$((n + s)); printf "%s\\n" "$f" && cat "$f" && printf "\\n@@shepherdr-task-list@@\\n"; done; true`;
+// CHANGES_MAX in all: a file that doesn't fit comes as cut, named. Each list's archive (.archive-<12 hex>.jsonl) comes
+// whole as a file of its own, after the lists, and changedLists() puts it back with its list (asideOf).
+export const READ_CHANGES = SH + `cd "\${SHEPHERDR_TASK_STORE:-$SHEP_TASKS}" 2>/dev/null || exit 0; p=$1; shift; if command -v python3 >/dev/null 2>&1; then exec python3 -c "$p" "$@"; fi; n=0; for f in *.json .*.json .archive-*.jsonl; do [ -f "$f" ] || continue; s=$(wc -c < "$f"); if [ $((n + s)) -gt ${CHANGES_MAX} ]; then printf '%s\\n{"!":"cut"}\\n@@shepherdr-task-list@@\\n' "$f"; continue; fi; n=$((n + s)); printf "%s\\n" "$f" && cat "$f" && printf "\\n@@shepherdr-task-list@@\\n"; done; true`;
 
 // READ_CHANGES's arguments: only its script; what was read before goes on its stdin (changesInput).
 export const changesArgs = () => ["sh", CHANGES_PY];
@@ -164,6 +168,25 @@ export const changesArgs = () => ["sh", CHANGES_PY];
 // part goes with no stamp, so it comes again, the tasks it has as their hashes).
 export const changesInput = (files) => [...(files ?? new Map())].filter(([, f]) => f.stamp || f.part)
   .map(([n, f]) => `${n}\t${f.part ? "" : f.stamp}\t${f.hashes.join(",")}\n`).join("") || "\n";
+
+const ARCHIVE_FILE = /^\.archive-[0-9a-f]{12}\.jsonl$/;
+
+// The tasks a list has set aside in its archive (store.py, "the archive"), from the archive file's text: its committed
+// first `n` bytes only, each id's last line, a {"gone": id} line taking that id out, but those the live list holds
+// again (`live`, ids). null: the file is shorter than its list says. The same rule as CHANGES_PY's aside().
+export function asideOf(text, n, live) {
+  const bytes = Buffer.from(text, "utf8");
+  if (bytes.length < n) return null;
+  const got = new Map();
+  for (const line of bytes.subarray(0, n).toString("utf8").split("\n")) {
+    let r;
+    try { r = JSON.parse(line); } catch { continue; }
+    if (!r || typeof r !== "object") continue;
+    if (Number.isInteger(r.gone)) got.delete(r.gone);
+    else if (r.task && typeof r.task === "object" && Number.isInteger(r.task.id)) got.set(r.task.id, r.task);
+  }
+  return [...got].filter(([id]) => !live.has(id)).map(([, t]) => t);
+}
 
 // The folder a list's file starts with, from the part of it that could be read (null: none there).
 function folderIn(head) {
@@ -177,7 +200,7 @@ function folderIn(head) {
 // couldn't be read (why: "cut" too big to come whole, "json" not valid JSON, "open" can't be opened; listCut() says
 // it); `truncated`: herdr-core cut the output. A list that can't be read now keeps what was read of it before.
 export function changedLists(stdout, files = new Map(), { truncated = false } = {}) {
-  const next = new Map(), cut = [];
+  const next = new Map(), cut = [], archives = new Map();
   let stale = false, more = false;
   const parts = (stdout ?? "").split("\n@@shepherdr-task-list@@\n");
   // the last part has no end mark only when the output was cut in it
@@ -188,6 +211,10 @@ export function changedLists(stdout, files = new Map(), { truncated = false } = 
     if (nl < 0) return;
     const [name, stamp] = x.slice(0, nl).split("\t");
     const body = x.slice(nl + 1);
+    if (ARCHIVE_FILE.test(name)) {   // READ_CHANGES without python3: an archive, kept for its list (null: too big to come)
+      archives.set(name, body.trim() === '{"!":"cut"}' ? null : body);
+      return;
+    }
     if (body === "=") {
       if (files.has(name)) next.set(name, files.get(name));
       else stale = true;
@@ -234,6 +261,17 @@ export function changedLists(stdout, files = new Map(), { truncated = false } = 
     if (part) more = true;
     next.set(name, { stamp: stamp ?? "", data: { ...d, tasks }, hashes, byHash, ...(part ? { part } : {}), ...(big.size ? { big } : {}) });
   });
+  // without python3 a list's archive came as a file of its own: its tasks put back, as CHANGES_PY does
+  for (const [name, f] of next) {
+    const a = f.data?.archive, n = f.data?.archive_len;
+    if (!archives.has(a) || !isTaskList(f.data) || !(Number.isInteger(n) && n > 0)) continue;
+    const aside = archives.get(a) === null ? null : asideOf(archives.get(a), n, new Set(f.data.tasks.map((t) => t?.id)));
+    if (aside === null) {
+      cut.push({ name, folder: f.data.folder, why: archives.get(a) === null ? "cut" : "open" });
+      continue;
+    }
+    next.set(name, { ...f, data: { ...f.data, tasks: [...f.data.tasks, ...aside] } });
+  }
   if (truncated) {
     // what came after the cut never came: the lists read before stay as they were
     for (const [name, f] of files) if (!next.has(name)) next.set(name, f);

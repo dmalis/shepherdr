@@ -17,7 +17,7 @@ import copy
 import os
 
 from .base import Fail, now
-from .store import auto_prefix, is_task_list, locate, parse_ref, read_list, set_aside_tasks, Store, store_files
+from .store import auto_prefix, belongs_to, identity, is_task_list, locate, parse_ref, read_list, set_aside_tasks, Store, store_files
 
 CHANGE_WAIT = 30   # seconds a change waits for its list's lock before it is refused (store.Busy)
 
@@ -93,7 +93,8 @@ def tasks(scope=None, storage=None, archived=False):
         if served is not None:
             return served["tasks"]
     storage = _reads(storage)
-    return [_out(d, t) for d in storage.lists(archived=archived) if folder is None or d["folder"] == folder
+    ident = identity(folder) if folder else None
+    return [_out(d, t) for d in storage.lists(archived=archived) if folder is None or belongs_to(d, folder, ident)
             for t in d["tasks"] if isinstance(t, dict) and (archived or not t.get("archived"))]
 
 

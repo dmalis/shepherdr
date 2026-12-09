@@ -40,16 +40,17 @@ class DownProof(unittest.TestCase):
         self.assertEqual(down.layout_at(self.repo, self.base), 1)
 
     def tag(self, replace=()):
-        """This tree's commit with the archive's switch opened (and any other change to its store), committed."""
+        """This tree's commit (the archive's switch is open in it since #1140) with any other change to its store, committed."""
         path = os.path.join(self.repo, STORE_PY)
         with open(path) as f:
             text = f.read()
-        for a, b in (("ARCHIVE_READY = False", "ARCHIVE_READY = True"), *replace):
+        self.assertIn("ARCHIVE_READY = True", text)
+        for a, b in replace:
             self.assertEqual(text.count(a), 1, a)
             text = text.replace(a, b)
         with open(path, "w") as f:
             f.write(text)
-        git(self.repo, "commit", "--quiet", "-am", "the archive's switch opened")
+        git(self.repo, "commit", "--quiet", "--allow-empty", "-am", "this tree, with the archive's switch open")
         return git(self.repo, "rev-parse", "HEAD")
 
     def test_the_down_steps_keep_every_task_the_tag_wrote_for_stables_reader(self):

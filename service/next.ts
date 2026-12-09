@@ -85,7 +85,9 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "settlement", name: "Settlement", offByDefault: true, about: "Only who may decide a question can answer it, read from your switches at that moment, and Needs you, voice and the phone list only what is yours. Off, answers and Needs you work as before." },
   // core rebuild layers 5 and 5b (docs/specs/layers/5-the-task-store.md, 5b-the-owner.md): read by shepherdr-task only
   // (store.py ARCHIVE_SWITCH, owner.py SWITCH); declared so a Settings toggle no longer drops them from plugins_on
-  { id: "task-archive", name: "Task archive", offByDefault: true, hidden: true },
+  // core rebuild layer 5 (docs/specs/layers/5-the-task-store.md, "the archive"), opened by #1140: on by default, off here
+  // keeps every archived Done task in its list (the rollback folds the archive back before an older version runs)
+  { id: "task-archive", name: "Task archive", about: "Moves a Done task you archived, a day after, out of its list into the archive file beside it, so a list that grows stays small and fast. You still see, find and change every one. Off, they stay in the list." },
   { id: "task-owner", name: "Task owner", offByDefault: true, hidden: true },
   { id: "outbox", name: "Messages kept as records", offByDefault: true, about: "Keeps each question a task asks its Assistant as a record with its delivery state, so its worker sees whether it reached the Assistant, or why not yet. Off, questions are told as before; ones kept while it was on still show their state." },
 ];

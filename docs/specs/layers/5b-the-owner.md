@@ -164,7 +164,7 @@ The install step's own pieces (the Assistant, 2026-12-03), built after part 2 me
   7. **Then the tag changes** (the update to the baseline), and only then `owner.unfence` and the journal removed;
      health's `--ensure` starts the owner on the baseline's code. A rollback that ends broken leaves the fence up
      with the journal, for the person (the tag never changed past a half-swapped store).
-  The archive's switch opens only after this lands (`store.ARCHIVE_READY`, its own change).
+  The archive's switch opened after this landed (`store.ARCHIVE_READY`, #1140).
 - **The owner killed comes back:** `test_task_owner.OwnerComesBack` proves what the timer runs, on a real throwaway
   herdr-core (`SHEPHERDR_REAL_CORE=1`): the owner killed (herdr-core leaves a shell), then the timer's command brings it
   back; with the fence up it starts nothing, and lifted it starts it again. The systemd or launchd unit itself is
